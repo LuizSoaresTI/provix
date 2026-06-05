@@ -1,0 +1,280 @@
+'use client';
+import { useEffect, useState } from 'react';
+import { useParams, useRouter } from 'next/navigation';
+import { Copy, Loader2 } from 'lucide-react';
+import { getInvoice, payInvoice, cancelInvoice } from '@/lib/invoices-api';
+import InvoiceStatusBadge from '@/components/invoices/InvoiceStatusBadge';
+import api, { getInternalConfig } from '@/lib/api';
+
+const fmt = (v: number) => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(v);
+
+export default function InvoiceDetailPage() {
+  const { id } = useParams();
+  const router = useRouter();
+  const [inv, setInv] = useState<any>(null);
+  const [showPay, setShowPay] = useState(false);
+  const [showCharge, setShowCharge] = useState(false);
+  const [chargeMethod, setChargeMethod] = useState<'pix' | 'boleto'>('pix');
+  const [chargeGateway, setChargeGateway] = useState<'efi' | 'asaas' | 'internal'>('internal');
+  const [efiConfigured, setEfiConfigured] = useState(false);
+  const [asaasConfigured, setAsaasConfigured] = useState(false);
+  const [internalConfigured, setInternalConfigured] = useState(false);
+  const [generating, setGenerating] = useState(false);
+  const [chargeResult, setChargeResult] = useState<any>(null);
+  const [payForm, setPayForm] = useState({ paidAt: new Date().toISOString().split('T')[0], paymentMethod: 'pix', notes: '' });
+  const [loading, setLoading] = useState(false);
+  const [copied, setCopied] = useState('');
+
+  const load = () => { if (id) getInvoice(id as string).then(r => setInv(r.data)).catch(() => {}); };
+  useEffect(load, [id]);
+
+  const handlePay = async () => {
+    setLoading(true);
+    try { await payInvoice(id as string, payForm); setShowPay(false); load(); } catch (e: any) { alert(e.response?.data?.message || 'Erro'); }
+    setLoading(false);
+  };
+
+  const handleCancel = async () => {
+    if (!confirm('Cancelar esta fatura?')) return;
+    try { await cancelInvoice(id as string); load(); } catch (e: any) { alert(e.response?.data?.message || 'Erro'); }
+  };
+
+  const openChargeModal = async () => {
+    try {
+      const [efiRes, asaasRes, internalRes] = await Promise.all([
+        api.get('/isp/gateways/efi/config').catch(() => ({ data: null })),
+        api.get('/isp/gateways/asaas/config').catch(() => ({ data: null })),
+        getInternalConfig().catch(() => ({ data: null })),
+      ]);
+      const hasEfi = !!efiRes.data;
+      const hasAsaas = !!asaasRes.data;
+      const hasInternal = !!internalRes.data;
+      setEfiConfigured(hasEfi);
+      setAsaasConfigured(hasAsaas);
+      setInternalConfigured(hasInternal);
+      if (hasInternal) setChargeGateway('internal');
+      else if (hasEfi && !hasAsaas) setChargeGateway('efi');
+      else if (!hasEfi && hasAsaas) setChargeGateway('asaas');
+      else if (hasEfi) setChargeGateway('efi');
+      setShowCharge(true);
+    } catch {
+      alert('Erro ao carregar configuracao dos gateways');
+    }
+  };
+
+  const handleGenerateCharge = async () => {
+    setGenerating(true);
+    try {
+      const r = await api.post('/isp/gateways/charge', {
+        invoice_id: id as string,
+        payment_method: chargeMethod,
+        gateway: chargeGateway,
+      });
+      setChargeResult(r.data);
+      setShowCharge(false);
+      load();
+    } catch (e: any) { alert(e.response?.data?.message || 'Erro ao gerar cobranca'); }
+    setGenerating(false);
+  };
+
+  const copyToClipboard = (text: string, key: string) => {
+    navigator.clipboard.writeText(text);
+    setCopied(key);
+    setTimeout(() => setCopied(''), 2000);
+  };
+
+  if (!inv) return <div className="flex justify-center py-12"><div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div></div>;
+
+  const hasCharge = inv.gateway_charge_id;
+
+  return (
+    <div>
+      <div className="flex items-center justify-between mb-6">
+        <div className="flex items-center gap-3"><h1 className="text-2xl font-bold">{inv.client_name}</h1><InvoiceStatusBadge status={inv.status} /></div>
+        <div className="flex gap-2">
+          {(inv.status === 'pending' || inv.status === 'overdue') && <button onClick={() => setShowPay(true)} className="px-3 py-2 bg-green-600 hover:bg-green-700 text-white rounded-lg text-sm">Registrar Pagamento</button>}
+          {(inv.status === 'pending' || inv.status === 'overdue') && <button onClick={handleCancel} className="px-3 py-2 border border-red-500 text-red-500 rounded-lg text-sm hover:bg-red-50 dark:hover:bg-red-900/20">Cancelar</button>}
+          <button onClick={() => router.push('/financeiro')} className="px-3 py-2 border border-gray-200 dark:border-gray-700 rounded-lg text-sm hover:bg-gray-50 dark:hover:bg-gray-800">Voltar</button>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
+        <div className="bg-white dark:bg-[#111111] border border-gray-200 dark:border-gray-800 rounded-xl p-5 space-y-3 text-sm">
+          <h3 className="font-semibold text-base mb-3">Informações</h3>
+          <div className="flex justify-between"><span className="text-gray-500">Cliente</span><span>{inv.client_name}</span></div>
+          <div className="flex justify-between"><span className="text-gray-500">Plano</span><span>{inv.service_plan_name}</span></div>
+          <div className="flex justify-between"><span className="text-gray-500">Mês referência</span><span>{inv.reference_month}</span></div>
+          <div className="flex justify-between"><span className="text-gray-500">Vencimento</span><span>{new Date(inv.due_date).toLocaleDateString('pt-BR')}</span></div>
+          {inv.paid_at && <div className="flex justify-between"><span className="text-gray-500">Pago em</span><span>{new Date(inv.paid_at).toLocaleDateString('pt-BR')}</span></div>}
+          {inv.payment_method && <div className="flex justify-between"><span className="text-gray-500">Forma</span><span className="capitalize">{inv.payment_method}</span></div>}
+        </div>
+        <div className="bg-white dark:bg-[#111111] border border-gray-200 dark:border-gray-800 rounded-xl p-5 space-y-3 text-sm">
+          <h3 className="font-semibold text-base mb-3">Valores</h3>
+          <div className="flex justify-between"><span className="text-gray-500">Valor original</span><span>{fmt(+inv.amount)}</span></div>
+          <div className="flex justify-between"><span className="text-gray-500">Desconto</span><span className="text-green-500">-{fmt(+inv.discount)}</span></div>
+          <div className="flex justify-between"><span className="text-gray-500">Multa</span><span className={+inv.fine > 0 ? 'text-red-500' : ''}>{fmt(+inv.fine)}</span></div>
+          <div className="flex justify-between"><span className="text-gray-500">Juros</span><span className={+inv.interest > 0 ? 'text-red-500' : ''}>{fmt(+inv.interest)}</span></div>
+          <div className="flex justify-between border-t border-gray-200 dark:border-gray-800 pt-2"><span className="font-semibold">Total</span><span className="font-bold text-lg">{fmt(+inv.total)}</span></div>
+        </div>
+      </div>
+
+      {/* Seção de Cobrança */}
+      <div className="bg-white dark:bg-[#111111] border border-gray-200 dark:border-gray-800 rounded-xl p-5">
+        <h3 className="font-semibold text-base mb-4">Cobrança</h3>
+
+        {inv.status === 'paid' ? (
+          <div className="flex items-center gap-2 text-green-600"><span className="text-lg">✅</span><span className="font-medium">Fatura paga</span></div>
+        ) : hasCharge ? (
+          <div className="space-y-4">
+            <div className="flex items-center gap-2 text-sm text-gray-500">
+              <span>Gateway: <strong className="text-gray-900 dark:text-gray-100">{inv.gateway?.toUpperCase()}</strong></span>
+              <span>·</span>
+              <span>Método: <strong className="text-gray-900 dark:text-gray-100 capitalize">{inv.payment_method}</strong></span>
+            </div>
+
+            {inv.payment_method === 'pix' && inv.pix_qrcode && (
+              <div className="space-y-3">
+                {inv.pix_qrcode_image && (
+                  <div className="flex justify-center">
+                    <img src={inv.pix_qrcode_image} alt="QR Code PIX" className="w-48 h-48" />
+                  </div>
+                )}
+                {inv.gateway === 'internal' && (
+                  <p className="text-xs text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-800 rounded-lg p-3">
+                    Baixa manual: confira o comprovante enviado pelo cliente antes de registrar o pagamento.
+                  </p>
+                )}
+                <div>
+                  <p className="text-xs text-gray-500 mb-1">Copia e cola:</p>
+                  <div className="flex gap-2">
+                    <input readOnly value={inv.pix_qrcode} className="flex-1 px-3 py-2 rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 text-xs font-mono" />
+                    <button onClick={() => copyToClipboard(inv.pix_qrcode, 'pix')} className="px-3 py-2 border border-gray-200 dark:border-gray-700 rounded-lg text-xs hover:bg-gray-50 dark:hover:bg-gray-800">
+                      {copied === 'pix' ? '✓' : <Copy size={14} />}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {inv.payment_method === 'boleto' && inv.boleto_barcode && (
+              <div className="space-y-3">
+                <div>
+                  <p className="text-xs text-gray-500 mb-1">Código de barras:</p>
+                  <div className="flex gap-2">
+                    <input readOnly value={inv.boleto_barcode} className="flex-1 px-3 py-2 rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 text-xs font-mono" />
+                    <button onClick={() => copyToClipboard(inv.boleto_barcode, 'barcode')} className="px-3 py-2 border border-gray-200 dark:border-gray-700 rounded-lg text-xs hover:bg-gray-50 dark:hover:bg-gray-800">
+                      {copied === 'barcode' ? '✓' : <Copy size={14} />}
+                    </button>
+                  </div>
+                </div>
+                <div className="flex gap-2">
+                  {inv.boleto_link && <a href={inv.boleto_link} target="_blank" rel="noreferrer" className="px-3 py-2 bg-[#DC2626] hover:bg-[#B91C1C] text-white rounded-lg text-xs font-medium">Ver Boleto PDF</a>}
+                  {inv.pix_qrcode && <button onClick={() => copyToClipboard(inv.pix_qrcode, 'pix_boleto')} className="px-3 py-2 border border-gray-200 dark:border-gray-700 rounded-lg text-xs hover:bg-gray-50 dark:hover:bg-gray-800">{copied === 'pix_boleto' ? '✓ Copiado' : 'Pagar com PIX'}</button>}
+                </div>
+              </div>
+            )}
+          </div>
+        ) : (
+          <div>
+            <p className="text-sm text-gray-500 mb-3">Nenhuma cobrança gerada para esta fatura.</p>
+            {(inv.status === 'pending' || inv.status === 'overdue') && (
+              <button onClick={openChargeModal} className="px-4 py-2 bg-[#DC2626] hover:bg-[#B91C1C] text-white rounded-lg text-sm font-medium">Gerar Cobranca</button>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Modal Gerar Cobrança */}
+      {showCharge && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50" onClick={() => setShowCharge(false)}>
+          <div className="bg-card border border-border rounded-xl p-6 w-full max-w-sm" onClick={e => e.stopPropagation()}>
+            <h3 className="text-lg font-semibold mb-4">Gerar Cobranca — Fatura #{id}</h3>
+            <div className="mb-4">
+              <p className="text-sm font-medium mb-2">Gateway:</p>
+              <div className="space-y-2">
+                <label className={`flex items-center gap-2 text-sm ${efiConfigured ? 'cursor-pointer' : 'opacity-50 cursor-not-allowed'}`}>
+                  <input
+                    type="radio"
+                    checked={chargeGateway === 'efi'}
+                    disabled={!efiConfigured}
+                    onChange={() => setChargeGateway('efi')}
+                    className="accent-primary"
+                  />
+                  <span>Gerencianet Efi {!efiConfigured && '(nao configurado)'}</span>
+                </label>
+                <label className={`flex items-center gap-2 text-sm ${asaasConfigured ? 'cursor-pointer' : 'opacity-50 cursor-not-allowed'}`}>
+                  <input
+                    type="radio"
+                    checked={chargeGateway === 'asaas'}
+                    disabled={!asaasConfigured}
+                    onChange={() => setChargeGateway('asaas')}
+                    className="accent-primary"
+                  />
+                  <span>Asaas {!asaasConfigured && '(nao configurado)'}</span>
+                </label>
+                <label className={`flex items-center gap-2 text-sm ${internalConfigured ? 'cursor-pointer' : 'opacity-50 cursor-not-allowed'}`}>
+                  <input
+                    type="radio"
+                    checked={chargeGateway === 'internal'}
+                    disabled={!internalConfigured}
+                    onChange={() => {
+                      setChargeGateway('internal');
+                      setChargeMethod('pix');
+                    }}
+                    className="accent-primary"
+                  />
+                  <span>Cobranca Interna {!internalConfigured && '(nao configurado)'}</span>
+                </label>
+              </div>
+            </div>
+            <div className="mb-6">
+              <p className="text-sm font-medium mb-2">Método de Pagamento:</p>
+              <div className="space-y-2">
+                {(['pix', 'boleto'] as const).map(m => (
+                  <label key={m} className={`flex items-center gap-2 text-sm ${chargeGateway === 'internal' && m === 'boleto' ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}`}>
+                    <input
+                      type="radio"
+                      checked={chargeMethod === m}
+                      disabled={chargeGateway === 'internal' && m === 'boleto'}
+                      onChange={() => setChargeMethod(m)}
+                      className="accent-primary"
+                    />
+                    <span className="capitalize">{m === 'pix' ? 'PIX' : 'Boleto Bancario'}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+            <div className="flex gap-3">
+              <button onClick={() => setShowCharge(false)} className="px-4 py-2 border border-gray-200 dark:border-gray-700 rounded-lg text-sm hover:bg-gray-50 dark:hover:bg-gray-800">Cancelar</button>
+              <button onClick={handleGenerateCharge} disabled={generating || (!efiConfigured && !asaasConfigured && !internalConfigured)} className="px-4 py-2 bg-[#DC2626] hover:bg-[#B91C1C] text-white rounded-lg text-sm font-medium disabled:opacity-50 flex items-center gap-2">
+                {generating && <Loader2 size={14} className="animate-spin" />}Gerar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Registrar Pagamento */}
+      {showPay && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50" onClick={() => setShowPay(false)}>
+          <div className="bg-card border border-border rounded-xl p-6 w-full max-w-md" onClick={e => e.stopPropagation()}>
+            <h3 className="text-lg font-semibold mb-4">Registrar Pagamento</h3>
+            <div className="space-y-3">
+              <div><label className="block text-sm font-medium mb-1">Data do pagamento</label><input type="date" value={payForm.paidAt} onChange={e => setPayForm({...payForm, paidAt: e.target.value})} className="w-full px-3 py-2 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-sm" /></div>
+              <div><label className="block text-sm font-medium mb-1">Forma de pagamento</label>
+                <select value={payForm.paymentMethod} onChange={e => setPayForm({...payForm, paymentMethod: e.target.value})} className="w-full px-3 py-2 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-sm">
+                  <option value="pix">PIX</option><option value="boleto">Boleto</option><option value="dinheiro">Dinheiro</option><option value="cartao_credito">Cartão de Crédito</option><option value="cartao_debito">Cartão de Débito</option><option value="transferencia">Transferência</option><option value="outro">Outro</option>
+                </select>
+              </div>
+              <div><label className="block text-sm font-medium mb-1">Observações</label><textarea value={payForm.notes} onChange={e => setPayForm({...payForm, notes: e.target.value})} rows={2} className="w-full px-3 py-2 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-sm" /></div>
+            </div>
+            <div className="flex gap-3 mt-4">
+              <button onClick={() => setShowPay(false)} className="px-4 py-2 border border-gray-200 dark:border-gray-700 rounded-lg text-sm hover:bg-gray-50 dark:hover:bg-gray-800">Cancelar</button>
+              <button onClick={handlePay} disabled={loading} className="px-4 py-2 bg-green-600 hover:bg-green-700 text-white rounded-lg text-sm font-medium disabled:opacity-50">Confirmar Pagamento</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

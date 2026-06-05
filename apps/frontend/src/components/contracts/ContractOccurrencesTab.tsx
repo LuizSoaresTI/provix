@@ -1,0 +1,466 @@
+'use client';
+
+import { useCallback, useEffect, useState } from 'react';
+import { Loader2, Plus, ArrowLeft, Printer } from 'lucide-react';
+import api from '@/lib/api';
+import {
+  getOccurrences,
+  getOccurrence,
+  createOccurrence,
+  updateOccurrence,
+  getContractDataForOccurrence,
+  getOccurrenceServiceOrders,
+  getOccurrenceServiceOrder,
+  createOccurrenceServiceOrder,
+  updateOccurrenceServiceOrder,
+  getOccurrenceServiceOrderPdfData,
+} from '@/lib/occurrences-api';
+import OccurrenceStatusBadge from './OccurrenceStatusBadge';
+import { openServiceOrderPrint, DEFAULT_SERVICES_DONE } from './ServiceOrderPrint';
+
+type View = 'list' | 'occurrence' | 'os';
+
+const OS_REASONS = ['Instalação', 'Corretiva', 'Manutenção', 'Mudança de Endereço', 'Outros'];
+
+export default function ContractOccurrencesTab({
+  contractId,
+  contractLabel,
+}: {
+  contractId: string;
+  contractLabel?: string;
+}) {
+  const [view, setView] = useState<View>('list');
+  const [occurrences, setOccurrences] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [contractData, setContractData] = useState<any>(null);
+  const [selectedOcc, setSelectedOcc] = useState<any>(null);
+  const [serviceOrders, setServiceOrders] = useState<any[]>([]);
+  const [selectedSo, setSelectedSo] = useState<any>(null);
+  const [occSubTab, setOccSubTab] = useState<'occurrence' | 'os'>('occurrence');
+  const [technicians, setTechnicians] = useState<any[]>([]);
+
+  const [showNewOcc, setShowNewOcc] = useState(false);
+  const [showNewOs, setShowNewOs] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  const [newOcc, setNewOcc] = useState({ title: '', description: '', type: 'remote' as 'remote' | 'presential' });
+  const [resolution, setResolution] = useState('');
+  const [newOs, setNewOs] = useState({
+    reason: 'Corretiva',
+    complaint: '',
+    technicianId: '',
+    scheduledAt: '',
+    vehicle: '',
+    vehicleKm: '',
+  });
+  const [soForm, setSoForm] = useState<any>(null);
+
+  const loadList = useCallback(async () => {
+    setLoading(true);
+    try {
+      const r = await getOccurrences(contractId);
+      setOccurrences(r.data);
+    } catch {
+      setOccurrences([]);
+    }
+    setLoading(false);
+  }, [contractId]);
+
+  useEffect(() => {
+    loadList();
+    getContractDataForOccurrence(contractId).then((r) => setContractData(r.data)).catch(() => {});
+    api.get('/isp/users/technicians').then((r) => setTechnicians(r.data || [])).catch(() => {});
+  }, [contractId, loadList]);
+
+  const openOccurrence = async (id: number) => {
+    setLoading(true);
+    try {
+      const [occ, sos] = await Promise.all([
+        getOccurrence(contractId, id),
+        getOccurrenceServiceOrders(id),
+      ]);
+      setSelectedOcc(occ.data);
+      setResolution(occ.data.resolution || '');
+      setServiceOrders(sos.data);
+      setOccSubTab('occurrence');
+      setView('occurrence');
+    } catch (e: any) {
+      alert(e.response?.data?.message || 'Erro ao carregar ocorrência');
+    }
+    setLoading(false);
+  };
+
+  const openServiceOrder = async (soId: number) => {
+    if (!selectedOcc) return;
+    setLoading(true);
+    try {
+      const r = await getOccurrenceServiceOrder(selectedOcc.id, soId);
+      const so = r.data;
+      setSelectedSo(so);
+      setSoForm({
+        reason: so.reason,
+        complaint: so.complaint || '',
+        technicianId: so.technician_id || '',
+        scheduledAt: so.scheduled_at ? so.scheduled_at.slice(0, 16) : '',
+        vehicle: so.vehicle || '',
+        vehicleKm: so.vehicle_km || '',
+        entryTime: so.entry_time || '',
+        exitTime: so.exit_time || '',
+        techObservation: so.tech_observation || '',
+        clientObservation: so.client_observation || '',
+        status: so.status,
+        servicesDone: { ...DEFAULT_SERVICES_DONE, ...(so.services_done || {}) },
+        equipment: so.equipment || [],
+      });
+      setView('os');
+    } catch (e: any) {
+      alert(e.response?.data?.message || 'Erro ao carregar OS');
+    }
+    setLoading(false);
+  };
+
+  const handleCreateOccurrence = async () => {
+    if (!newOcc.title.trim() || !newOcc.description.trim()) return alert('Preencha título e relato');
+    setSaving(true);
+    try {
+      await createOccurrence(contractId, newOcc);
+      setShowNewOcc(false);
+      setNewOcc({ title: '', description: '', type: 'remote' });
+      await loadList();
+    } catch (e: any) {
+      alert(e.response?.data?.message || 'Erro ao criar ocorrência');
+    }
+    setSaving(false);
+  };
+
+  const handleCloseOccurrence = async () => {
+    if (!selectedOcc) return;
+    setSaving(true);
+    try {
+      await updateOccurrence(contractId, selectedOcc.id, {
+        status: 'closed',
+        resolution,
+      });
+      await openOccurrence(selectedOcc.id);
+      await loadList();
+    } catch (e: any) {
+      alert(e.response?.data?.message || 'Erro');
+    }
+    setSaving(false);
+  };
+
+  const handleCreateOs = async () => {
+    if (!selectedOcc || !newOs.reason) return;
+    setSaving(true);
+    try {
+      const r = await createOccurrenceServiceOrder(selectedOcc.id, {
+        contractId,
+        reason: newOs.reason,
+        complaint: newOs.complaint || undefined,
+        technicianId: newOs.technicianId || undefined,
+        scheduledAt: newOs.scheduledAt || undefined,
+        vehicle: newOs.vehicle || undefined,
+        vehicleKm: newOs.vehicleKm || undefined,
+      });
+      setShowNewOs(false);
+      setOccSubTab('os');
+      await openOccurrence(selectedOcc.id);
+      if (r.data?.id) {
+        await openServiceOrder(r.data.id);
+      }
+    } catch (e: any) {
+      const msg = e.response?.data?.message;
+      const detail = Array.isArray(msg) ? msg.join(', ') : msg;
+      alert(detail || 'Erro ao criar OS. Verifique se a migration foi executada no servidor.');
+    }
+    setSaving(false);
+  };
+
+  const handleSaveOs = async () => {
+    if (!selectedOcc || !selectedSo || !soForm) return;
+    setSaving(true);
+    try {
+      await updateOccurrenceServiceOrder(selectedOcc.id, selectedSo.id, {
+        reason: soForm.reason,
+        complaint: soForm.complaint,
+        technicianId: soForm.technicianId || undefined,
+        scheduledAt: soForm.scheduledAt || undefined,
+        vehicle: soForm.vehicle,
+        vehicleKm: soForm.vehicleKm,
+        entryTime: soForm.entryTime || undefined,
+        exitTime: soForm.exitTime || undefined,
+        techObservation: soForm.techObservation,
+        clientObservation: soForm.clientObservation,
+        status: soForm.status,
+        servicesDone: soForm.servicesDone,
+        equipment: soForm.equipment,
+      });
+      await openServiceOrder(selectedSo.id);
+      alert('OS salva');
+    } catch (e: any) {
+      alert(e.response?.data?.message || 'Erro ao salvar OS');
+    }
+    setSaving(false);
+  };
+
+  const handlePrintOs = async () => {
+    if (!selectedOcc || !selectedSo) return;
+    try {
+      const r = await getOccurrenceServiceOrderPdfData(selectedOcc.id, selectedSo.id);
+      openServiceOrderPrint(r.data);
+    } catch (e: any) {
+      alert(e.response?.data?.message || 'Erro ao gerar impressão');
+    }
+  };
+
+  const inp = 'w-full px-3 py-2 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-sm';
+
+  const newOccurrenceModal = showNewOcc ? (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+      <div className="bg-white dark:bg-[#111111] rounded-xl p-6 max-w-lg w-full border shadow-xl">
+        <h3 className="text-lg font-semibold mb-1">Nova Ocorrência</h3>
+        {contractLabel && <p className="text-sm text-gray-500 mb-4">{contractLabel}</p>}
+        <div className="space-y-4">
+          <div>
+            <p className="text-sm font-medium mb-2">Tipo</p>
+            <label className="flex items-center gap-2 mb-1"><input type="radio" checked={newOcc.type === 'remote'} onChange={() => setNewOcc({ ...newOcc, type: 'remote' })} /> Remota (sem visita)</label>
+            <label className="flex items-center gap-2"><input type="radio" checked={newOcc.type === 'presential'} onChange={() => setNewOcc({ ...newOcc, type: 'presential' })} /> Presencial (pode abrir OS)</label>
+          </div>
+          <div><label className="block text-sm mb-1">Título *</label><input value={newOcc.title} onChange={(e) => setNewOcc({ ...newOcc, title: e.target.value })} className={inp} /></div>
+          <div><label className="block text-sm mb-1">Relato *</label><textarea value={newOcc.description} onChange={(e) => setNewOcc({ ...newOcc, description: e.target.value })} rows={4} className={inp} /></div>
+        </div>
+        <div className="flex justify-end gap-2 mt-6">
+          <button type="button" onClick={() => setShowNewOcc(false)} className="px-4 py-2 border rounded-lg text-sm">Cancelar</button>
+          <button type="button" onClick={handleCreateOccurrence} disabled={saving} className="px-4 py-2 bg-[#DC2626] text-white rounded-lg text-sm disabled:opacity-50">{saving ? 'Salvando...' : 'Cadastrar'}</button>
+        </div>
+      </div>
+    </div>
+  ) : null;
+
+  const newOsModal = showNewOs && selectedOcc ? (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+      <div className="bg-white dark:bg-[#111111] rounded-xl p-6 max-w-lg w-full border shadow-xl max-h-[90vh] overflow-y-auto">
+        <h3 className="text-lg font-semibold mb-4">Abrir Ordem de Serviço</h3>
+        {contractData && (
+          <div className="text-xs text-gray-500 mb-4 space-y-1 border-b pb-3">
+            <p>Cliente: {contractData.client_name} · Plano: {contractData.plan_name}</p>
+            <p>Login: {contractData.pppoe_username} · NAS: {contractData.nas_name || '—'}</p>
+          </div>
+        )}
+        <div className="space-y-3">
+          <div><label className="block text-sm mb-1">Motivo *</label>
+            <select value={newOs.reason} onChange={(e) => setNewOs({ ...newOs, reason: e.target.value })} className={inp}>
+              {OS_REASONS.map((r) => <option key={r}>{r}</option>)}
+            </select></div>
+          <div><label className="block text-sm mb-1">Reclamação</label>
+            <textarea value={newOs.complaint} onChange={(e) => setNewOs({ ...newOs, complaint: e.target.value })} rows={3} className={inp} /></div>
+          <div><label className="block text-sm mb-1">Técnico</label>
+            <select value={newOs.technicianId} onChange={(e) => setNewOs({ ...newOs, technicianId: e.target.value })} className={inp}>
+              <option value="">Selecione...</option>
+              {technicians.map((t: any) => <option key={t.id} value={t.id}>{t.name}</option>)}
+            </select></div>
+          <div><label className="block text-sm mb-1">Agendamento</label>
+            <input type="datetime-local" value={newOs.scheduledAt} onChange={(e) => setNewOs({ ...newOs, scheduledAt: e.target.value })} className={inp} /></div>
+          <div className="grid grid-cols-2 gap-3">
+            <div><label className="block text-sm mb-1">Veículo</label><input value={newOs.vehicle} onChange={(e) => setNewOs({ ...newOs, vehicle: e.target.value })} className={inp} /></div>
+            <div><label className="block text-sm mb-1">KM</label><input value={newOs.vehicleKm} onChange={(e) => setNewOs({ ...newOs, vehicleKm: e.target.value })} className={inp} /></div>
+          </div>
+        </div>
+        <div className="flex justify-end gap-2 mt-6">
+          <button type="button" onClick={() => setShowNewOs(false)} className="px-4 py-2 border rounded-lg text-sm">Cancelar</button>
+          <button type="button" onClick={handleCreateOs} disabled={saving} className="px-4 py-2 bg-[#DC2626] text-white rounded-lg text-sm disabled:opacity-50">{saving ? 'Abrindo...' : 'Abrir OS'}</button>
+        </div>
+      </div>
+    </div>
+  ) : null;
+
+  if (view === 'os' && selectedSo && soForm && contractData) {
+    return (
+      <>
+      <div className="space-y-4 text-sm">
+        <button type="button" onClick={() => setView('occurrence')} className="flex items-center gap-1 text-gray-500 hover:text-gray-700">
+          <ArrowLeft size={16} /> Voltar à ocorrência
+        </button>
+        <div className="flex items-center justify-between">
+          <h2 className="text-lg font-bold">OS #{selectedSo.number}</h2>
+          <div className="flex gap-2">
+            <button type="button" onClick={handlePrintOs} className="flex items-center gap-1 px-3 py-2 border rounded-lg text-sm"><Printer size={14} /> Imprimir PDF</button>
+            <button type="button" onClick={handleSaveOs} disabled={saving} className="px-4 py-2 bg-[#DC2626] text-white rounded-lg text-sm disabled:opacity-50">Salvar OS</button>
+          </div>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 bg-white dark:bg-[#111111] border rounded-xl p-5">
+          <div><label className="block text-gray-500 mb-1">Motivo</label>
+            <select value={soForm.reason} onChange={(e) => setSoForm({ ...soForm, reason: e.target.value })} className={inp}>
+              {OS_REASONS.map((r) => <option key={r}>{r}</option>)}
+            </select></div>
+          <div><label className="block text-gray-500 mb-1">Status</label>
+            <select value={soForm.status} onChange={(e) => setSoForm({ ...soForm, status: e.target.value })} className={inp}>
+              <option value="open">Aberta</option>
+              <option value="in_progress">Em andamento</option>
+              <option value="closed">Fechada</option>
+            </select></div>
+          <div className="md:col-span-2"><label className="block text-gray-500 mb-1">Reclamação</label>
+            <textarea value={soForm.complaint} onChange={(e) => setSoForm({ ...soForm, complaint: e.target.value })} rows={3} className={inp} /></div>
+          <div><label className="block text-gray-500 mb-1">Técnico</label>
+            <select value={soForm.technicianId} onChange={(e) => setSoForm({ ...soForm, technicianId: e.target.value })} className={inp}>
+              <option value="">Selecione...</option>
+              {technicians.map((t: any) => <option key={t.id} value={t.id}>{t.name}</option>)}
+            </select></div>
+          <div><label className="block text-gray-500 mb-1">Agendamento</label>
+            <input type="datetime-local" value={soForm.scheduledAt} onChange={(e) => setSoForm({ ...soForm, scheduledAt: e.target.value })} className={inp} /></div>
+          <div><label className="block text-gray-500 mb-1">Veículo</label>
+            <input value={soForm.vehicle} onChange={(e) => setSoForm({ ...soForm, vehicle: e.target.value })} className={inp} /></div>
+          <div><label className="block text-gray-500 mb-1">KM</label>
+            <input value={soForm.vehicleKm} onChange={(e) => setSoForm({ ...soForm, vehicleKm: e.target.value })} className={inp} /></div>
+          <div><label className="block text-gray-500 mb-1">Entrada</label>
+            <input type="time" value={soForm.entryTime} onChange={(e) => setSoForm({ ...soForm, entryTime: e.target.value })} className={inp} /></div>
+          <div><label className="block text-gray-500 mb-1">Saída</label>
+            <input type="time" value={soForm.exitTime} onChange={(e) => setSoForm({ ...soForm, exitTime: e.target.value })} className={inp} /></div>
+        </div>
+        <div className="bg-white dark:bg-[#111111] border rounded-xl p-5">
+          <h3 className="font-medium mb-3">Serviços executados</h3>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+            {Object.entries(DEFAULT_SERVICES_DONE).map(([key]) => (
+              <label key={key} className="flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={!!soForm.servicesDone[key]} onChange={(e) => setSoForm({
+                  ...soForm,
+                  servicesDone: { ...soForm.servicesDone, [key]: e.target.checked },
+                })} />
+                {key.replace(/_/g, ' ')}
+              </label>
+            ))}
+          </div>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="bg-white dark:bg-[#111111] border rounded-xl p-5">
+            <label className="block text-gray-500 mb-1">Observação do técnico</label>
+            <textarea value={soForm.techObservation} onChange={(e) => setSoForm({ ...soForm, techObservation: e.target.value })} rows={4} className={inp} />
+          </div>
+          <div className="bg-white dark:bg-[#111111] border rounded-xl p-5">
+            <label className="block text-gray-500 mb-1">Observação do cliente</label>
+            <textarea value={soForm.clientObservation} onChange={(e) => setSoForm({ ...soForm, clientObservation: e.target.value })} rows={4} className={inp} />
+          </div>
+        </div>
+        <div className="bg-gray-50 dark:bg-gray-900/50 border rounded-xl p-4 text-xs text-gray-500">
+          Cliente: {contractData.client_name} · Plano: {contractData.plan_name} · Login: {contractData.pppoe_username}
+        </div>
+      </div>
+      {newOsModal}
+      </>
+    );
+  }
+
+  if (view === 'occurrence' && selectedOcc) {
+    return (
+      <>
+      <div className="space-y-4 text-sm">
+        <button type="button" onClick={() => { setView('list'); setSelectedOcc(null); }} className="flex items-center gap-1 text-gray-500 hover:text-gray-700">
+          <ArrowLeft size={16} /> Voltar
+        </button>
+        <div className="flex items-center gap-3">
+          <h2 className="text-lg font-bold">Ocorrência #{selectedOcc.number}</h2>
+          <OccurrenceStatusBadge status={selectedOcc.status} />
+        </div>
+        <div className="flex gap-1 border-b border-gray-200 dark:border-gray-700">
+          <button type="button" onClick={() => setOccSubTab('occurrence')} className={`px-3 py-2 border-b-2 -mb-px ${occSubTab === 'occurrence' ? 'border-[#DC2626] text-[#DC2626]' : 'border-transparent text-gray-500'}`}>Ocorrência</button>
+          <button type="button" onClick={() => setOccSubTab('os')} className={`px-3 py-2 border-b-2 -mb-px ${occSubTab === 'os' ? 'border-[#DC2626] text-[#DC2626]' : 'border-transparent text-gray-500'}`}>Ordem de Serviço</button>
+        </div>
+        {occSubTab === 'occurrence' && (
+          <div className="bg-white dark:bg-[#111111] border rounded-xl p-5 space-y-4">
+            {contractData && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-sm border-b pb-4">
+                <p><span className="text-gray-500">Cliente:</span> {contractData.client_name}</p>
+                <p><span className="text-gray-500">Plano:</span> {contractData.plan_name}</p>
+                <p><span className="text-gray-500">Login PPPoE:</span> <span className="font-mono">{contractData.pppoe_username}</span></p>
+                <p><span className="text-gray-500">NAS:</span> {contractData.nas_name || '—'}</p>
+              </div>
+            )}
+            <div><span className="text-gray-500 block">Título</span><p className="font-medium">{selectedOcc.title}</p></div>
+            <div><span className="text-gray-500 block">Relato</span><p className="whitespace-pre-wrap">{selectedOcc.description}</p></div>
+            {selectedOcc.status !== 'closed' && (
+              <>
+                <div><label className="text-gray-500 block mb-1">Resolução</label>
+                  <textarea value={resolution} onChange={(e) => setResolution(e.target.value)} rows={3} className={inp} /></div>
+                <button type="button" onClick={handleCloseOccurrence} disabled={saving} className="px-4 py-2 bg-green-600 text-white rounded-lg text-sm disabled:opacity-50">Fechar ocorrência</button>
+              </>
+            )}
+            {selectedOcc.resolution && <div><span className="text-gray-500 block">Resolução registrada</span><p>{selectedOcc.resolution}</p></div>}
+          </div>
+        )}
+        {occSubTab === 'os' && (
+          <div className="bg-white dark:bg-[#111111] border rounded-xl p-5">
+            <div className="flex justify-between mb-4">
+              <h3 className="font-medium">Ordens de Serviço</h3>
+              <button type="button" onClick={() => setShowNewOs(true)} className="flex items-center gap-1 text-sm text-[#DC2626]"><Plus size={14} /> Abrir OS</button>
+            </div>
+            {serviceOrders.length === 0 ? (
+              <p className="text-gray-500 text-center py-6">
+                Nenhuma OS vinculada. Clique em &quot;+ Abrir OS&quot; para enviar equipe técnica.
+              </p>
+            ) : (
+              <div className="space-y-2">
+                {serviceOrders.map((so: any) => (
+                  <div key={so.id} className="flex items-center justify-between p-3 border rounded-lg">
+                    <div>
+                      <span className="font-medium">OS #{so.number}</span>
+                      <span className="text-gray-500 mx-2">·</span>
+                      <span>{so.reason}</span>
+                      {so.technician_name && <span className="text-gray-500 text-xs block">Técnico: {so.technician_name}</span>}
+                    </div>
+                    <button type="button" onClick={() => openServiceOrder(so.id)} className="text-sm text-[#DC2626] hover:underline">Ver OS →</button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+      {newOccurrenceModal}
+      {newOsModal}
+      </>
+    );
+  }
+
+  return (
+    <>
+    <div className="space-y-4">
+      <div className="flex items-center justify-between">
+        <h3 className="font-semibold text-base">Ocorrências</h3>
+        <button type="button" onClick={() => setShowNewOcc(true)} className="flex items-center gap-1 px-3 py-2 bg-[#DC2626] hover:bg-[#B91C1C] text-white rounded-lg text-sm">
+          <Plus size={14} /> Nova Ocorrência
+        </button>
+      </div>
+      {loading ? (
+        <div className="flex justify-center py-12"><Loader2 className="animate-spin text-gray-400" /></div>
+      ) : occurrences.length === 0 ? (
+        <p className="text-gray-500 text-center py-10">Nenhuma ocorrência registrada para este contrato.</p>
+      ) : (
+        <div className="space-y-2">
+          {occurrences.map((o: any) => (
+            <div key={o.id} className="bg-white dark:bg-[#111111] border border-gray-200 dark:border-gray-800 rounded-xl p-4 flex items-start justify-between gap-4">
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2 flex-wrap mb-1">
+                  <span className="font-mono text-xs text-gray-500">#{o.number}</span>
+                  <span className="text-xs capitalize text-gray-600">{o.type === 'remote' ? 'Remota' : 'Presencial'}</span>
+                  <OccurrenceStatusBadge status={o.status} />
+                </div>
+                <p className="font-medium truncate">{o.title}</p>
+                <p className="text-gray-500 text-xs line-clamp-2">{o.description}</p>
+                <p className="text-gray-400 text-xs mt-2">
+                  {o.opened_at ? new Date(o.opened_at).toLocaleString('pt-BR') : '—'}
+                  {' · '}
+                  {o.service_orders_count > 0 ? `${o.service_orders_count} OS` : 'sem OS'}
+                </p>
+              </div>
+              <button type="button" onClick={() => openOccurrence(o.id)} className="text-sm text-[#DC2626] hover:underline shrink-0">Ver →</button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {newOccurrenceModal}
+      {newOsModal}
+    </div>
+    </>
+  );
+}

@@ -1,0 +1,205 @@
+import { Injectable, NotFoundException, ConflictException, BadRequestException } from '@nestjs/common';
+import { InjectDataSource } from '@nestjs/typeorm';
+import { DataSource } from 'typeorm';
+import { v4 as uuidv4 } from 'uuid';
+import { GenerateInvoiceDto } from './dto/generate-invoice.dto';
+import { GenerateBatchDto } from './dto/generate-batch.dto';
+import { PayInvoiceDto } from './dto/pay-invoice.dto';
+import { ServicePlansService } from '../service-plans/service-plans.service';
+import { ActivityLogsService } from '../clients/activity-logs/activity-logs.service';
+
+interface LogContext {
+  userId?: string;
+  userName?: string;
+  ipAddress?: string;
+}
+
+@Injectable()
+export class InvoicesService {
+  constructor(
+    @InjectDataSource() private dataSource: DataSource,
+    private servicePlansService: ServicePlansService,
+    private activityLogsService: ActivityLogsService,
+  ) {}
+
+  private async getSettings(schema: string) {
+    const rows = await this.dataSource.query(`SELECT \`key\`, value FROM \`${schema}\`.\`isp_settings\``);
+    const settings: Record<string, string> = {};
+    rows.forEach((r: any) => { settings[r.key] = r.value; });
+    return settings;
+  }
+
+  async findAll(providerSlug: string, filters?: { status?: string; clientId?: string; referenceMonth?: string; page?: number; limit?: number }) {
+    const schema = `provix_isp_${providerSlug}`;
+    const page = filters?.page || 1;
+    const limit = filters?.limit || 15;
+    const offset = (page - 1) * limit;
+    let where = 'WHERE 1=1';
+    const params: any[] = [];
+    if (filters?.status) { where += ' AND i.status = ?'; params.push(filters.status); }
+    if (filters?.clientId) { where += ' AND i.client_id = ?'; params.push(filters.clientId); }
+    if (filters?.referenceMonth) { where += ' AND i.reference_month = ?'; params.push(filters.referenceMonth); }
+    const [cnt] = await this.dataSource.query(`SELECT COUNT(*) as total FROM \`${schema}\`.\`invoices\` i ${where}`, params);
+    const data = await this.dataSource.query(
+      `SELECT i.*, c.name as client_name, c.cpf_cnpj as client_cpf_cnpj, ct.pppoe_username, sp.name as service_plan_name FROM \`${schema}\`.\`invoices\` i JOIN \`${schema}\`.\`clients\` c ON c.id = i.client_id JOIN \`${schema}\`.\`contracts\` ct ON ct.id = i.contract_id JOIN \`${schema}\`.\`service_plans\` sp ON sp.id = ct.service_plan_id ${where} ORDER BY i.due_date DESC LIMIT ? OFFSET ?`,
+      [...params, limit, offset]
+    );
+    return { data, total: +cnt.total, page, limit, totalPages: Math.ceil(+cnt.total / limit) };
+  }
+
+  async findOne(providerSlug: string, id: string) {
+    const schema = `provix_isp_${providerSlug}`;
+    const [inv] = await this.dataSource.query(
+      `SELECT i.*, c.name as client_name, c.cpf_cnpj as client_cpf_cnpj, ct.pppoe_username, sp.name as service_plan_name FROM \`${schema}\`.\`invoices\` i JOIN \`${schema}\`.\`clients\` c ON c.id = i.client_id JOIN \`${schema}\`.\`contracts\` ct ON ct.id = i.contract_id JOIN \`${schema}\`.\`service_plans\` sp ON sp.id = ct.service_plan_id WHERE i.id = ?`, [id]
+    );
+    if (!inv) throw new NotFoundException('Fatura não encontrada');
+    return inv;
+  }
+
+  async getMonthlyStats(providerSlug: string) {
+    const schema = `provix_isp_${providerSlug}`;
+    const now = new Date();
+    const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    const [r] = await this.dataSource.query(
+      `SELECT COALESCE(SUM(total),0) as totalInvoiced, COALESCE(SUM(CASE WHEN status='paid' THEN total ELSE 0 END),0) as totalPaid, COALESCE(SUM(CASE WHEN status='pending' THEN total ELSE 0 END),0) as totalPending, COALESCE(SUM(CASE WHEN status='overdue' THEN total ELSE 0 END),0) as totalOverdue, SUM(status='paid') as countPaid, SUM(status='pending') as countPending, SUM(status='overdue') as countOverdue, SUM(status='cancelled') as countCancelled FROM \`${schema}\`.\`invoices\` WHERE reference_month = ?`, [currentMonth]
+    );
+    return { currentMonth, totalInvoiced: +r.totalInvoiced, totalPaid: +r.totalPaid, totalPending: +r.totalPending, totalOverdue: +r.totalOverdue, countPaid: +r.countPaid || 0, countPending: +r.countPending || 0, countOverdue: +r.countOverdue || 0, countCancelled: +r.countCancelled || 0 };
+  }
+
+  async generateInvoice(providerSlug: string, dto: GenerateInvoiceDto, logContext?: LogContext) {
+    const schema = `provix_isp_${providerSlug}`;
+    const [contract] = await this.dataSource.query(`SELECT * FROM \`${schema}\`.\`contracts\` WHERE id = ? AND status != 'cancelled'`, [dto.contractId]);
+    if (!contract) throw new NotFoundException('Contrato não encontrado ou cancelado');
+
+    const [existing] = await this.dataSource.query(`SELECT id FROM \`${schema}\`.\`invoices\` WHERE contract_id = ? AND reference_month = ?`, [dto.contractId, dto.referenceMonth]);
+    if (existing) throw new ConflictException('Fatura já gerada para este mês');
+
+    // Buscar plano e calcular valor correto (normal ou promocional)
+    const plans = await this.dataSource.query(`SELECT * FROM \`${schema}\`.\`service_plans\` WHERE id = ? LIMIT 1`, [contract.service_plan_id]);
+    if (!plans.length) throw new NotFoundException('Plano de serviço não encontrado.');
+    const amount = this.servicePlansService.getPriceForMonth(plans[0], new Date(contract.start_date), dto.referenceMonth);
+
+    const dueDay = contract.due_day;
+    const [year, month] = dto.referenceMonth.split('-').map(Number);
+    const lastDay = new Date(year, month, 0).getDate();
+    const day = Math.min(dueDay, lastDay);
+    const dueDate = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+
+    const discount = dto.discount || 0;
+    const today = new Date();
+    const dueDateObj = new Date(dueDate);
+    let fine = 0, interest = 0, status = 'pending';
+
+    if (dueDateObj < today) {
+      status = 'overdue';
+      const settings = await this.getSettings(schema);
+      const finePerc = +(settings.fine_percentage || '2');
+      const interestDaily = +(settings.interest_daily || '0.033');
+      const daysLate = Math.floor((today.getTime() - dueDateObj.getTime()) / (1000 * 60 * 60 * 24));
+      fine = amount * (finePerc / 100);
+      interest = amount * (interestDaily / 100) * daysLate;
+    }
+
+    const total = amount - discount + fine + interest;
+    const id = uuidv4();
+    await this.dataSource.query(
+      `INSERT INTO \`${schema}\`.\`invoices\` (id, contract_id, client_id, reference_month, amount, discount, fine, interest, total, status, due_date, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [id, dto.contractId, contract.client_id, dto.referenceMonth, amount, discount, +fine.toFixed(2), +interest.toFixed(2), +total.toFixed(2), status, dueDate, dto.notes || null]
+    );
+
+    await this.activityLogsService.log(providerSlug, {
+      clientId: contract.client_id,
+      contractId: dto.contractId,
+      application: 'provix',
+      userId: logContext?.userId,
+      userName: logContext?.userName,
+      relatedObject: `Fatura #${id.slice(0, 8)}`,
+      action: `Fatura gerada — Valor: R$ ${(+total).toFixed(2)} — Vencimento: ${dueDate}`,
+      ipAddress: logContext?.ipAddress,
+    });
+
+    return this.findOne(providerSlug, id);
+  }
+
+  async generateBatch(providerSlug: string, dto: GenerateBatchDto, logContext?: LogContext) {
+    const schema = `provix_isp_${providerSlug}`;
+    const contracts = await this.dataSource.query(`SELECT * FROM \`${schema}\`.\`contracts\` WHERE status = 'active'`);
+    let generated = 0, skipped = 0, errors = 0;
+    for (const contract of contracts) {
+      try {
+        await this.generateInvoice(providerSlug, { contractId: contract.id, referenceMonth: dto.referenceMonth }, logContext);
+        generated++;
+      } catch (e: any) {
+        if (e instanceof ConflictException) skipped++;
+        else errors++;
+      }
+    }
+    return { generated, skipped, errors };
+  }
+
+  async payInvoice(providerSlug: string, id: string, dto: PayInvoiceDto, logContext?: LogContext & { isAutomatic?: boolean }) {
+    const schema = `provix_isp_${providerSlug}`;
+    const inv = await this.findOne(providerSlug, id);
+    if (inv.status === 'cancelled') throw new BadRequestException('Fatura cancelada não pode ser paga');
+    if (inv.status === 'paid') throw new ConflictException('Fatura já está paga');
+    const paidDate = new Date(dto.paidAt);
+    const dueDate = new Date(inv.due_date);
+    let fine = 0, interest = 0;
+    if (paidDate > dueDate) {
+      const settings = await this.getSettings(schema);
+      const finePerc = +(settings.fine_percentage || '2');
+      const interestDaily = +(settings.interest_daily || '0.033');
+      const daysLate = Math.floor((paidDate.getTime() - dueDate.getTime()) / (1000 * 60 * 60 * 24));
+      fine = +inv.amount * (finePerc / 100);
+      interest = +inv.amount * (interestDaily / 100) * daysLate;
+    }
+    const total = +inv.amount - +inv.discount + fine + interest;
+    await this.dataSource.query(
+      `UPDATE \`${schema}\`.\`invoices\` SET status = 'paid', paid_at = ?, payment_method = ?, fine = ?, interest = ?, total = ?, notes = COALESCE(?, notes) WHERE id = ?`,
+      [dto.paidAt, dto.paymentMethod, +fine.toFixed(2), +interest.toFixed(2), +total.toFixed(2), dto.notes || null, id]
+    );
+
+    const isAutomatic = logContext?.isAutomatic;
+    const userLabel = logContext?.userName || 'Sistema';
+    await this.activityLogsService.log(providerSlug, {
+      clientId: inv.client_id,
+      contractId: inv.contract_id,
+      application: 'provix',
+      userId: logContext?.userId,
+      userName: userLabel,
+      relatedObject: `Fatura #${id.slice(0, 8)}`,
+      action: isAutomatic
+        ? `Fatura baixada — Baixa automatica via gateway`
+        : `Fatura baixada — Baixa manual por ${userLabel}`,
+      ipAddress: logContext?.ipAddress,
+    });
+
+    return this.findOne(providerSlug, id);
+  }
+
+  async cancelInvoice(providerSlug: string, id: string) {
+    const schema = `provix_isp_${providerSlug}`;
+    const inv = await this.findOne(providerSlug, id);
+    if (inv.status === 'paid') throw new BadRequestException('Fatura paga não pode ser cancelada');
+    await this.dataSource.query(`UPDATE \`${schema}\`.\`invoices\` SET status = 'cancelled' WHERE id = ?`, [id]);
+    return { message: 'Fatura cancelada' };
+  }
+
+  async updateOverdueInvoices(providerSlug: string) {
+    const schema = `provix_isp_${providerSlug}`;
+    const today = new Date().toISOString().split('T')[0];
+    const settings = await this.getSettings(schema);
+    const finePerc = +(settings.fine_percentage || '2');
+    const interestDaily = +(settings.interest_daily || '0.033');
+    const pending = await this.dataSource.query(`SELECT * FROM \`${schema}\`.\`invoices\` WHERE status = 'pending' AND due_date < ?`, [today]);
+    for (const inv of pending) {
+      const dueDate = new Date(inv.due_date);
+      const daysLate = Math.floor((new Date().getTime() - dueDate.getTime()) / (1000 * 60 * 60 * 24));
+      const fine = +inv.amount * (finePerc / 100);
+      const interest = +inv.amount * (interestDaily / 100) * daysLate;
+      const total = +inv.amount - +inv.discount + fine + interest;
+      await this.dataSource.query(`UPDATE \`${schema}\`.\`invoices\` SET status = 'overdue', fine = ?, interest = ?, total = ? WHERE id = ?`, [+fine.toFixed(2), +interest.toFixed(2), +total.toFixed(2), inv.id]);
+    }
+    return { updated: pending.length };
+  }
+}

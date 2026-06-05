@@ -1,0 +1,92 @@
+import {
+  Controller,
+  Get,
+  Post,
+  Patch,
+  Body,
+  Param,
+  Query,
+  UseGuards,
+  Request,
+} from '@nestjs/common';
+import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
+import { ProviderSlug } from '../../common/decorators/provider-slug.decorator';
+import { ClientBillingService } from './client-billing.service';
+import { getClientIp } from '../../common/client-ip';
+
+@UseGuards(JwtAuthGuard)
+@Controller('isp/clients/:clientId/billing')
+export class ClientBillingController {
+  constructor(private clientBillingService: ClientBillingService) {}
+
+  @Get()
+  findAll(
+    @ProviderSlug() slug: string,
+    @Param('clientId') clientId: string,
+    @Query('contract_id') contractId?: string,
+  ) {
+    return this.clientBillingService.findAll(slug, clientId, contractId);
+  }
+
+  @Post('pix')
+  generatePix(
+    @ProviderSlug() slug: string,
+    @Body('invoice_id') invoiceId: string,
+    @Body('gateway') gateway: 'efi' | 'asaas' | 'internal',
+  ) {
+    return this.clientBillingService.generatePix(slug, invoiceId, gateway);
+  }
+
+  @Post('boleto')
+  generateBoleto(
+    @ProviderSlug() slug: string,
+    @Body('invoice_id') invoiceId: string,
+    @Body('gateway') gateway: 'efi' | 'asaas' | 'internal',
+    @Request() req: any,
+  ) {
+    return this.clientBillingService.generateBoleto(slug, invoiceId, gateway, req.user?.role);
+  }
+
+  @Post(':invoiceId/hybrid-boleto')
+  generateHybridBoleto(
+    @ProviderSlug() slug: string,
+    @Param('invoiceId') invoiceId: string,
+  ) {
+    return this.clientBillingService.generateHybridBoleto(slug, invoiceId);
+  }
+
+  @Get(':invoiceId/receipt')
+  getReceipt(
+    @ProviderSlug() slug: string,
+    @Param('invoiceId') invoiceId: string,
+  ) {
+    return this.clientBillingService.getReceiptData(slug, invoiceId);
+  }
+
+  @Patch(':invoiceId/manual-pay')
+  manualPay(
+    @ProviderSlug() slug: string,
+    @Param('invoiceId') invoiceId: string,
+    @Body('paid_at') paidAt: string | undefined,
+    @Request() req: any,
+  ) {
+    return this.clientBillingService.manualPay(
+      slug,
+      invoiceId,
+      paidAt,
+      req.user?.role,
+      req.user?.id,
+      getClientIp(req) || undefined,
+    );
+  }
+
+  @Patch(':invoiceId/update-due-date')
+  updateDueDate(
+    @ProviderSlug() slug: string,
+    @Param('invoiceId') invoiceId: string,
+    @Body('due_date') dueDate: string,
+    @Request() req: any,
+  ) {
+    return this.clientBillingService.updateDueDate(slug, invoiceId, dueDate, req.user?.role);
+  }
+}

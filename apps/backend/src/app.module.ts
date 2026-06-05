@@ -1,0 +1,74 @@
+import { Module } from '@nestjs/common';
+import { ConfigModule, ConfigService } from '@nestjs/config';
+import { TypeOrmModule } from '@nestjs/typeorm';
+import { ScheduleModule } from '@nestjs/schedule';
+import { ServeStaticModule } from '@nestjs/serve-static';
+import { getUploadsDir } from './common/paths';
+import { AuthModule } from './auth/auth.module';
+import { UsersModule } from './users/users.module';
+import { ProvidersModule } from './providers/providers.module';
+import { ClientsModule } from './isp/clients/clients.module';
+import { ServicePlansModule } from './isp/service-plans/service-plans.module';
+import { ContractsModule } from './isp/contracts/contracts.module';
+import { InvoicesModule } from './isp/invoices/invoices.module';
+import { IspStatsModule } from './isp/isp-stats/isp-stats.module';
+import { SaasInvoicesModule } from './saas/saas-invoices/saas-invoices.module';
+import { PopsModule } from './isp/pops/pops.module';
+import { NasModule } from './isp/nas/nas.module';
+import { ContractModelsModule } from './isp/contract-models/contract-models.module';
+import { CompanyModule } from './saas/company/company.module';
+import { ServiceOrdersModule } from './isp/service-orders/service-orders.module';
+import { GatewaysModule } from './isp/gateways/gateways.module';
+import { IspUsersModule } from './isp/users/users.module';
+import { PppoeModule } from './isp/pppoe/pppoe.module';
+import { OccurrencesModule } from './isp/occurrences/occurrences.module';
+import { SchedulerModule } from './isp/scheduler/scheduler.module';
+import { IspCompanyModule } from './isp/company/isp-company.module';
+
+@Module({
+  imports: [
+    ConfigModule.forRoot({ isGlobal: true }),
+    ScheduleModule.forRoot(),
+    ServeStaticModule.forRoot({
+      rootPath: getUploadsDir(),
+      serveRoot: '/uploads',
+    }),
+    TypeOrmModule.forRootAsync({
+      imports: [ConfigModule],
+      useFactory: (config: ConfigService) => ({
+        type: 'mysql',
+        host: config.get('DB_HOST'),
+        port: +config.get<string>('DB_PORT'),
+        username: config.get('DB_USER'),
+        password: config.get('DB_PASS'),
+        database: config.get('DB_NAME'),
+        entities: [__dirname + '/**/*.entity{.ts,.js}'],
+        synchronize: false,
+        charset: 'utf8mb4',
+        timezone: 'local',
+      }),
+      inject: [ConfigService],
+    }),
+    AuthModule,
+    UsersModule,
+    ProvidersModule,
+    ClientsModule,
+    ServicePlansModule,
+    ContractsModule,
+    IspStatsModule,
+    InvoicesModule,
+    SaasInvoicesModule,
+    PopsModule,
+    NasModule,
+    ServiceOrdersModule,
+    ContractModelsModule,
+    CompanyModule,
+    GatewaysModule,
+    IspUsersModule,
+    PppoeModule,
+    OccurrencesModule,
+    SchedulerModule,
+    IspCompanyModule,
+  ],
+})
+export class AppModule {}

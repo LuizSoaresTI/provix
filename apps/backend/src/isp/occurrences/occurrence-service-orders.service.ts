@@ -1,0 +1,230 @@
+import { Injectable, NotFoundException } from '@nestjs/common';
+import { InjectDataSource } from '@nestjs/typeorm';
+import { DataSource } from 'typeorm';
+import { CreateOccurrenceServiceOrderDto } from './dto/create-occurrence-service-order.dto';
+import { UpdateOccurrenceServiceOrderDto } from './dto/update-occurrence-service-order.dto';
+import { ActivityLogsService } from '../clients/activity-logs/activity-logs.service';
+
+@Injectable()
+export class OccurrenceServiceOrdersService {
+  constructor(
+    @InjectDataSource() private dataSource: DataSource,
+    private activityLogsService: ActivityLogsService,
+  ) {}
+
+  private schema(slug: string) {
+    return `provix_isp_${slug}`;
+  }
+
+  private parseJsonField(value: any) {
+    if (!value) return null;
+    if (typeof value === 'object') return value;
+    try {
+      return JSON.parse(value);
+    } catch {
+      return null;
+    }
+  }
+
+  private mapRow(row: any) {
+    if (!row) return row;
+    return {
+      ...row,
+      services_done: this.parseJsonField(row.services_done),
+      equipment: this.parseJsonField(row.equipment),
+    };
+  }
+
+  private async nextOsNumber(slug: string): Promise<string> {
+    const s = this.schema(slug);
+    const [last] = await this.dataSource.query(
+      `SELECT id FROM \`${s}\`.occurrence_service_orders ORDER BY id DESC LIMIT 1`,
+    );
+    const base = last ? Number(last.id) + 100000 : 100001;
+    return String(base);
+  }
+
+  async findByOccurrence(slug: string, occurrenceId: number) {
+    const s = this.schema(slug);
+    const rows = await this.dataSource.query(
+      `SELECT oso.*, t.name AS technician_name
+       FROM \`${s}\`.occurrence_service_orders oso
+       LEFT JOIN \`${s}\`.isp_users t ON t.id = oso.technician_id
+       WHERE oso.occurrence_id = ?
+       ORDER BY oso.created_at DESC`,
+      [occurrenceId],
+    );
+    return rows.map((r) => this.mapRow(r));
+  }
+
+  async findOne(slug: string, id: number) {
+    const s = this.schema(slug);
+    const [so] = await this.dataSource.query(
+      `SELECT oso.*, t.name AS technician_name
+       FROM \`${s}\`.occurrence_service_orders oso
+       LEFT JOIN \`${s}\`.isp_users t ON t.id = oso.technician_id
+       WHERE oso.id = ?`,
+      [id],
+    );
+    if (!so) throw new NotFoundException('Ordem de Serviço não encontrada');
+    return this.mapRow(so);
+  }
+
+  async create(
+    slug: string,
+    occurrenceId: number,
+    dto: CreateOccurrenceServiceOrderDto,
+    userId?: string,
+    ipAddress?: string,
+  ) {
+    const s = this.schema(slug);
+    const number = await this.nextOsNumber(slug);
+
+    const [occ] = await this.dataSource.query(
+      `SELECT o.contract_id, ct.client_id FROM \`${s}\`.occurrences o
+       JOIN \`${s}\`.contracts ct ON ct.id = o.contract_id
+       WHERE o.id = ?`,
+      [occurrenceId],
+    );
+
+    const result = await this.dataSource.query(
+      `INSERT INTO \`${s}\`.occurrence_service_orders
+        (occurrence_id, contract_id, number, reason, complaint,
+         technician_id, scheduled_at, vehicle, vehicle_km, opened_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        occurrenceId,
+        dto.contractId,
+        number,
+        dto.reason,
+        dto.complaint || null,
+        dto.technicianId || null,
+        dto.scheduledAt || null,
+        dto.vehicle || null,
+        dto.vehicleKm || null,
+        userId || null,
+      ],
+    );
+
+    if (occ) {
+      await this.activityLogsService.log(slug, {
+        clientId: occ.client_id,
+        contractId: dto.contractId,
+        application: 'provix',
+        userId,
+        relatedObject: `OS #${number}`,
+        action: `OS #${number} aberta — Motivo: ${dto.reason}`,
+        ipAddress,
+      });
+    }
+
+    return {
+      id: result.insertId,
+      number,
+      message: 'OS criada com sucesso',
+    };
+  }
+
+  async update(slug: string, id: number, dto: UpdateOccurrenceServiceOrderDto) {
+    const s = this.schema(slug);
+    await this.findOne(slug, id);
+
+    const sets: string[] = ['updated_at = NOW()'];
+    const params: any[] = [];
+
+    const fieldMap: Record<string, string> = {
+      reason: 'reason',
+      complaint: 'complaint',
+      technicianId: 'technician_id',
+      scheduledAt: 'scheduled_at',
+      vehicle: 'vehicle',
+      vehicleKm: 'vehicle_km',
+      entryTime: 'entry_time',
+      exitTime: 'exit_time',
+      techObservation: 'tech_observation',
+      clientObservation: 'client_observation',
+      status: 'status',
+    };
+
+    for (const [dtoKey, col] of Object.entries(fieldMap)) {
+      if ((dto as any)[dtoKey] !== undefined) {
+        sets.push(`${col} = ?`);
+        params.push((dto as any)[dtoKey]);
+      }
+    }
+
+    if (dto.servicesDone !== undefined) {
+      sets.push('services_done = ?');
+      params.push(JSON.stringify(dto.servicesDone));
+    }
+    if (dto.equipment !== undefined) {
+      sets.push('equipment = ?');
+      params.push(JSON.stringify(dto.equipment));
+    }
+    if (dto.status === 'closed') {
+      sets.push('closed_at = NOW()');
+    }
+
+    params.push(id);
+    await this.dataSource.query(
+      `UPDATE \`${s}\`.occurrence_service_orders SET ${sets.join(', ')} WHERE id = ?`,
+      params,
+    );
+
+    return { message: 'OS atualizada' };
+  }
+
+  async getOsDataForPdf(slug: string, soId: number) {
+    const s = this.schema(slug);
+    const [so] = await this.dataSource.query(
+      `SELECT
+        oso.*,
+        t.name AS technician_name,
+        o.number AS occurrence_number,
+        o.description AS occurrence_description,
+        o.opened_at AS occurrence_opened_at,
+        ct.id AS contract_id,
+        ct.pppoe_username,
+        ct.pppoe_password,
+        ct.status AS contract_status,
+        ct.type AS contract_type,
+        ct.installation_address,
+        sp.name AS plan_name,
+        sp.download_mbps AS download_speed,
+        sp.upload_mbps AS upload_speed,
+        cl.id AS client_id,
+        cl.name AS client_name,
+        cl.cpf_cnpj,
+        cl.phone,
+        cl.whatsapp,
+        cl.address_street,
+        cl.address_number,
+        cl.address_complement,
+        cl.address_neighborhood,
+        cl.address_city,
+        cl.address_state,
+        cl.notes AS reference_point,
+        n.name AS nas_name,
+        n.host AS nas_host,
+        p.company_name AS provider_name,
+        p.trade_name AS provider_trade_name,
+        p.cnpj AS provider_cnpj,
+        p.phone AS provider_phone,
+        p.whatsapp AS provider_whatsapp,
+        p.email AS provider_email,
+        p.logo_url AS provider_logo_url
+      FROM \`${s}\`.occurrence_service_orders oso
+      JOIN \`${s}\`.occurrences o ON o.id = oso.occurrence_id
+      JOIN \`${s}\`.contracts ct ON ct.id = oso.contract_id
+      JOIN \`${s}\`.clients cl ON cl.id = ct.client_id
+      JOIN \`${s}\`.service_plans sp ON sp.id = ct.service_plan_id
+      LEFT JOIN \`${s}\`.isp_users t ON t.id = oso.technician_id
+      LEFT JOIN \`${s}\`.nas n ON n.id = ct.nas_id
+      JOIN provix_core.providers p ON p.slug = ?
+      WHERE oso.id = ?`,
+      [slug, soId],
+    );
+    if (!so) throw new NotFoundException('OS não encontrada');
+    return this.mapRow(so);
+  }
+}

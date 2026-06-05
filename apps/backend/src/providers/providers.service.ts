@@ -1,0 +1,169 @@
+import { Injectable, NotFoundException, ConflictException } from '@nestjs/common';
+import { InjectRepository, InjectDataSource } from '@nestjs/typeorm';
+import { Repository, DataSource, Like, In } from 'typeorm';
+import { Provider } from './provider.entity';
+import { SaasPlan } from './saas-plan.entity';
+import { CreateProviderDto } from './dto/create-provider.dto';
+import { UpdateProviderDto } from './dto/update-provider.dto';
+import { CreatePlanDto } from './dto/create-plan.dto';
+import { UpdatePlanDto } from './dto/update-plan.dto';
+import { SchemaService } from '../database/schema.service';
+import { v4 as uuidv4 } from 'uuid';
+
+@Injectable()
+export class ProvidersService {
+  constructor(
+    @InjectRepository(Provider)
+    private providersRepository: Repository<Provider>,
+    @InjectRepository(SaasPlan)
+    private plansRepository: Repository<SaasPlan>,
+    @InjectDataSource()
+    private dataSource: DataSource,
+    private schemaService: SchemaService,
+  ) {}
+
+  async findAllProviders(filters?: { status?: string; search?: string; page?: number; limit?: number }) {
+    const page = filters?.page || 1;
+    const limit = filters?.limit || 10;
+    const skip = (page - 1) * limit;
+
+    const qb = this.providersRepository.createQueryBuilder('p')
+      .leftJoinAndSelect('p.saasPlan', 'plan')
+      .orderBy('p.created_at', 'DESC');
+
+    if (filters?.status) {
+      qb.andWhere('p.status = :status', { status: filters.status });
+    }
+
+    if (filters?.search) {
+      qb.andWhere('(p.company_name LIKE :search OR p.email LIKE :search OR p.cnpj LIKE :search)', {
+        search: `%${filters.search}%`,
+      });
+    }
+
+    const [data, total] = await qb.skip(skip).take(limit).getManyAndCount();
+    const totalPages = Math.ceil(total / limit);
+
+    return { data, total, page, limit, totalPages };
+  }
+
+  async findProvider(id: string): Promise<Provider> {
+    const provider = await this.providersRepository.findOne({ where: { id } });
+    if (!provider) throw new NotFoundException('Provedor não encontrado');
+    return provider;
+  }
+
+  async createProvider(dto: CreateProviderDto): Promise<Provider> {
+    const provider = this.providersRepository.create({
+      id: uuidv4(),
+      company_name: dto.name,
+      slug: dto.slug,
+      cnpj: dto.cnpj || null,
+      email: dto.contactEmail || '',
+      phone: dto.contactPhone || null,
+      website: dto.website || null,
+      saas_plan_id: dto.saasPlanId || null,
+      db_schema: `provix_isp_${dto.slug}`,
+      status: 'trial',
+      timezone: dto.timezone || 'America/Fortaleza',
+      currency: dto.currency || 'BRL',
+      trial_ends_at: new Date(Date.now() + 15 * 24 * 60 * 60 * 1000),
+    });
+
+    try {
+      const saved = await this.providersRepository.save(provider);
+      await this.schemaService.createProviderSchema(dto.slug, this.dataSource);
+      return saved;
+    } catch (error: any) {
+      if (error.errno === 1062 || error.code === 'ER_DUP_ENTRY') {
+        throw new ConflictException('Já existe um provedor com esses dados (CNPJ ou slug duplicado).');
+      }
+      throw error;
+    }
+  }
+
+  async updateProvider(id: string, dto: UpdateProviderDto): Promise<Provider> {
+    const provider = await this.findProvider(id);
+
+    if (dto.name) provider.company_name = dto.name;
+    if (dto.cnpj !== undefined) provider.cnpj = dto.cnpj;
+    if (dto.contactEmail !== undefined) provider.email = dto.contactEmail;
+    if (dto.contactPhone !== undefined) provider.phone = dto.contactPhone;
+    if (dto.website !== undefined) provider.website = dto.website;
+    if (dto.saasPlanId !== undefined) provider.saas_plan_id = dto.saasPlanId;
+    if (dto.timezone) provider.timezone = dto.timezone;
+    if (dto.currency) provider.currency = dto.currency;
+    if (dto.status) provider.status = dto.status;
+
+    return this.providersRepository.save(provider);
+  }
+
+  async updateStatus(id: string, status: string): Promise<Provider> {
+    const provider = await this.findProvider(id);
+    provider.status = status;
+    return this.providersRepository.save(provider);
+  }
+
+  async uploadLogo(id: string, filename: string): Promise<Provider> {
+    const provider = await this.findProvider(id);
+    provider.logo_url = `/uploads/logos/${filename}`;
+    return this.providersRepository.save(provider);
+  }
+
+  async stats() {
+    const total = await this.providersRepository.count();
+    const active = await this.providersRepository.count({ where: { status: 'active' } });
+    const trial = await this.providersRepository.count({ where: { status: 'trial' } });
+    const suspended = await this.providersRepository.count({ where: { status: 'suspended' } });
+    const cancelled = await this.providersRepository.count({ where: { status: 'cancelled' } });
+    return { total, active, trial, suspended, cancelled };
+  }
+
+  // Plans
+  async findAllPlans(): Promise<SaasPlan[]> {
+    return this.plansRepository.find({ order: { price_monthly: 'ASC' } });
+  }
+
+  async findPlan(id: string): Promise<SaasPlan> {
+    const plan = await this.plansRepository.findOne({ where: { id } });
+    if (!plan) throw new NotFoundException('Plano não encontrado');
+    return plan;
+  }
+
+  async createPlan(dto: CreatePlanDto): Promise<SaasPlan> {
+    const plan = this.plansRepository.create({
+      id: uuidv4(),
+      name: dto.name,
+      slug: dto.slug,
+      description: dto.description || null,
+      price_monthly: dto.priceMonthly,
+      price_yearly: dto.priceYearly,
+      max_clients: dto.maxClients || 100,
+      max_users: dto.maxUsers || 3,
+      max_connections: dto.maxConnections || 100,
+      is_active: 1,
+    });
+    return this.plansRepository.save(plan);
+  }
+
+  async updatePlan(id: string, dto: UpdatePlanDto): Promise<SaasPlan> {
+    const plan = await this.findPlan(id);
+
+    if (dto.name) plan.name = dto.name;
+    if (dto.slug) plan.slug = dto.slug;
+    if (dto.description !== undefined) plan.description = dto.description;
+    if (dto.priceMonthly !== undefined) plan.price_monthly = dto.priceMonthly;
+    if (dto.priceYearly !== undefined) plan.price_yearly = dto.priceYearly;
+    if (dto.maxClients !== undefined) plan.max_clients = dto.maxClients;
+    if (dto.maxUsers !== undefined) plan.max_users = dto.maxUsers;
+    if (dto.maxConnections !== undefined) plan.max_connections = dto.maxConnections;
+
+    return this.plansRepository.save(plan);
+  }
+
+  async togglePlanStatus(id: string): Promise<SaasPlan> {
+    const plan = await this.findPlan(id);
+    plan.is_active = plan.is_active ? 0 : 1;
+    return this.plansRepository.save(plan);
+  }
+}

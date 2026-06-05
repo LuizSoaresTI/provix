@@ -1,0 +1,107 @@
+import { Injectable, Logger } from '@nestjs/common';
+import { Cron } from '@nestjs/schedule';
+import { InjectDataSource } from '@nestjs/typeorm';
+import { DataSource } from 'typeorm';
+import { ContractsService } from '../contracts/contracts.service';
+import { ActivityLogsService } from '../clients/activity-logs/activity-logs.service';
+
+@Injectable()
+export class BillingSchedulerService {
+  private readonly logger = new Logger(BillingSchedulerService.name);
+
+  constructor(
+    @InjectDataSource() private dataSource: DataSource,
+    private contractsService: ContractsService,
+    private activityLogsService: ActivityLogsService,
+  ) {}
+
+  @Cron('0 9 * * *')
+  async runDailyBlockCheck() {
+    this.logger.log('Scheduler de bloqueio iniciado');
+
+    const providers = await this.dataSource.query(
+      `SELECT slug FROM provix_core.providers WHERE status IN ('active','trial')`,
+    );
+
+    for (const provider of providers) {
+      try {
+        await this.processProviderBlocking(provider.slug);
+      } catch (err: any) {
+        this.logger.error(`Erro ao processar bloqueio para ${provider.slug}: ${err.message}`);
+      }
+    }
+
+    this.logger.log('Scheduler de bloqueio concluido');
+  }
+
+  private async processProviderBlocking(slug: string) {
+    const schema = `provix_isp_${slug}`;
+
+    const [gatewayConfig] = await this.dataSource.query(
+      `SELECT block_days_after_due FROM \`${schema}\`.gateway_configs
+       WHERE active = 1 ORDER BY id LIMIT 1`,
+    );
+
+    const toleranceDays = gatewayConfig?.block_days_after_due ?? 1;
+
+    const overdueContracts = await this.dataSource.query(
+      `
+      SELECT DISTINCT
+        ct.id AS contract_id,
+        ct.client_id,
+        MIN(i.due_date) AS oldest_due_date,
+        SUM(i.total) AS total_overdue
+      FROM \`${schema}\`.contracts ct
+      JOIN \`${schema}\`.invoices i ON i.contract_id = ct.id
+      WHERE ct.status = 'active'
+        AND i.status IN ('pending', 'overdue')
+        AND i.due_date < DATE_SUB(CURDATE(), INTERVAL ? DAY)
+        AND ct.pppoe_username IS NOT NULL
+      GROUP BY ct.id, ct.client_id
+    `,
+      [toleranceDays],
+    );
+
+    if (overdueContracts.length === 0) {
+      this.logger.log(`${slug}: nenhum contrato para bloquear`);
+      return;
+    }
+
+    this.logger.log(`${slug}: ${overdueContracts.length} contratos para bloquear`);
+
+    for (const row of overdueContracts) {
+      try {
+        await this.dataSource.query(
+          `
+          UPDATE \`${schema}\`.invoices SET status = 'overdue', updated_at = NOW()
+          WHERE contract_id = ? AND status IN ('pending', 'overdue')
+            AND due_date < DATE_SUB(CURDATE(), INTERVAL ? DAY)
+        `,
+          [row.contract_id, toleranceDays],
+        );
+
+        await this.contractsService.suspendContract(slug, row.contract_id, {
+          userName: 'Sistema',
+        });
+
+        const dueStr = row.oldest_due_date
+          ? new Date(row.oldest_due_date).toLocaleDateString('pt-BR')
+          : '-';
+        const valor = parseFloat(row.total_overdue || 0).toFixed(2);
+
+        await this.activityLogsService.log(slug, {
+          clientId: row.client_id,
+          contractId: row.contract_id,
+          application: 'provix',
+          userName: 'Sistema',
+          relatedObject: `Contrato #${String(row.contract_id).slice(0, 8)}`,
+          action: `Bloqueio automatico — fatura(s) vencida(s) desde ${dueStr} — Total em aberto: R$ ${valor}`,
+        });
+
+        this.logger.log(`${slug}: contrato ${row.contract_id} bloqueado`);
+      } catch (err: any) {
+        this.logger.error(`${slug}: erro ao bloquear contrato ${row.contract_id}: ${err.message}`);
+      }
+    }
+  }
+}

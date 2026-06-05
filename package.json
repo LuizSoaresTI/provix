@@ -1,0 +1,14 @@
+{
+  "name": "provix",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "backend": "cd apps/backend && npm run start:prod",
+    "frontend": "cd apps/frontend && npm run start",
+    "build": "cd apps/backend && npm run build && cd ../frontend && npm run build",
+    "pm2:start": "bash scripts/provix-pm2.sh start",
+    "pm2:stop": "bash scripts/provix-pm2.sh stop",
+    "pm2:restart": "bash scripts/provix-pm2.sh restart",
+    "pm2:status": "bash scripts/provix-pm2.sh status"
+  }
+}

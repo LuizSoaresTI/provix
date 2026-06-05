@@ -1,0 +1,91 @@
+import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+import { InjectDataSource } from '@nestjs/typeorm';
+import { DataSource } from 'typeorm';
+import { v4 as uuidv4 } from 'uuid';
+import { CreateServicePlanDto } from './dto/create-service-plan.dto';
+import { UpdateServicePlanDto } from './dto/update-service-plan.dto';
+
+@Injectable()
+export class ServicePlansService {
+  constructor(@InjectDataSource() private dataSource: DataSource) {}
+
+  async findAll(providerSlug: string) {
+    const schema = `provix_isp_${providerSlug}`;
+    return this.dataSource.query(`SELECT * FROM \`${schema}\`.\`service_plans\` ORDER BY price ASC`);
+  }
+
+  async findOne(providerSlug: string, id: string) {
+    const schema = `provix_isp_${providerSlug}`;
+    const [plan] = await this.dataSource.query(`SELECT * FROM \`${schema}\`.\`service_plans\` WHERE id = ?`, [id]);
+    if (!plan) throw new NotFoundException('Plano não encontrado');
+    return plan;
+  }
+
+  async create(providerSlug: string, dto: CreateServicePlanDto) {
+    const schema = `provix_isp_${providerSlug}`;
+    const id = uuidv4();
+
+    if (dto.promoEnabled) {
+      if (!dto.promoPrice || !dto.promoMonths) throw new BadRequestException('Promoção ativada exige valor promocional e duração em meses.');
+      if (dto.promoPrice >= dto.price) throw new BadRequestException('Valor promocional deve ser menor que o valor normal.');
+    }
+
+    await this.dataSource.query(
+      `INSERT INTO \`${schema}\`.\`service_plans\` (id, name, description, download_mbps, upload_mbps, price, promo_enabled, promo_price, promo_months, mikrotik_profile, early_payment_discount, is_active) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+      [id, dto.name, dto.description || null, dto.downloadMbps, dto.uploadMbps, dto.price, dto.promoEnabled ? 1 : 0, dto.promoEnabled ? dto.promoPrice : null, dto.promoEnabled ? dto.promoMonths : null, dto.mikrotikProfile?.trim() || null, dto.earlyPaymentDiscount ?? null]
+    );
+    return this.findOne(providerSlug, id);
+  }
+
+  async update(providerSlug: string, id: string, dto: UpdateServicePlanDto) {
+    const schema = `provix_isp_${providerSlug}`;
+    const existing = await this.findOne(providerSlug, id);
+
+    const finalPrice = dto.price ?? +existing.price;
+    const finalPromoEnabled = dto.promoEnabled ?? !!existing.promo_enabled;
+    const finalPromoPrice = dto.promoPrice ?? +existing.promo_price;
+
+    if (finalPromoEnabled) {
+      if (!finalPromoPrice || !(dto.promoMonths ?? existing.promo_months)) throw new BadRequestException('Promoção ativada exige valor promocional e duração em meses.');
+      if (finalPromoPrice >= finalPrice) throw new BadRequestException('Valor promocional deve ser menor que o valor normal.');
+    }
+
+    const fields: string[] = [];
+    const values: any[] = [];
+    if (dto.name) { fields.push('name = ?'); values.push(dto.name); }
+    if (dto.description !== undefined) { fields.push('description = ?'); values.push(dto.description); }
+    if (dto.downloadMbps !== undefined) { fields.push('download_mbps = ?'); values.push(dto.downloadMbps); }
+    if (dto.uploadMbps !== undefined) { fields.push('upload_mbps = ?'); values.push(dto.uploadMbps); }
+    if (dto.price !== undefined) { fields.push('price = ?'); values.push(dto.price); }
+    if (dto.promoEnabled !== undefined) { fields.push('promo_enabled = ?'); values.push(dto.promoEnabled ? 1 : 0); }
+    if (dto.promoPrice !== undefined) { fields.push('promo_price = ?'); values.push(dto.promoPrice); }
+    if (dto.promoMonths !== undefined) { fields.push('promo_months = ?'); values.push(dto.promoMonths); }
+    if (dto.mikrotikProfile !== undefined) { fields.push('mikrotik_profile = ?'); values.push(dto.mikrotikProfile?.trim() || null); }
+    if (dto.earlyPaymentDiscount !== undefined) { fields.push('early_payment_discount = ?'); values.push(dto.earlyPaymentDiscount || null); }
+    if (fields.length > 0) { values.push(id); await this.dataSource.query(`UPDATE \`${schema}\`.\`service_plans\` SET ${fields.join(', ')} WHERE id = ?`, values); }
+    return this.findOne(providerSlug, id);
+  }
+
+  async toggleStatus(providerSlug: string, id: string) {
+    const schema = `provix_isp_${providerSlug}`;
+    const plan = await this.findOne(providerSlug, id);
+    await this.dataSource.query(`UPDATE \`${schema}\`.\`service_plans\` SET is_active = ? WHERE id = ?`, [plan.is_active ? 0 : 1, id]);
+    return this.findOne(providerSlug, id);
+  }
+
+  getPriceForMonth(
+    plan: { price: number; promo_enabled: number; promo_price: number; promo_months: number },
+    contractStartDate: Date,
+    referenceMonth: string,
+  ): number {
+    if (!plan.promo_enabled || !plan.promo_price || !plan.promo_months) {
+      return Number(plan.price);
+    }
+    const start = new Date(contractStartDate);
+    const [year, month] = referenceMonth.split('-').map(Number);
+    const ref = new Date(year, month - 1, 1);
+    const monthsDiff = (ref.getFullYear() - start.getFullYear()) * 12 + (ref.getMonth() - start.getMonth());
+    if (monthsDiff < plan.promo_months) return Number(plan.promo_price);
+    return Number(plan.price);
+  }
+}

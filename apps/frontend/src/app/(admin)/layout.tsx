@@ -1,0 +1,63 @@
+'use client';
+
+import { useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { useAuth } from '@/hooks/useAuth';
+import SuperAdminSidebar from '@/components/layout/SuperAdminSidebar';
+import ProviderSidebar from '@/components/layout/ProviderSidebar';
+import TopBar from '@/components/layout/TopBar';
+
+export default function AdminLayout({ children }: { children: React.ReactNode }) {
+  const { user, loading, isSuperAdmin } = useAuth();
+  const router = useRouter();
+  const [mobileOpen, setMobileOpen] = useState(false);
+
+  useEffect(() => {
+    if (!loading && !user) {
+      router.push('/login');
+    }
+  }, [user, loading, router]);
+
+  useEffect(() => {
+    setMobileOpen(false);
+  }, [isSuperAdmin]);
+
+  if (loading || !user) return null;
+
+  const closeMobile = () => setMobileOpen(false);
+
+  return (
+    <div className="flex min-h-screen overflow-x-hidden bg-gray-50 dark:bg-[#0a0a0a]">
+      {mobileOpen && (
+        <button
+          type="button"
+          aria-label="Fechar menu"
+          className="fixed inset-0 z-40 bg-black/50 lg:hidden"
+          onClick={closeMobile}
+        />
+      )}
+
+      <div
+        className={`fixed inset-y-0 left-0 z-50 flex-shrink-0 transition-transform duration-200 lg:static lg:translate-x-0 ${
+          mobileOpen ? 'translate-x-0' : '-translate-x-full'
+        }`}
+      >
+        {isSuperAdmin ? (
+          <SuperAdminSidebar onNavigate={closeMobile} />
+        ) : (
+          <ProviderSidebar onNavigate={closeMobile} />
+        )}
+      </div>
+
+      <div className="flex min-w-0 flex-1 flex-col">
+        <TopBar
+          title={isSuperAdmin ? 'Painel Administrativo' : (user.provider?.name || 'Provedor')}
+          onMenuClick={() => setMobileOpen(true)}
+        />
+        <main className="flex-1 overflow-x-hidden overflow-y-auto p-4 sm:p-6">
+          {children}
+        </main>
+      </div>
+    </div>
+  );
+}

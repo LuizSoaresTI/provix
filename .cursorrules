@@ -1,0 +1,109 @@
+# Provix — Cursor Rules
+
+Antes de qualquer tarefa, leia obrigatoriamente:
+- REGRAS.md — regras completas do projeto
+- CONTEXTO.md — arquitetura e stack
+- modulos/*.md — historico de tudo que foi implementado
+
+---
+
+## PAPEIS
+
+Claude e Luiz definem a logica e a arquitetura. O Cursor implementa.
+Nao tomar decisoes de arquitetura por conta propria.
+Bugs apontados por Luiz devem ser corrigidos sem alterar o que esta funcionando.
+
+---
+
+## PROIBIDO
+
+- Emojis em qualquer parte do codigo ou interface
+- Icones fora da pasta /icones do projeto
+- DROP TABLE, DROP DATABASE, DROP SCHEMA sem confirmacao explicita de Luiz
+- synchronize: true no TypeORM
+- DELETE FROM em clientes, usuarios ou contratos (usar active = 0)
+- npm install, npm run build ou pm2 restart na maquina local
+- SELECT * em queries de producao
+- Alterar modulos concluidos sem instrucao explicita
+
+---
+
+## EXCLUSAO DE TABELAS OU COLUNAS
+
+Se for necessario excluir uma tabela, coluna ou dado permanentemente:
+1. Informar qual tabela ou coluna precisa ser excluida
+2. Explicar o motivo da exclusao
+3. Aguardar confirmacao de Luiz antes de executar qualquer comando
+4. Nunca executar DROP sem confirmacao explicita
+
+---
+
+## BANCO DE DADOS
+
+- Senha MariaDB: Pr0v1x2026SecureDB
+- Schema central: provix_core
+- Schema por provedor: provix_isp_{slug}
+- Sempre: ADD COLUMN IF NOT EXISTS e CREATE TABLE IF NOT EXISTS
+- Migrations via script em apps/backend/scripts/
+- providerSlug sempre do JWT via @ProviderSlug() — nunca do body
+
+---
+
+## DEPLOY
+
+Todo build roda no servidor — nunca local.
+
+Apos enviar arquivos via SCP:
+
+```bash
+cd /var/www/provix
+./deploy.sh frontend   # so frontend
+./deploy.sh backend    # so backend
+./deploy.sh all        # os dois
+```
+
+Frontend sempre exige rm -rf .next antes do build.
+NEXT_PUBLIC_API_URL deve ser http://45.169.83.155/api — nunca porta 3001.
+
+---
+
+## SSH
+
+```bash
+ssh root@45.169.83.155
+```
+
+Aguardar Luiz digitar a senha. Se falhar:
+
+```bash
+ssh-copy-id root@45.169.83.155
+```
+
+---
+
+## SERVIDOR
+
+- Backend: /var/www/provix/apps/backend (porta 3001)
+- Frontend: /var/www/provix/apps/frontend (porta 3000)
+- Apache: proxy porta 80 — acesso via http://45.169.83.155
+- npm install sempre com --legacy-peer-deps no backend
+
+---
+
+## DOCUMENTACAO
+
+Toda atualizacao gera um .md em modulos/ com:
+- O que foi implementado
+- Arquivos criados e modificados
+- Endpoints criados
+Os arquivos .md nao sobem para o servidor.
+
+---
+
+## IDENTIDADE VISUAL
+
+- Vermelho: #DC2626
+- Tema escuro por padrao
+- Sidebar: #0a0a0a
+- Hover laranja: #F97316
+- Sem emojis — icones da pasta /icones

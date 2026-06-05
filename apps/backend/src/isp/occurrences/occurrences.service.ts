@@ -1,0 +1,170 @@
+import { Injectable, NotFoundException } from '@nestjs/common';
+import { InjectDataSource } from '@nestjs/typeorm';
+import { DataSource } from 'typeorm';
+import { CreateOccurrenceDto } from './dto/create-occurrence.dto';
+import { UpdateOccurrenceDto } from './dto/update-occurrence.dto';
+import { ActivityLogsService } from '../clients/activity-logs/activity-logs.service';
+
+@Injectable()
+export class OccurrencesService {
+  constructor(
+    @InjectDataSource() private dataSource: DataSource,
+    private activityLogsService: ActivityLogsService,
+  ) {}
+
+  private schema(slug: string) {
+    return `provix_isp_${slug}`;
+  }
+
+  private generateNumber(): string {
+    const now = new Date();
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return [
+      String(now.getFullYear()).slice(2),
+      pad(now.getMonth() + 1),
+      pad(now.getDate()),
+      pad(now.getHours()),
+      pad(now.getMinutes()),
+      pad(now.getSeconds()),
+    ].join('');
+  }
+
+  async getContractData(slug: string, contractId: string) {
+    const s = this.schema(slug);
+    const [data] = await this.dataSource.query(
+      `SELECT
+        ct.id AS contract_id,
+        ct.status AS contract_status,
+        ct.type AS contract_type,
+        ct.pppoe_username,
+        ct.pppoe_password,
+        ct.installation_address,
+        sp.name AS plan_name,
+        sp.download_mbps AS download_speed,
+        sp.upload_mbps AS upload_speed,
+        sp.mikrotik_profile,
+        cl.id AS client_id,
+        cl.name AS client_name,
+        cl.cpf_cnpj,
+        cl.email,
+        cl.phone,
+        cl.whatsapp,
+        cl.address_street AS address,
+        cl.address_number,
+        cl.address_complement,
+        cl.address_neighborhood AS neighborhood,
+        cl.address_city AS city,
+        cl.address_state AS state,
+        cl.address_zip AS zip_code,
+        cl.notes AS reference_point,
+        n.name AS nas_name,
+        n.host AS nas_ip
+      FROM \`${s}\`.contracts ct
+      JOIN \`${s}\`.clients cl ON cl.id = ct.client_id
+      JOIN \`${s}\`.service_plans sp ON sp.id = ct.service_plan_id
+      LEFT JOIN \`${s}\`.nas n ON n.id = ct.nas_id
+      WHERE ct.id = ?`,
+      [contractId],
+    );
+    if (!data) throw new NotFoundException('Contrato não encontrado');
+    return data;
+  }
+
+  async findAll(slug: string, contractId: string) {
+    const s = this.schema(slug);
+    return this.dataSource.query(
+      `SELECT
+        o.*,
+        u.name AS opened_by_name,
+        uc.name AS closed_by_name,
+        (SELECT COUNT(*) FROM \`${s}\`.occurrence_service_orders oso
+         WHERE oso.occurrence_id = o.id) AS service_orders_count
+      FROM \`${s}\`.occurrences o
+      LEFT JOIN \`${s}\`.isp_users u ON u.id = o.opened_by
+      LEFT JOIN \`${s}\`.isp_users uc ON uc.id = o.closed_by
+      WHERE o.contract_id = ?
+      ORDER BY o.created_at DESC`,
+      [contractId],
+    );
+  }
+
+  async findOne(slug: string, id: number) {
+    const s = this.schema(slug);
+    const [occ] = await this.dataSource.query(
+      `SELECT o.*, u.name AS opened_by_name, uc.name AS closed_by_name
+       FROM \`${s}\`.occurrences o
+       LEFT JOIN \`${s}\`.isp_users u ON u.id = o.opened_by
+       LEFT JOIN \`${s}\`.isp_users uc ON uc.id = o.closed_by
+       WHERE o.id = ?`,
+      [id],
+    );
+    if (!occ) throw new NotFoundException('Ocorrência não encontrada');
+    return occ;
+  }
+
+  async create(slug: string, contractId: string, dto: CreateOccurrenceDto, userId?: string, ipAddress?: string) {
+    const s = this.schema(slug);
+    const number = this.generateNumber();
+    const contractData = await this.getContractData(slug, contractId);
+    const result = await this.dataSource.query(
+      `INSERT INTO \`${s}\`.occurrences
+        (contract_id, number, type, title, description, status, opened_by)
+       VALUES (?, ?, ?, ?, ?, 'open', ?)`,
+      [contractId, number, dto.type, dto.title, dto.description, userId || null],
+    );
+
+    await this.activityLogsService.log(slug, {
+      clientId: contractData.client_id,
+      contractId,
+      application: 'provix',
+      userId,
+      relatedObject: `Ocorrencia #${number}`,
+      action: `Ocorrencia #${number} cadastrada — ${dto.title}`,
+      ipAddress,
+    });
+
+    return {
+      id: result.insertId,
+      number,
+      message: 'Ocorrência cadastrada com sucesso',
+    };
+  }
+
+  async update(slug: string, id: number, dto: UpdateOccurrenceDto, userId?: string) {
+    const s = this.schema(slug);
+    await this.findOne(slug, id);
+
+    const sets: string[] = ['updated_at = NOW()'];
+    const params: any[] = [];
+
+    if (dto.title) {
+      sets.push('title = ?');
+      params.push(dto.title);
+    }
+    if (dto.description) {
+      sets.push('description = ?');
+      params.push(dto.description);
+    }
+    if (dto.status) {
+      sets.push('status = ?');
+      params.push(dto.status);
+      if (dto.status === 'closed') {
+        sets.push('closed_at = NOW()');
+        sets.push('closed_by = ?');
+        params.push(userId || null);
+      }
+    }
+    if (dto.resolution !== undefined) {
+      sets.push('resolution = ?');
+      params.push(dto.resolution);
+    }
+
+    params.push(id);
+    await this.dataSource.query(
+      `UPDATE \`${s}\`.occurrences SET ${sets.join(', ')} WHERE id = ?`,
+      params,
+    );
+
+    return { message: 'Ocorrência atualizada' };
+  }
+}
