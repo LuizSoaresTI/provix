@@ -2,7 +2,6 @@ import { Injectable, BadRequestException, NotFoundException } from '@nestjs/comm
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import * as bcrypt from 'bcrypt';
-import { v4 as uuidv4 } from 'uuid';
 import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
 
@@ -107,16 +106,14 @@ export class UsersService {
       ? this.mergePermissions(basePermissions, dto.permissions)
       : null;
 
-    const id = uuidv4();
-    await this.dataSource.query(
+    const result = await this.dataSource.query(
       `
       INSERT INTO \`${schema}\`.isp_users
-        (id, name, cpf, email, phone, zip_code, address, address_number,
+        (name, cpf, email, phone, zip_code, address, address_number,
          neighborhood, city, state, role, job_title, login, password_hash, permissions, active, is_active)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1)
     `,
       [
-        id,
         dto.name,
         dto.cpf || null,
         dto.email,
@@ -135,7 +132,7 @@ export class UsersService {
       ],
     );
 
-    return { id, message: 'Usuário criado com sucesso' };
+    return { id: result.insertId, message: 'Usuário criado com sucesso' };
   }
 
   async update(slug: string, id: string, dto: UpdateUserDto) {

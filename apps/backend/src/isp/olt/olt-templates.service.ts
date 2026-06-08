@@ -1,0 +1,169 @@
+import { Injectable, NotFoundException } from '@nestjs/common';
+import { InjectDataSource } from '@nestjs/typeorm';
+import { DataSource } from 'typeorm';
+
+@Injectable()
+export class OltTemplatesService {
+  constructor(@InjectDataSource() private dataSource: DataSource) {}
+
+  async findAll(slug: string, oltId?: number) {
+    const where = oltId ? 'WHERE t.olt_id = ?' : '';
+    const params = oltId ? [oltId] : [];
+
+    return this.dataSource.query(
+      `
+      SELECT t.*, o.name AS olt_name,
+             t.script_remove IS NOT NULL AS has_remove_script
+      FROM \`provix_isp_${slug}\`.olt_templates t
+      JOIN \`provix_isp_${slug}\`.olts o ON o.id = t.olt_id
+      ${where}
+      ORDER BY o.name ASC, t.name ASC
+    `,
+      params,
+    );
+  }
+
+  async findOne(slug: string, id: number) {
+    const [template] = await this.dataSource.query(
+      `SELECT t.*, o.name AS olt_name
+       FROM \`provix_isp_${slug}\`.olt_templates t
+       JOIN \`provix_isp_${slug}\`.olts o ON o.id = t.olt_id
+       WHERE t.id = ?`,
+      [id],
+    );
+    if (!template) throw new NotFoundException('Template nao encontrado');
+    return template;
+  }
+
+  async findByOlt(slug: string, oltId: number) {
+    return this.dataSource.query(
+      `
+      SELECT id, name, olt_id
+      FROM \`provix_isp_${slug}\`.olt_templates
+      WHERE olt_id = ? AND active = 1
+      ORDER BY name ASC
+    `,
+      [oltId],
+    );
+  }
+
+  async create(slug: string, dto: Record<string, unknown>) {
+    const result = await this.dataSource.query(
+      `
+      INSERT INTO \`provix_isp_${slug}\`.olt_templates
+        (olt_id, name, script_provision, script_remove)
+      VALUES (?, ?, ?, ?)
+    `,
+      [dto.olt_id, dto.name, dto.script_provision, dto.script_remove || null],
+    );
+    return { id: result.insertId, message: 'Template criado com sucesso' };
+  }
+
+  async update(slug: string, id: number, dto: Record<string, unknown>) {
+    await this.findOne(slug, id);
+    const sets: string[] = ['updated_at = NOW()'];
+    const params: unknown[] = [];
+
+    if (dto.name !== undefined) {
+      sets.push('name = ?');
+      params.push(dto.name);
+    }
+    if (dto.olt_id !== undefined) {
+      sets.push('olt_id = ?');
+      params.push(dto.olt_id);
+    }
+    if (dto.script_provision !== undefined) {
+      sets.push('script_provision = ?');
+      params.push(dto.script_provision);
+    }
+    if (dto.script_remove !== undefined) {
+      sets.push('script_remove = ?');
+      params.push(dto.script_remove);
+    }
+    if (dto.active !== undefined) {
+      sets.push('active = ?');
+      params.push(dto.active);
+    }
+
+    params.push(id);
+    await this.dataSource.query(
+      `UPDATE \`provix_isp_${slug}\`.olt_templates SET ${sets.join(', ')} WHERE id = ?`,
+      params,
+    );
+    return { message: 'Template atualizado' };
+  }
+
+  async remove(slug: string, id: number) {
+    await this.findOne(slug, id);
+    await this.dataSource.query(
+      `DELETE FROM \`provix_isp_${slug}\`.olt_templates WHERE id = ?`,
+      [id],
+    );
+    return { message: 'Template removido' };
+  }
+
+  async previewScript(
+    slug: string,
+    templateId: number,
+    onuData: Record<string, unknown>,
+    contractId: string,
+  ) {
+    const template = await this.findOne(slug, templateId);
+
+    const [contract] = await this.dataSource.query(
+      `
+      SELECT ct.id, ct.pppoe_username, cl.name AS client_name
+      FROM \`provix_isp_${slug}\`.contracts ct
+      JOIN \`provix_isp_${slug}\`.clients cl ON cl.id = ct.client_id
+      WHERE ct.id = ?
+    `,
+      [contractId],
+    );
+
+    const filled = this.fillTemplate(template.script_provision, onuData, contract);
+
+    return {
+      template_name: template.name,
+      script_preview: filled,
+      variables_used: onuData,
+    };
+  }
+
+  fillTemplate(script: string, onu: Record<string, unknown>, contract?: Record<string, unknown>): string {
+    const serial = String(onu.serial_number || onu.serial_display || '').trim();
+    const port = String(onu.port ?? '0');
+    const ontId = String(onu.ont_id ?? '0');
+    const vars: Record<string, string> = {
+      '{serial_number}': serial,
+      '{serial}': serial,
+      '{sn}': serial,
+      '{slot}': String(onu.slot ?? '0'),
+      '{port}': port,
+      '{pon}': port,
+      '{ont_id}': ontId,
+      '{onu}': ontId,
+      '{lineprofile}': String(onu.lineprofile || ''),
+      '{srvprofile}': String(onu.srvprofile || ''),
+      '{vlan}': String(onu.vlan ?? ''),
+      '{cliente_nome}': String(contract?.client_name || '').substring(0, 64),
+      '{pppoe_login}': String(contract?.pppoe_username || ''),
+      '{descricao}': String(onu.descricao || contract?.pppoe_username || contract?.client_name || '').substring(0, 64),
+      '{description}': String(onu.descricao || contract?.pppoe_username || contract?.client_name || '').substring(0, 64),
+      '{desc}': String(contract?.pppoe_username || onu.descricao || '').substring(0, 64),
+      '{fsp}': String(onu.fsp || ''),
+    };
+
+    let filled = script;
+    for (const [key, value] of Object.entries(vars)) {
+      filled = filled.split(key).join(value);
+    }
+    return filled;
+  }
+
+  validateFilledScript(script: string): string | null {
+    const unreplaced = script.match(/\{[a-z_]+\}/gi);
+    if (!unreplaced?.length) return null;
+    const unique = [...new Set(unreplaced)];
+    return `Variaveis nao substituidas no template: ${unique.join(', ')}. Use Preview antes de provisionar.`;
+  }
+}

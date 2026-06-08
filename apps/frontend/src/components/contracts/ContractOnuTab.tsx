@@ -1,0 +1,559 @@
+'use client';
+
+import { useCallback, useEffect, useState } from 'react';
+import { Loader2, RefreshCw, Search } from 'lucide-react';
+import { getContract } from '@/lib/isp-api';
+import {
+  autofindOnus,
+  checkOnuStatus,
+  getContractOnu,
+  getOlts,
+  getTemplates,
+  previewTemplate,
+  provisionOnu,
+  removeOnu,
+} from '@/lib/olt-api';
+
+function signalColor(db: number | null | undefined) {
+  if (db == null) return 'text-gray-500';
+  if (db >= -20) return 'text-green-500';
+  if (db >= -25) return 'text-yellow-500';
+  return 'text-red-500';
+}
+
+const STATUS_LABEL: Record<string, string> = {
+  pending: 'Pendente',
+  provisioned: 'Provisionada',
+  removed: 'Removida',
+  error: 'Erro',
+};
+
+type AutofindOnu = {
+  serial_number: string;
+  fsp: string;
+  slot: string;
+  port: string;
+  ont_id?: string;
+  vendor_id?: string;
+  equipment_id?: string;
+  autofind_time?: string;
+};
+
+type OltRow = {
+  id: number;
+  name: string;
+  model?: string;
+  ip_address: string;
+  active: number;
+};
+
+export default function ContractOnuTab({ contractId }: { contractId: string }) {
+  const [olts, setOlts] = useState<OltRow[]>([]);
+  const [onu, setOnu] = useState<any>(null);
+  const [contract, setContract] = useState<any>(null);
+  const [statusData, setStatusData] = useState<any>(null);
+  const [loading, setLoading] = useState(true);
+  const [checking, setChecking] = useState(false);
+  const [removing, setRemoving] = useState(false);
+  const [log, setLog] = useState('');
+
+  const [autofindOpen, setAutofindOpen] = useState(false);
+  const [autofindLoading, setAutofindLoading] = useState(false);
+  const [autofindOlt, setAutofindOlt] = useState<OltRow | null>(null);
+  const [foundOnus, setFoundOnus] = useState<AutofindOnu[]>([]);
+
+  const [provisionOpen, setProvisionOpen] = useState(false);
+  const [provisionLoading, setProvisionLoading] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewScript, setPreviewScript] = useState('');
+  const [previewName, setPreviewName] = useState('');
+  const [templates, setTemplates] = useState<{ id: number; name: string }[]>([]);
+
+  const [provForm, setProvForm] = useState({
+    olt_id: 0,
+    serial_number: '',
+    fsp: '',
+    slot: 0,
+    port: 0,
+    ont_id: 0,
+    lineprofile: '',
+    srvprofile: '',
+    vlan: 100,
+    descricao: '',
+    template_id: 0,
+  });
+
+  const loadOlts = useCallback(async () => {
+    try {
+      const { data } = await getOlts();
+      setOlts(Array.isArray(data) ? data.filter((o: OltRow) => o.active) : []);
+    } catch {
+      setOlts([]);
+    }
+  }, []);
+
+  const loadOnu = useCallback(async () => {
+    try {
+      const { data } = await getContractOnu(contractId);
+      if (data) {
+        setOnu(data);
+        setLog(data.provision_log || '');
+      } else {
+        setOnu(null);
+      }
+    } catch {
+      setOnu(null);
+    }
+  }, [contractId]);
+
+  const loadContract = useCallback(async () => {
+    try {
+      const { data } = await getContract(contractId);
+      setContract(data);
+    } catch {
+      setContract(null);
+    }
+  }, [contractId]);
+
+  useEffect(() => {
+    setLoading(true);
+    Promise.all([loadOlts(), loadOnu(), loadContract()]).finally(() => setLoading(false));
+  }, [loadOlts, loadOnu, loadContract]);
+
+  const refreshStatus = useCallback(async () => {
+    if (!onu?.ont_id) return;
+    setChecking(true);
+    try {
+      const { data } = await checkOnuStatus(contractId);
+      setStatusData(data);
+      if (data.error) alert(data.error);
+      if (data.onu?.last_signal != null) {
+        setOnu((prev: any) => (prev ? { ...prev, ...data.onu } : data.onu));
+      }
+    } catch {
+      /* ignore */
+    } finally {
+      setChecking(false);
+    }
+  }, [contractId, onu?.ont_id]);
+
+  useEffect(() => {
+    if (onu?.ont_id) refreshStatus();
+  }, [onu?.id, onu?.ont_id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const handleAutofind = async (olt: OltRow) => {
+    setAutofindOlt(olt);
+    setAutofindOpen(true);
+    setAutofindLoading(true);
+    setFoundOnus([]);
+    try {
+      const { data } = await autofindOnus(olt.id);
+      setFoundOnus(data.onus || []);
+    } catch (e: any) {
+      alert(e.response?.data?.message || 'Erro ao buscar ONUs');
+      setAutofindOpen(false);
+    } finally {
+      setAutofindLoading(false);
+    }
+  };
+
+  const openProvision = async (selected: AutofindOnu) => {
+    if (!autofindOlt) return;
+    setAutofindOpen(false);
+    setProvForm({
+      olt_id: autofindOlt.id,
+      serial_number: selected.serial_number,
+      fsp: selected.fsp,
+      slot: parseInt(selected.slot, 10) || 0,
+      port: parseInt(selected.port, 10) || 0,
+      ont_id: parseInt(selected.ont_id || '0', 10) || 0,
+      lineprofile: '',
+      srvprofile: '',
+      vlan: 100,
+      descricao: '',
+      template_id: 0,
+    });
+    try {
+      const { data } = await getTemplates(autofindOlt.id);
+      setTemplates(Array.isArray(data) ? data : []);
+    } catch {
+      setTemplates([]);
+    }
+    setProvisionOpen(true);
+  };
+
+  const buildOnuData = () => ({
+    olt_id: provForm.olt_id,
+    serial_number: provForm.serial_number,
+    fsp: provForm.fsp,
+    slot: provForm.slot,
+    port: provForm.port,
+    ont_id: provForm.ont_id,
+    lineprofile: provForm.lineprofile,
+    srvprofile: provForm.srvprofile,
+    vlan: provForm.vlan,
+    descricao: provForm.descricao,
+  });
+
+  const handlePreview = async () => {
+    if (!provForm.template_id) {
+      alert('Selecione um template');
+      return;
+    }
+    try {
+      const { data } = await previewTemplate(provForm.template_id, {
+        onu_data: buildOnuData(),
+        contract_id: contractId,
+      });
+      setPreviewName(data.template_name);
+      setPreviewScript(data.script_preview);
+      setPreviewOpen(true);
+    } catch (e: any) {
+      alert(e.response?.data?.message || 'Erro ao gerar preview');
+    }
+  };
+
+  const handleProvision = async () => {
+    if (!provForm.template_id) {
+      alert('Selecione um template');
+      return;
+    }
+    if (!confirm('Executar script de provisionamento na OLT?')) return;
+    setProvisionLoading(true);
+    try {
+      const { data } = await provisionOnu(contractId, {
+        template_id: provForm.template_id,
+        onu_data: buildOnuData(),
+      });
+      setLog(data.output || data.error || '');
+      setProvisionOpen(false);
+      setPreviewOpen(false);
+      await loadOnu();
+      if (!data.success) alert(data.error || 'Falha no provisionamento');
+    } catch (e: any) {
+      alert(e.response?.data?.message || 'Erro ao provisionar');
+    } finally {
+      setProvisionLoading(false);
+    }
+  };
+
+  const handleRemove = async () => {
+    if (!confirm('ATENCAO: A ONU sera removida da OLT. Continuar?')) return;
+    setRemoving(true);
+    try {
+      const { data } = await removeOnu(contractId);
+      setLog(data.output || data.error || '');
+      await loadOnu();
+      if (!data.success) alert(data.error || 'Falha na remocao');
+    } catch (e: any) {
+      alert(e.response?.data?.message || 'Erro ao remover');
+    } finally {
+      setRemoving(false);
+    }
+  };
+
+  const formatAutofindTime = (t?: string) => {
+    if (!t) return '—';
+    try {
+      return new Date(t).toLocaleString('pt-BR');
+    } catch {
+      return t.slice(0, 16);
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="flex justify-center py-12">
+        <Loader2 className="animate-spin text-gray-400" />
+      </div>
+    );
+  }
+
+  const online = statusData?.online;
+  const signal = statusData?.signal ?? onu?.last_signal;
+  const hasProvisioned = onu && onu.status === 'provisioned';
+  const canCheckSignal = onu && onu.ont_id != null;
+
+  return (
+    <div className="bg-white dark:bg-[#111111] border border-gray-200 dark:border-gray-800 rounded-xl p-5 text-sm space-y-6">
+      <div>
+        <h3 className="font-medium mb-4">FTTx / ONU</h3>
+
+        {hasProvisioned || canCheckSignal ? (
+          <div className="border border-gray-200 dark:border-gray-800 rounded-lg p-4 space-y-3">
+            <p className="font-medium text-gray-700 dark:text-gray-300">
+              {hasProvisioned ? 'ONU provisionada' : 'ONU cadastrada'}
+            </p>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div>
+                <span className="text-gray-500 block">Serial</span>
+                <span className="font-mono">{onu.serial_number}</span>
+              </div>
+              <div>
+                <span className="text-gray-500 block">OLT</span>
+                <span>{onu.olt_name}</span>
+              </div>
+              <div>
+                <span className="text-gray-500 block">Slot/Port/ONT</span>
+                <span>
+                  {onu.slot ?? 0}/{onu.port ?? 0}/{onu.ont_id ?? '—'}
+                </span>
+              </div>
+              <div>
+                <span className="text-gray-500 block">Status</span>
+                <span>{STATUS_LABEL[onu.status] || onu.status}</span>
+              </div>
+              {hasProvisioned && (
+                <div>
+                  <span className="text-gray-500 block">Template usado</span>
+                  <span>{onu.template_name || '—'}</span>
+                </div>
+              )}
+              <div>
+                <span className="text-gray-500 block">Status OLT</span>
+                {online === true && <span className="text-green-500 font-semibold">ONLINE</span>}
+                {online === false && <span className="text-red-500 font-semibold">OFFLINE</span>}
+                {online == null && <span className="text-gray-500">—</span>}
+              </div>
+              <div>
+                <span className="text-gray-500 block">Sinal Rx (ONU)</span>
+                <span className={`font-semibold ${signalColor(signal)}`}>
+                  {signal != null ? `${signal} dBm` : '—'}
+                </span>
+              </div>
+              {statusData?.olt_rx_signal != null && (
+                <div>
+                  <span className="text-gray-500 block">Sinal Rx (OLT)</span>
+                  <span className={`font-semibold ${signalColor(statusData.olt_rx_signal)}`}>
+                    {statusData.olt_rx_signal} dBm
+                  </span>
+                </div>
+              )}
+            </div>
+            <div className="flex flex-wrap gap-2 pt-2">
+              {canCheckSignal && (
+                <button
+                  type="button"
+                  onClick={refreshStatus}
+                  disabled={checking}
+                  className="flex items-center gap-1 px-3 py-1.5 border rounded-lg text-xs hover:bg-gray-50 dark:hover:bg-gray-800 disabled:opacity-50"
+                >
+                  <RefreshCw size={14} className={checking ? 'animate-spin' : ''} />
+                  Atualizar Sinal
+                </button>
+              )}
+              {hasProvisioned && (
+                <button
+                  type="button"
+                  onClick={handleRemove}
+                  disabled={removing}
+                  className="px-3 py-1.5 border border-red-500 text-red-500 rounded-lg text-xs disabled:opacity-50"
+                >
+                  {removing ? 'Removendo...' : 'Remover ONU'}
+                </button>
+              )}
+            </div>
+          </div>
+        ) : (
+          <>
+            <p className="text-gray-500 mb-3">OLTs disponiveis:</p>
+            {olts.length === 0 ? (
+              <p className="text-gray-400">Nenhuma OLT cadastrada. Configure em Configuracoes → OLTs.</p>
+            ) : (
+              <div className="space-y-2">
+                {olts.map((olt) => (
+                  <div
+                    key={olt.id}
+                    className="flex items-center justify-between p-3 border border-gray-200 dark:border-gray-800 rounded-lg"
+                  >
+                    <div>
+                      <span className="font-medium">{olt.name}</span>
+                      {olt.model && <span className="text-gray-500 ml-2">{olt.model}</span>}
+                      <span className="text-gray-400 font-mono text-xs ml-2">{olt.ip_address}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleAutofind(olt)}
+                      className="flex items-center gap-1 px-3 py-1.5 bg-[#DC2626] text-white rounded-lg text-xs hover:bg-red-700"
+                    >
+                      <Search size={14} />
+                      Buscar ONU
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </>
+        )}
+      </div>
+
+      {log && (
+        <div className="border-t border-gray-200 dark:border-gray-800 pt-4">
+          <h3 className="font-medium mb-2">Log da ultima operacao</h3>
+          <pre className="p-3 bg-gray-50 dark:bg-[#0a0a0a] rounded-lg text-xs font-mono max-h-48 overflow-auto whitespace-pre-wrap">
+            {log}
+          </pre>
+        </div>
+      )}
+
+      {autofindOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="bg-white dark:bg-[#111111] rounded-xl w-full max-w-3xl p-6 border border-gray-200 dark:border-gray-800 max-h-[85vh] overflow-y-auto">
+            <h2 className="text-lg font-semibold mb-4">
+              {autofindLoading ? `Buscando ONUs em ${autofindOlt?.name}...` : `ONUs Encontradas — ${autofindOlt?.name}`}
+            </h2>
+            {autofindLoading ? (
+              <div className="flex justify-center py-12">
+                <Loader2 className="animate-spin text-[#DC2626]" size={32} />
+              </div>
+            ) : foundOnus.length === 0 ? (
+              <div className="text-center py-8 text-gray-500">
+                <p>Nenhuma ONU encontrada.</p>
+                <p className="text-xs mt-2">Verifique se a fibra esta conectada e tente novamente.</p>
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b text-left text-gray-500">
+                      <th className="p-2">Serial Number</th>
+                      <th className="p-2">PON Port</th>
+                      <th className="p-2">Equipamento</th>
+                      <th className="p-2">Encontrada em</th>
+                      <th className="p-2"></th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {foundOnus.map((item) => (
+                      <tr key={item.serial_number} className="border-b border-gray-100 dark:border-gray-800">
+                        <td className="p-2 font-mono text-xs">{item.serial_number}</td>
+                        <td className="p-2 font-mono">{item.fsp}</td>
+                        <td className="p-2">
+                          {item.equipment_id || '—'}
+                          {item.vendor_id ? ` (${item.vendor_id})` : ''}
+                        </td>
+                        <td className="p-2 text-xs">{formatAutofindTime(item.autofind_time)}</td>
+                        <td className="p-2">
+                          <button
+                            type="button"
+                            onClick={() => openProvision(item)}
+                            className="text-[#DC2626] hover:underline text-xs"
+                          >
+                            Selecionar
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            <div className="flex justify-end mt-6">
+              <button type="button" onClick={() => setAutofindOpen(false)} className="px-4 py-2 text-sm border rounded-lg">
+                Fechar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {provisionOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="bg-white dark:bg-[#111111] rounded-xl w-full max-w-lg p-6 border border-gray-200 dark:border-gray-800 max-h-[90vh] overflow-y-auto">
+            <h2 className="text-lg font-semibold mb-4">Provisionar ONU</h2>
+            <p className="text-xs text-gray-500 mb-4">Dados preenchidos automaticamente:</p>
+            <div className="grid grid-cols-2 gap-3 text-sm mb-4">
+              <div>
+                <span className="text-gray-500 block">Contrato</span>
+                <span className="font-mono text-xs">{contractId.slice(0, 8)}...</span>
+              </div>
+              <div>
+                <span className="text-gray-500 block">Login PPPoE</span>
+                <span className="font-mono">{contract?.pppoe_username || '—'}</span>
+              </div>
+              <div>
+                <span className="text-gray-500 block">Serial</span>
+                <span className="font-mono text-xs">{provForm.serial_number}</span>
+              </div>
+              <div>
+                <span className="text-gray-500 block">PON Port</span>
+                <span className="font-mono">{provForm.fsp}</span>
+              </div>
+              <div>
+                <span className="text-gray-500 block">Slot</span>
+                <input type="number" className="w-full border rounded px-2 py-1 dark:bg-[#0a0a0a] dark:border-gray-700" value={provForm.slot} onChange={(e) => setProvForm({ ...provForm, slot: +e.target.value })} />
+              </div>
+              <div>
+                <span className="text-gray-500 block">Port</span>
+                <input type="number" className="w-full border rounded px-2 py-1 dark:bg-[#0a0a0a] dark:border-gray-700" value={provForm.port} onChange={(e) => setProvForm({ ...provForm, port: +e.target.value })} />
+              </div>
+              <div>
+                <span className="text-gray-500 block">ONT ID</span>
+                <input type="number" className="w-full border rounded px-2 py-1 dark:bg-[#0a0a0a] dark:border-gray-700" value={provForm.ont_id} onChange={(e) => setProvForm({ ...provForm, ont_id: +e.target.value })} />
+              </div>
+            </div>
+            <p className="text-xs text-gray-500 mb-2">Dados adicionais (conforme template):</p>
+            <div className="grid grid-cols-2 gap-3 text-sm mb-4">
+              <div>
+                <label className="text-gray-500 block mb-1">Line Profile</label>
+                <input className="w-full border rounded px-2 py-1 dark:bg-[#0a0a0a] dark:border-gray-700" value={provForm.lineprofile} onChange={(e) => setProvForm({ ...provForm, lineprofile: e.target.value })} />
+              </div>
+              <div>
+                <label className="text-gray-500 block mb-1">Srv Profile</label>
+                <input className="w-full border rounded px-2 py-1 dark:bg-[#0a0a0a] dark:border-gray-700" value={provForm.srvprofile} onChange={(e) => setProvForm({ ...provForm, srvprofile: e.target.value })} />
+              </div>
+              <div>
+                <label className="text-gray-500 block mb-1">VLAN</label>
+                <input type="number" className="w-full border rounded px-2 py-1 dark:bg-[#0a0a0a] dark:border-gray-700" value={provForm.vlan} onChange={(e) => setProvForm({ ...provForm, vlan: +e.target.value })} />
+              </div>
+              <div>
+                <label className="text-gray-500 block mb-1">Descricao</label>
+                <input className="w-full border rounded px-2 py-1 dark:bg-[#0a0a0a] dark:border-gray-700" value={provForm.descricao} onChange={(e) => setProvForm({ ...provForm, descricao: e.target.value })} />
+              </div>
+            </div>
+            <div className="mb-4">
+              <label className="text-gray-500 block mb-1">Template *</label>
+              <select
+                className="w-full border rounded-lg px-3 py-2 dark:bg-[#0a0a0a] dark:border-gray-700"
+                value={provForm.template_id || ''}
+                onChange={(e) => setProvForm({ ...provForm, template_id: +e.target.value })}
+              >
+                <option value="">Selecionar template</option>
+                {templates.map((t) => (
+                  <option key={t.id} value={t.id}>{t.name}</option>
+                ))}
+              </select>
+              {templates.length === 0 && (
+                <p className="text-xs text-orange-500 mt-1">Nenhum template para esta OLT. Cadastre em Configuracoes → OLTs → Templates.</p>
+              )}
+            </div>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setProvisionOpen(false)} className="px-4 py-2 text-sm border rounded-lg">Cancelar</button>
+              <button type="button" onClick={handlePreview} className="px-4 py-2 text-sm border border-[#F97316] text-[#F97316] rounded-lg">Ver Preview do Script</button>
+              <button type="button" onClick={handleProvision} disabled={provisionLoading} className="px-4 py-2 text-sm bg-[#DC2626] text-white rounded-lg disabled:opacity-50">
+                {provisionLoading ? 'Provisionando...' : 'Provisionar'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {previewOpen && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4">
+          <div className="bg-white dark:bg-[#111111] rounded-xl w-full max-w-lg p-6 border border-gray-200 dark:border-gray-800">
+            <h2 className="text-lg font-semibold mb-4">Preview do Script — {previewName}</h2>
+            <pre className="p-4 bg-gray-50 dark:bg-[#0a0a0a] rounded-lg text-xs font-mono max-h-64 overflow-auto whitespace-pre-wrap mb-6">
+              {previewScript}
+            </pre>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setPreviewOpen(false)} className="px-4 py-2 text-sm border rounded-lg">Fechar Preview</button>
+              <button type="button" onClick={handleProvision} disabled={provisionLoading} className="px-4 py-2 text-sm bg-[#DC2626] text-white rounded-lg disabled:opacity-50">
+                {provisionLoading ? 'Provisionando...' : 'Provisionar'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

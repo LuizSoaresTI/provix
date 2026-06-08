@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Patch, Param, Body, Query, Request, UseGuards } from '@nestjs/common';
+import { Controller, Get, Post, Patch, Param, Body, Query, Request, UseGuards, ParseIntPipe } from '@nestjs/common';
 import { InvoicesService } from './invoices.service';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { ProviderSlug } from '../../common/decorators/provider-slug.decorator';
@@ -21,7 +21,7 @@ export class InvoicesController {
   getStats(@ProviderSlug() slug: string) { return this.service.getMonthlyStats(slug); }
 
   @Get(':id')
-  findOne(@ProviderSlug() slug: string, @Param('id') id: string) { return this.service.findOne(slug, id); }
+  findOne(@ProviderSlug() slug: string, @Param('id', ParseIntPipe) id: number) { return this.service.findOne(slug, id); }
 
   @Post('generate')
   generate(@ProviderSlug() slug: string, @Body() dto: GenerateInvoiceDto, @Request() req: any) {
@@ -42,7 +42,7 @@ export class InvoicesController {
   }
 
   @Patch(':id/pay')
-  pay(@ProviderSlug() slug: string, @Param('id') id: string, @Body() dto: PayInvoiceDto, @Request() req: any) {
+  pay(@ProviderSlug() slug: string, @Param('id', ParseIntPipe) id: number, @Body() dto: PayInvoiceDto, @Request() req: any) {
     return this.service.payInvoice(slug, id, dto, {
       userId: req.user?.id,
       userName: req.user?.name,
@@ -51,7 +51,7 @@ export class InvoicesController {
   }
 
   @Patch(':id/cancel')
-  cancel(@ProviderSlug() slug: string, @Param('id') id: string) { return this.service.cancelInvoice(slug, id); }
+  cancel(@ProviderSlug() slug: string, @Param('id', ParseIntPipe) id: number) { return this.service.cancelInvoice(slug, id); }
 
   @Patch('update-overdue')
   updateOverdue(@ProviderSlug() slug: string) { return this.service.updateOverdueInvoices(slug); }

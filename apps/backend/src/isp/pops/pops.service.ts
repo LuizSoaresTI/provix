@@ -1,7 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
-import { v4 as uuidv4 } from 'uuid';
 import { CreatePopDto } from './dto/create-pop.dto';
 import { UpdatePopDto } from './dto/update-pop.dto';
 
@@ -14,7 +13,7 @@ export class PopsService {
     return this.dataSource.query(`SELECT * FROM \`${schema}\`.\`pops\` ORDER BY name ASC`);
   }
 
-  async findOne(providerSlug: string, id: string) {
+  async findOne(providerSlug: string, id: number | string) {
     const schema = `provix_isp_${providerSlug}`;
     const [pop] = await this.dataSource.query(`SELECT * FROM \`${schema}\`.\`pops\` WHERE id = ?`, [id]);
     if (!pop) throw new NotFoundException('POP não encontrado');
@@ -23,12 +22,11 @@ export class PopsService {
 
   async create(providerSlug: string, dto: CreatePopDto) {
     const schema = `provix_isp_${providerSlug}`;
-    const id = uuidv4();
-    await this.dataSource.query(
-      `INSERT INTO \`${schema}\`.\`pops\` (id, name, description, address, city, lat, lng) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      [id, dto.name, dto.description || null, dto.address || null, dto.city || null, dto.lat || null, dto.lng || null]
+    const result = await this.dataSource.query(
+      `INSERT INTO \`${schema}\`.\`pops\` (name, description, address, city, lat, lng) VALUES (?, ?, ?, ?, ?, ?)`,
+      [dto.name, dto.description || null, dto.address || null, dto.city || null, dto.lat || null, dto.lng || null]
     );
-    return this.findOne(providerSlug, id);
+    return this.findOne(providerSlug, result.insertId);
   }
 
   async update(providerSlug: string, id: string, dto: UpdatePopDto) {

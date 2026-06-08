@@ -3,7 +3,7 @@
 import { useEffect, useState, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { Plus, Search, Pencil, Users } from 'lucide-react';
-import { getClients, removeClient } from '@/lib/isp-api';
+import { getClients } from '@/lib/isp-api';
 import ClientStatusBadge from '@/components/clients/ClientStatusBadge';
 
 export default function ClientesPage() {
@@ -31,22 +31,38 @@ export default function ClientesPage() {
   }, [page, search, statusFilter]);
 
   useEffect(() => { fetch(); }, [fetch]);
-  useEffect(() => { const t = setTimeout(() => { setPage(1); fetch(); }, 400); return () => clearTimeout(t); }, [search, statusFilter]);
+  useEffect(() => {
+    const t = setTimeout(() => { setPage(1); fetch(); }, 400);
+    return () => clearTimeout(t);
+  }, [search, statusFilter]);
 
   return (
     <div>
-      <div className="flex items-center justify-between mb-6">
-        <h1 className="text-2xl font-bold">Clientes</h1>
-        <button onClick={() => router.push('/clientes/novo')} className="flex items-center gap-2 px-4 py-2 bg-primary hover:bg-primary-hover text-white rounded-md text-sm font-medium">
+      <div className="mb-6 flex items-center justify-between">
+        <h1 className="text-2xl font-bold" style={{ color: 'var(--foreground)' }}>Clientes</h1>
+        <button type="button" onClick={() => router.push('/clientes/novo')} className="btn-primary">
           <Plus size={16} /> Novo Cliente
         </button>
       </div>
-      <div className="flex gap-3 mb-4">
-        <div className="relative flex-1 max-w-sm">
-          <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
-          <input type="text" placeholder="Buscar..." value={search} onChange={(e) => setSearch(e.target.value)} className="w-full pl-9 pr-3 py-2 rounded-md border border-border bg-background text-sm focus:outline-none focus:ring-2 focus:ring-primary" />
+
+      <div className="mb-4 flex gap-3">
+        <div className="relative max-w-sm flex-1">
+          <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 provix-label" />
+          <input
+            type="text"
+            placeholder="Buscar..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            className="w-full rounded-lg border py-2 pl-9 pr-3 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--primary)]"
+            style={{ background: 'var(--card)', borderColor: 'var(--border)', color: 'var(--foreground)' }}
+          />
         </div>
-        <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="px-3 py-2 rounded-md border border-border bg-background text-sm">
+        <select
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value)}
+          className="rounded-lg border px-3 py-2 text-sm"
+          style={{ background: 'var(--card)', borderColor: 'var(--border)', color: 'var(--foreground)' }}
+        >
           <option value="">Todos</option>
           <option value="active">Ativo</option>
           <option value="inactive">Inativo</option>
@@ -54,38 +70,77 @@ export default function ClientesPage() {
           <option value="cancelled">Cancelado</option>
         </select>
       </div>
-      <div className="border border-border rounded-lg bg-card overflow-hidden">
-        <table className="w-full text-sm">
-          <thead><tr className="border-b border-border bg-muted/50">
-            <th className="text-left p-3 font-medium text-muted-foreground">Nome</th>
-            <th className="text-left p-3 font-medium text-muted-foreground">CPF/CNPJ</th>
-            <th className="text-left p-3 font-medium text-muted-foreground">E-mail</th>
-            <th className="text-left p-3 font-medium text-muted-foreground">Telefone</th>
-            <th className="text-left p-3 font-medium text-muted-foreground">Status</th>
-            <th className="text-left p-3 font-medium text-muted-foreground">Ações</th>
-          </tr></thead>
+
+      <div className="provix-table-wrap">
+        <table className="provix-table">
+          <thead>
+            <tr>
+              <th>Nome</th>
+              <th>CPF/CNPJ</th>
+              <th>E-mail</th>
+              <th>Telefone</th>
+              <th>Status</th>
+              <th>Acoes</th>
+            </tr>
+          </thead>
           <tbody>
-            {loading ? Array.from({length:5}).map((_,i) => <tr key={i} className="border-b border-border"><td colSpan={6} className="p-3"><div className="h-4 bg-muted rounded animate-pulse"></div></td></tr>) :
-            clients.length === 0 ? <tr><td colSpan={6} className="p-8 text-center text-muted-foreground"><Users size={40} className="mx-auto mb-2 opacity-50" />Nenhum cliente encontrado</td></tr> :
-            clients.map((c) => (
-              <tr key={c.id} className="border-b border-border last:border-0 hover:bg-muted/30">
-                <td className="p-3"><button onClick={() => router.push(`/clientes/${c.id}`)} className="font-medium text-primary hover:underline">{c.name}</button></td>
-                <td className="p-3 text-muted-foreground">{c.cpf_cnpj || '-'}</td>
-                <td className="p-3 text-muted-foreground">{c.email || '-'}</td>
-                <td className="p-3 text-muted-foreground">{c.whatsapp || c.phone || '-'}</td>
-                <td className="p-3"><ClientStatusBadge status={c.status} /></td>
-                <td className="p-3 flex gap-2">
-                  <button onClick={() => router.push(`/clientes/${c.id}/editar`)} className="p-1 hover:bg-accent rounded"><Pencil size={14} /></button>
+            {loading ? (
+              Array.from({ length: 5 }).map((_, i) => (
+                <tr key={i}><td colSpan={6} className="p-3"><div className="h-4 animate-pulse rounded" style={{ background: 'var(--muted)' }} /></td></tr>
+              ))
+            ) : clients.length === 0 ? (
+              <tr>
+                <td colSpan={6} className="p-8 text-center provix-label">
+                  <Users size={40} className="mx-auto mb-2 opacity-50" />
+                  Nenhum cliente encontrado
                 </td>
               </tr>
-            ))}
+            ) : (
+              clients.map((c) => (
+                <tr key={c.id}>
+                  <td>
+                    <button
+                      type="button"
+                      onClick={() => router.push(`/clientes/${c.id}`)}
+                      className="font-medium hover:underline"
+                      style={{ color: 'var(--foreground)' }}
+                    >
+                      {c.name}
+                    </button>
+                  </td>
+                  <td className="provix-label">{c.cpf_cnpj || '-'}</td>
+                  <td className="provix-label">{c.email || '-'}</td>
+                  <td className="provix-label">{c.whatsapp || c.phone || '-'}</td>
+                  <td><ClientStatusBadge status={c.status} /></td>
+                  <td>
+                    <button type="button" onClick={() => router.push(`/clientes/${c.id}/editar`)} className="btn-neutral p-1.5">
+                      <Pencil size={14} />
+                    </button>
+                  </td>
+                </tr>
+              ))
+            )}
           </tbody>
         </table>
       </div>
-      {totalPages > 1 && <div className="flex items-center justify-between mt-4">
-        <span className="text-sm text-muted-foreground">{total} cliente(s)</span>
-        <div className="flex gap-1">{Array.from({length: totalPages}, (_,i) => <button key={i} onClick={() => setPage(i+1)} className={`px-3 py-1 rounded text-sm ${page===i+1?'bg-primary text-white':'bg-muted hover:bg-accent'}`}>{i+1}</button>)}</div>
-      </div>}
+
+      {totalPages > 1 && (
+        <div className="mt-4 flex items-center justify-between">
+          <span className="text-sm provix-label">{total} cliente(s)</span>
+          <div className="flex gap-1">
+            {Array.from({ length: totalPages }, (_, i) => (
+              <button
+                key={i}
+                type="button"
+                onClick={() => setPage(i + 1)}
+                className={`rounded px-3 py-1 text-sm ${page === i + 1 ? 'btn-primary' : 'btn-neutral'}`}
+              >
+                {i + 1}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

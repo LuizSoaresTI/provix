@@ -24,6 +24,10 @@ import { PppoeModule } from './isp/pppoe/pppoe.module';
 import { OccurrencesModule } from './isp/occurrences/occurrences.module';
 import { SchedulerModule } from './isp/scheduler/scheduler.module';
 import { IspCompanyModule } from './isp/company/isp-company.module';
+import { MigrationsModule } from './super-admin/migrations/migrations.module';
+import { OltModule } from './isp/olt/olt.module';
+import { PortalModule } from './portal/portal.module';
+import { ReportsModule } from './isp/reports/reports.module';
 
 @Module({
   imports: [
@@ -69,6 +73,10 @@ import { IspCompanyModule } from './isp/company/isp-company.module';
     OccurrencesModule,
     SchedulerModule,
     IspCompanyModule,
+    MigrationsModule,
+    OltModule,
+    PortalModule,
+    ReportsModule,
   ],
 })
 export class AppModule {}

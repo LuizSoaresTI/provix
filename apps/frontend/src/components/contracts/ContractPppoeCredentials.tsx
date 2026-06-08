@@ -1,0 +1,142 @@
+'use client';
+
+import { useState } from 'react';
+import { updatePppoeCredentials } from '@/lib/isp-api';
+
+type Props = {
+  contractId: string;
+  username: string;
+  onUpdated: () => void;
+};
+
+export default function ContractPppoeCredentials({ contractId, username, onUpdated }: Props) {
+  const [loginModal, setLoginModal] = useState(false);
+  const [passwordModal, setPasswordModal] = useState(false);
+  const [newLogin, setNewLogin] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [loading, setLoading] = useState(false);
+
+  const handleChangeLogin = async () => {
+    if (!newLogin.trim()) {
+      alert('Informe o novo login');
+      return;
+    }
+    if (!confirm('O cliente sera desconectado e precisara reconectar com o novo login. Confirma?')) return;
+    setLoading(true);
+    try {
+      const r = await updatePppoeCredentials(contractId, { pppoe_username: newLogin.trim() });
+      if (r.data.mikrotikWarning) {
+        alert(`Credenciais atualizadas. Aviso Mikrotik: ${r.data.mikrotikWarning}`);
+      } else {
+        alert(r.data.message || 'Login PPPoE alterado com sucesso');
+      }
+      setLoginModal(false);
+      setNewLogin('');
+      onUpdated();
+    } catch (e: any) {
+      alert(e.response?.data?.message || 'Erro ao alterar login');
+    }
+    setLoading(false);
+  };
+
+  const handleChangePassword = async () => {
+    if (!newPassword.trim()) {
+      alert('Informe a nova senha');
+      return;
+    }
+    if (!confirm('O cliente sera desconectado e precisara reconectar com a nova senha. Confirma?')) return;
+    setLoading(true);
+    try {
+      const r = await updatePppoeCredentials(contractId, { pppoe_password: newPassword.trim() });
+      if (r.data.mikrotikWarning) {
+        alert(`Credenciais atualizadas. Aviso Mikrotik: ${r.data.mikrotikWarning}`);
+      } else {
+        alert(r.data.message || 'Senha PPPoE alterada com sucesso');
+      }
+      setPasswordModal(false);
+      setNewPassword('');
+      onUpdated();
+    } catch (e: any) {
+      alert(e.response?.data?.message || 'Erro ao alterar senha');
+    }
+    setLoading(false);
+  };
+
+  const btnClass = 'text-xs text-[#DC2626] underline disabled:opacity-50 ml-2';
+
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-x-8 gap-y-2">
+        <div className="flex items-center gap-1">
+          <span className="provix-label">Login PPPoE</span>
+          <span className="provix-value font-mono">{username || '-'}</span>
+          {username && (
+            <button type="button" onClick={() => setLoginModal(true)} className={btnClass}>
+              Alterar Login
+            </button>
+          )}
+        </div>
+        <div className="flex items-center gap-1">
+          <span className="provix-label">Senha PPPoE</span>
+          <span className="provix-value font-mono">••••••••</span>
+          {username && (
+            <button type="button" onClick={() => setPasswordModal(true)} className={btnClass}>
+              Alterar Senha
+            </button>
+          )}
+        </div>
+      </div>
+
+      {loginModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="bg-white dark:bg-[#111111] rounded-xl p-6 max-w-md w-full border border-gray-200 dark:border-gray-800 shadow-xl">
+            <h3 className="text-lg font-semibold mb-1">Alterar Login PPPoE</h3>
+            <p className="text-sm text-gray-500 mb-4">Login atual: <span className="font-mono">{username}</span></p>
+            <label className="block text-sm font-medium mb-1">Novo login</label>
+            <input
+              value={newLogin}
+              onChange={(e) => setNewLogin(e.target.value)}
+              className="w-full px-3 py-2 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-sm mb-4 font-mono"
+              autoFocus
+            />
+            <p className="text-xs text-amber-700 dark:text-amber-400 mb-4">
+              ATENCAO: O cliente sera desconectado e precisara reconectar com o novo login.
+            </p>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setLoginModal(false)} className="px-4 py-2 border border-gray-200 dark:border-gray-700 rounded-lg text-sm">Cancelar</button>
+              <button type="button" onClick={handleChangeLogin} disabled={loading} className="px-4 py-2 bg-[#DC2626] hover:bg-[#B91C1C] text-white rounded-lg text-sm disabled:opacity-50">
+                {loading ? 'Alterando...' : 'Alterar'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {passwordModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="bg-white dark:bg-[#111111] rounded-xl p-6 max-w-md w-full border border-gray-200 dark:border-gray-800 shadow-xl">
+            <h3 className="text-lg font-semibold mb-1">Alterar Senha PPPoE</h3>
+            <p className="text-sm text-gray-500 mb-4">Usuario: <span className="font-mono">{username}</span></p>
+            <label className="block text-sm font-medium mb-1">Nova senha</label>
+            <input
+              type="text"
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+              className="w-full px-3 py-2 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-sm mb-4 font-mono"
+              autoFocus
+            />
+            <p className="text-xs text-amber-700 dark:text-amber-400 mb-4">
+              ATENCAO: O cliente sera desconectado e precisara reconectar com a nova senha.
+            </p>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setPasswordModal(false)} className="px-4 py-2 border border-gray-200 dark:border-gray-700 rounded-lg text-sm">Cancelar</button>
+              <button type="button" onClick={handleChangePassword} disabled={loading} className="px-4 py-2 bg-[#DC2626] hover:bg-[#B91C1C] text-white rounded-lg text-sm disabled:opacity-50">
+                {loading ? 'Alterando...' : 'Alterar'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}

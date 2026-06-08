@@ -1,7 +1,6 @@
 import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
-import { v4 as uuidv4 } from 'uuid';
 import * as crypto from 'crypto';
 import { CreateNasDto } from './dto/create-nas.dto';
 import { UpdateNasDto } from './dto/update-nas.dto';
@@ -40,7 +39,7 @@ export class NasService {
     return this.dataSource.query(`SELECT id, name, type, host, is_active FROM \`${schema}\`.\`nas\` WHERE pop_id = ? AND is_active = 1`, [popId]);
   }
 
-  async findOne(providerSlug: string, id: string) {
+  async findOne(providerSlug: string, id: number | string) {
     const schema = `provix_isp_${providerSlug}`;
     const [nas] = await this.dataSource.query(`SELECT n.*, p.name as pop_name FROM \`${schema}\`.\`nas\` n LEFT JOIN \`${schema}\`.\`pops\` p ON n.pop_id = p.id WHERE n.id = ?`, [id]);
     if (!nas) throw new NotFoundException('NAS não encontrado');
@@ -49,14 +48,14 @@ export class NasService {
 
   async create(providerSlug: string, dto: CreateNasDto) {
     const schema = `provix_isp_${providerSlug}`;
-    const id = uuidv4();
     const encPass = dto.password ? this.encryptPassword(dto.password) : null;
     const encRadius = dto.radiusSecret ? this.encryptPassword(dto.radiusSecret) : null;
 
-    await this.dataSource.query(
-      `INSERT INTO \`${schema}\`.\`nas\` (id, pop_id, name, type, host, port, username, password_encrypted, radius_secret, radius_port, blocking_profile, blocking_pool, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [id, dto.popId || null, dto.name, dto.type, dto.host, dto.port || 8728, dto.username || null, encPass, encRadius, dto.radiusPort || 1812, dto.blockingProfile || 'bloqueio', dto.blockingPool || '10.24.0.0/22', dto.notes || null]
+    const result = await this.dataSource.query(
+      `INSERT INTO \`${schema}\`.\`nas\` (pop_id, name, type, host, port, username, password_encrypted, radius_secret, radius_port, blocking_profile, blocking_pool, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [dto.popId || null, dto.name, dto.type, dto.host, dto.port || 8728, dto.username || null, encPass, encRadius, dto.radiusPort || 1812, dto.blockingProfile || 'bloqueio', dto.blockingPool || '10.24.0.0/22', dto.notes || null]
     );
+    const id = result.insertId;
 
     // Se Mikrotik API, testar e configurar
     if (dto.type === 'mikrotik_api' && dto.username && dto.password) {
@@ -67,7 +66,7 @@ export class NasService {
 
         if (testResult.success) {
           await this.mikrotikService.ensureSuspensionSetup(dto.host, dto.port || 8728, dto.username, dto.password);
-          const plans = await this.dataSource.query(`SELECT name, download_mbps as downloadMbps, upload_mbps as uploadMbps FROM \`${schema}\`.\`service_plans\` WHERE is_active = 1`);
+          const plans = await this.dataSource.query(`SELECT name, download_mbps as downloadMbps, upload_mbps as uploadMbps, mikrotik_profile as mikrotikProfile FROM \`${schema}\`.\`service_plans\` WHERE is_active = 1`);
           if (plans.length > 0) await this.mikrotikService.syncPlans(dto.host, dto.port || 8728, dto.username, dto.password, plans);
           await this.dataSource.query(`UPDATE \`${schema}\`.\`nas\` SET last_sync_at = NOW() WHERE id = ?`, [id]);
         }
@@ -117,18 +116,14 @@ export class NasService {
     if (nas.type !== 'mikrotik_api') throw new BadRequestException('Sincronização disponível apenas para Mikrotik API');
     const password = this.decryptPassword(nas.password_encrypted);
     await this.mikrotikService.ensureSuspensionSetup(nas.host, nas.port, nas.username, password);
-    const plans = await this.dataSource.query(`SELECT name, download_mbps as downloadMbps, upload_mbps as uploadMbps FROM \`${schema}\`.\`service_plans\` WHERE is_active = 1`);
+    const plans = await this.dataSource.query(`SELECT name, download_mbps as downloadMbps, upload_mbps as uploadMbps, mikrotik_profile as mikrotikProfile FROM \`${schema}\`.\`service_plans\` WHERE is_active = 1`);
     const result = await this.mikrotikService.syncPlans(nas.host, nas.port, nas.username, password, plans);
     await this.dataSource.query(`UPDATE \`${schema}\`.\`nas\` SET last_sync_at = NOW() WHERE id = ?`, [id]);
     return result;
   }
 
   async syncProfiles(providerSlug: string, id: string) {
-    const nas = await this.findOne(providerSlug, id);
-    if (nas.type !== 'mikrotik_api') throw new BadRequestException('Sincronização disponível apenas para Mikrotik API');
-    const password = this.decryptPassword(nas.password_encrypted);
-    await this.mikrotikService.ensureSuspensionSetup(nas.host, nas.port, nas.username, password);
-    return { message: 'Perfis sincronizados com sucesso' };
+    return this.syncPlans(providerSlug, id);
   }
 
   async getSessions(providerSlug: string, id: string) {

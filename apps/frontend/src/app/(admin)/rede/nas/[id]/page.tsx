@@ -21,8 +21,17 @@ export default function NasDetailPage() {
   };
 
   const handleSync = async () => {
-    const r = await syncNasPlans(id as string);
-    alert(`${r.data.synced} plano(s) sincronizado(s)`);
+    try {
+      const r = await syncNasPlans(id as string);
+      const msg = r.data.message || `${r.data.synced} plano(s) sincronizado(s)`;
+      if (r.data.errors?.length) {
+        alert(`${msg}\n\nErros:\n${r.data.errors.join('\n')}`);
+      } else {
+        alert(msg);
+      }
+    } catch (e: any) {
+      alert(e.response?.data?.message || 'Erro ao sincronizar planos');
+    }
     load();
   };
 

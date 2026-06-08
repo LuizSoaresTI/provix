@@ -8,7 +8,19 @@ import { UpdateProviderDto } from './dto/update-provider.dto';
 import { CreatePlanDto } from './dto/create-plan.dto';
 import { UpdatePlanDto } from './dto/update-plan.dto';
 import { SchemaService } from '../database/schema.service';
+import { generateAdminPassword } from '../common/generate-password';
 import { v4 as uuidv4 } from 'uuid';
+
+export interface ProviderAdminAccess {
+  login: string;
+  email: string;
+  password: string;
+}
+
+export interface CreateProviderResult {
+  provider: Provider;
+  adminAccess: ProviderAdminAccess;
+}
 
 @Injectable()
 export class ProvidersService {
@@ -53,7 +65,14 @@ export class ProvidersService {
     return provider;
   }
 
-  async createProvider(dto: CreateProviderDto): Promise<Provider> {
+  async createProvider(dto: CreateProviderDto): Promise<CreateProviderResult> {
+    const adminPassword = generateAdminPassword();
+    const adminAccess: ProviderAdminAccess = {
+      login: `admin.${dto.slug}`,
+      email: `admin@${dto.slug}.local`,
+      password: adminPassword,
+    };
+
     const provider = this.providersRepository.create({
       id: uuidv4(),
       company_name: dto.name,
@@ -71,9 +90,9 @@ export class ProvidersService {
     });
 
     try {
+      await this.schemaService.createProviderSchema(dto.slug, adminPassword);
       const saved = await this.providersRepository.save(provider);
-      await this.schemaService.createProviderSchema(dto.slug, this.dataSource);
-      return saved;
+      return { provider: saved, adminAccess };
     } catch (error: any) {
       if (error.errno === 1062 || error.code === 'ER_DUP_ENTRY') {
         throw new ConflictException('Já existe um provedor com esses dados (CNPJ ou slug duplicado).');
@@ -157,6 +176,7 @@ export class ProvidersService {
     if (dto.maxClients !== undefined) plan.max_clients = dto.maxClients;
     if (dto.maxUsers !== undefined) plan.max_users = dto.maxUsers;
     if (dto.maxConnections !== undefined) plan.max_connections = dto.maxConnections;
+    if (dto.isActive !== undefined) plan.is_active = dto.isActive ? 1 : 0;
 
     return this.plansRepository.save(plan);
   }

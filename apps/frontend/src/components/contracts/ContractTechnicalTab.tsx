@@ -1,8 +1,11 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { Loader2, RefreshCw, Radio } from 'lucide-react';
+import { Loader2, RefreshCw, Activity, History, Wifi } from 'lucide-react';
 import { getPppoeSession, getPppoeHistory, syncPppoeLogs } from '@/lib/isp-api';
+import ContractOnuTab from './ContractOnuTab';
+import RemoteAccessModal from './RemoteAccessModal';
+import { TabBar } from '@/components/ui/TabBar';
 
 type SubTab = 'conexao' | 'logs' | 'fttx';
 
@@ -42,7 +45,13 @@ function getConnectionBadge(contractStatus: string, online: boolean) {
   );
 }
 
-export default function ContractTechnicalTab({ contractId }: { contractId: string }) {
+export default function ContractTechnicalTab({
+  contractId,
+  clientName,
+}: {
+  contractId: string;
+  clientName?: string;
+}) {
   const [subTab, setSubTab] = useState<SubTab>('conexao');
   const [session, setSession] = useState<any>(null);
   const [history, setHistory] = useState<any[]>([]);
@@ -51,6 +60,7 @@ export default function ContractTechnicalTab({ contractId }: { contractId: strin
   const [syncing, setSyncing] = useState(false);
   const [historyLimit, setHistoryLimit] = useState(50);
   const [sessionError, setSessionError] = useState('');
+  const [showRemoteAccessModal, setShowRemoteAccessModal] = useState(false);
 
   const loadSession = useCallback(async () => {
     setLoadingSession(true);
@@ -104,10 +114,10 @@ export default function ContractTechnicalTab({ contractId }: { contractId: strin
     }
   };
 
-  const subTabs: { id: SubTab; label: string }[] = [
-    { id: 'conexao', label: 'Conexão' },
-    { id: 'logs', label: 'Logs de Conexão' },
-    { id: 'fttx', label: 'FTTx / ONU' },
+  const subTabs = [
+    { id: 'conexao', label: 'Conexao', icon: Activity },
+    { id: 'logs', label: 'Logs de Conexao', icon: History },
+    { id: 'fttx', label: 'FTTx / ONU', icon: Wifi },
   ];
 
   const isSuspended = session?.contract_status === 'suspended';
@@ -115,25 +125,10 @@ export default function ContractTechnicalTab({ contractId }: { contractId: strin
 
   return (
     <div className="space-y-4">
-      <div className="flex gap-1 border-b border-gray-200 dark:border-gray-700">
-        {subTabs.map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            onClick={() => setSubTab(t.id)}
-            className={`px-3 py-2 text-sm font-medium border-b-2 -mb-px transition-colors ${
-              subTab === t.id
-                ? 'border-[#DC2626] text-[#DC2626]'
-                : 'border-transparent text-gray-500 hover:text-gray-700'
-            }`}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
+      <TabBar tabs={subTabs} active={subTab} onChange={(id) => setSubTab(id as SubTab)} />
 
       {subTab === 'conexao' && (
-        <div className="bg-white dark:bg-[#111111] border border-gray-200 dark:border-gray-800 rounded-xl p-5 text-sm">
+        <div className="provix-card text-sm">
           <div className="flex items-center justify-between mb-4">
             {loadingSession ? (
               <span className="flex items-center gap-2 text-gray-500">
@@ -152,7 +147,7 @@ export default function ContractTechnicalTab({ contractId }: { contractId: strin
               type="button"
               onClick={loadSession}
               disabled={loadingSession}
-              className="flex items-center gap-1 px-3 py-1.5 border border-gray-200 dark:border-gray-700 rounded-lg text-sm hover:bg-gray-50 dark:hover:bg-gray-800 disabled:opacity-50"
+              className="btn-neutral disabled:opacity-50"
             >
               <RefreshCw size={14} className={loadingSession ? 'animate-spin' : ''} />
               Atualizar
@@ -163,7 +158,28 @@ export default function ContractTechnicalTab({ contractId }: { contractId: strin
 
           {showSessionDetails ? (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div><span className="text-gray-500 block">IP atribuído</span><span className="font-mono">{session.ip_address || '—'}</span></div>
+              <div>
+                <span className="text-gray-500 block">IP atribuido</span>
+                {session.ip_address ? (
+                  <span
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => setShowRemoteAccessModal(true)}
+                    onKeyDown={(e) => e.key === 'Enter' && setShowRemoteAccessModal(true)}
+                    style={{
+                      cursor: 'pointer',
+                      color: '#F97316',
+                      textDecoration: 'underline',
+                      fontFamily: 'monospace',
+                    }}
+                    title="Clique para acessar o equipamento remotamente"
+                  >
+                    {session.ip_address}
+                  </span>
+                ) : (
+                  <span className="font-mono">—</span>
+                )}
+              </div>
               <div><span className="text-gray-500 block">Uptime</span><span>{session.uptime || (isSuspended && !session.online ? '—' : '—')}</span></div>
               <div><span className="text-gray-500 block">Interface / Caller-ID</span><span className="font-mono text-xs">{session.interface || '—'}</span></div>
               <div><span className="text-gray-500 block">Serviço PPPoE</span><span>{session.service || '—'}</span></div>
@@ -194,14 +210,14 @@ export default function ContractTechnicalTab({ contractId }: { contractId: strin
       )}
 
       {subTab === 'logs' && (
-        <div className="bg-white dark:bg-[#111111] border border-gray-200 dark:border-gray-800 rounded-xl p-5 text-sm">
+        <div className="provix-card text-sm">
           <div className="flex items-center justify-between mb-4">
             <h3 className="font-medium">Histórico de conexões</h3>
             <button
               type="button"
               onClick={handleSync}
               disabled={syncing || loadingHistory}
-              className="flex items-center gap-1 px-3 py-1.5 border border-gray-200 dark:border-gray-700 rounded-lg text-sm hover:bg-gray-50 dark:hover:bg-gray-800 disabled:opacity-50"
+              className="btn-neutral disabled:opacity-50"
             >
               <RefreshCw size={14} className={syncing ? 'animate-spin' : ''} />
               Sincronizar
@@ -217,16 +233,16 @@ export default function ContractTechnicalTab({ contractId }: { contractId: strin
           ) : (
             <>
               <div className="overflow-x-auto">
-                <table className="w-full text-sm">
+                <table className="provix-table">
                   <thead>
-                    <tr className="border-b border-gray-200 dark:border-gray-700 text-left text-gray-500">
-                      <th className="p-2">Conexão</th>
-                      <th className="p-2">Desconexão</th>
-                      <th className="p-2">Duração</th>
-                      <th className="p-2">IP</th>
-                      <th className="p-2">Download</th>
-                      <th className="p-2">Upload</th>
-                      <th className="p-2">Motivo</th>
+                    <tr>
+                      <th>Conexao</th>
+                      <th>Desconexao</th>
+                      <th>Duracao</th>
+                      <th>IP</th>
+                      <th>Download</th>
+                      <th>Upload</th>
+                      <th>Motivo</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -271,15 +287,15 @@ export default function ContractTechnicalTab({ contractId }: { contractId: strin
         </div>
       )}
 
-      {subTab === 'fttx' && (
-        <div className="bg-white dark:bg-[#111111] border border-gray-200 dark:border-gray-800 rounded-xl p-10 text-center">
-          <Radio className="mx-auto mb-4 text-gray-400" size={40} />
-          <h3 className="font-semibold text-lg mb-2">Integração OLT</h3>
-          <p className="text-gray-500 text-sm max-w-md mx-auto">
-            A integração com OLT ainda não está disponível nesta versão do Provix.
-          </p>
-          <p className="text-gray-400 text-xs mt-3">Em breve: Huawei · ZTE · Datacom · Intelbras</p>
-        </div>
+      {subTab === 'fttx' && <ContractOnuTab contractId={contractId} />}
+
+      {showRemoteAccessModal && session?.ip_address && (
+        <RemoteAccessModal
+          contractId={contractId}
+          clientIp={session.ip_address}
+          clientName={clientName}
+          onClose={() => setShowRemoteAccessModal(false)}
+        />
       )}
     </div>
   );

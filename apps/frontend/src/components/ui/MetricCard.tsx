@@ -11,26 +11,23 @@ interface MetricCardProps {
 }
 
 const colorMap = {
-  default: { icon: '#6b7280', bg: 'bg-gray-100 dark:bg-gray-800' },
-  green:   { icon: '#16a34a', bg: 'bg-green-50 dark:bg-green-950' },
-  red:     { icon: '#DC2626', bg: 'bg-red-50 dark:bg-red-950' },
-  amber:   { icon: '#d97706', bg: 'bg-amber-50 dark:bg-amber-950' },
+  default: 'provix-label',
+  green: 'text-green-600 dark:text-green-400',
+  red: 'text-red-600 dark:text-red-400',
+  amber: 'text-amber-600 dark:text-amber-400',
 };
 
 export function MetricCard({ title, value, icon, trend, color = 'default' }: MetricCardProps) {
   return (
-    <div className="bg-white dark:bg-[#111111] border border-gray-200 dark:border-gray-800 rounded-xl p-5">
-      <div className="flex items-center justify-between mb-3">
-        <span className="text-sm text-gray-500 dark:text-gray-400">{title}</span>
-        <div className={`w-9 h-9 rounded-lg flex items-center justify-center ${colorMap[color].bg}`}
-          style={{ color: colorMap[color].icon }}>
+    <div className="provix-card">
+      <div className="mb-3 flex items-center justify-between">
+        <span className="text-sm provix-label">{title}</span>
+        <div className={`flex h-9 w-9 items-center justify-center rounded-lg ${colorMap[color]}`} style={{ background: 'var(--muted)' }}>
           {icon}
         </div>
       </div>
-      <p className="text-2xl font-semibold text-gray-900 dark:text-gray-100">{value}</p>
-      {trend && (
-        <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">{trend.label}</p>
-      )}
+      <p className="text-2xl font-semibold" style={{ color: 'var(--foreground)' }}>{value}</p>
+      {trend && <p className="mt-1 text-xs provix-label">{trend.label}</p>}
     </div>
   );
 }

@@ -71,7 +71,7 @@ export default function PlanosPage() {
                 <div className="flex justify-between"><span className="text-muted-foreground">Max usuários</span><span>{plan.max_users}</span></div>
               </div>
               <button
-                onClick={() => router.push(`/planos/${plan.id}`)}
+                onClick={() => router.push(`/planos/${plan.id}/editar`)}
                 className="text-sm text-primary hover:underline"
               >
                 Editar plano →

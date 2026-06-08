@@ -1,7 +1,6 @@
 import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
-import { v4 as uuidv4 } from 'uuid';
 import { CreateServicePlanDto } from './dto/create-service-plan.dto';
 import { UpdateServicePlanDto } from './dto/update-service-plan.dto';
 
@@ -14,7 +13,7 @@ export class ServicePlansService {
     return this.dataSource.query(`SELECT * FROM \`${schema}\`.\`service_plans\` ORDER BY price ASC`);
   }
 
-  async findOne(providerSlug: string, id: string) {
+  async findOne(providerSlug: string, id: number | string) {
     const schema = `provix_isp_${providerSlug}`;
     const [plan] = await this.dataSource.query(`SELECT * FROM \`${schema}\`.\`service_plans\` WHERE id = ?`, [id]);
     if (!plan) throw new NotFoundException('Plano não encontrado');
@@ -23,21 +22,19 @@ export class ServicePlansService {
 
   async create(providerSlug: string, dto: CreateServicePlanDto) {
     const schema = `provix_isp_${providerSlug}`;
-    const id = uuidv4();
-
     if (dto.promoEnabled) {
       if (!dto.promoPrice || !dto.promoMonths) throw new BadRequestException('Promoção ativada exige valor promocional e duração em meses.');
       if (dto.promoPrice >= dto.price) throw new BadRequestException('Valor promocional deve ser menor que o valor normal.');
     }
 
-    await this.dataSource.query(
-      `INSERT INTO \`${schema}\`.\`service_plans\` (id, name, description, download_mbps, upload_mbps, price, promo_enabled, promo_price, promo_months, mikrotik_profile, early_payment_discount, is_active) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
-      [id, dto.name, dto.description || null, dto.downloadMbps, dto.uploadMbps, dto.price, dto.promoEnabled ? 1 : 0, dto.promoEnabled ? dto.promoPrice : null, dto.promoEnabled ? dto.promoMonths : null, dto.mikrotikProfile?.trim() || null, dto.earlyPaymentDiscount ?? null]
+    const result = await this.dataSource.query(
+      `INSERT INTO \`${schema}\`.\`service_plans\` (name, description, download_mbps, upload_mbps, price, promo_enabled, promo_price, promo_months, mikrotik_profile, early_payment_discount, is_active) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+      [dto.name, dto.description || null, dto.downloadMbps, dto.uploadMbps, dto.price, dto.promoEnabled ? 1 : 0, dto.promoEnabled ? dto.promoPrice : null, dto.promoEnabled ? dto.promoMonths : null, dto.mikrotikProfile?.trim() || null, dto.earlyPaymentDiscount ?? null]
     );
-    return this.findOne(providerSlug, id);
+    return this.findOne(providerSlug, result.insertId);
   }
 
-  async update(providerSlug: string, id: string, dto: UpdateServicePlanDto) {
+  async update(providerSlug: string, id: number, dto: UpdateServicePlanDto) {
     const schema = `provix_isp_${providerSlug}`;
     const existing = await this.findOne(providerSlug, id);
 
@@ -66,7 +63,7 @@ export class ServicePlansService {
     return this.findOne(providerSlug, id);
   }
 
-  async toggleStatus(providerSlug: string, id: string) {
+  async toggleStatus(providerSlug: string, id: number) {
     const schema = `provix_isp_${providerSlug}`;
     const plan = await this.findOne(providerSlug, id);
     await this.dataSource.query(`UPDATE \`${schema}\`.\`service_plans\` SET is_active = ? WHERE id = ?`, [plan.is_active ? 0 : 1, id]);

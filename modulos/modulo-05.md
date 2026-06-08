@@ -61,11 +61,22 @@
 - Rate-limit: `{download}M/{upload}M`
 - Se não há planos cadastrados, retorna 0 sincronizados (esperado)
 
-### Fluxo futuro (preparado mas não ativado neste módulo):
-- Contrato INATIVO → secret PPPoE criado + DESABILITADO
-- Contrato ATIVO → secret HABILITADO + profile do plano
-- Contrato SUSPENSO → profile muda para BLOQUEIO + sessão derrubada
-- Contrato REATIVADO → profile restaurado + sessão derrubada para reconectar
+### Fluxo de contrato (implementado):
+- Contrato INATIVO → secret PPPoE criado/habilitado ao ativar (`syncPppoeSecret` enable=true)
+- Contrato ATIVO → secret habilitado com profile do plano
+- Contrato SUSPENSO → profile muda para `suspenso` + sessao derrubada
+- Contrato REATIVADO (suspenso→ativo) → profile restaurado + sessao derrubada
+- Contrato CANCELADO → pode ser restaurado para INATIVO via `POST .../reactivate`
+- Troca login/senha PPPoE → atualiza Mikrotik + derruba sessao
+
+---
+
+## Atualizacao 08/06/2026
+
+Ver `modulo-05-atualizacao-pppoe-reativacao.md` para detalhes de:
+- Correcao ativacao PPPoE no Mikrotik
+- Reativacao de contrato cancelado (volta como inactive)
+- Troca de login e senha PPPoE na aba Servico
 
 ---
 

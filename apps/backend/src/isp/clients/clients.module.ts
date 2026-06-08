@@ -9,6 +9,7 @@ import { ActivityLogsService } from './activity-logs/activity-logs.service';
 import { ActivityLogsController } from './activity-logs/activity-logs.controller';
 import { ClientBillingService } from './client-billing.service';
 import { ClientBillingController } from './client-billing.controller';
+import { SearchController } from './search.controller';
 import { GatewaysModule } from '../gateways/gateways.module';
 import { IspCompanyModule } from '../company/isp-company.module';
 
@@ -27,6 +28,7 @@ import { IspCompanyModule } from '../company/isp-company.module';
     NotesController,
     ActivityLogsController,
     ClientBillingController,
+    SearchController,
   ],
   exports: [ClientsService, ActivityLogsService],
 })

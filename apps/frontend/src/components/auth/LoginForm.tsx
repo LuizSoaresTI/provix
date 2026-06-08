@@ -6,6 +6,7 @@ import { Eye, EyeOff, Loader2, Mail, Lock } from 'lucide-react';
 import api from '@/lib/api';
 import { setToken, setUser } from '@/lib/auth';
 import { AuthResponse } from '@/types';
+import { NocBrandLogo } from '@/components/layout/NocBrandLogo';
 
 export default function LoginForm() {
   const [email, setEmail] = useState('');
@@ -15,6 +16,8 @@ export default function LoginForm() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const router = useRouter();
+  const version = process.env.NEXT_PUBLIC_APP_VERSION || '1.0.0-beta';
+  const year = new Date().getFullYear();
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -39,7 +42,7 @@ export default function LoginForm() {
   };
 
   return (
-    <div className="min-h-screen flex">
+    <div className="flex min-h-screen">
       {/* Lado esquerdo — desktop */}
       <div className="hidden lg:flex lg:w-2/5 flex-col items-center justify-center bg-[#0a0a0a] p-12 relative overflow-hidden">
         <div className="absolute inset-0 opacity-5">
@@ -54,7 +57,8 @@ export default function LoginForm() {
       </div>
 
       {/* Lado direito — formulário */}
-      <div className="flex-1 flex items-center justify-center p-8 bg-white dark:bg-[#111111]">
+      <div className="flex min-h-screen flex-1 flex-col bg-white p-8 dark:bg-[#111111]">
+        <div className="flex w-full flex-1 items-center justify-center">
         <div className="w-full max-w-sm">
           {/* Logo mobile */}
           <div className="lg:hidden text-center mb-8">
@@ -90,16 +94,18 @@ export default function LoginForm() {
 
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
-              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Email</label>
+              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                {loginType === 'provider' ? 'Email ou login' : 'Email'}
+              </label>
               <div className="relative">
                 <Mail size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
                 <input
-                  type="email"
+                  type={loginType === 'provider' ? 'text' : 'email'}
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   required
                   className="w-full pl-10 pr-3 py-2.5 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 text-sm focus:outline-none focus:ring-2 focus:ring-[#DC2626] focus:border-transparent"
-                  placeholder="seu@email.com"
+                  placeholder={loginType === 'provider' ? 'admin.bflink ou admin@bflink.local' : 'seu@email.com'}
                 />
               </div>
             </div>
@@ -139,6 +145,20 @@ export default function LoginForm() {
               {loading ? <Loader2 className="animate-spin h-4 w-4" /> : 'Entrar'}
             </button>
           </form>
+        </div>
+        </div>
+
+        <div
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'flex-end',
+            paddingTop: '32px',
+            marginTop: 'auto',
+          }}
+        >
+          <NocBrandLogo showVersion version={version} year={year} />
         </div>
       </div>
     </div>

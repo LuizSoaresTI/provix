@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Patch, Delete, Param, Body, Query, Request, UseGuards } from '@nestjs/common';
+import { Controller, Get, Post, Patch, Delete, Param, Body, Query, Request, UseGuards, ParseIntPipe } from '@nestjs/common';
 import { ClientsService } from './clients.service';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { ProviderSlug } from '../../common/decorators/provider-slug.decorator';
@@ -26,7 +26,7 @@ export class ClientsController {
   }
 
   @Get(':id')
-  findOne(@ProviderSlug() slug: string, @Param('id') id: string) {
+  findOne(@ProviderSlug() slug: string, @Param('id', ParseIntPipe) id: number) {
     return this.clientsService.findOne(slug, id);
   }
 
@@ -36,12 +36,12 @@ export class ClientsController {
   }
 
   @Patch(':id')
-  update(@ProviderSlug() slug: string, @Param('id') id: string, @Body() dto: UpdateClientDto) {
+  update(@ProviderSlug() slug: string, @Param('id', ParseIntPipe) id: number, @Body() dto: UpdateClientDto) {
     return this.clientsService.update(slug, id, dto);
   }
 
   @Delete(':id')
-  remove(@ProviderSlug() slug: string, @Param('id') id: string) {
+  remove(@ProviderSlug() slug: string, @Param('id', ParseIntPipe) id: number) {
     return this.clientsService.remove(slug, id);
   }
 }

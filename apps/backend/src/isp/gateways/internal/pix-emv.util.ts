@@ -61,8 +61,8 @@ export function formatPixKeyForEmv(pixKey: string, pixKeyType: string): string {
   return key;
 }
 
-export function buildInvoiceTxId(invoiceId: string): string {
-  const clean = invoiceId.replace(/-/g, '').toUpperCase();
+export function buildInvoiceTxId(invoiceId: string | number): string {
+  const clean = String(invoiceId).replace(/-/g, '').toUpperCase();
   return clean.replace(/[^a-zA-Z0-9]/g, '').slice(0, 25);
 }
 

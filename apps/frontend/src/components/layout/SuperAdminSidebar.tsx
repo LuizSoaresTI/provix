@@ -3,13 +3,15 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useAuth } from '@/hooks/useAuth';
-import { LayoutDashboard, Building2, CreditCard, Receipt, Settings, LogOut } from 'lucide-react';
+import { LayoutDashboard, Building2, CreditCard, Receipt, Settings, LogOut, Database, Book } from 'lucide-react';
 
 const menuItems = [
   { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { href: '/provedores', label: 'Provedores', icon: Building2 },
   { href: '/planos', label: 'Planos SaaS', icon: CreditCard },
   { href: '/faturamento', label: 'Faturamento', icon: Receipt },
+  { href: '/super-admin/migrations', label: 'Migrations', icon: Database },
+  { href: '/super-admin/configuracoes/manual', label: 'Manual Dev', icon: Book },
   { href: '/configuracoes', label: 'Configuracoes', icon: Settings },
 ];
 

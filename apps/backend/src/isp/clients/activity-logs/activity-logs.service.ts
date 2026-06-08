@@ -3,8 +3,8 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 
 export interface ActivityLogData {
-  clientId?: string;
-  contractId?: string;
+  clientId?: number | string;
+  contractId?: number | string;
   application?: string;
   userId?: string;
   userName?: string;

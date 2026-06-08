@@ -7,19 +7,22 @@ import api, {
   generateClientPix,
   generateHybridBoleto,
   getAsaasConfig,
+  getCarnePrintData,
   getInternalConfig,
   getClientBilling,
   getInvoiceReceipt,
   manualPayInvoice,
   updateInvoiceDueDate,
 } from '@/lib/api';
+import { printCarneCompleto } from '@/lib/carne-print';
 import { getUser } from '@/lib/auth';
 import { InvoiceReceiptModal, type ReceiptData } from '@/components/clients/InvoiceReceiptModal';
 import { HybridBoletoModal, type HybridBoletoData } from '@/components/clients/HybridBoletoModal';
+import { CarneModal } from '@/components/clients/CarneModal';
 
 type Invoice = {
-  id: string;
-  contract_id: string;
+  id: string | number;
+  contract_id: string | number;
   plan_name: string;
   total: number;
   due_date: string;
@@ -39,11 +42,13 @@ type Invoice = {
 type Props = {
   clientId: string;
   clientName: string;
-  contracts: { id: string; plan_name?: string; status?: string }[];
+  contracts: { id: string | number; plan_name?: string; status?: string; pppoe_username?: string }[];
 };
 
 const fmt = (v: number) =>
   new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(v);
+
+const shortId = (id: string | number) => String(id).slice(0, 8);
 
 function statusBadge(status: string) {
   const map: Record<string, string> = {
@@ -89,6 +94,7 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
   const [receiptData, setReceiptData] = useState<ReceiptData | null>(null);
   const [showReceipt, setShowReceipt] = useState(false);
   const [hybridBoletoData, setHybridBoletoData] = useState<HybridBoletoData | null>(null);
+  const [carneModal, setCarneModal] = useState(false);
 
   const role = getUser()?.role;
   const canFinancial = role === 'admin' || role === 'financial';
@@ -133,7 +139,9 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
   const chargeableInvoices = invoices.filter(isChargeable);
 
   const selectedInvoice =
-    chargeableInvoices.find((i) => i.id === selectedInvoiceId) || chargeableInvoices[0] || null;
+    chargeableInvoices.find((i) => String(i.id) === String(selectedInvoiceId)) ||
+    chargeableInvoices[0] ||
+    null;
 
   const gatewayReady =
     (gateway === 'internal' && internalOk) ||
@@ -146,7 +154,9 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
       return;
     }
     setSelectedInvoiceId((prev) =>
-      chargeableInvoices.some((i) => i.id === prev) ? prev : chargeableInvoices[0].id,
+      chargeableInvoices.some((i) => String(i.id) === String(prev))
+        ? prev
+        : String(chargeableInvoices[0].id),
     );
   }, [invoices, contractFilter]);
 
@@ -158,7 +168,15 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
     }
     setBusy(true);
     try {
-      await generateClientPix(clientId, { invoice_id: target.id, gateway });
+      const res = await generateClientPix(clientId, { invoice_id: target.id, gateway });
+      setPixModal({
+        ...target,
+        gateway,
+        payment_method: 'pix',
+        gateway_charge_id: res.data.tx_id,
+        pix_qrcode: res.data.qrcode,
+        pix_qrcode_image: res.data.qrcode_image,
+      });
       load();
     } catch (e: any) {
       alert(e.response?.data?.message || 'Erro ao gerar PIX');
@@ -262,7 +280,45 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
     setBusy(false);
   };
 
-  const handleViewReceipt = async (invoiceId: string) => {
+  const resolveCarneContractId = () => {
+    if (contractFilter) return String(contractFilter);
+    if (contracts.length === 1) return String(contracts[0].id);
+    return '';
+  };
+
+  const handlePrintCarne = async () => {
+    const contractId = resolveCarneContractId();
+    if (!contractId) {
+      alert('Selecione um contrato no filtro para imprimir o carne');
+      return;
+    }
+    setBusy(true);
+    try {
+      const { data } = await getCarnePrintData(contractId);
+      const boletos = (data.parcelas || []).map((p: any, idx: number) => ({
+        invoice_id: p.invoice_id,
+        client_name: data.cover.client_name,
+        client_document: data.cover.client_document,
+        plan_name: data.cover.plan_name,
+        amount: p.amount,
+        due_date: p.due_date,
+        pix_qrcode: p.pix_qrcode,
+        pix_qrcode_image: p.pix_qrcode_image,
+        provider_trade_name: data.cover.provider_trade_name,
+        provider_name: data.cover.provider_name,
+        provider_cnpj: data.cover.provider_cnpj,
+        provider_phone: data.cover.provider_phone,
+        provider_logo: data.cover.provider_logo,
+        parcela_numero: idx + 1,
+      }));
+      printCarneCompleto(clientName, data.cover, boletos);
+    } catch (e: any) {
+      alert(e.response?.data?.message || 'Erro ao preparar impressao do carne');
+    }
+    setBusy(false);
+  };
+
+  const handleViewReceipt = async (invoiceId: string | number) => {
     setBusy(true);
     try {
       const { data } = await getInvoiceReceipt(clientId, invoiceId);
@@ -308,7 +364,7 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
           )}
           <button
             onClick={() => handleGeneratePix()}
-            disabled={busy || !selectedInvoice || !gatewayReady}
+            disabled={busy || !selectedInvoice || !gatewayReady || (selectedInvoice && hasCharge(selectedInvoice))}
             className="px-3 py-2 bg-[#DC2626] hover:bg-[#B91C1C] text-white rounded-lg text-sm font-medium disabled:opacity-50"
           >
             Gerar PIX
@@ -321,6 +377,30 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
             >
               Gerar Boleto PIX
             </button>
+          )}
+          {internalOk && contracts.length > 0 && (
+            <>
+              <button
+                onClick={() => {
+                  if (!resolveCarneContractId()) {
+                    alert('Selecione um contrato no filtro para gerar o carne');
+                    return;
+                  }
+                  setCarneModal(true);
+                }}
+                disabled={busy}
+                className="px-3 py-2 border border-[#DC2626] text-[#DC2626] rounded-lg text-sm font-medium disabled:opacity-50"
+              >
+                Gerar Carne
+              </button>
+              <button
+                onClick={handlePrintCarne}
+                disabled={busy}
+                className="px-3 py-2 bg-[#DC2626] hover:bg-[#B91C1C] text-white rounded-lg text-sm font-medium disabled:opacity-50"
+              >
+                Imprimir Carne (com capa)
+              </button>
+            </>
           )}
           {canFinancial && gateway !== 'internal' && (efiOk || asaasOk) && (
             <button
@@ -349,7 +429,7 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
           <option value="">Todos</option>
           {contracts.map((c) => (
             <option key={c.id} value={c.id}>
-              {c.plan_name || c.id.slice(0, 8)} — {c.status}
+              {c.id} - {c.pppoe_username || '—'}
             </option>
           ))}
         </select>
@@ -513,7 +593,7 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
           <div className="bg-white dark:bg-[#111111] rounded-xl p-6 max-w-md w-full" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between mb-4">
               <h4 className="font-semibold">
-                PIX — Fatura #{pixModal.id.slice(0, 8)} — {fmt(+pixModal.total)}
+                PIX — Fatura #{shortId(pixModal.id)} — {fmt(+pixModal.total)}
               </h4>
               {pixModal.status === 'paid' && (
                 <span className="px-2 py-0.5 rounded text-xs font-medium bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-300">
@@ -591,7 +671,7 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4" onClick={() => setBoletoModal(null)}>
           <div className="bg-white dark:bg-[#111111] rounded-xl p-6 max-w-md w-full" onClick={(e) => e.stopPropagation()}>
             <h4 className="font-semibold mb-4">
-              Boleto — Fatura #{boletoModal.id.slice(0, 8)} — {fmt(+boletoModal.total)}
+              Boleto — Fatura #{shortId(boletoModal.id)} — {fmt(+boletoModal.total)}
             </h4>
             <p className="text-xs text-gray-500 mb-1">Linha digitavel</p>
             <div className="flex gap-2 mb-4">
@@ -623,7 +703,7 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
       {payModal && (
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4" onClick={() => setPayModal(null)}>
           <div className="bg-white dark:bg-[#111111] rounded-xl p-6 max-w-sm w-full" onClick={(e) => e.stopPropagation()}>
-            <h4 className="font-semibold mb-4">Baixa Manual — Fatura #{payModal.id.slice(0, 8)}</h4>
+            <h4 className="font-semibold mb-4">Baixa Manual — Fatura #{shortId(payModal.id)}</h4>
             <p className="text-sm mb-2">Valor: {fmt(+payModal.total)}</p>
             <label className="block text-sm font-medium mb-1">Data do pagamento</label>
             <input type="date" value={paidAt} onChange={(e) => setPaidAt(e.target.value)} className={`${inp} w-full mb-4`} />
@@ -682,6 +762,21 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
             </div>
           </div>
         </div>
+      )}
+
+      {carneModal && (
+        <CarneModal
+          open={carneModal}
+          onClose={() => {
+            setCarneModal(false);
+            load();
+          }}
+          contractId={resolveCarneContractId()}
+          clientId={clientId}
+          clientName={clientName}
+          mode="manual"
+          onSuccess={() => load()}
+        />
       )}
     </div>
   );

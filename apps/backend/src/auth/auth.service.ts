@@ -53,8 +53,8 @@ export class AuthService {
     for (const provider of activeProviders) {
       try {
         const users = await this.dataSource.query(
-          `SELECT * FROM \`${provider.db_schema}\`.isp_users WHERE email = ? AND (COALESCE(active, is_active) = 1)`,
-          [email],
+          `SELECT * FROM \`${provider.db_schema}\`.isp_users WHERE (email = ? OR login = ?) AND (COALESCE(active, is_active) = 1)`,
+          [email, email],
         );
 
         if (users && users.length > 0) {

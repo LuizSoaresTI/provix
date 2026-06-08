@@ -1,14 +1,16 @@
-import { IsOptional, IsString } from 'class-validator';
+import { IsOptional, IsString, IsInt } from 'class-validator';
+import { Type } from 'class-transformer';
 
 export class CreateOccurrenceServiceOrderDto {
-  @IsString()
-  contractId: string;
+  @IsInt()
+  @Type(() => Number)
+  contractId: number;
 
   @IsString()
   reason: string;
 
   @IsOptional() @IsString() complaint?: string;
-  @IsOptional() @IsString() technicianId?: string;
+  @IsOptional() @IsInt() @Type(() => Number) technicianId?: number;
   @IsOptional() @IsString() scheduledAt?: string;
   @IsOptional() @IsString() vehicle?: string;
   @IsOptional() @IsString() vehicleKm?: string;

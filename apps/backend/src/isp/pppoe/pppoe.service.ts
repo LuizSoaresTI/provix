@@ -27,7 +27,7 @@ export class PppoeService {
     ]).toString();
   }
 
-  private async getContract(slug: string, contractId: string) {
+  private async getContract(slug: string, contractId: number | string) {
     const [contract] = await this.dataSource.query(
       `SELECT id, pppoe_username, pppoe_password, status, nas_id, pop_id
        FROM \`${this.schema(slug)}\`.\`contracts\` WHERE id = ?`,
@@ -73,7 +73,7 @@ export class PppoeService {
     };
   }
 
-  async getActiveSession(slug: string, contractId: string) {
+  async getActiveSession(slug: string, contractId: number | string) {
     const contract = await this.getContract(slug, contractId);
 
     if (!contract.pppoe_username) {
@@ -147,7 +147,7 @@ export class PppoeService {
 
   private async upsertActiveSession(
     slug: string,
-    contractId: string,
+    contractId: number | string,
     username: string,
     session: {
       address?: string;
@@ -207,7 +207,7 @@ export class PppoeService {
     }
   }
 
-  async syncLogs(slug: string, contractId: string) {
+  async syncLogs(slug: string, contractId: number | string) {
     const contract = await this.getContract(slug, contractId);
     if (!contract.pppoe_username) {
       return { synced: 0, message: 'Sem login PPPoE' };
@@ -293,7 +293,7 @@ export class PppoeService {
 
   async recordSuspensionSession(
     slug: string,
-    contractId: string,
+    contractId: number | string,
     pppoeUsername: string,
     nas: { id: string; host: string; port: number; username: string },
     password: string,
@@ -361,7 +361,7 @@ export class PppoeService {
     );
   }
 
-  async recordReactivationSession(slug: string, contractId: string) {
+  async recordReactivationSession(slug: string, contractId: number | string) {
     const s = this.schema(slug);
     const [blockSession] = await this.dataSource.query(
       `SELECT id, connected_at FROM \`${s}\`.\`pppoe_sessions\`
@@ -388,7 +388,7 @@ export class PppoeService {
     );
   }
 
-  private async getLastOpenSession(slug: string, contractId: string) {
+  private async getLastOpenSession(slug: string, contractId: number | string) {
     const [row] = await this.dataSource.query(
       `SELECT ip_address, interface, service, profile FROM \`${this.schema(slug)}\`.\`pppoe_sessions\`
        WHERE contract_id = ? AND disconnected_at IS NULL
@@ -398,7 +398,7 @@ export class PppoeService {
     return row || null;
   }
 
-  async getSessionHistory(slug: string, contractId: string, limit = 50) {
+  async getSessionHistory(slug: string, contractId: number | string, limit = 50) {
     await this.getContract(slug, contractId);
     const sessions = await this.dataSource.query(
       `SELECT id, ip_address, interface, service, profile, connected_at, disconnected_at,

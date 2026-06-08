@@ -1,4 +1,4 @@
-import { IsString, IsNumber, IsOptional, Min } from 'class-validator';
+import { IsString, IsNumber, IsOptional, IsBoolean, Min } from 'class-validator';
 import { Type } from 'class-transformer';
 
 export class UpdatePlanDto {
@@ -40,4 +40,8 @@ export class UpdatePlanDto {
   @IsNumber()
   @Type(() => Number)
   maxConnections?: number;
+
+  @IsOptional()
+  @IsBoolean()
+  isActive?: boolean;
 }

@@ -138,6 +138,18 @@ Validar Apache: Alias `/uploads` apontando para `/var/www/provix/uploads`.
 
 ---
 
+## Correcoes posteriores
+
+### Historico — usuario e IP na geracao de fatura (05/06/2026)
+
+Detalhes em [`correcao-historico-usuario-ip-jun-2026.md`](./correcao-historico-usuario-ip-jun-2026.md).
+
+- Fatura gerada manualmente passa a registrar usuario logado e IP
+- Baixa manual na aba Financeiro do cliente passa a registrar IP
+- Registros antigos nao sao alterados retroativamente
+
+---
+
 ## Pendencias / observacoes
 
 - Configuracao Apache (`Alias /uploads`) deve ser feita manualmente no servidor se ainda nao existir

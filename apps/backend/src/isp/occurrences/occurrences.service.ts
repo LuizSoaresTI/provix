@@ -29,7 +29,7 @@ export class OccurrencesService {
     ].join('');
   }
 
-  async getContractData(slug: string, contractId: string) {
+  async getContractData(slug: string, contractId: number | string) {
     const s = this.schema(slug);
     const [data] = await this.dataSource.query(
       `SELECT
@@ -88,6 +88,28 @@ export class OccurrencesService {
     );
   }
 
+  async findByClient(slug: string, clientId: string) {
+    const s = this.schema(slug);
+    return this.dataSource.query(
+      `SELECT
+        o.*,
+        u.name          AS opened_by_name,
+        uc.name         AS closed_by_name,
+        sp.name         AS plan_name,
+        ct.status       AS contract_status,
+        (SELECT COUNT(*) FROM \`${s}\`.occurrence_service_orders
+         WHERE occurrence_id = o.id) AS service_orders_count
+      FROM \`${s}\`.occurrences o
+      JOIN \`${s}\`.contracts ct ON ct.id = o.contract_id
+      JOIN \`${s}\`.service_plans sp ON sp.id = ct.service_plan_id
+      LEFT JOIN \`${s}\`.isp_users u ON u.id = o.opened_by
+      LEFT JOIN \`${s}\`.isp_users uc ON uc.id = o.closed_by
+      WHERE ct.client_id = ?
+      ORDER BY o.created_at DESC`,
+      [clientId],
+    );
+  }
+
   async findOne(slug: string, id: number) {
     const s = this.schema(slug);
     const [occ] = await this.dataSource.query(
@@ -102,7 +124,7 @@ export class OccurrencesService {
     return occ;
   }
 
-  async create(slug: string, contractId: string, dto: CreateOccurrenceDto, userId?: string, ipAddress?: string) {
+  async create(slug: string, contractId: number | string, dto: CreateOccurrenceDto, userId?: string, ipAddress?: string) {
     const s = this.schema(slug);
     const number = this.generateNumber();
     const contractData = await this.getContractData(slug, contractId);

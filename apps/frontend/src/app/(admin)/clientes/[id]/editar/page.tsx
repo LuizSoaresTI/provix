@@ -1,74 +1,311 @@
 'use client';
+
 import { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { Loader2 } from 'lucide-react';
 import { getClient, updateClient } from '@/lib/isp-api';
 
+type ClientForm = {
+  name: string;
+  cpfCnpj: string;
+  email: string;
+  phone: string;
+  whatsapp: string;
+  birthDate: string;
+  status: string;
+  addressStreet: string;
+  addressNumber: string;
+  addressComplement: string;
+  addressNeighborhood: string;
+  addressCity: string;
+  addressState: string;
+  addressZip: string;
+  notes: string;
+};
+
+const emptyForm: ClientForm = {
+  name: '',
+  cpfCnpj: '',
+  email: '',
+  phone: '',
+  whatsapp: '',
+  birthDate: '',
+  status: 'active',
+  addressStreet: '',
+  addressNumber: '',
+  addressComplement: '',
+  addressNeighborhood: '',
+  addressCity: '',
+  addressState: '',
+  addressZip: '',
+  notes: '',
+};
+
 export default function EditarClientePage() {
   const { id } = useParams();
   const router = useRouter();
   const [loading, setLoading] = useState(false);
-  const [form, setForm] = useState<any>(null);
+  const [form, setForm] = useState<ClientForm | null>(null);
 
   useEffect(() => {
-    if (id) getClient(id as string).then(r => {
-      const c = r.data;
-      setForm({
-        name: c.name || '', cpfCnpj: c.cpf_cnpj || '',
-        email: c.email || '', phone: c.phone || '',
-        whatsapp: c.whatsapp || '', status: c.status || 'active',
-        notes: c.notes || '',
-      });
-    }).catch(() => {});
+    if (!id) return;
+    getClient(id as string)
+      .then((r) => {
+        const c = r.data;
+        setForm({
+          name: c.name || '',
+          cpfCnpj: c.cpf_cnpj || '',
+          email: c.email || '',
+          phone: c.phone || '',
+          whatsapp: c.whatsapp || '',
+          birthDate: c.birth_date ? String(c.birth_date).split('T')[0] : '',
+          status: c.status || 'active',
+          addressStreet: c.address_street || '',
+          addressNumber: c.address_number || '',
+          addressComplement: c.address_complement || '',
+          addressNeighborhood: c.address_neighborhood || '',
+          addressCity: c.address_city || '',
+          addressState: c.address_state || '',
+          addressZip: c.address_zip || '',
+          notes: c.notes || '',
+        });
+      })
+      .catch(() => {});
   }, [id]);
+
+  const set = (k: keyof ClientForm, v: string) =>
+    setForm((f) => (f ? { ...f, [k]: v } : f));
+
+  const handleCepSearch = async () => {
+    if (!form) return;
+    const cep = form.addressZip.replace(/\D/g, '');
+    if (cep.length !== 8) return;
+    try {
+      const r = await fetch(`https://viacep.com.br/ws/${cep}/json/`);
+      const d = await r.json();
+      if (!d.erro) {
+        setForm((f) =>
+          f
+            ? {
+                ...f,
+                addressStreet: d.logradouro || f.addressStreet,
+                addressNeighborhood: d.bairro || f.addressNeighborhood,
+                addressCity: d.localidade || f.addressCity,
+                addressState: d.uf || f.addressState,
+              }
+            : f,
+        );
+      }
+    } catch {
+      /* ignore */
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!form) return;
     setLoading(true);
     try {
       await updateClient(id as string, form);
       router.push(`/clientes/${id}`);
-    } catch (err) { setLoading(false); }
+    } catch (err: unknown) {
+      const message =
+        err && typeof err === 'object' && 'response' in err
+          ? (err as { response?: { data?: { message?: string } } }).response?.data?.message
+          : undefined;
+      alert(message || 'Erro ao salvar cliente');
+      setLoading(false);
+    }
   };
 
-  if (!form) return <div className="flex justify-center py-12"><div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div></div>;
+  if (!form) {
+    return (
+      <div className="flex justify-center py-12">
+        <div className="h-8 w-8 animate-spin rounded-full border-b-2 border-primary" />
+      </div>
+    );
+  }
 
-  const set = (k: string, v: string) => setForm((f: any) => ({ ...f, [k]: v }));
+  const inp =
+    'w-full px-3 py-2 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-sm focus:ring-2 focus:ring-primary focus:outline-none';
 
   return (
     <div>
       <h1 className="text-2xl font-bold mb-6">Editar Cliente</h1>
-      <form onSubmit={handleSubmit} className="max-w-2xl space-y-4">
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div>
-            <label className="block text-sm font-medium mb-1">Nome *</label>
-            <input required value={form.name} onChange={e => set('name', e.target.value)} className="w-full px-3 py-2 rounded-md border border-border bg-background text-sm focus:ring-2 focus:ring-primary focus:outline-none" />
+      <form onSubmit={handleSubmit} className="max-w-4xl space-y-8">
+        <section>
+          <h2 className="text-lg font-semibold mb-4 text-primary">Dados Cadastrais</h2>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div className="md:col-span-2">
+              <label className="block text-sm font-medium mb-1">Nome completo *</label>
+              <input
+                required
+                value={form.name}
+                onChange={(e) => set('name', e.target.value)}
+                className={inp}
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium mb-1">CPF/CNPJ</label>
+              <input
+                value={form.cpfCnpj}
+                onChange={(e) => set('cpfCnpj', e.target.value)}
+                className={inp}
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium mb-1">Data nascimento</label>
+              <input
+                type="date"
+                value={form.birthDate}
+                onChange={(e) => set('birthDate', e.target.value)}
+                className={inp}
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium mb-1">E-mail</label>
+              <input
+                type="email"
+                value={form.email}
+                onChange={(e) => set('email', e.target.value)}
+                className={inp}
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium mb-1">Telefone</label>
+              <input
+                value={form.phone}
+                onChange={(e) => set('phone', e.target.value)}
+                className={inp}
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium mb-1">WhatsApp</label>
+              <input
+                value={form.whatsapp}
+                onChange={(e) => set('whatsapp', e.target.value)}
+                className={inp}
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium mb-1">Status</label>
+              <select
+                value={form.status}
+                onChange={(e) => set('status', e.target.value)}
+                className={inp}
+              >
+                <option value="active">Ativo</option>
+                <option value="inactive">Inativo</option>
+                <option value="suspended">Suspenso</option>
+                <option value="cancelled">Cancelado</option>
+              </select>
+            </div>
           </div>
-          <div>
-            <label className="block text-sm font-medium mb-1">CPF/CNPJ</label>
-            <input value={form.cpfCnpj} onChange={e => set('cpfCnpj', e.target.value)} className="w-full px-3 py-2 rounded-md border border-border bg-background text-sm focus:ring-2 focus:ring-primary focus:outline-none" />
+        </section>
+
+        <section>
+          <h2 className="text-lg font-semibold mb-4 text-primary">Endereco</h2>
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+            <div>
+              <label className="block text-sm font-medium mb-1">CEP</label>
+              <div className="flex gap-1">
+                <input
+                  value={form.addressZip}
+                  onChange={(e) => set('addressZip', e.target.value)}
+                  className={inp}
+                />
+                <button
+                  type="button"
+                  onClick={handleCepSearch}
+                  className="px-2 py-1 bg-gray-200 dark:bg-gray-700 rounded text-xs whitespace-nowrap"
+                >
+                  Buscar
+                </button>
+              </div>
+            </div>
+            <div className="md:col-span-2">
+              <label className="block text-sm font-medium mb-1">Rua</label>
+              <input
+                value={form.addressStreet}
+                onChange={(e) => set('addressStreet', e.target.value)}
+                className={inp}
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium mb-1">Numero</label>
+              <input
+                value={form.addressNumber}
+                onChange={(e) => set('addressNumber', e.target.value)}
+                className={inp}
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium mb-1">Complemento</label>
+              <input
+                value={form.addressComplement}
+                onChange={(e) => set('addressComplement', e.target.value)}
+                className={inp}
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium mb-1">Bairro</label>
+              <input
+                value={form.addressNeighborhood}
+                onChange={(e) => set('addressNeighborhood', e.target.value)}
+                className={inp}
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium mb-1">Cidade</label>
+              <input
+                value={form.addressCity}
+                onChange={(e) => set('addressCity', e.target.value)}
+                className={inp}
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium mb-1">Estado</label>
+              <input
+                value={form.addressState}
+                onChange={(e) => set('addressState', e.target.value)}
+                maxLength={2}
+                className={inp}
+              />
+            </div>
           </div>
-          <div>
-            <label className="block text-sm font-medium mb-1">E-mail</label>
-            <input type="email" value={form.email} onChange={e => set('email', e.target.value)} className="w-full px-3 py-2 rounded-md border border-border bg-background text-sm focus:ring-2 focus:ring-primary focus:outline-none" />
-          </div>
-          <div>
-            <label className="block text-sm font-medium mb-1">Status</label>
-            <select value={form.status} onChange={e => set('status', e.target.value)} className="w-full px-3 py-2 rounded-md border border-border bg-background text-sm">
-              <option value="active">Ativo</option>
-              <option value="inactive">Inativo</option>
-              <option value="suspended">Suspenso</option>
-            </select>
-          </div>
-        </div>
-        <div>
-          <label className="block text-sm font-medium mb-1">Observações</label>
-          <textarea value={form.notes} onChange={e => set('notes', e.target.value)} rows={3} className="w-full px-3 py-2 rounded-md border border-border bg-background text-sm focus:ring-2 focus:ring-primary focus:outline-none" />
-        </div>
-        <div className="flex gap-3 pt-4">
-          <button type="button" onClick={() => router.push(`/clientes/${id}`)} className="px-4 py-2 border border-border rounded-md text-sm hover:bg-accent">Cancelar</button>
-          <button type="submit" disabled={loading} className="px-4 py-2 bg-primary hover:bg-primary-hover text-white rounded-md text-sm font-medium disabled:opacity-50 flex items-center gap-2">
-            {loading && <Loader2 size={14} className="animate-spin" />}Salvar
+        </section>
+
+        <section>
+          <label className="block text-sm font-medium mb-1">Observacoes</label>
+          <textarea
+            value={form.notes}
+            onChange={(e) => set('notes', e.target.value)}
+            rows={3}
+            className={inp}
+          />
+        </section>
+
+        <div className="flex gap-3 pt-4 border-t border-gray-200 dark:border-gray-700">
+          <button
+            type="button"
+            onClick={() => router.push(`/clientes/${id}`)}
+            className="px-4 py-2 border border-gray-200 dark:border-gray-700 rounded-lg text-sm hover:bg-gray-50 dark:hover:bg-gray-800"
+          >
+            Cancelar
+          </button>
+          <button
+            type="submit"
+            disabled={loading}
+            className="px-6 py-2 bg-[#DC2626] hover:bg-[#B91C1C] text-white rounded-lg text-sm font-medium disabled:opacity-50 flex items-center gap-2"
+          >
+            {loading ? (
+              <>
+                <Loader2 size={14} className="animate-spin" />
+                Salvando...
+              </>
+            ) : (
+              'Salvar'
+            )}
           </button>
         </div>
       </form>

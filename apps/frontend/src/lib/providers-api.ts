@@ -1,6 +1,17 @@
 import api from './api';
 import { Provider, SaasPlan } from '@/types';
 
+export interface ProviderAdminAccess {
+  login: string;
+  email: string;
+  password: string;
+}
+
+export interface CreateProviderResponse {
+  provider: Provider;
+  adminAccess: ProviderAdminAccess;
+}
+
 export interface ProvidersResponse {
   data: Provider[];
   total: number;
@@ -23,7 +34,7 @@ export const getProvider = (id: string) =>
   api.get<Provider>(`/providers/${id}`);
 
 export const createProvider = (data: any) =>
-  api.post<Provider>('/providers', data);
+  api.post<CreateProviderResponse>('/providers', data);
 
 export const updateProvider = (id: string, data: any) =>
   api.patch<Provider>(`/providers/${id}`, data);

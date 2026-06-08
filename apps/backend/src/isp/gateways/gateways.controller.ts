@@ -49,6 +49,11 @@ export class GatewaysController {
     return this.internalBillingService.getConfig(slug);
   }
 
+  @Get('configured')
+  getConfigured(@ProviderSlug() slug: string) {
+    return this.gatewaysService.getConfigured(slug);
+  }
+
   @Post('internal/config')
   saveInternalConfig(@ProviderSlug() slug: string, @Body() dto: SaveInternalConfigDto) {
     return this.internalBillingService.saveConfig(slug, dto);

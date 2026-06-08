@@ -31,10 +31,10 @@ export class ClientBillingController {
   @Post('pix')
   generatePix(
     @ProviderSlug() slug: string,
-    @Body('invoice_id') invoiceId: string,
+    @Body('invoice_id') invoiceId: string | number,
     @Body('gateway') gateway: 'efi' | 'asaas' | 'internal',
   ) {
-    return this.clientBillingService.generatePix(slug, invoiceId, gateway);
+    return this.clientBillingService.generatePix(slug, String(invoiceId), gateway);
   }
 
   @Post('boleto')

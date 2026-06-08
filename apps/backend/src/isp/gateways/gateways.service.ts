@@ -138,6 +138,36 @@ export class GatewaysService {
     return config || null;
   }
 
+  async getConfigured(slug: string) {
+    const gateways: { value: string; label: string; sandbox?: number }[] = [];
+    const schema = `provix_isp_${slug}`;
+
+    const [efi] = await this.dataSource.query(
+      `SELECT id, gateway, sandbox FROM \`${schema}\`.gateway_configs
+       WHERE gateway = 'efi' AND active = 1 LIMIT 1`,
+    );
+    if (efi) {
+      gateways.push({ value: 'efi', label: 'Gerencianet Efi', sandbox: efi.sandbox });
+    }
+
+    const [asaas] = await this.dataSource.query(
+      `SELECT id, gateway, sandbox FROM \`${schema}\`.gateway_configs
+       WHERE gateway = 'asaas' AND active = 1 LIMIT 1`,
+    );
+    if (asaas) {
+      gateways.push({ value: 'asaas', label: 'Asaas', sandbox: asaas.sandbox });
+    }
+
+    const [internal] = await this.dataSource.query(
+      `SELECT id FROM \`${schema}\`.internal_billing_config WHERE active = 1 LIMIT 1`,
+    );
+    if (internal) {
+      gateways.push({ value: 'internal', label: 'Cobranca Interna' });
+    }
+
+    return gateways;
+  }
+
   async generateCharge(
     slug: string,
     invoiceId: string,

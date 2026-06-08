@@ -25,6 +25,19 @@ api.interceptors.response.use(
 
 export default api;
 
+export const globalSearch = (query: string) =>
+  api.get(`/isp/search?q=${encodeURIComponent(query)}`);
+
+export const getChangePlanPreview = (contractId: number | string, newPlanId: number) =>
+  api.get(`/isp/contracts/${contractId}/change-plan/preview?new_plan_id=${newPlanId}`);
+
+export const changePlan = (
+  contractId: number | string,
+  data: { new_plan_id: number; cancel_pending_invoices: boolean },
+) => api.post(`/isp/contracts/${contractId}/change-plan`, data);
+
+export const getConfiguredGateways = () => api.get('/isp/gateways/configured');
+
 export const getAsaasConfig = () => api.get('/isp/gateways/asaas/config');
 
 export const saveAsaasConfig = (data: {
@@ -59,7 +72,7 @@ export const uploadCompanyLogo = (file: File, print = false) => {
   });
 };
 
-export const generateHybridBoleto = (clientId: string, invoiceId: string) =>
+export const generateHybridBoleto = (clientId: string, invoiceId: string | number) =>
   api.post(`/isp/clients/${clientId}/billing/${invoiceId}/hybrid-boleto`);
 
 export const getClientBilling = (clientId: string, contractId?: string) =>
@@ -67,19 +80,28 @@ export const getClientBilling = (clientId: string, contractId?: string) =>
 
 export const generateClientPix = (
   clientId: string,
-  data: { invoice_id: string; gateway: string },
+  data: { invoice_id: string | number; gateway: string },
 ) => api.post(`/isp/clients/${clientId}/billing/pix`, data);
 
 export const generateClientBoleto = (
   clientId: string,
-  data: { invoice_id: string; gateway: string },
+  data: { invoice_id: string | number; gateway: string },
 ) => api.post(`/isp/clients/${clientId}/billing/boleto`, data);
 
-export const manualPayInvoice = (clientId: string, invoiceId: string, paidAt?: string) =>
+export const manualPayInvoice = (clientId: string, invoiceId: string | number, paidAt?: string) =>
   api.patch(`/isp/clients/${clientId}/billing/${invoiceId}/manual-pay`, { paid_at: paidAt });
 
-export const getInvoiceReceipt = (clientId: string, invoiceId: string) =>
+export const getInvoiceReceipt = (clientId: string, invoiceId: string | number) =>
   api.get(`/isp/clients/${clientId}/billing/${invoiceId}/receipt`);
 
-export const updateInvoiceDueDate = (clientId: string, invoiceId: string, dueDate: string) =>
+export const updateInvoiceDueDate = (clientId: string, invoiceId: string | number, dueDate: string) =>
   api.patch(`/isp/clients/${clientId}/billing/${invoiceId}/update-due-date`, { due_date: dueDate });
+
+export const previewCarne = (contractId: string | number, months: number) =>
+  api.get(`/isp/contracts/${contractId}/carne/preview?months=${months}`);
+
+export const generateCarne = (contractId: string | number, months: number) =>
+  api.post(`/isp/contracts/${contractId}/carne/generate`, { months });
+
+export const getCarnePrintData = (contractId: string | number) =>
+  api.get(`/isp/contracts/${contractId}/carne/print`);

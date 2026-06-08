@@ -1,5 +1,8 @@
 import api from './api';
 
+export const getClientOccurrences = (clientId: string) =>
+  api.get(`/isp/clients/${clientId}/occurrences`);
+
 export const getContractDataForOccurrence = (contractId: string) =>
   api.get(`/isp/contracts/${contractId}/occurrences/contract-data`);
 

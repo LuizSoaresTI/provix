@@ -1,0 +1,199 @@
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { InjectDataSource } from '@nestjs/typeorm';
+import { DataSource } from 'typeorm';
+import { CreateOltDto } from './dto/create-olt.dto';
+import { UpdateOltDto } from './dto/update-olt.dto';
+import { SshExecutorService } from './ssh-executor.service';
+
+@Injectable()
+export class OltService {
+  constructor(
+    @InjectDataSource() private dataSource: DataSource,
+    private sshExecutor: SshExecutorService,
+  ) {}
+
+  async findAll(slug: string) {
+    return this.dataSource.query(`
+      SELECT o.id, o.name, o.model, o.ip_address, o.ssh_port, o.username, o.active,
+             (SELECT COUNT(*) FROM \`provix_isp_${slug}\`.olt_templates t
+              WHERE t.olt_id = o.id AND t.active = 1) AS template_count
+      FROM \`provix_isp_${slug}\`.olts o
+      ORDER BY o.name ASC
+    `);
+  }
+
+  async findOne(slug: string, id: number) {
+    const [olt] = await this.dataSource.query(
+      `SELECT id, name, model, ip_address, ssh_port, username, password, enable_password, active, created_at, updated_at
+       FROM \`provix_isp_${slug}\`.olts WHERE id = ?`,
+      [id],
+    );
+    if (!olt) throw new NotFoundException('OLT nao encontrada');
+    return olt;
+  }
+
+  async create(slug: string, dto: CreateOltDto) {
+    const result = await this.dataSource.query(
+      `
+      INSERT INTO \`provix_isp_${slug}\`.olts
+        (name, model, ip_address, ssh_port, username, password, enable_password)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `,
+      [
+        dto.name,
+        dto.model || null,
+        dto.ip_address,
+        dto.ssh_port || 22,
+        dto.username,
+        dto.password,
+        dto.enable_password || null,
+      ],
+    );
+    return { id: result.insertId, message: 'OLT cadastrada com sucesso' };
+  }
+
+  async update(slug: string, id: number, dto: UpdateOltDto) {
+    await this.findOne(slug, id);
+    const sets: string[] = ['updated_at = NOW()'];
+    const params: unknown[] = [];
+
+    const fields: (keyof UpdateOltDto)[] = [
+      'name',
+      'model',
+      'ip_address',
+      'ssh_port',
+      'username',
+      'password',
+      'enable_password',
+      'active',
+    ];
+
+    for (const field of fields) {
+      if (dto[field] !== undefined) {
+        sets.push(`${field} = ?`);
+        params.push(dto[field]);
+      }
+    }
+
+    params.push(id);
+    await this.dataSource.query(
+      `UPDATE \`provix_isp_${slug}\`.olts SET ${sets.join(', ')} WHERE id = ?`,
+      params,
+    );
+    return { message: 'OLT atualizada' };
+  }
+
+  async testConnection(slug: string, id: number) {
+    const olt = await this.findOne(slug, id);
+    const scriptOpts = {
+      enablePassword: olt.enable_password || undefined,
+      needConfig: false,
+      timeoutMs: 30000,
+    };
+
+    // MA5800: display version costuma funcionar no modo usuario (>)
+    let result = await this.sshExecutor.executeScript(
+      olt.ip_address,
+      olt.ssh_port,
+      olt.username,
+      olt.password,
+      'display version',
+      { ...scriptOpts, needEnable: false },
+    );
+
+    if (!result.success) {
+      result = await this.sshExecutor.executeScript(
+        olt.ip_address,
+        olt.ssh_port,
+        olt.username,
+        olt.password,
+        'display version',
+        { ...scriptOpts, needEnable: true },
+      );
+    }
+
+    return {
+      connected: result.success,
+      output: result.output?.substring(0, 500),
+      error: result.error,
+    };
+  }
+
+  async getAutofindOnus(slug: string, oltId: number) {
+    const olt = await this.findOne(slug, oltId);
+
+    const result = await this.sshExecutor.executeScript(
+      olt.ip_address,
+      olt.ssh_port,
+      olt.username,
+      olt.password,
+      'display ont autofind all',
+      {
+        enablePassword: olt.enable_password || undefined,
+        needEnable: true,
+        needConfig: true,
+        timeoutMs: 45000,
+      },
+    );
+
+    if (!result.success) {
+      throw new BadRequestException(`Erro ao buscar ONUs: ${result.error || 'falha SSH'}`);
+    }
+
+    const onus = this.parseAutofindOutput(result.output);
+
+    return {
+      olt_id: oltId,
+      olt_name: olt.name,
+      onus,
+      total: onus.length,
+    };
+  }
+
+  private parseAutofindOutput(output: string): Record<string, unknown>[] {
+    const onus: Record<string, unknown>[] = [];
+    const blocks = output.split(/Number\s*:/);
+
+    for (const block of blocks.slice(1)) {
+      try {
+        const getField = (label: string) => {
+          const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          const match = block.match(new RegExp(`${escaped}\\s*:\\s*([^\\n]+)`));
+          return match ? match[1].trim() : null;
+        };
+
+        const fsp = getField('F/S/P');
+        const serialRaw = getField('Ont SN');
+        const vendorId = getField('VendorID');
+        const equipmentId = getField('Ont EquipmentID');
+        const autofindTime = getField('Ont autofind time');
+
+        if (!serialRaw || !fsp) continue;
+
+        const fspParts = fsp.split('/');
+        const slot = fspParts[1] || '0';
+        const port = fspParts[2] || '0';
+
+        const numberMatch = block.match(/^\s*(\d+)/);
+        const ontNumber = numberMatch ? numberMatch[1] : null;
+
+        onus.push({
+          serial_number: serialRaw.replace(/\s*\([^)]*\)\s*/g, '').replace(/\s/g, ''),
+          serial_display: serialRaw.trim(),
+          fsp,
+          slot,
+          port,
+          ont_id: ontNumber,
+          vendor_id: vendorId,
+          equipment_id: equipmentId,
+          autofind_time: autofindTime,
+          status: 'auto-find',
+        });
+      } catch {
+        /* ignore malformed blocks */
+      }
+    }
+
+    return onus;
+  }
+}

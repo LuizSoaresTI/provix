@@ -1,7 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
-import { v4 as uuidv4 } from 'uuid';
 import { CreateContractModelDto } from './dto/create-contract-model.dto';
 import { UpdateContractModelDto } from './dto/update-contract-model.dto';
 import { PdfService } from './pdf.service';
@@ -18,7 +17,7 @@ export class ContractModelsService {
     return this.dataSource.query(`SELECT * FROM \`${schema}\`.\`contract_models\` ORDER BY name ASC`);
   }
 
-  async findOne(providerSlug: string, id: string) {
+  async findOne(providerSlug: string, id: number | string) {
     const schema = `provix_isp_${providerSlug}`;
     const [model] = await this.dataSource.query(`SELECT * FROM \`${schema}\`.\`contract_models\` WHERE id = ?`, [id]);
     if (!model) throw new NotFoundException('Modelo não encontrado');
@@ -27,12 +26,11 @@ export class ContractModelsService {
 
   async create(providerSlug: string, dto: CreateContractModelDto) {
     const schema = `provix_isp_${providerSlug}`;
-    const id = uuidv4();
-    await this.dataSource.query(
-      `INSERT INTO \`${schema}\`.\`contract_models\` (id, name, type, contract_content, adhesion_content) VALUES (?, ?, ?, ?, ?)`,
-      [id, dto.name, dto.type, dto.contractContent || null, dto.adhesionContent || null]
+    const result = await this.dataSource.query(
+      `INSERT INTO \`${schema}\`.\`contract_models\` (name, type, contract_content, adhesion_content) VALUES (?, ?, ?, ?)`,
+      [dto.name, dto.type, dto.contractContent || null, dto.adhesionContent || null]
     );
-    return this.findOne(providerSlug, id);
+    return this.findOne(providerSlug, result.insertId);
   }
 
   async update(providerSlug: string, id: string, dto: UpdateContractModelDto) {

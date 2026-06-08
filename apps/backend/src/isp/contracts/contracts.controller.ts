@@ -1,15 +1,21 @@
-import { Controller, Get, Post, Patch, Param, Body, Query, Request, UseGuards } from '@nestjs/common';
+import { Controller, Get, Post, Patch, Param, Body, Query, Request, UseGuards, ParseIntPipe, BadRequestException } from '@nestjs/common';
 import { ContractsService } from './contracts.service';
+import { PortalService } from '../../portal/portal.service';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { ProviderSlug } from '../../common/decorators/provider-slug.decorator';
 import { getClientIp } from '../../common/client-ip';
 import { CreateContractDto } from './dto/create-contract.dto';
 import { UpdateContractDto } from './dto/update-contract.dto';
+import { CarneService } from '../financial/carne.service';
 
 @Controller('isp/contracts')
 @UseGuards(JwtAuthGuard)
 export class ContractsController {
-  constructor(private readonly service: ContractsService) {}
+  constructor(
+    private readonly service: ContractsService,
+    private readonly portalService: PortalService,
+    private readonly carneService: CarneService,
+  ) {}
 
   @Get()
   findAll(@ProviderSlug() slug: string, @Query('clientId') clientId?: string, @Query('status') status?: string, @Query('page') page?: string, @Query('limit') limit?: string) {
@@ -17,23 +23,121 @@ export class ContractsController {
   }
 
   @Get('client/:clientId')
-  findByClient(@ProviderSlug() slug: string, @Param('clientId') clientId: string) {
+  findByClient(@ProviderSlug() slug: string, @Param('clientId', ParseIntPipe) clientId: number) {
     return this.service.findByClient(slug, clientId);
   }
 
+  @Get(':contractId/carne/preview')
+  previewCarne(
+    @ProviderSlug() slug: string,
+    @Param('contractId', ParseIntPipe) contractId: number,
+    @Query('months') months?: string,
+  ) {
+    return this.carneService.previewCarne(slug, contractId, parseInt(months || '6', 10) || 6);
+  }
+
+  @Post(':contractId/carne/generate')
+  generateCarne(
+    @ProviderSlug() slug: string,
+    @Param('contractId', ParseIntPipe) contractId: number,
+    @Body('months') months: number,
+  ) {
+    return this.carneService.generateCarne(slug, contractId, months || 6);
+  }
+
+  @Get(':contractId/carne/print')
+  getCarnePrintData(
+    @ProviderSlug() slug: string,
+    @Param('contractId', ParseIntPipe) contractId: number,
+  ) {
+    return this.carneService.getCarnePrintData(slug, contractId);
+  }
+
+  @Get(':contractId/change-plan/preview')
+  getChangePlanPreview(
+    @ProviderSlug() slug: string,
+    @Param('contractId', ParseIntPipe) contractId: number,
+    @Query('new_plan_id', ParseIntPipe) newPlanId: number,
+  ) {
+    return this.service.getChangePlanPreview(slug, contractId, newPlanId);
+  }
+
+  @Post(':contractId/change-plan')
+  changePlan(
+    @ProviderSlug() slug: string,
+    @Param('contractId', ParseIntPipe) contractId: number,
+    @Body('new_plan_id') newPlanId: number,
+    @Body('cancel_pending_invoices') cancelPendingInvoices: boolean,
+    @Request() req: any,
+  ) {
+    if (!newPlanId) {
+      throw new BadRequestException('new_plan_id e obrigatorio');
+    }
+    return this.service.changePlan(slug, contractId, newPlanId, !!cancelPendingInvoices, {
+      userId: req.user?.id,
+      userName: req.user?.name,
+      ipAddress: getClientIp(req) || undefined,
+    });
+  }
+
   @Get(':id')
-  findOne(@ProviderSlug() slug: string, @Param('id') id: string) { return this.service.findOne(slug, id); }
+  findOne(@ProviderSlug() slug: string, @Param('id', ParseIntPipe) id: number) { return this.service.findOne(slug, id); }
 
   @Post()
-  create(@ProviderSlug() slug: string, @Body() dto: CreateContractDto) { return this.service.create(slug, dto); }
+  create(@ProviderSlug() slug: string, @Body() dto: CreateContractDto, @Request() req: any) {
+    return this.service.create(slug, dto, req.user?.id);
+  }
 
   @Patch(':id')
-  update(@ProviderSlug() slug: string, @Param('id') id: string, @Body() dto: UpdateContractDto, @Request() req: any) {
+  update(@ProviderSlug() slug: string, @Param('id', ParseIntPipe) id: number, @Body() dto: UpdateContractDto, @Request() req: any) {
     return this.service.update(slug, id, dto, { userId: req.user?.id, ipAddress: getClientIp(req) || undefined });
   }
 
   @Patch(':id/status')
-  updateStatus(@ProviderSlug() slug: string, @Param('id') id: string, @Body('status') status: string, @Request() req: any) {
+  updateStatus(@ProviderSlug() slug: string, @Param('id', ParseIntPipe) id: number, @Body('status') status: string, @Request() req: any) {
     return this.service.updateStatus(slug, id, status, { userId: req.user?.id, ipAddress: getClientIp(req) || undefined });
+  }
+
+  @Post(':id/sync-mikrotik')
+  syncMikrotik(@ProviderSlug() slug: string, @Param('id', ParseIntPipe) id: number) {
+    return this.service.syncMikrotik(slug, id);
+  }
+
+  @Post(':id/reactivate')
+  restoreCancelled(
+    @ProviderSlug() slug: string,
+    @Param('id', ParseIntPipe) id: number,
+    @Request() req: any,
+  ) {
+    return this.service.restoreCancelledContract(slug, id, {
+      userId: req.user?.id,
+      ipAddress: getClientIp(req) || undefined,
+    });
+  }
+
+  @Patch(':id/pppoe-credentials')
+  updatePppoeCredentials(
+    @ProviderSlug() slug: string,
+    @Param('id', ParseIntPipe) id: number,
+    @Body('pppoe_username') username: string | undefined,
+    @Body('pppoe_password') password: string | undefined,
+    @Request() req: any,
+  ) {
+    return this.service.updatePppoeCredentials(slug, id, username, password, {
+      userId: req.user?.id,
+      ipAddress: getClientIp(req) || undefined,
+    });
+  }
+
+  @Post(':id/portal-password')
+  setPortalPassword(
+    @ProviderSlug() slug: string,
+    @Param('id', ParseIntPipe) id: number,
+    @Body('password') password: string,
+  ) {
+    if (!password || password.length < 6) {
+      throw new BadRequestException('Senha deve ter no minimo 6 caracteres');
+    }
+    return this.portalService.setPortalPassword(slug, id, password);
   }
 }

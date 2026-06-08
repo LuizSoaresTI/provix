@@ -1,7 +1,52 @@
+# Dependencias
 node_modules/
-dist/
+.pnp
+.pnp.js
+
+# Build
 .next/
+dist/
+build/
+out/
+
+# Variaveis de ambiente — NUNCA commitar
 .env
 .env.local
+.env.production
+.env*.local
+
+# Logs
 *.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Sistema operacional
 .DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Uploads (arquivos dos provedores)
+apps/frontend/public/uploads/
+uploads/
+
+# Certificados
+*.p12
+*.pem
+*.key
+*.crt
+
+# PM2
+.pm2/
+
+# Cache
+.cache/
+*.tsbuildinfo
+
+# Arquivos de deploy local
+*.tar.gz

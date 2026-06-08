@@ -1,7 +1,6 @@
 import { Injectable, NotFoundException, ConflictException, BadRequestException } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
-import { v4 as uuidv4 } from 'uuid';
 import { GenerateInvoiceDto } from './dto/generate-invoice.dto';
 import { GenerateBatchDto } from './dto/generate-batch.dto';
 import { PayInvoiceDto } from './dto/pay-invoice.dto';
@@ -47,7 +46,7 @@ export class InvoicesService {
     return { data, total: +cnt.total, page, limit, totalPages: Math.ceil(+cnt.total / limit) };
   }
 
-  async findOne(providerSlug: string, id: string) {
+  async findOne(providerSlug: string, id: number | string) {
     const schema = `provix_isp_${providerSlug}`;
     const [inv] = await this.dataSource.query(
       `SELECT i.*, c.name as client_name, c.cpf_cnpj as client_cpf_cnpj, ct.pppoe_username, sp.name as service_plan_name FROM \`${schema}\`.\`invoices\` i JOIN \`${schema}\`.\`clients\` c ON c.id = i.client_id JOIN \`${schema}\`.\`contracts\` ct ON ct.id = i.contract_id JOIN \`${schema}\`.\`service_plans\` sp ON sp.id = ct.service_plan_id WHERE i.id = ?`, [id]
@@ -101,11 +100,11 @@ export class InvoicesService {
     }
 
     const total = amount - discount + fine + interest;
-    const id = uuidv4();
-    await this.dataSource.query(
-      `INSERT INTO \`${schema}\`.\`invoices\` (id, contract_id, client_id, reference_month, amount, discount, fine, interest, total, status, due_date, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [id, dto.contractId, contract.client_id, dto.referenceMonth, amount, discount, +fine.toFixed(2), +interest.toFixed(2), +total.toFixed(2), status, dueDate, dto.notes || null]
+    const result = await this.dataSource.query(
+      `INSERT INTO \`${schema}\`.\`invoices\` (contract_id, client_id, reference_month, amount, discount, fine, interest, total, status, due_date, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [dto.contractId, contract.client_id, dto.referenceMonth, amount, discount, +fine.toFixed(2), +interest.toFixed(2), +total.toFixed(2), status, dueDate, dto.notes || null]
     );
+    const id = result.insertId;
 
     await this.activityLogsService.log(providerSlug, {
       clientId: contract.client_id,
@@ -113,7 +112,7 @@ export class InvoicesService {
       application: 'provix',
       userId: logContext?.userId,
       userName: logContext?.userName,
-      relatedObject: `Fatura #${id.slice(0, 8)}`,
+      relatedObject: `Fatura #${String(id).slice(0, 8)}`,
       action: `Fatura gerada — Valor: R$ ${(+total).toFixed(2)} — Vencimento: ${dueDate}`,
       ipAddress: logContext?.ipAddress,
     });
@@ -137,7 +136,7 @@ export class InvoicesService {
     return { generated, skipped, errors };
   }
 
-  async payInvoice(providerSlug: string, id: string, dto: PayInvoiceDto, logContext?: LogContext & { isAutomatic?: boolean }) {
+  async payInvoice(providerSlug: string, id: number, dto: PayInvoiceDto, logContext?: LogContext & { isAutomatic?: boolean }) {
     const schema = `provix_isp_${providerSlug}`;
     const inv = await this.findOne(providerSlug, id);
     if (inv.status === 'cancelled') throw new BadRequestException('Fatura cancelada não pode ser paga');
@@ -167,7 +166,7 @@ export class InvoicesService {
       application: 'provix',
       userId: logContext?.userId,
       userName: userLabel,
-      relatedObject: `Fatura #${id.slice(0, 8)}`,
+      relatedObject: `Fatura #${String(id).slice(0, 8)}`,
       action: isAutomatic
         ? `Fatura baixada — Baixa automatica via gateway`
         : `Fatura baixada — Baixa manual por ${userLabel}`,
@@ -177,7 +176,7 @@ export class InvoicesService {
     return this.findOne(providerSlug, id);
   }
 
-  async cancelInvoice(providerSlug: string, id: string) {
+  async cancelInvoice(providerSlug: string, id: number) {
     const schema = `provix_isp_${providerSlug}`;
     const inv = await this.findOne(providerSlug, id);
     if (inv.status === 'paid') throw new BadRequestException('Fatura paga não pode ser cancelada');

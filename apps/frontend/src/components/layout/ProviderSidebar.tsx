@@ -3,8 +3,21 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useAuth } from '@/hooks/useAuth';
-import { LayoutDashboard, Users, Receipt, HeadphonesIcon, Network, Settings, LogOut, ChevronDown } from 'lucide-react';
+import {
+  LayoutDashboard,
+  Users,
+  Receipt,
+  HeadphonesIcon,
+  Network,
+  Settings,
+  LogOut,
+  ChevronDown,
+  BarChart3,
+  Package,
+} from 'lucide-react';
 import { useState } from 'react';
+import { REPORT_MENU } from '@/lib/report-config';
+import { GlobalSearch } from './GlobalSearch';
 
 const financeiroItems = [
   { href: '/financeiro', label: 'Faturas' },
@@ -16,6 +29,10 @@ const configItems = [
   { href: '/configuracoes/planos', label: 'Planos de Servico' },
   { href: '/configuracoes/gateway', label: 'Gateway de Pagamento' },
   { href: '/configuracoes/usuarios', label: 'Usuarios' },
+  { href: '/configuracoes/olts', label: 'OLTs Cadastradas' },
+  { href: '/configuracoes/olts?tab=onus', label: 'ONU Autorizadas' },
+  { href: '/configuracoes/olts/templates', label: 'Templates OLT' },
+  { href: '/configuracoes/manual', label: 'Manual de Operacao' },
 ];
 
 type Props = {
@@ -26,6 +43,7 @@ export default function ProviderSidebar({ onNavigate }: Props) {
   const pathname = usePathname();
   const { user, logout } = useAuth();
   const [finOpen, setFinOpen] = useState(pathname.startsWith('/financeiro'));
+  const [relOpen, setRelOpen] = useState(pathname.startsWith('/relatorios'));
   const [configOpen, setConfigOpen] = useState(pathname.startsWith('/configuracoes'));
 
   const isActive = (href: string) => pathname === href || pathname.startsWith(href + '/');
@@ -35,39 +53,51 @@ export default function ProviderSidebar({ onNavigate }: Props) {
     logout();
   };
 
+  const itemClass = (href: string, exact?: boolean) => {
+    const active = exact ? pathname === href : isActive(href);
+    return `sidebar-item${active ? ' active' : ''}`;
+  };
+
   return (
     <aside
-      style={{ backgroundColor: 'var(--sidebar-bg)' }}
-      className="flex h-full w-60 max-w-[85vw] min-h-screen flex-col overflow-x-hidden overflow-y-auto py-4"
+      className="flex h-full w-60 max-w-[85vw] min-h-screen flex-col border-r py-4"
+      style={{
+        backgroundColor: 'var(--sidebar-bg)',
+        borderColor: 'var(--sidebar-border)',
+        overflow: 'visible',
+        position: 'relative',
+        zIndex: 10,
+      }}
     >
       <div className="mb-6 min-w-0 px-4">
         {user?.provider ? (
           <div className="flex min-w-0 items-center gap-2">
-            <div
-              className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full text-xs font-bold text-white"
-              style={{ backgroundColor: '#DC2626' }}
-            >
-              {user.provider.name?.slice(0, 2).toUpperCase()}
-            </div>
-            <span className="truncate text-sm font-medium text-white">{user.provider.name}</span>
+            <div className="provix-avatar h-8 w-8 text-xs">{user.provider.name?.slice(0, 2).toUpperCase()}</div>
+            <span className="truncate text-sm font-medium" style={{ color: 'var(--sidebar-title)' }}>
+              {user.provider.name}
+            </span>
           </div>
         ) : (
-          <span className="text-xl font-bold" style={{ color: '#DC2626' }}>
+          <span className="text-xl font-bold" style={{ color: 'var(--primary)' }}>
             Provix
           </span>
         )}
       </div>
 
-      <nav className="min-w-0 flex-1 space-y-0.5 overflow-x-hidden">
+      <GlobalSearch />
+
+      <div style={{ height: '0.5px', background: 'rgba(255,255,255,0.07)', margin: '4px 8px' }} />
+
+      <nav className="min-w-0 flex-1 space-y-0.5 overflow-x-hidden overflow-y-auto">
         <Link href="/dashboard" onClick={onNavigate}>
-          <div className="sidebar-item" style={isActive('/dashboard') ? { backgroundColor: 'var(--sidebar-active)', color: '#ffffff' } : {}}>
+          <div className={itemClass('/dashboard')}>
             <LayoutDashboard size={18} className="flex-shrink-0" />
             <span>Dashboard</span>
           </div>
         </Link>
 
         <Link href="/clientes" onClick={onNavigate}>
-          <div className="sidebar-item" style={isActive('/clientes') ? { backgroundColor: 'var(--sidebar-active)', color: '#ffffff' } : {}}>
+          <div className={itemClass('/clientes')}>
             <Users size={18} className="flex-shrink-0" />
             <span>Clientes</span>
           </div>
@@ -80,16 +110,15 @@ export default function ProviderSidebar({ onNavigate }: Props) {
             <ChevronDown size={14} className={`ml-auto flex-shrink-0 transition-transform ${finOpen ? 'rotate-180' : ''}`} />
           </button>
           {finOpen && (
-            <div className="ml-3 min-w-0 space-y-0.5 border-l border-gray-800 pl-2">
+            <div className="sidebar-sub">
               {financeiroItems.map((item) => (
                 <Link key={item.href} href={item.href} onClick={onNavigate}>
                   <div
-                    className="sidebar-item py-2 text-xs"
-                    style={
+                    className={`sidebar-item py-2 text-xs${
                       pathname === item.href || (item.href !== '/financeiro' && pathname.startsWith(item.href))
-                        ? { backgroundColor: 'var(--sidebar-active)', color: '#ffffff' }
-                        : {}
-                    }
+                        ? ' active'
+                        : ''
+                    }`}
                   >
                     <span>{item.label}</span>
                   </div>
@@ -99,15 +128,50 @@ export default function ProviderSidebar({ onNavigate }: Props) {
           )}
         </div>
 
+        <div className="min-w-0">
+          <button type="button" onClick={() => setRelOpen(!relOpen)} className="sidebar-item w-full text-left">
+            <BarChart3 size={18} className="flex-shrink-0" />
+            <span>Relatorios</span>
+            <ChevronDown size={14} className={`ml-auto flex-shrink-0 transition-transform ${relOpen ? 'rotate-180' : ''}`} />
+          </button>
+          {relOpen && (
+            <div className="sidebar-sub">
+              <Link href="/relatorios" onClick={onNavigate}>
+                <div className={`sidebar-item py-2 text-xs${pathname === '/relatorios' ? ' active' : ''}`}>
+                  <span>Visao Geral</span>
+                </div>
+              </Link>
+              {REPORT_MENU.map((group) => (
+                <div key={group.label} className="px-3 py-1">
+                  <div className="text-[10px] uppercase tracking-wide text-white/30">{group.label}</div>
+                  {group.items.map((item) => (
+                    <Link key={item.href} href={item.href} onClick={onNavigate}>
+                      <div className={`sidebar-item py-1.5 text-xs${pathname === item.href ? ' active' : ''}`}>
+                        <span>{item.label}</span>
+                      </div>
+                    </Link>
+                  ))}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="sidebar-item opacity-40 cursor-not-allowed" title="Em breve">
+          <Package size={18} className="flex-shrink-0" />
+          <span>Estoque</span>
+          <span className="ml-auto rounded-full bg-white/10 px-2 py-0.5 text-[9px] text-white/40">Em breve</span>
+        </div>
+
         <Link href="/suporte" onClick={onNavigate}>
-          <div className="sidebar-item" style={isActive('/suporte') ? { backgroundColor: 'var(--sidebar-active)', color: '#ffffff' } : {}}>
+          <div className={itemClass('/suporte')}>
             <HeadphonesIcon size={18} className="flex-shrink-0" />
             <span>Suporte</span>
           </div>
         </Link>
 
         <Link href="/rede" onClick={onNavigate}>
-          <div className="sidebar-item" style={isActive('/rede') ? { backgroundColor: 'var(--sidebar-active)', color: '#ffffff' } : {}}>
+          <div className={itemClass('/rede')}>
             <Network size={18} className="flex-shrink-0" />
             <span>Rede</span>
           </div>
@@ -120,13 +184,10 @@ export default function ProviderSidebar({ onNavigate }: Props) {
             <ChevronDown size={14} className={`ml-auto flex-shrink-0 transition-transform ${configOpen ? 'rotate-180' : ''}`} />
           </button>
           {configOpen && (
-            <div className="ml-3 min-w-0 space-y-0.5 border-l border-gray-800 pl-2">
+            <div className="sidebar-sub">
               {configItems.map((item) => (
                 <Link key={item.href} href={item.href} onClick={onNavigate}>
-                  <div
-                    className="sidebar-item py-2 text-xs"
-                    style={isActive(item.href) ? { backgroundColor: 'var(--sidebar-active)', color: '#ffffff' } : {}}
-                  >
+                  <div className={`sidebar-item py-2 text-xs${isActive(item.href) ? ' active' : ''}`}>
                     <span>{item.label}</span>
                   </div>
                 </Link>
@@ -136,7 +197,7 @@ export default function ProviderSidebar({ onNavigate }: Props) {
         </div>
       </nav>
 
-      <div className="min-w-0 border-t px-2 pt-4" style={{ borderColor: '#1f2937' }}>
+      <div className="min-w-0 border-t px-2 pt-4" style={{ borderColor: 'var(--sidebar-border)' }}>
         <button type="button" onClick={handleLogout} className="sidebar-item w-full text-left" style={{ color: '#ef4444' }}>
           <LogOut size={18} className="flex-shrink-0" />
           <span>Sair</span>

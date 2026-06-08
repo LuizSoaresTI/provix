@@ -1,7 +1,6 @@
 import { Injectable, NotFoundException, ConflictException } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
-import { v4 as uuidv4 } from 'uuid';
 import { CreateClientDto } from './dto/create-client.dto';
 import { UpdateClientDto } from './dto/update-client.dto';
 
@@ -30,7 +29,7 @@ export class ClientsService {
     return { data, total, page, limit, totalPages };
   }
 
-  async findOne(providerSlug: string, id: string) {
+  async findOne(providerSlug: string, id: number | string) {
     const schema = `provix_isp_${providerSlug}`;
     const [client] = await this.dataSource.query(`SELECT * FROM \`${schema}\`.\`clients\` WHERE id = ?`, [id]);
     if (!client) throw new NotFoundException('Cliente não encontrado');
@@ -39,20 +38,19 @@ export class ClientsService {
 
   async create(providerSlug: string, dto: CreateClientDto, createdBy: string) {
     const schema = `provix_isp_${providerSlug}`;
-    const id = uuidv4();
     try {
-      await this.dataSource.query(
-        `INSERT INTO \`${schema}\`.\`clients\` (id, name, cpf_cnpj, email, phone, whatsapp, birth_date, status, address_street, address_number, address_complement, address_neighborhood, address_city, address_state, address_zip, notes, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [id, dto.name, dto.cpfCnpj || null, dto.email || null, dto.phone || null, dto.whatsapp || null, dto.birthDate || null, dto.status || 'active', dto.addressStreet || null, dto.addressNumber || null, dto.addressComplement || null, dto.addressNeighborhood || null, dto.addressCity || null, dto.addressState || null, dto.addressZip || null, dto.notes || null, createdBy]
+      const result = await this.dataSource.query(
+        `INSERT INTO \`${schema}\`.\`clients\` (name, cpf_cnpj, email, phone, whatsapp, birth_date, status, address_street, address_number, address_complement, address_neighborhood, address_city, address_state, address_zip, notes, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [dto.name, dto.cpfCnpj || null, dto.email || null, dto.phone || null, dto.whatsapp || null, dto.birthDate || null, dto.status || 'active', dto.addressStreet || null, dto.addressNumber || null, dto.addressComplement || null, dto.addressNeighborhood || null, dto.addressCity || null, dto.addressState || null, dto.addressZip || null, dto.notes || null, createdBy]
       );
-      return this.findOne(providerSlug, id);
+      return this.findOne(providerSlug, result.insertId);
     } catch (error: any) {
       if (error.errno === 1062) throw new ConflictException('Já existe um cliente com esses dados.');
       throw error;
     }
   }
 
-  async update(providerSlug: string, id: string, dto: UpdateClientDto) {
+  async update(providerSlug: string, id: number, dto: UpdateClientDto) {
     const schema = `provix_isp_${providerSlug}`;
     await this.findOne(providerSlug, id);
     const fields: string[] = [];
@@ -79,7 +77,7 @@ export class ClientsService {
     return this.findOne(providerSlug, id);
   }
 
-  async remove(providerSlug: string, id: string) {
+  async remove(providerSlug: string, id: number) {
     const schema = `provix_isp_${providerSlug}`;
     await this.findOne(providerSlug, id);
     await this.dataSource.query(`UPDATE \`${schema}\`.\`clients\` SET status = 'cancelled' WHERE id = ?`, [id]);
@@ -101,5 +99,48 @@ export class ClientsService {
         AND role IN ('technician', 'admin')
       ORDER BY name ASC
     `);
+  }
+
+  async globalSearch(providerSlug: string, query: string) {
+    const schema = `provix_isp_${providerSlug}`;
+    const q = query.replace(/[#%_]/g, '').trim();
+    if (q.length < 2) return [];
+
+    const isNumeric = /^\d+$/.test(q);
+    const like = `%${q}%`;
+    const prefix = `${q}%`;
+
+    const sql = `
+      SELECT DISTINCT
+        cl.id           AS client_id,
+        cl.name         AS client_name,
+        cl.phone,
+        cl.cpf_cnpj,
+        ct.id           AS contract_id,
+        ct.pppoe_username,
+        ct.status       AS contract_status,
+        sp.name         AS plan_name
+      FROM \`${schema}\`.clients cl
+      LEFT JOIN \`${schema}\`.contracts ct ON ct.client_id = cl.id
+      LEFT JOIN \`${schema}\`.service_plans sp ON sp.id = ct.service_plan_id
+      WHERE cl.status != 'cancelled'
+        AND (
+          cl.name LIKE ?
+          OR cl.phone LIKE ?
+          OR cl.cpf_cnpj LIKE ?
+          OR ct.pppoe_username LIKE ?
+          ${isNumeric ? 'OR ct.id = ?' : ''}
+        )
+      ORDER BY
+        CASE WHEN cl.name LIKE ? THEN 0 ELSE 1 END,
+        cl.name ASC
+      LIMIT 8
+    `;
+
+    const params = isNumeric
+      ? [like, like, like, like, parseInt(q, 10), prefix]
+      : [like, like, like, like, prefix];
+
+    return this.dataSource.query(sql, params);
   }
 }

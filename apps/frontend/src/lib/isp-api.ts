@@ -22,6 +22,12 @@ export const getClientContracts = (clientId: string) => api.get(`/isp/contracts/
 export const createContract = (data: object) => api.post('/isp/contracts', data);
 export const updateContract = (id: string, data: object) => api.patch(`/isp/contracts/${id}`, data);
 export const updateContractStatus = (id: string, status: string) => api.patch(`/isp/contracts/${id}/status`, { status });
+export const syncContractMikrotik = (id: string | number) => api.post(`/isp/contracts/${id}/sync-mikrotik`);
+export const reactivateContract = (contractId: string | number) => api.post(`/isp/contracts/${contractId}/reactivate`);
+export const updatePppoeCredentials = (
+  contractId: string | number,
+  data: { pppoe_username?: string; pppoe_password?: string },
+) => api.patch(`/isp/contracts/${contractId}/pppoe-credentials`, data);
 
 // --- PPPoE (aba técnica do contrato) ---
 export const getPppoeSession = (contractId: string) =>
@@ -31,8 +37,23 @@ export const getPppoeHistory = (contractId: string, limit = 50) =>
 export const syncPppoeLogs = (contractId: string) =>
   api.post(`/isp/contracts/${contractId}/pppoe/sync-logs`);
 
+// --- Acesso remoto ao equipamento ---
+export const getRemoteAccessData = (contractId: string | number) =>
+  api.get(`/isp/contracts/${contractId}/remote-access`);
+
+export const createNatAccess = (
+  contractId: string | number,
+  data: { client_ip: string; duration_minutes: number },
+) => api.post(`/isp/contracts/${contractId}/remote-access/nat`, data);
+
+export const removeNatAccess = (contractId: string | number, comment: string) =>
+  api.delete(`/isp/contracts/${contractId}/remote-access/nat`, { data: { comment } });
+
 // --- Stats ---
 export const getIspStats = () => api.get('/isp/stats');
+export const getDashboardMetrics = () => api.get('/isp/dashboard/metrics');
+export const getDashboardActivity = (limit = 5) => api.get('/isp/dashboard/activity', { params: { limit } });
+export const getDashboardRecentClients = (limit = 5) => api.get('/isp/dashboard/recent-clients', { params: { limit } });
 
 // --- POPs (re-export for convenience) ---
 export const getPops = () => api.get('/isp/pops');

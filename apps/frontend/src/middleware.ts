@@ -5,6 +5,10 @@ export function middleware(request: NextRequest) {
   const token = request.cookies.get('provix_token')?.value;
   const { pathname } = request.nextUrl;
 
+  if (/^\/[^/]+\/central(\/|$)/.test(pathname)) {
+    return NextResponse.next();
+  }
+
   const publicPaths = ['/login'];
   if (publicPaths.includes(pathname)) return NextResponse.next();
 

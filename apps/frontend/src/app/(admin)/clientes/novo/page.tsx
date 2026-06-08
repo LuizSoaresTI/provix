@@ -3,8 +3,8 @@ import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { Loader2 } from 'lucide-react';
 import { createClient } from '@/lib/isp-api';
-import { createContract, getContracts } from '@/lib/isp-api';
 import { getServicePlans, getPops } from '@/lib/isp-api';
+import { getConfiguredGateways } from '@/lib/api';
 import api from '@/lib/api';
 
 export default function NovoClientePage() {
@@ -13,16 +13,15 @@ export default function NovoClientePage() {
   const [plans, setPlans] = useState<any[]>([]);
   const [pops, setPops] = useState<any[]>([]);
   const [nasList, setNasList] = useState<any[]>([]);
-  const [technicians, setTechnicians] = useState<any[]>([]);
+  const [gateways, setGateways] = useState<any[]>([]);
 
   // Client fields
   const [client, setClient] = useState({ name: '', cpfCnpj: '', rg: '', email: '', phone: '', whatsapp: '', birthDate: '', addressStreet: '', addressNumber: '', addressComplement: '', addressNeighborhood: '', addressCity: '', addressState: '', addressZip: '', notes: '' });
 
   // Contract fields
-  const [contract, setContract] = useState({ type: 'residencial', popId: '', nasId: '', servicePlanId: '', pppoeUsername: '', pppoePassword: '', macAddress: '', price: 0, portador: '', paymentMethod: 'boleto', dueDay: 10, startDate: new Date().toISOString().split('T')[0], installationAddress: '', billingAddress: '' });
+  const [contract, setContract] = useState({ type: 'residencial', popId: '', nasId: '', servicePlanId: '', pppoeUsername: '', pppoePassword: '', macAddress: '', price: 0, gateway: '', paymentMethod: 'boleto', dueDay: 10, startDate: new Date().toISOString().split('T')[0], installationAddress: '', billingAddress: '' });
 
-  // OS fields
-  const [os, setOs] = useState({ technicianId: '', technicianName: '', scheduledAt: '', notes: '' });
+  const [generateInstallationOccurrence, setGenerateInstallationOccurrence] = useState(false);
 
   // Comodato
   const [comodato, setComodato] = useState({ equipmentType: '', brand: '', model: '', serialNumber: '', macAddress: '', deliveredAt: '' });
@@ -30,7 +29,13 @@ export default function NovoClientePage() {
   useEffect(() => {
     getServicePlans().then(r => setPlans(r.data)).catch(() => {});
     api.get('/isp/pops').then(r => setPops(r.data)).catch(() => {});
-    api.get('/isp/clients/technicians').then(r => setTechnicians(r.data)).catch(() => {});
+    getConfiguredGateways().then(r => {
+      const list = r.data || [];
+      setGateways(list);
+      if (list.length === 1) {
+        setContract(c => (c.gateway ? c : { ...c, gateway: list[0].value }));
+      }
+    }).catch(() => {});
   }, []);
 
   const handlePopChange = async (popId: string) => {
@@ -41,8 +46,8 @@ export default function NovoClientePage() {
   };
 
   const handlePlanChange = (planId: string) => {
-    const plan = plans.find(p => p.id === planId);
-    setContract(c => ({ ...c, servicePlanId: planId, price: plan?.price || 0 }));
+    const plan = plans.find(p => String(p.id) === String(planId));
+    setContract(c => ({ ...c, servicePlanId: planId, price: plan ? +plan.price : 0 }));
   };
 
   const handleCepSearch = async () => {
@@ -67,10 +72,8 @@ export default function NovoClientePage() {
       const contractData: any = {
         ...contract,
         clientId,
-        technicianId: os.technicianId || undefined,
-        technicianName: os.technicianName || undefined,
-        scheduledAt: os.scheduledAt || undefined,
-        osNotes: os.notes || undefined,
+        paymentType: contract.paymentMethod,
+        generateInstallationOccurrence,
       };
       if (contract.type === 'residencial_comodato') contractData.comodato = comodato;
 
@@ -124,14 +127,14 @@ export default function NovoClientePage() {
             ))}
           </div>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div><label className="block text-sm font-medium mb-1">POP *</label><select value={contract.popId} onChange={e => handlePopChange(e.target.value)} className={inp}><option value="">Selecione...</option>{pops.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></div>
-            <div><label className="block text-sm font-medium mb-1">NAS *</label><select value={contract.nasId} onChange={e => setContract({...contract, nasId: e.target.value})} disabled={!contract.popId} className={inp}><option value="">{contract.popId ? 'Selecione...' : 'Selecione um POP primeiro'}</option>{nasList.map(n => <option key={n.id} value={n.id}>{n.name}</option>)}</select></div>
+            <div><label className="block text-sm font-medium mb-1">POP *</label><select required value={contract.popId} onChange={e => handlePopChange(e.target.value)} className={inp}><option value="">Selecione...</option>{pops.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></div>
+            <div><label className="block text-sm font-medium mb-1">NAS *</label><select required value={contract.nasId} onChange={e => setContract({...contract, nasId: e.target.value})} disabled={!contract.popId} className={inp}><option value="">{contract.popId ? 'Selecione...' : 'Selecione um POP primeiro'}</option>{nasList.map(n => <option key={n.id} value={n.id}>{n.name}</option>)}</select></div>
             <div><label className="block text-sm font-medium mb-1">Plano *</label><select required value={contract.servicePlanId} onChange={e => handlePlanChange(e.target.value)} className={inp}><option value="">Selecione...</option>{plans.map(p => <option key={p.id} value={p.id}>{p.name} — {p.download_mbps}/{p.upload_mbps} Mbps</option>)}</select></div>
             <div><label className="block text-sm font-medium mb-1">Login PPPoE *</label><input required value={contract.pppoeUsername} onChange={e => setContract({...contract, pppoeUsername: e.target.value})} className={inp} /></div>
             <div><label className="block text-sm font-medium mb-1">Senha PPPoE *</label><input required value={contract.pppoePassword} onChange={e => setContract({...contract, pppoePassword: e.target.value})} className={inp} /></div>
             <div><label className="block text-sm font-medium mb-1">MAC Address</label><input value={contract.macAddress} onChange={e => setContract({...contract, macAddress: e.target.value})} placeholder="AA:BB:CC:DD:EE:FF" className={inp} /></div>
-            <div><label className="block text-sm font-medium mb-1">Valor (R$)</label><input type="number" step="0.01" min="0" value={contract.price} onChange={e => setContract({...contract, price: +e.target.value})} className={inp} /></div>
-            <div><label className="block text-sm font-medium mb-1">Portador</label><input value={contract.portador} onChange={e => setContract({...contract, portador: e.target.value})} className={inp} /></div>
+            <div><label className="block text-sm font-medium mb-1">Valor (R$)</label><input type="number" step="0.01" min="0" value={contract.price || ''} placeholder="0,00" onChange={e => setContract({...contract, price: +e.target.value})} className={inp} /></div>
+            <div><label className="block text-sm font-medium mb-1">Portador</label><select value={contract.gateway} onChange={e => setContract({...contract, gateway: e.target.value})} className={inp}><option value="">Selecionar gateway</option>{gateways.map(g => <option key={g.value} value={g.value}>{g.label}</option>)}</select></div>
             <div><label className="block text-sm font-medium mb-1">Pagamento</label>
               <div className="flex gap-2 mt-1">{['boleto', 'carne'].map(m => <button key={m} type="button" onClick={() => setContract({...contract, paymentMethod: m})} className={`px-3 py-1.5 rounded text-xs font-medium ${contract.paymentMethod === m ? 'bg-[#DC2626] text-white' : 'border border-gray-200 dark:border-gray-700'}`}>{m === 'boleto' ? 'Boleto' : 'Carnê'}</button>)}</div>
             </div>
@@ -156,20 +159,28 @@ export default function NovoClientePage() {
           )}
         </section>
 
-        {/* SEÇÃO 3 — OS */}
-        <section>
-          <h2 className="text-lg font-semibold mb-4 text-primary">Ordem de Serviço de Instalação</h2>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div><label className="block text-sm font-medium mb-1">Técnico *</label><select value={os.technicianId} onChange={e => { const t = technicians.find((x: any) => x.id === e.target.value); setOs({...os, technicianId: e.target.value, technicianName: t?.name || ''}); }} className={inp}><option value="">Selecione...</option>{technicians.map((t: any) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></div>
-            <div><label className="block text-sm font-medium mb-1">Data agendada *</label><input type="datetime-local" value={os.scheduledAt} onChange={e => setOs({...os, scheduledAt: e.target.value})} className={inp} /></div>
-            <div className="md:col-span-2"><label className="block text-sm font-medium mb-1">Observações</label><textarea value={os.notes} onChange={e => setOs({...os, notes: e.target.value})} rows={2} className={inp} /></div>
-          </div>
+        <section className="border border-gray-200 dark:border-gray-700 rounded-xl p-5">
+          <h2 className="text-lg font-semibold mb-3 text-primary">Instalacao</h2>
+          <label className="flex items-start gap-3 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={generateInstallationOccurrence}
+              onChange={(e) => setGenerateInstallationOccurrence(e.target.checked)}
+              className="mt-1"
+            />
+            <span>
+              <span className="block text-sm font-medium">Gerar Ocorrencia de instalacao?</span>
+              <span className="block text-xs text-gray-500 mt-1">
+                Sera criada uma ocorrencia do tipo Presencial para agendamento da instalacao com tecnico
+              </span>
+            </span>
+          </label>
         </section>
 
         <div className="flex gap-3 pt-4 border-t border-gray-200 dark:border-gray-700">
           <button type="button" onClick={() => router.push('/clientes')} className="px-4 py-2 border border-gray-200 dark:border-gray-700 rounded-lg text-sm hover:bg-gray-50 dark:hover:bg-gray-800">Cancelar</button>
           <button type="submit" disabled={loading} className="px-6 py-2 bg-[#DC2626] hover:bg-[#B91C1C] text-white rounded-lg text-sm font-medium disabled:opacity-50 flex items-center gap-2">
-            {loading ? <><Loader2 size={14} className="animate-spin" />Salvando...</> : 'Salvar e gerar OS de instalação →'}
+            {loading ? <><Loader2 size={14} className="animate-spin" />Salvando...</> : 'Salvar'}
           </button>
         </div>
       </form>

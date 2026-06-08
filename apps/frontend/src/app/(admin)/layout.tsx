@@ -6,6 +6,7 @@ import { useAuth } from '@/hooks/useAuth';
 import SuperAdminSidebar from '@/components/layout/SuperAdminSidebar';
 import ProviderSidebar from '@/components/layout/ProviderSidebar';
 import TopBar from '@/components/layout/TopBar';
+import { Footer } from '@/components/layout/Footer';
 
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
   const { user, loading, isSuperAdmin } = useAuth();
@@ -27,7 +28,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   const closeMobile = () => setMobileOpen(false);
 
   return (
-    <div className="flex min-h-screen overflow-x-hidden bg-gray-50 dark:bg-[#0a0a0a]">
+    <div className="flex min-h-screen overflow-x-hidden" style={{ backgroundColor: 'var(--page-bg)' }}>
       {mobileOpen && (
         <button
           type="button"
@@ -49,13 +50,11 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
         )}
       </div>
 
-      <div className="flex min-w-0 flex-1 flex-col">
-        <TopBar
-          title={isSuperAdmin ? 'Painel Administrativo' : (user.provider?.name || 'Provedor')}
-          onMenuClick={() => setMobileOpen(true)}
-        />
-        <main className="flex-1 overflow-x-hidden overflow-y-auto p-4 sm:p-6">
-          {children}
+      <div className="flex min-h-screen min-w-0 flex-1 flex-col">
+        <TopBar onMenuClick={() => setMobileOpen(true)} />
+        <main className="flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto p-4 sm:p-6">
+          <div className="flex-1">{children}</div>
+          <Footer />
         </main>
       </div>
     </div>
