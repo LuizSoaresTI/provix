@@ -6,7 +6,7 @@ import { CreateContractDto } from './dto/create-contract.dto';
 import { UpdateContractDto } from './dto/update-contract.dto';
 import { contractNasNameExpr } from '../common/contract-nas-name.sql';
 import { ServiceOrdersService } from '../service-orders/service-orders.service';
-import { MikrotikService, MIKROTIK_SUSPENDED_PROFILE } from '../nas/mikrotik.service';
+import { MikrotikService, MIKROTIK_SUSPENDED_PROFILE, mikrotikVpnOptionsFromNas } from '../nas/mikrotik.service';
 import { PppoeService } from '../pppoe/pppoe.service';
 import { ActivityLogsService } from '../clients/activity-logs/activity-logs.service';
 import { EfiService } from '../gateways/efi/efi.service';
@@ -16,6 +16,11 @@ import { OnuService } from '../olt/onu.service';
 import { OccurrencesService } from '../occurrences/occurrences.service';
 import { CarneService } from '../financial/carne.service';
 import { InternalBillingService } from '../gateways/internal/internal-billing.service';
+import {
+  isTechnologyAllowedForMedium,
+  isValidAnatelDiciAccessMedium,
+  isValidAnatelDiciAccessTechnology,
+} from '../anatel/anatel-dici-access.constants';
 
 interface LogContext {
   userId?: string;
@@ -154,6 +159,37 @@ export class ContractsService {
     return `cl.name as client_name, sp.name as plan_name, p.name as pop_name, ${nasName} AS nas_name`;
   }
 
+  private async hasDiciFiberLink(schema: string, contractId: number | string): Promise<boolean> {
+    const [contractOnu] = await this.dataSource.query(
+      `SELECT id FROM \`${schema}\`.\`contract_onus\` WHERE contract_id = ? LIMIT 1`,
+      [contractId],
+    );
+    if (contractOnu) return true;
+
+    const [authorizedOnu] = await this.dataSource.query(
+      `SELECT id FROM \`${schema}\`.\`authorized_onus\` WHERE contract_id = ? AND status = 'active' LIMIT 1`,
+      [contractId],
+    );
+    return !!authorizedOnu;
+  }
+
+  private validateDiciAccessFields(accessMedium?: string, accessTechnology?: string) {
+    if (!accessMedium && !accessTechnology) return;
+
+    if (!accessMedium || !accessTechnology) {
+      throw new BadRequestException('Informe meio de transmissao e tecnologia de acesso DICI');
+    }
+    if (!isValidAnatelDiciAccessMedium(accessMedium)) {
+      throw new BadRequestException('Meio de transmissao DICI invalido');
+    }
+    if (!isValidAnatelDiciAccessTechnology(accessTechnology)) {
+      throw new BadRequestException('Tecnologia de acesso DICI invalida');
+    }
+    if (!isTechnologyAllowedForMedium(accessMedium, accessTechnology)) {
+      throw new BadRequestException('Tecnologia incompativel com o meio de transmissao selecionado');
+    }
+  }
+
   /** Preenche gateway ausente a partir de fatura ou gateway unico do provedor. */
   private async enrichGateway(providerSlug: string, contract: any, persist = true) {
     if (!contract || contract.gateway) return contract;
@@ -214,7 +250,9 @@ export class ContractsService {
       `SELECT co.*, ${extras} FROM \`${schema}\`.\`contracts\` co LEFT JOIN \`${schema}\`.\`clients\` cl ON co.client_id = cl.id LEFT JOIN \`${schema}\`.\`service_plans\` sp ON co.service_plan_id = sp.id LEFT JOIN \`${schema}\`.\`pops\` p ON co.pop_id = p.id LEFT JOIN \`${schema}\`.\`nas\` n ON co.nas_id = n.id WHERE co.id = ?`, [id]
     );
     if (!contract) throw new NotFoundException('Contrato não encontrado');
-    return this.enrichGateway(providerSlug, contract);
+    const enriched = await this.enrichGateway(providerSlug, contract);
+    enriched.dici_fiber_link = await this.hasDiciFiberLink(schema, id);
+    return enriched;
   }
 
   async findByClient(providerSlug: string, clientId: number | string) {
@@ -229,6 +267,8 @@ export class ContractsService {
     const schema = `provix_isp_${providerSlug}`;
     let id: number;
 
+    this.validateDiciAccessFields(dto.accessMedium, dto.accessTechnology);
+
     let gateway = dto.gateway || null;
     if (!gateway) {
       const configured = await this.gatewaysService.getConfigured(providerSlug);
@@ -239,7 +279,7 @@ export class ContractsService {
 
     try {
       const result = await this.dataSource.query(
-        `INSERT INTO \`${schema}\`.\`contracts\` (type, client_id, service_plan_id, pop_id, nas_id, pppoe_username, pppoe_password, mac_address, price, portador, gateway, payment_method, payment_type, due_day, start_date, end_date, installation_address, billing_address, notes, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'inactive')`,
+        `INSERT INTO \`${schema}\`.\`contracts\` (type, client_id, service_plan_id, pop_id, nas_id, pppoe_username, pppoe_password, mac_address, price, portador, gateway, payment_method, payment_type, due_day, start_date, end_date, installation_address, billing_address, notes, access_medium, access_technology, status, status_changed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'inactive', NOW())`,
         [
           dto.type,
           dto.clientId,
@@ -260,6 +300,8 @@ export class ContractsService {
           dto.installationAddress || null,
           dto.billingAddress || null,
           dto.notes || null,
+          dto.accessMedium || null,
+          dto.accessTechnology || null,
         ]
       );
       id = result.insertId;
@@ -296,6 +338,7 @@ export class ContractsService {
             profile,
             rateLimit,
             false,
+            mikrotikVpnOptionsFromNas(nas),
           );
           await this.dataSource.query(
             `UPDATE \`${schema}\`.\`contracts\` SET mikrotik_synced = 1, mikrotik_sync_error = NULL WHERE id = ?`,
@@ -344,6 +387,14 @@ export class ContractsService {
   async update(providerSlug: string, id: number, dto: UpdateContractDto, logContext?: LogContext) {
     const schema = `provix_isp_${providerSlug}`;
     const contract = await this.findOne(providerSlug, id);
+
+    if (dto.accessMedium !== undefined || dto.accessTechnology !== undefined) {
+      const nextMedium = dto.accessMedium !== undefined ? dto.accessMedium : contract.access_medium;
+      const nextTechnology =
+        dto.accessTechnology !== undefined ? dto.accessTechnology : contract.access_technology;
+      this.validateDiciAccessFields(nextMedium || undefined, nextTechnology || undefined);
+    }
+
     const fields: string[] = [];
     const values: any[] = [];
     if (dto.price !== undefined) { fields.push('price = ?'); values.push(dto.price); }
@@ -362,7 +413,15 @@ export class ContractsService {
       fields.push('payment_method = ?');
       values.push(dto.paymentType || null);
     }
-    if (dto.status) { fields.push('status = ?'); values.push(dto.status); }
+    if (dto.status) {
+      fields.push('status = ?');
+      values.push(dto.status);
+      if (dto.status !== contract.status) {
+        fields.push('status_changed_at = NOW()');
+      }
+    }
+    if (dto.accessMedium !== undefined) { fields.push('access_medium = ?'); values.push(dto.accessMedium || null); }
+    if (dto.accessTechnology !== undefined) { fields.push('access_technology = ?'); values.push(dto.accessTechnology || null); }
     if (fields.length > 0) { values.push(id); await this.dataSource.query(`UPDATE \`${schema}\`.\`contracts\` SET ${fields.join(', ')} WHERE id = ?`, values); }
 
     if (dto.pppoeUsername !== undefined && dto.pppoeUsername !== contract.pppoe_username) {
@@ -389,14 +448,15 @@ export class ContractsService {
     }
 
     await this.dataSource.query(
-      `UPDATE \`${schema}\`.\`contracts\` SET status = 'suspended', updated_at = NOW() WHERE id = ?`,
+      `UPDATE \`${schema}\`.\`contracts\` SET status = 'suspended', updated_at = NOW(), status_changed_at = NOW() WHERE id = ?`,
       [contractId],
     );
 
     let mikrotikWarning: string | undefined;
     try {
       const result = await this.applyMikrotik(providerSlug, contract, async (nas, password) => {
-        await this.mikrotikService.ensureSuspensionSetup(nas.host, nas.port, nas.username, password);
+        const vpnOpts = mikrotikVpnOptionsFromNas(nas);
+        await this.mikrotikService.ensureSuspensionSetup(nas.host, nas.port, nas.username, password, vpnOpts);
         await this.mikrotikService.changePppoeProfile(
           nas.host,
           nas.port,
@@ -404,6 +464,8 @@ export class ContractsService {
           password,
           contract.pppoe_username,
           MIKROTIK_SUSPENDED_PROFILE,
+          undefined,
+          vpnOpts,
         );
         await this.mikrotikService.terminateSession(
           nas.host,
@@ -411,6 +473,7 @@ export class ContractsService {
           nas.username,
           password,
           contract.pppoe_username,
+          vpnOpts,
         );
       });
       if (!result.applied) {
@@ -426,7 +489,7 @@ export class ContractsService {
               providerSlug,
               contractId,
               contract.pppoe_username,
-              { id: nas.id, host: nas.host, port: nas.port, username: nas.username },
+              { id: nas.id, host: nas.host, port: nas.port, username: nas.username, connection_type: nas.connection_type, vpn_tunnel_ip: nas.vpn_tunnel_ip },
               password,
             );
           }
@@ -469,7 +532,7 @@ export class ContractsService {
     }
 
     await this.dataSource.query(
-      `UPDATE \`${schema}\`.\`contracts\` SET status = 'active', updated_at = NOW() WHERE id = ?`,
+      `UPDATE \`${schema}\`.\`contracts\` SET status = 'active', updated_at = NOW(), status_changed_at = NOW() WHERE id = ?`,
       [contractId],
     );
 
@@ -485,6 +548,7 @@ export class ContractsService {
           contract.pppoe_username,
           profile,
           rateLimit,
+          mikrotikVpnOptionsFromNas(nas),
         );
       });
       if (!result.applied) {
@@ -621,6 +685,7 @@ export class ContractsService {
         profile,
         rateLimit,
         enable,
+        mikrotikVpnOptionsFromNas(nas),
       );
     });
 
@@ -653,6 +718,7 @@ export class ContractsService {
       try {
         const { profile, rateLimit } = await this.getPlanMikrotikInfo(providerSlug, contract.service_plan_id);
         const result = await this.applyMikrotik(providerSlug, { ...contract, id }, async (nas, password) => {
+          const vpnOpts = mikrotikVpnOptionsFromNas(nas);
           await this.mikrotikService.syncPppoeSecret(
             nas.host,
             nas.port,
@@ -663,6 +729,7 @@ export class ContractsService {
             profile,
             rateLimit,
             true,
+            vpnOpts,
           );
           await this.mikrotikService.terminateSession(
             nas.host,
@@ -670,6 +737,7 @@ export class ContractsService {
             nas.username,
             password,
             contract.pppoe_username,
+            vpnOpts,
           );
         });
         if (!result.applied) {
@@ -700,7 +768,7 @@ export class ContractsService {
     }
 
     await this.dataSource.query(
-      `UPDATE \`${schema}\`.\`contracts\` SET status = 'active', updated_at = NOW() WHERE id = ?`,
+      `UPDATE \`${schema}\`.\`contracts\` SET status = 'active', updated_at = NOW(), status_changed_at = NOW() WHERE id = ?`,
       [id],
     );
 
@@ -739,7 +807,7 @@ export class ContractsService {
 
     const schema = `provix_isp_${providerSlug}`;
     await this.dataSource.query(
-      `UPDATE \`${schema}\`.\`contracts\` SET status = 'inactive', mikrotik_synced = 0, mikrotik_sync_error = NULL, updated_at = NOW() WHERE id = ?`,
+      `UPDATE \`${schema}\`.\`contracts\` SET status = 'inactive', mikrotik_synced = 0, mikrotik_sync_error = NULL, updated_at = NOW(), status_changed_at = NOW() WHERE id = ?`,
       [contractId],
     );
 
@@ -800,6 +868,7 @@ export class ContractsService {
           oldUsername,
           username,
           password,
+          mikrotikVpnOptionsFromNas(nas),
         );
       });
       if (!result.applied) {
@@ -856,7 +925,17 @@ export class ContractsService {
 
     const schema = `provix_isp_${providerSlug}`;
 
-    await this.dataSource.query(`UPDATE \`${schema}\`.\`contracts\` SET status = ?, updated_at = NOW() WHERE id = ?`, [status, id]);
+    if (status !== contract.status) {
+      await this.dataSource.query(
+        `UPDATE \`${schema}\`.\`contracts\` SET status = ?, updated_at = NOW(), status_changed_at = NOW() WHERE id = ?`,
+        [status, id],
+      );
+    } else {
+      await this.dataSource.query(
+        `UPDATE \`${schema}\`.\`contracts\` SET status = ?, updated_at = NOW() WHERE id = ?`,
+        [status, id],
+      );
+    }
 
     if (status === 'cancelled') {
       try {
@@ -1095,6 +1174,7 @@ export class ContractsService {
       try {
         const { profile, rateLimit } = await this.getPlanMikrotikInfo(providerSlug, newPlanId);
         const result = await this.applyMikrotik(providerSlug, contract, async (nas, password) => {
+          const vpnOpts = mikrotikVpnOptionsFromNas(nas);
           await this.mikrotikService.changePppoeProfile(
             nas.host,
             nas.port,
@@ -1103,6 +1183,7 @@ export class ContractsService {
             contract.pppoe_username,
             profile,
             rateLimit,
+            vpnOpts,
           );
           await this.mikrotikService.terminateSession(
             nas.host,
@@ -1110,6 +1191,7 @@ export class ContractsService {
             nas.username,
             password,
             contract.pppoe_username,
+            vpnOpts,
           );
         });
 

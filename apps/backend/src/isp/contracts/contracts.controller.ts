@@ -7,6 +7,7 @@ import { getClientIp } from '../../common/client-ip';
 import { CreateContractDto } from './dto/create-contract.dto';
 import { UpdateContractDto } from './dto/update-contract.dto';
 import { CarneService } from '../financial/carne.service';
+import { ContractStockService } from '../stock/contract-stock.service';
 
 @Controller('isp/contracts')
 @UseGuards(JwtAuthGuard)
@@ -15,6 +16,7 @@ export class ContractsController {
     private readonly service: ContractsService,
     private readonly portalService: PortalService,
     private readonly carneService: CarneService,
+    private readonly contractStockService: ContractStockService,
   ) {}
 
   @Get()
@@ -78,6 +80,14 @@ export class ContractsController {
       userName: req.user?.name,
       ipAddress: getClientIp(req) || undefined,
     });
+  }
+
+  @Get(':id/estoque')
+  findContractStock(
+    @ProviderSlug() slug: string,
+    @Param('id', ParseIntPipe) id: number,
+  ) {
+    return this.contractStockService.findByContract(slug, id);
   }
 
   @Get(':id')

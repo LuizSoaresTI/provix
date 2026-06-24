@@ -28,6 +28,16 @@ import { MigrationsModule } from './super-admin/migrations/migrations.module';
 import { OltModule } from './isp/olt/olt.module';
 import { PortalModule } from './portal/portal.module';
 import { ReportsModule } from './isp/reports/reports.module';
+import { FinancialModule } from './isp/financial/financial.module';
+import { CompanyFinanceModule } from './isp/company-finance/company-finance.module';
+import { AccessLogsModule } from './isp/access-logs/access-logs.module';
+import { PaymentPromisesModule } from './isp/payment-promises/payment-promises.module';
+import { NfcomModule } from './isp/nfcom/nfcom.module';
+import { VpnModule } from './vpn/vpn.module';
+import { AnatelModule } from './isp/anatel/anatel.module';
+import { StockModule } from './isp/stock/stock.module';
+import { ComodatoModule } from './isp/comodato/comodato.module';
+import { HealthModule } from './health/health.module';
 
 @Module({
   imports: [
@@ -77,6 +87,16 @@ import { ReportsModule } from './isp/reports/reports.module';
     OltModule,
     PortalModule,
     ReportsModule,
+    FinancialModule,
+    CompanyFinanceModule,
+    AccessLogsModule,
+    PaymentPromisesModule,
+    NfcomModule,
+    VpnModule,
+    AnatelModule,
+    StockModule,
+    ComodatoModule,
+    HealthModule,
   ],
 })
 export class AppModule {}

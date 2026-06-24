@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Plus, FileText, Wifi } from 'lucide-react';
+import { Plus, FileText, Wifi, Package } from 'lucide-react';
 import api from '@/lib/api';
 import { getContractModels, toggleContractModel } from '@/lib/contract-models-api';
 
@@ -44,6 +44,24 @@ export default function ContratosModelosPage() {
           </p>
         </div>
       </div>
+
+      <section className="mb-10">
+        <h2 className="text-lg font-semibold mb-4 flex items-center gap-2">
+          <Package size={18} />
+          Termo de Comodato
+        </h2>
+        <p className="text-sm text-gray-500 mb-4">
+          Modelos de impressao do Termo de Comodato por tipo de contrato (equipamentos em comodato).
+        </p>
+        <button
+          type="button"
+          onClick={() => router.push('/financeiro/contratos/comodato')}
+          className="mb-8 flex items-center gap-2 px-4 py-3 border border-gray-200 dark:border-gray-800 rounded-xl text-sm font-medium hover:border-[#F97316] hover:text-[#F97316] transition-colors bg-white dark:bg-[#111111]"
+        >
+          <FileText size={16} />
+          Editar modelos de Termo de Comodato
+        </button>
+      </section>
 
       <section className="mb-10">
         <h2 className="text-lg font-semibold mb-4 flex items-center gap-2">

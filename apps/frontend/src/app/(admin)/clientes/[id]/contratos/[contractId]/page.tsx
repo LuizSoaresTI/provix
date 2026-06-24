@@ -1,26 +1,30 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
-import { Loader2, FileText, Settings, Wifi, Activity, History } from 'lucide-react';
+import { Loader2, FileText, Settings, Wifi, Activity, History, Package } from 'lucide-react';
 import { updateContractStatus, syncContractMikrotik, reactivateContract } from '@/lib/isp-api';
 import { getPlanTemplate, openContractPreview } from '@/lib/contract-templates-api';
+import {
+  extractComodatoApiMessage,
+  openComodatoPreview,
+} from '@/lib/comodato-api';
+import { getContractStock } from '@/lib/stock-api';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import { TabBar } from '@/components/ui/TabBar';
 import { PageHeader } from '@/components/ui/PageHeader';
 import api from '@/lib/api';
 import ContractTechnicalTab from '@/components/contracts/ContractTechnicalTab';
+import ContractStockTab from '@/components/contracts/ContractStockTab';
 import ContractDeviceFields from '@/components/contracts/ContractDeviceFields';
+import ContractDiciFields from '@/components/contracts/ContractDiciFields';
+import ContractGatewayFields from '@/components/contracts/ContractGatewayFields';
 import ContractPortalPassword from '@/components/contracts/ContractPortalPassword';
+import ContractGrupoFiscalField from '@/components/contracts/ContractGrupoFiscalField';
 import ContractPppoeCredentials from '@/components/contracts/ContractPppoeCredentials';
 import { CarneModal } from '@/components/clients/CarneModal';
 import ChangePlanModal from '@/components/contracts/ChangePlanModal';
-import { getInternalConfig } from '@/lib/api';
-
-const GATEWAY_LABELS: Record<string, string> = {
-  efi: 'Gerencianet Efi',
-  asaas: 'Asaas',
-  internal: 'Cobranca Interna',
-};
+import { getInternalConfig, getPaymentPromisesByContract } from '@/lib/api';
+import PaymentPromiseBadge from '@/components/clients/PaymentPromiseBadge';
 
 const PAYMENT_TYPE_LABELS: Record<string, string> = {
   boleto: 'Boleto',
@@ -33,8 +37,10 @@ export default function ContractDetailPage() {
   const [contract, setContract] = useState<any>(null);
   const [tab, setTab] = useState('servico');
   const [generating, setGenerating] = useState(false);
+  const [generatingComodato, setGeneratingComodato] = useState(false);
   const [contractModal, setContractModal] = useState(false);
   const [hasPlanTemplate, setHasPlanTemplate] = useState<boolean | null>(null);
+  const [hasActiveComodatoEquipment, setHasActiveComodatoEquipment] = useState<boolean | null>(null);
   const [suspendModal, setSuspendModal] = useState(false);
   const [statusLoading, setStatusLoading] = useState(false);
   const [syncLoading, setSyncLoading] = useState(false);
@@ -42,10 +48,18 @@ export default function ContractDetailPage() {
   const [carneModal, setCarneModal] = useState(false);
   const [changePlanModal, setChangePlanModal] = useState(false);
   const [internalOk, setInternalOk] = useState(false);
+  const [activePromise, setActivePromise] = useState<{ promised_date: string } | null>(null);
 
   const load = () => {
     if (!contractId) return;
     api.get(`/isp/contracts/${contractId}`).then(r => setContract(r.data)).catch(() => {});
+    getPaymentPromisesByContract(contractId as string)
+      .then((r) => {
+        const list = Array.isArray(r.data) ? r.data : [];
+        const active = list.find((p: { status: string }) => p.status === 'active');
+        setActivePromise(active ? { promised_date: active.promised_date } : null);
+      })
+      .catch(() => setActivePromise(null));
   };
   useEffect(load, [contractId]);
 
@@ -61,6 +75,13 @@ export default function ContractDetailPage() {
       .then((r) => setHasPlanTemplate(!!r.data.contract_template))
       .catch(() => setHasPlanTemplate(false));
   }, [contract?.service_plan_id]);
+
+  useEffect(() => {
+    if (!contractId) return;
+    getContractStock(contractId as string)
+      .then((r) => setHasActiveComodatoEquipment((r.data.installed?.length ?? 0) > 0))
+      .catch(() => setHasActiveComodatoEquipment(false));
+  }, [contractId]);
 
   const shouldShowCarneOnActivate = () => {
     if (!contract || contract.status !== 'inactive') return false;
@@ -163,10 +184,25 @@ export default function ContractDetailPage() {
     setGenerating(false);
   };
 
+  const handleGenerateComodato = async () => {
+    if (!hasActiveComodatoEquipment) {
+      alert('Sem equipamento em comodato vinculado a este contrato');
+      return;
+    }
+    setGeneratingComodato(true);
+    try {
+      await openComodatoPreview(contractId as string);
+    } catch (error) {
+      alert(extractComodatoApiMessage(error));
+    }
+    setGeneratingComodato(false);
+  };
+
   if (!contract) return <div className="flex justify-center py-12"><div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div></div>;
 
   const tabs = [
     { id: 'servico', label: 'Servico', icon: FileText },
+    { id: 'equipamentos', label: 'Equipamentos', icon: Package },
     { id: 'tecnico', label: 'Informacoes Tecnicas', icon: Settings },
   ];
 
@@ -175,7 +211,14 @@ export default function ContractDetailPage() {
       <PageHeader
         title={contract.plan_name}
         subtitle={contract.client_name}
-        badge={<StatusBadge status={contract.status} />}
+        badge={
+          <div className="flex flex-wrap items-center gap-2">
+            <StatusBadge status={contract.status} />
+            {activePromise && (
+              <PaymentPromiseBadge promisedDate={activePromise.promised_date} />
+            )}
+          </div>
+        }
         actions={
           <div className="flex flex-wrap gap-2">
             <button type="button" onClick={() => router.push(`/clientes/${id}`)} className="btn-neutral text-sm">
@@ -184,6 +227,24 @@ export default function ContractDetailPage() {
             <button type="button" onClick={handleGenerateContract} disabled={generating} className="btn-neutral">
               {generating ? <Loader2 size={14} className="animate-spin" /> : <FileText size={14} />}
               Gerar Contrato
+            </button>
+            <button
+              type="button"
+              onClick={handleGenerateComodato}
+              disabled={generatingComodato || hasActiveComodatoEquipment === false}
+              title={
+                hasActiveComodatoEquipment === false
+                  ? 'Sem equipamento em comodato vinculado a este contrato'
+                  : undefined
+              }
+              className="btn-neutral disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {generatingComodato ? (
+                <Loader2 size={14} className="animate-spin" />
+              ) : (
+                <Package size={14} />
+              )}
+              Gerar Termo de Comodato
             </button>
             {contract.status === 'inactive' && (
               <button type="button" onClick={handleActivateClick} disabled={statusLoading} className="btn-primary disabled:opacity-50">
@@ -267,7 +328,13 @@ export default function ContractDetailPage() {
               </div>
             </div>
             <div><span className="provix-label block">Valor</span><span className="provix-value">R$ {(+contract.price).toFixed(2)}</span></div>
-            <div><span className="provix-label block">Gateway</span><span className="provix-value">{contract.gateway ? (GATEWAY_LABELS[contract.gateway] || contract.gateway) : '—'}</span></div>
+            <div>
+              <ContractGatewayFields
+                contractId={contractId as string}
+                gateway={contract.gateway}
+                onSaved={load}
+              />
+            </div>
             <div><span className="provix-label block">Tipo de Pagamento</span><span className="provix-value">{(contract.payment_type || contract.payment_method) ? (PAYMENT_TYPE_LABELS[contract.payment_type || contract.payment_method] || contract.payment_type || contract.payment_method) : '—'}</span></div>
             <div><span className="provix-label block">Vencimento</span><span className="provix-value">Dia {contract.due_day}</span></div>
             <div><span className="provix-label block">MAC Address</span><span className="provix-value font-mono">{contract.mac_address || '-'}</span></div>
@@ -301,7 +368,19 @@ export default function ContractDetailPage() {
             <div><span className="provix-label block">POP</span><span className="provix-value">{contract.pop_name || '—'}</span></div>
             <div><span className="provix-label block">NAS</span><span className="provix-value">{contract.nas_name || '—'}</span></div>
             <div><span className="provix-label block">Modelo contrato</span><span className="provix-value">{contract.contract_model_id ? 'Vinculado' : 'Nao vinculado'}</span></div>
+            <ContractGrupoFiscalField
+              contractId={contractId as string}
+              nfcomGrupoFiscalId={contract.nfcom_grupo_fiscal_id}
+              onSaved={load}
+            />
           </div>
+          <ContractDiciFields
+            contractId={contractId as string}
+            accessMedium={contract.access_medium}
+            accessTechnology={contract.access_technology}
+            diciFiberLink={!!contract.dici_fiber_link}
+            onSaved={load}
+          />
           <ContractDeviceFields
             contractId={contractId as string}
             deviceType={contract.device_type}
@@ -310,6 +389,10 @@ export default function ContractDetailPage() {
           />
           <ContractPortalPassword contractId={contractId as string} />
         </div>
+      )}
+
+      {tab === 'equipamentos' && contractId && (
+        <ContractStockTab contractId={contractId as string} />
       )}
 
       {tab === 'tecnico' && contractId && (
