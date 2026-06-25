@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { AuthModule } from '../../auth/auth.module';
 import { Contract } from './contract.entity';
 import { ContractsService } from './contracts.service';
 import { ContractsController } from './contracts.controller';
@@ -20,7 +21,7 @@ import { FinancialModule } from '../financial/financial.module';
 import { StockModule } from '../stock/stock.module';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([Contract]), ServiceOrdersModule, NasModule, PppoeModule, ClientsModule, ContractModelsModule, GatewaysModule, OltModule, OccurrencesModule, PortalModule, FinancialModule, StockModule],
+  imports: [AuthModule, TypeOrmModule.forFeature([Contract]), ServiceOrdersModule, NasModule, PppoeModule, ClientsModule, ContractModelsModule, GatewaysModule, OltModule, OccurrencesModule, PortalModule, FinancialModule, StockModule],
   providers: [ContractsService, TemplatesService, RemoteAccessService],
   controllers: [ContractsController, TemplatesController, RemoteAccessController],
   exports: [ContractsService],

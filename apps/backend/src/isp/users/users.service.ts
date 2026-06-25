@@ -13,6 +13,7 @@ export const DEFAULT_PERMISSIONS = {
     service_orders: { view: true, create: true, edit: true, delete: true },
     financial: { view: true, create: true, edit: true, delete: true },
     network: { view: true, create: true, edit: true, delete: true },
+    stock: { view: true, create: true, edit: true, delete: true },
     reports: { view: true },
     settings: { view: true, users: true },
   },
@@ -23,6 +24,7 @@ export const DEFAULT_PERMISSIONS = {
     service_orders: { view: true, create: true, edit: true, delete: false },
     financial: { view: false, create: false, edit: false, delete: false },
     network: { view: false, create: false, edit: false, delete: false },
+    stock: { view: true, create: true, edit: true, delete: false },
     reports: { view: false },
     settings: { view: false, users: false },
   },
@@ -33,6 +35,7 @@ export const DEFAULT_PERMISSIONS = {
     service_orders: { view: true, create: true, edit: true, delete: false },
     financial: { view: false, create: false, edit: false, delete: false },
     network: { view: true, create: false, edit: false, delete: false },
+    stock: { view: true, create: true, edit: true, delete: false },
     reports: { view: false },
     settings: { view: false, users: false },
   },
@@ -43,10 +46,54 @@ export const DEFAULT_PERMISSIONS = {
     service_orders: { view: false, create: false, edit: false, delete: false },
     financial: { view: true, create: true, edit: true, delete: false },
     network: { view: false, create: false, edit: false, delete: false },
+    stock: { view: false, create: false, edit: false, delete: false },
     reports: { view: true },
     settings: { view: false, users: false },
   },
 };
+
+export function mergePermissions(
+  base: Record<string, unknown>,
+  override: Record<string, unknown>,
+) {
+  const result = { ...base };
+  for (const key of Object.keys(override)) {
+    if (
+      typeof override[key] === 'object' &&
+      override[key] !== null &&
+      !Array.isArray(override[key])
+    ) {
+      result[key] = {
+        ...((base[key] as Record<string, unknown>) || {}),
+        ...(override[key] as Record<string, unknown>),
+      };
+    } else {
+      result[key] = override[key];
+    }
+  }
+  return result;
+}
+
+export function resolveEffectivePermissions(
+  role: string,
+  permissions: unknown,
+): Record<string, unknown> {
+  const base =
+    DEFAULT_PERMISSIONS[role as keyof typeof DEFAULT_PERMISSIONS] ||
+    DEFAULT_PERMISSIONS.attendant;
+
+  if (permissions == null || permissions === '') {
+    return base as Record<string, unknown>;
+  }
+
+  const stored =
+    typeof permissions === 'string' ? JSON.parse(permissions) : permissions;
+
+  return mergePermissions(
+    base as Record<string, unknown>,
+    stored as Record<string, unknown>,
+  );
+}
 
 const ACTIVE_WHERE = '(COALESCE(active, is_active) = 1)';
 
@@ -103,7 +150,7 @@ export class UsersService {
     const passwordHash = await bcrypt.hash(dto.password, 10);
     const basePermissions = DEFAULT_PERMISSIONS[dto.role] || DEFAULT_PERMISSIONS.attendant;
     const permissions = dto.permissions
-      ? this.mergePermissions(basePermissions, dto.permissions)
+      ? mergePermissions(basePermissions, dto.permissions)
       : null;
 
     const result = await this.dataSource.query(
@@ -242,7 +289,7 @@ export class UsersService {
     }
 
     const base = DEFAULT_PERMISSIONS[user.role] || DEFAULT_PERMISSIONS.attendant;
-    const merged = this.mergePermissions(base, permissions);
+    const merged = mergePermissions(base, permissions);
 
     await this.dataSource.query(
       `UPDATE \`${schema}\`.isp_users SET permissions = ?, updated_at = NOW() WHERE id = ?`,
@@ -274,33 +321,6 @@ export class UsersService {
 
   async getEffectivePermissions(slug: string, id: string) {
     const user = await this.findOne(slug, id);
-    const base = DEFAULT_PERMISSIONS[user.role] || DEFAULT_PERMISSIONS.attendant;
-    if (!user.permissions) return base;
-
-    const stored =
-      typeof user.permissions === 'string'
-        ? JSON.parse(user.permissions)
-        : user.permissions;
-
-    return this.mergePermissions(base, stored);
-  }
-
-  private mergePermissions(base: Record<string, unknown>, override: Record<string, unknown>) {
-    const result = { ...base };
-    for (const key of Object.keys(override)) {
-      if (
-        typeof override[key] === 'object' &&
-        override[key] !== null &&
-        !Array.isArray(override[key])
-      ) {
-        result[key] = {
-          ...((base[key] as Record<string, unknown>) || {}),
-          ...(override[key] as Record<string, unknown>),
-        };
-      } else {
-        result[key] = override[key];
-      }
-    }
-    return result;
+    return resolveEffectivePermissions(user.role, user.permissions);
   }
 }

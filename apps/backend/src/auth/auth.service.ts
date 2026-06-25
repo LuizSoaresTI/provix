@@ -1,10 +1,17 @@
-import { Injectable, UnauthorizedException } from '@nestjs/common';
+import { Injectable, UnauthorizedException, ForbiddenException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import * as bcrypt from 'bcrypt';
 import { UsersService } from '../users/users.service';
 import { ProvidersService } from '../providers/providers.service';
+import { AccessLogsService } from '../isp/access-logs/access-logs.service';
+import { resolveEffectivePermissions } from '../isp/users/users.service';
+
+export interface AuthRequestMeta {
+  ip?: string | null;
+  userAgent?: string;
+}
 
 @Injectable()
 export class AuthService {
@@ -12,6 +19,7 @@ export class AuthService {
     private jwtService: JwtService,
     private usersService: UsersService,
     private providersService: ProvidersService,
+    private accessLogsService: AccessLogsService,
     @InjectDataSource()
     private dataSource: DataSource,
   ) {}
@@ -44,7 +52,7 @@ export class AuthService {
     };
   }
 
-  async loginProvider(email: string, password: string) {
+  async loginProvider(email: string, password: string, meta: AuthRequestMeta = {}) {
     const result = await this.providersService.findAllProviders({ limit: 1000 });
     const activeProviders = result.data.filter(
       (p) => p.status === 'active' || p.status === 'trial',
@@ -53,7 +61,9 @@ export class AuthService {
     for (const provider of activeProviders) {
       try {
         const users = await this.dataSource.query(
-          `SELECT * FROM \`${provider.db_schema}\`.isp_users WHERE (email = ? OR login = ?) AND (COALESCE(active, is_active) = 1)`,
+          `SELECT id, name, email, login, password_hash, role, permissions
+           FROM \`${provider.db_schema}\`.isp_users
+           WHERE (email = ? OR login = ?) AND (COALESCE(active, is_active) = 1)`,
           [email, email],
         );
 
@@ -62,10 +72,22 @@ export class AuthService {
           const isPasswordValid = await bcrypt.compare(password, ispUser.password_hash);
 
           if (isPasswordValid) {
-            // Update last login
             await this.dataSource.query(
               `UPDATE \`${provider.db_schema}\`.isp_users SET last_login_at = NOW() WHERE id = ?`,
               [ispUser.id],
+            );
+
+            await this.accessLogsService.recordLogin(
+              provider.slug,
+              ispUser.id,
+              ispUser.name,
+              meta.ip,
+              meta.userAgent,
+            );
+
+            const effectivePermissions = resolveEffectivePermissions(
+              ispUser.role,
+              ispUser.permissions,
             );
 
             const payload = {
@@ -75,6 +97,7 @@ export class AuthService {
               providerId: provider.id,
               providerSlug: provider.slug,
               providerName: provider.company_name,
+              permissions: effectivePermissions,
             };
 
             const access_token = this.jwtService.sign(payload);
@@ -94,13 +117,48 @@ export class AuthService {
               },
             };
           }
+
+          await this.accessLogsService.recordLoginFailed(
+            provider.slug,
+            ispUser.name,
+            meta.ip,
+            meta.userAgent,
+            ispUser.id,
+          );
         }
-      } catch (error) {
-        // Schema doesn't exist or query failed, continue to next provider
+      } catch {
         continue;
       }
     }
 
     throw new UnauthorizedException('Credenciais inválidas');
+  }
+
+  async logoutProvider(
+    user: { id: number | string; email?: string; providerSlug?: string },
+    meta: AuthRequestMeta = {},
+  ) {
+    const slug = user.providerSlug;
+    if (!slug) {
+      throw new ForbiddenException('Logout disponivel apenas para usuarios de provedor');
+    }
+
+    const schema = `provix_isp_${slug}`;
+    const [ispUser] = await this.dataSource.query(
+      `SELECT id, name FROM \`${schema}\`.isp_users WHERE id = ? LIMIT 1`,
+      [user.id],
+    );
+
+    const userName = ispUser?.name || user.email || 'Usuario';
+
+    await this.accessLogsService.recordLogout(
+      slug,
+      user.id,
+      userName,
+      meta.ip,
+      meta.userAgent,
+    );
+
+    return { success: true };
   }
 }

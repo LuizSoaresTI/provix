@@ -2,6 +2,7 @@ import { Controller, Get, Post, Patch, Param, Body, Query, Request, UseGuards, P
 import { ContractsService } from './contracts.service';
 import { PortalService } from '../../portal/portal.service';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
+import { PermissionsGuard, RequirePermission } from '../../auth/permissions.guard';
 import { ProviderSlug } from '../../common/decorators/provider-slug.decorator';
 import { getClientIp } from '../../common/client-ip';
 import { CreateContractDto } from './dto/create-contract.dto';
@@ -83,6 +84,8 @@ export class ContractsController {
   }
 
   @Get(':id/estoque')
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @RequirePermission('stock', 'view')
   findContractStock(
     @ProviderSlug() slug: string,
     @Param('id', ParseIntPipe) id: number,

@@ -20,6 +20,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       role: payload.role,
       providerId: payload.providerId,
       providerSlug: payload.providerSlug,
+      permissions: payload.permissions,
     };
   }
 }

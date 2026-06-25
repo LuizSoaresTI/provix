@@ -5,8 +5,10 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
 import { AuthService } from './auth.service';
 import { AuthController } from './auth.controller';
 import { JwtStrategy } from './jwt.strategy';
+import { PermissionsGuard } from './permissions.guard';
 import { UsersModule } from '../users/users.module';
 import { ProvidersModule } from '../providers/providers.module';
+import { AccessLogsModule } from '../isp/access-logs/access-logs.module';
 
 @Module({
   imports: [
@@ -21,9 +23,10 @@ import { ProvidersModule } from '../providers/providers.module';
     }),
     UsersModule,
     ProvidersModule,
+    AccessLogsModule,
   ],
   controllers: [AuthController],
-  providers: [AuthService, JwtStrategy],
-  exports: [AuthService],
+  providers: [AuthService, JwtStrategy, PermissionsGuard],
+  exports: [AuthService, PermissionsGuard],
 })
 export class AuthModule {}
