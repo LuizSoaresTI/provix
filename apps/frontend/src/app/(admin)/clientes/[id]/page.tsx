@@ -10,6 +10,7 @@ import {
   Paperclip,
   StickyNote,
   History,
+  Package,
 } from 'lucide-react';
 import { getClient } from '@/lib/isp-api';
 import { StatusBadge } from '@/components/ui/StatusBadge';
@@ -20,12 +21,17 @@ import ClientNotesTab from '@/components/clients/ClientNotesTab';
 import ClientHistoryTab from '@/components/clients/ClientHistoryTab';
 import ClientBillingTab from '@/components/clients/ClientBillingTab';
 import ClientOccurrencesTab from '@/components/clients/ClientOccurrencesTab';
-import api from '@/lib/api';
+import ClientStockTab from '@/components/clients/ClientStockTab';
+import PaymentPromiseBadge from '@/components/clients/PaymentPromiseBadge';
+import { useAuth } from '@/hooks/useAuth';
+import { hasModulePermission } from '@/lib/permissions';
+import api, { getActivePaymentPromises } from '@/lib/api';
 
 const CLIENT_TABS = [
   { id: 'dados', label: 'Dados', icon: User },
   { id: 'contratos', label: 'Contratos', icon: FileText },
-  { id: 'financeiro', label: 'Financeiro', icon: DollarSign },
+  { id: 'equipamentos', label: 'Equipamentos', icon: Package },
+  { id: 'financeiro', label: 'Titulos', icon: DollarSign },
   { id: 'ocorrencias', label: 'Ocorrencias', icon: AlertCircle },
   { id: 'documentos', label: 'Documentos', icon: Paperclip },
   { id: 'anotacoes', label: 'Anotacoes', icon: StickyNote },
@@ -35,8 +41,11 @@ const CLIENT_TABS = [
 export default function ClienteDetailPage() {
   const { id } = useParams();
   const router = useRouter();
+  const { permissions } = useAuth();
+  const canViewStock = hasModulePermission(permissions, 'stock', 'view');
   const [client, setClient] = useState<any>(null);
   const [contracts, setContracts] = useState<any[]>([]);
+  const [contractPromises, setContractPromises] = useState<Record<string, { promised_date: string }>>({});
   const [tab, setTab] = useState('dados');
 
   useEffect(() => {
@@ -44,6 +53,18 @@ export default function ClienteDetailPage() {
     getClient(id as string).then(r => setClient(r.data)).catch(() => {});
     api.get(`/isp/contracts/client/${id}`).then(r => setContracts(r.data)).catch(() => {});
   }, [id]);
+
+  useEffect(() => {
+    getActivePaymentPromises()
+      .then((r) => {
+        const map: Record<string, { promised_date: string }> = {};
+        (Array.isArray(r.data) ? r.data : []).forEach((p: { contract_id: number; promised_date: string }) => {
+          map[String(p.contract_id)] = { promised_date: p.promised_date };
+        });
+        setContractPromises(map);
+      })
+      .catch(() => setContractPromises({}));
+  }, [contracts.length]);
 
   if (!client) {
     return (
@@ -54,6 +75,10 @@ export default function ClienteDetailPage() {
   }
 
   const subtitle = [client.cpf_cnpj, client.phone || client.whatsapp || client.email].filter(Boolean).join(' · ');
+
+  const visibleTabs = CLIENT_TABS.filter(
+    (t) => t.id !== 'equipamentos' || canViewStock,
+  );
 
   return (
     <div>
@@ -70,7 +95,7 @@ export default function ClienteDetailPage() {
         }
       />
 
-      <TabBar tabs={CLIENT_TABS} active={tab} onChange={setTab} />
+      <TabBar tabs={visibleTabs} active={tab} onChange={setTab} />
 
       {tab === 'dados' && (
         <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
@@ -138,7 +163,16 @@ export default function ClienteDetailPage() {
                       <td className="font-mono text-xs">{c.pppoe_username || '-'}</td>
                       <td>R$ {(+c.price).toFixed(2)}</td>
                       <td>Dia {c.due_day}</td>
-                      <td><StatusBadge status={c.status} /></td>
+                      <td>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <StatusBadge status={c.status} />
+                          {contractPromises[String(c.id)] && (
+                            <PaymentPromiseBadge
+                              promisedDate={contractPromises[String(c.id)].promised_date}
+                            />
+                          )}
+                        </div>
+                      </td>
                     </tr>
                   ))
                 )}
@@ -146,6 +180,10 @@ export default function ClienteDetailPage() {
             </table>
           </div>
         </div>
+      )}
+
+      {tab === 'equipamentos' && (
+        <ClientStockTab clientId={id as string} contracts={contracts} />
       )}
 
       {tab === 'financeiro' && (

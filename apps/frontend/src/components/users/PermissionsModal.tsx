@@ -12,6 +12,7 @@ const MODULES = [
   { key: 'service_orders', label: 'Ordens de Serviço', type: 'crud' as const },
   { key: 'financial', label: 'Financeiro', type: 'crud' as const },
   { key: 'network', label: 'Rede', type: 'crud' as const },
+  { key: 'stock', label: 'Estoque', type: 'crud' as const },
   { key: 'reports', label: 'Relatórios', type: 'bool' as const },
   { key: 'settings', label: 'Configurações', type: 'settings' as const },
 ];

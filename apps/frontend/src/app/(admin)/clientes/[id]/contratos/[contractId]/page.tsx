@@ -15,6 +15,8 @@ import { PageHeader } from '@/components/ui/PageHeader';
 import api from '@/lib/api';
 import ContractTechnicalTab from '@/components/contracts/ContractTechnicalTab';
 import ContractStockTab from '@/components/contracts/ContractStockTab';
+import { useAuth } from '@/hooks/useAuth';
+import { hasModulePermission } from '@/lib/permissions';
 import ContractDeviceFields from '@/components/contracts/ContractDeviceFields';
 import ContractDiciFields from '@/components/contracts/ContractDiciFields';
 import ContractGatewayFields from '@/components/contracts/ContractGatewayFields';
@@ -34,6 +36,8 @@ const PAYMENT_TYPE_LABELS: Record<string, string> = {
 export default function ContractDetailPage() {
   const { id, contractId } = useParams();
   const router = useRouter();
+  const { permissions } = useAuth();
+  const canViewStock = hasModulePermission(permissions, 'stock', 'view');
   const [contract, setContract] = useState<any>(null);
   const [tab, setTab] = useState('servico');
   const [generating, setGenerating] = useState(false);
@@ -204,7 +208,7 @@ export default function ContractDetailPage() {
     { id: 'servico', label: 'Servico', icon: FileText },
     { id: 'equipamentos', label: 'Equipamentos', icon: Package },
     { id: 'tecnico', label: 'Informacoes Tecnicas', icon: Settings },
-  ];
+  ].filter((t) => t.id !== 'equipamentos' || canViewStock);
 
   return (
     <div>

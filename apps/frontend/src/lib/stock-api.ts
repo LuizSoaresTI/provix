@@ -239,8 +239,8 @@ export type PendingCollectionRow = {
   client_name: string;
   contract_id: number;
   contract_status: string;
-  contract_cancelled_at: string;
-  days_since_cancellation: number;
+  contract_status_changed_at: string;
+  days_since_status_change: number;
 };
 
 export type PendingCollectionSort = 'days_desc' | 'days_asc';

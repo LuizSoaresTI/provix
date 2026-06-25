@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useAuth } from '@/hooks/useAuth';
+import { useStockPermission } from '@/hooks/useStockPermission';
 import {
   LayoutDashboard,
   Users,
@@ -14,6 +15,7 @@ import {
   ChevronDown,
   BarChart3,
   Package,
+  Scale,
 } from 'lucide-react';
 import { useState } from 'react';
 import { REPORT_MENU } from '@/lib/report-config';
@@ -21,14 +23,54 @@ import { GlobalSearch } from './GlobalSearch';
 
 const financeiroItems = [
   { href: '/financeiro', label: 'Faturas' },
+  { href: '/financeiro/nfcom', label: 'NFCom' },
   { href: '/financeiro/contratos', label: 'Modelos de Contrato' },
 ];
 
-const configItems = [
+const financeiroEmpresaItems = [
+  { href: '/financeiro/empresa', label: 'Dashboard' },
+  { href: '/financeiro/empresa/contas-pagar', label: 'Contas a Pagar' },
+  { href: '/financeiro/empresa/contas-receber', label: 'Contas a Receber' },
+  { href: '/financeiro/empresa/lancamentos', label: 'Lancamentos' },
+  { href: '/financeiro/empresa/financiamentos', label: 'Financiamentos' },
+  { href: '/financeiro/empresa/categorias', label: 'Categorias' },
+];
+
+const estoqueItems: Array<{
+  href: string;
+  label: string;
+  children?: { href: string; label: string }[];
+}> = [
+  { href: '/estoque/leitura', label: 'Leitura Rapida' },
+  { href: '/estoque/entrada', label: 'Entrada de Estoque' },
+  { href: '/estoque/locais', label: 'Locais' },
+  { href: '/estoque/produtos', label: 'Produtos' },
+  {
+    href: '/estoque/relatorios/saldo',
+    label: 'Relatorios',
+    children: [
+      { href: '/estoque/relatorios/saldo', label: 'Saldo de Estoque' },
+      { href: '/estoque/relatorios/movimentacoes', label: 'Movimentacoes' },
+      { href: '/estoque/relatorios/pendentes-recolhimento', label: 'Pendentes de Recolhimento' },
+    ],
+  },
+];
+
+const configItems: Array<{
+  href: string;
+  label: string;
+  children?: { href: string; label: string }[];
+}> = [
   { href: '/configuracoes/empresa', label: 'Dados da Empresa' },
   { href: '/configuracoes/planos', label: 'Planos de Servico' },
   { href: '/configuracoes/gateway', label: 'Gateway de Pagamento' },
+  {
+    href: '/configuracoes/nfcom',
+    label: 'Fiscal NFCom',
+    children: [{ href: '/configuracoes/nfcom/grupos-fiscais', label: 'Grupos Fiscais' }],
+  },
   { href: '/configuracoes/usuarios', label: 'Usuarios' },
+  { href: '/configuracoes/logs-acesso', label: 'Logs de Acesso' },
   { href: '/configuracoes/olts', label: 'OLTs Cadastradas' },
   { href: '/configuracoes/olts?tab=onus', label: 'ONU Autorizadas' },
   { href: '/configuracoes/olts/templates', label: 'Templates OLT' },
@@ -42,8 +84,11 @@ type Props = {
 export default function ProviderSidebar({ onNavigate }: Props) {
   const pathname = usePathname();
   const { user, logout } = useAuth();
+  const { canView: canViewStock, canCreate: canCreateStock } = useStockPermission();
   const [finOpen, setFinOpen] = useState(pathname.startsWith('/financeiro'));
   const [relOpen, setRelOpen] = useState(pathname.startsWith('/relatorios'));
+  const [anatelOpen, setAnatelOpen] = useState(pathname.startsWith('/anatel'));
+  const [estoqueOpen, setEstoqueOpen] = useState(pathname.startsWith('/estoque'));
   const [configOpen, setConfigOpen] = useState(pathname.startsWith('/configuracoes'));
 
   const isActive = (href: string) => pathname === href || pathname.startsWith(href + '/');
@@ -57,6 +102,13 @@ export default function ProviderSidebar({ onNavigate }: Props) {
     const active = exact ? pathname === href : isActive(href);
     return `sidebar-item${active ? ' active' : ''}`;
   };
+
+  const visibleEstoqueItems = canViewStock
+    ? estoqueItems.filter((item) => {
+        if (item.href === '/estoque/entrada') return canCreateStock;
+        return true;
+      })
+    : [];
 
   return (
     <aside
@@ -124,6 +176,22 @@ export default function ProviderSidebar({ onNavigate }: Props) {
                   </div>
                 </Link>
               ))}
+              <div className="px-3 py-1">
+                <div className="text-[10px] uppercase tracking-wide text-white/30">Empresa</div>
+                {financeiroEmpresaItems.map((item) => (
+                  <Link key={item.href} href={item.href} onClick={onNavigate}>
+                    <div
+                      className={`sidebar-item py-1.5 text-xs${
+                        pathname === item.href || pathname.startsWith(item.href + '/')
+                          ? ' active'
+                          : ''
+                      }`}
+                    >
+                      <span>{item.label}</span>
+                    </div>
+                  </Link>
+                ))}
+              </div>
             </div>
           )}
         </div>
@@ -157,11 +225,67 @@ export default function ProviderSidebar({ onNavigate }: Props) {
           )}
         </div>
 
-        <div className="sidebar-item opacity-40 cursor-not-allowed" title="Em breve">
-          <Package size={18} className="flex-shrink-0" />
-          <span>Estoque</span>
-          <span className="ml-auto rounded-full bg-white/10 px-2 py-0.5 text-[9px] text-white/40">Em breve</span>
+        <div className="min-w-0">
+          <button type="button" onClick={() => setAnatelOpen(!anatelOpen)} className="sidebar-item w-full text-left">
+            <Scale size={18} className="flex-shrink-0" />
+            <span>Anatel</span>
+            <ChevronDown size={14} className={`ml-auto flex-shrink-0 transition-transform ${anatelOpen ? 'rotate-180' : ''}`} />
+          </button>
+          {anatelOpen && (
+            <div className="sidebar-sub">
+              <Link href="/anatel/dici/pendencias" onClick={onNavigate}>
+                <div className={`sidebar-item py-2 text-xs${pathname.startsWith('/anatel/dici/pendencias') ? ' active' : ''}`}>
+                  <span>Pendencias DICI</span>
+                </div>
+              </Link>
+              <Link href="/anatel/dici/gerar" onClick={onNavigate}>
+                <div className={`sidebar-item py-2 text-xs${pathname.startsWith('/anatel/dici/gerar') ? ' active' : ''}`}>
+                  <span>Gerar arquivo DICI</span>
+                </div>
+              </Link>
+            </div>
+          )}
         </div>
+
+        {visibleEstoqueItems.length > 0 && (
+        <div className="min-w-0">
+          <button type="button" onClick={() => setEstoqueOpen(!estoqueOpen)} className="sidebar-item w-full text-left">
+            <Package size={18} className="flex-shrink-0" />
+            <span>Estoque</span>
+            <ChevronDown size={14} className={`ml-auto flex-shrink-0 transition-transform ${estoqueOpen ? 'rotate-180' : ''}`} />
+          </button>
+          {estoqueOpen && (
+            <div className="sidebar-sub">
+              {visibleEstoqueItems.map((item) => (
+                <div key={item.href}>
+                  <Link href={item.href} onClick={onNavigate}>
+                    <div
+                      className={`sidebar-item py-2 text-xs${
+                        isActive(item.href) ? ' active' : ''
+                      }`}
+                    >
+                      <span>{item.label}</span>
+                    </div>
+                  </Link>
+                  {item.children?.map((child) => (
+                    <Link key={child.href} href={child.href} onClick={onNavigate}>
+                      <div
+                        className={`sidebar-item py-1.5 pl-6 text-xs${
+                          pathname === child.href || pathname.startsWith(child.href + '/')
+                            ? ' active'
+                            : ''
+                        }`}
+                      >
+                        <span>{child.label}</span>
+                      </div>
+                    </Link>
+                  ))}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+        )}
 
         <Link href="/suporte" onClick={onNavigate}>
           <div className={itemClass('/suporte')}>
@@ -186,11 +310,24 @@ export default function ProviderSidebar({ onNavigate }: Props) {
           {configOpen && (
             <div className="sidebar-sub">
               {configItems.map((item) => (
-                <Link key={item.href} href={item.href} onClick={onNavigate}>
-                  <div className={`sidebar-item py-2 text-xs${isActive(item.href) ? ' active' : ''}`}>
-                    <span>{item.label}</span>
-                  </div>
-                </Link>
+                <div key={item.href}>
+                  <Link href={item.href} onClick={onNavigate}>
+                    <div className={`sidebar-item py-2 text-xs${isActive(item.href) ? ' active' : ''}`}>
+                      <span>{item.label}</span>
+                    </div>
+                  </Link>
+                  {item.children?.map((child) => (
+                    <Link key={child.href} href={child.href} onClick={onNavigate}>
+                      <div
+                        className={`sidebar-item py-1.5 pl-6 text-xs${
+                          pathname === child.href || pathname.startsWith(child.href + '/') ? ' active' : ''
+                        }`}
+                      >
+                        <span>{child.label}</span>
+                      </div>
+                    </Link>
+                  ))}
+                </div>
               ))}
             </div>
           )}

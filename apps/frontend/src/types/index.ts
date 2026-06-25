@@ -1,8 +1,18 @@
+import type { UserPermissions } from '@/lib/permissions';
+
 export interface AuthUser {
   id: string;
   name: string;
   email: string;
-  role: 'super_admin' | 'admin' | 'operator' | 'financial' | 'support';
+  role:
+    | 'super_admin'
+    | 'admin'
+    | 'operator'
+    | 'attendant'
+    | 'technician'
+    | 'financial'
+    | 'support';
+  permissions?: UserPermissions;
   provider?: {
     id: string;
     name: string;

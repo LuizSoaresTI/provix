@@ -1,8 +1,9 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import { getUser, getToken, removeToken } from '@/lib/auth';
+import { resolveUserPermissions, type UserPermissions } from '@/lib/permissions';
 import { AuthUser } from '@/types';
 
 export function useAuth() {
@@ -12,12 +13,38 @@ export function useAuth() {
 
   useEffect(() => {
     const token = getToken();
-    const u = getUser();
-    if (token && u) setUser(u);
+    const u = getUser() as AuthUser | null;
+    if (token && u) {
+      const permissions = resolveUserPermissions(u, token);
+      setUser(permissions ? { ...u, permissions } : u);
+    }
     setLoading(false);
   }, []);
 
-  const logout = () => {
+  const permissions = useMemo(
+    (): UserPermissions | undefined =>
+      resolveUserPermissions(user, getToken()),
+    [user],
+  );
+
+  const logout = async () => {
+    const token = getToken();
+    const u = getUser() as AuthUser | null;
+
+    if (token && u?.role !== 'super_admin') {
+      try {
+        await fetch(`${process.env.NEXT_PUBLIC_API_URL}/auth/provider/logout`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+        });
+      } catch {
+        // logout local segue mesmo se a API falhar
+      }
+    }
+
     removeToken();
     router.push('/login');
   };
@@ -25,5 +52,5 @@ export function useAuth() {
   const isSuperAdmin = user?.role === 'super_admin';
   const isProvider = user?.role !== 'super_admin' && !!user;
 
-  return { user, loading, logout, isSuperAdmin, isProvider };
+  return { user, permissions, loading, logout, isSuperAdmin, isProvider };
 }

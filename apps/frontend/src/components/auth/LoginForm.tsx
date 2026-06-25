@@ -1,21 +1,28 @@
 'use client';
 
-import { useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { Suspense, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { Eye, EyeOff, Loader2, Mail, Lock } from 'lucide-react';
 import api from '@/lib/api';
 import { setToken, setUser } from '@/lib/auth';
+import { parseJwtPayload, type UserPermissions } from '@/lib/permissions';
 import { AuthResponse } from '@/types';
 import { NocBrandLogo } from '@/components/layout/NocBrandLogo';
 
-export default function LoginForm() {
+function LoginFormContent() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const redirectTo = searchParams.get('redirect') || '/dashboard';
+  const redirectIsStockScan = redirectTo.startsWith('/e/');
+
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [loginType, setLoginType] = useState<'super_admin' | 'provider'>('super_admin');
+  const [loginType, setLoginType] = useState<'super_admin' | 'provider'>(
+    redirectIsStockScan ? 'provider' : 'super_admin',
+  );
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const router = useRouter();
   const version = process.env.NEXT_PUBLIC_APP_VERSION || '1.0.0-beta';
   const year = new Date().getFullYear();
 
@@ -31,11 +38,16 @@ export default function LoginForm() {
 
       const { data } = await api.post<AuthResponse>(endpoint, { email, password });
       setToken(data.access_token);
-      setUser(data.user);
-      document.cookie = `provix_token=${data.access_token}; path=/`;
-      router.push('/dashboard');
+      const jwtPayload = parseJwtPayload(data.access_token);
+      setUser({
+        ...data.user,
+        ...(jwtPayload?.permissions
+          ? { permissions: jwtPayload.permissions as UserPermissions }
+          : {}),
+      });
+      router.push(redirectTo.startsWith('/') ? redirectTo : '/dashboard');
     } catch (err: any) {
-      setError(err.response?.data?.message || 'Credenciais inválidas');
+      setError(err.response?.data?.message || 'Credenciais invalidas');
     } finally {
       setLoading(false);
     }
@@ -101,6 +113,8 @@ export default function LoginForm() {
                 <Mail size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
                 <input
                   type={loginType === 'provider' ? 'text' : 'email'}
+                  name="username"
+                  autoComplete={loginType === 'provider' ? 'username' : 'email'}
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   required
@@ -116,6 +130,8 @@ export default function LoginForm() {
                 <Lock size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
                 <input
                   type={showPassword ? 'text' : 'password'}
+                  name="password"
+                  autoComplete="current-password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   required
@@ -162,5 +178,19 @@ export default function LoginForm() {
         </div>
       </div>
     </div>
+  );
+}
+
+export default function LoginForm() {
+  return (
+    <Suspense
+      fallback={
+        <div className="flex min-h-screen items-center justify-center bg-[#111111]">
+          <Loader2 className="animate-spin text-gray-400" size={28} />
+        </div>
+      }
+    >
+      <LoginFormContent />
+    </Suspense>
   );
 }
