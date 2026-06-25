@@ -4,6 +4,14 @@ import { RouterOSAPI } from 'node-routeros';
 export const MIKROTIK_SUSPENDED_PROFILE = 'suspenso';
 export const MIKROTIK_BLOCKING_POOL = 'bloqueio';
 
+/** Rotulo exibido da interface do servidor PPPoE (ex: pppoe-server internet). */
+export function formatPppoeServerInterfaceLabel(serviceName: string): string {
+  const trimmed = String(serviceName || '').trim();
+  if (!trimmed) return '';
+  if (/^pppoe-server\s+/i.test(trimmed)) return trimmed;
+  return `pppoe-server ${trimmed}`;
+}
+
 /** Mikrotik PPP rate-limit = rx/tx (ponto de vista do roteador): rx = upload do cliente, tx = download do cliente. */
 export function buildMikrotikRateLimit(downloadMbps: number, uploadMbps: number): string {
   return `${uploadMbps}M/${downloadMbps}M`;
@@ -312,15 +320,14 @@ export class MikrotikService {
     try {
       api = await this.connect(host, port, username, password, vpnOptions);
       const sessions = await this.writeAll(api, '/ppp/active/print');
-      const interfaces = await this.writeAll(api, '/interface/print');
-      const interfaceByLogin = new Map<string, string>();
-      for (const iface of interfaces) {
-        if ((iface.type || '').toLowerCase() !== 'pppoe-in') continue;
-        const ifaceName = String(iface.name || '').trim();
-        const bracketMatch = ifaceName.match(/^<pppoe-(.+)>$/i);
-        const plainMatch = ifaceName.match(/^pppoe-(.+)$/i);
-        const login = (bracketMatch?.[1] || plainMatch?.[1] || '').trim().toLowerCase();
-        if (login) interfaceByLogin.set(login, ifaceName);
+      const pppoeServerBindings = await this.writeAll(api, '/interface/pppoe-server/print');
+      const serverLabelByLogin = new Map<string, string>();
+      for (const binding of pppoeServerBindings) {
+        const login = String(binding.user || '').trim().toLowerCase();
+        const serviceName = String(binding.service || binding['service-name'] || '').trim();
+        if (login && serviceName) {
+          serverLabelByLogin.set(login, formatPppoeServerInterfaceLabel(serviceName));
+        }
       }
 
       return sessions
@@ -334,7 +341,7 @@ export class MikrotikService {
             upload: session['bytes-out'],
             profile: session.profile,
             service: session.service,
-            interfaceName: interfaceByLogin.get(pppoeLogin.toLowerCase()),
+            interfaceName: serverLabelByLogin.get(pppoeLogin.toLowerCase()),
           };
         })
         .filter((session) => session.pppoeLogin.length > 0);
