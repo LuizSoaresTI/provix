@@ -2,6 +2,12 @@ export type ReportColumn = {
   key: string;
   label: string;
   format?: 'date' | 'datetime' | 'money' | 'signal';
+  showWhenStatus?: string;
+};
+
+export type ReportStatusOption = {
+  value: string;
+  label: string;
 };
 
 export type ReportDef = {
@@ -9,6 +15,9 @@ export type ReportDef = {
   endpoint: string;
   type: string;
   dateRange?: boolean;
+  dateParams?: { start: string; end: string };
+  statusOptions?: ReportStatusOption[];
+  defaultStatus?: string;
   nasFilter?: boolean;
   oltFilter?: boolean;
   formalHeader?: boolean;
@@ -17,7 +26,7 @@ export type ReportDef = {
 
 const reports: Record<string, ReportDef> = {
   'financeiro/boletos-recebidos': {
-    title: 'Boletos Recebidos',
+    title: 'Titulos Recebidos',
     endpoint: '/isp/reports/financeiro/boletos-recebidos',
     type: 'financeiro_boletos_recebidos',
     dateRange: true,
@@ -28,11 +37,11 @@ const reports: Record<string, ReportDef> = {
       { key: 'amount', label: 'Valor', format: 'money' },
       { key: 'paid_at', label: 'Pago em', format: 'datetime' },
       { key: 'payment_method', label: 'Forma' },
-      { key: 'gateway', label: 'Gateway' },
+      { key: 'gateway', label: 'Portador' },
     ],
   },
   'financeiro/boletos-cancelados': {
-    title: 'Boletos Cancelados',
+    title: 'Titulos Cancelados',
     endpoint: '/isp/reports/financeiro/boletos-cancelados',
     type: 'financeiro_boletos_cancelados',
     dateRange: true,
@@ -41,10 +50,13 @@ const reports: Record<string, ReportDef> = {
       { key: 'amount', label: 'Valor', format: 'money' },
       { key: 'due_date', label: 'Vencimento', format: 'date' },
       { key: 'cancelled_at', label: 'Cancelado em', format: 'datetime' },
+      { key: 'cancelled_by', label: 'Cancelado por' },
+      { key: 'cancellation_reason', label: 'Motivo' },
+      { key: 'gateway', label: 'Portador' },
     ],
   },
   'financeiro/boletos-baixados': {
-    title: 'Boletos Baixados',
+    title: 'Titulos Baixados Manualmente',
     endpoint: '/isp/reports/financeiro/boletos-baixados',
     type: 'financeiro_boletos_baixados',
     dateRange: true,
@@ -53,6 +65,31 @@ const reports: Record<string, ReportDef> = {
       { key: 'amount', label: 'Valor', format: 'money' },
       { key: 'paid_at', label: 'Baixa em', format: 'datetime' },
       { key: 'paid_by', label: 'Baixado por' },
+    ],
+  },
+  'financeiro/promessas-pagamento': {
+    title: 'Promessas de Pagamento',
+    endpoint: '/isp/reports/promessas-pagamento',
+    type: 'financeiro_promessas_pagamento',
+    dateRange: true,
+    dateParams: { start: 'date_from', end: 'date_to' },
+    statusOptions: [
+      { value: '', label: 'Todos' },
+      { value: 'active', label: 'Ativas' },
+      { value: 'fulfilled', label: 'Cumpridas' },
+      { value: 'expired', label: 'Expiradas' },
+      { value: 'cancelled', label: 'Canceladas' },
+    ],
+    columns: [
+      { key: 'client_name', label: 'Cliente' },
+      { key: 'cpf_cnpj', label: 'CPF/CNPJ' },
+      { key: 'contract_number', label: 'Contrato' },
+      { key: 'invoice_amount', label: 'Valor titulo', format: 'money' },
+      { key: 'invoice_due_date', label: 'Vencimento titulo', format: 'date' },
+      { key: 'promised_date', label: 'Data prometida', format: 'date' },
+      { key: 'status_label', label: 'Status' },
+      { key: 'created_by', label: 'Criado por' },
+      { key: 'created_at', label: 'Criado em', format: 'datetime' },
     ],
   },
   'contratos/ativacoes': {
@@ -131,12 +168,20 @@ const reports: Record<string, ReportDef> = {
     endpoint: '/isp/reports/tecnico/clientes-conectados',
     type: 'tecnico_clientes_conectados',
     nasFilter: true,
+    defaultStatus: 'online',
+    statusOptions: [
+      { value: 'online', label: 'Online' },
+      { value: 'offline', label: 'Offline' },
+      { value: 'todos', label: 'Todos' },
+    ],
     columns: [
       { key: 'nas_name', label: 'NAS' },
       { key: 'client_name', label: 'Cliente' },
       { key: 'pppoe_username', label: 'Login' },
       { key: 'ip_address', label: 'IP' },
+      { key: 'interface_name', label: 'Interface' },
       { key: 'connected_at', label: 'Conectado em', format: 'datetime' },
+      { key: 'connection_status', label: 'Status', showWhenStatus: 'todos' },
     ],
   },
   'tecnico/ip-fixo': {
@@ -181,6 +226,69 @@ const reports: Record<string, ReportDef> = {
       { key: 'last_check', label: 'Ultima leitura', format: 'datetime' },
     ],
   },
+  'fiscal/nfcom-autorizadas': {
+    title: 'NFComs Autorizadas',
+    endpoint: '/isp/reports/fiscal/nfcom-autorizadas',
+    type: 'fiscal_nfcom_autorizadas',
+    dateRange: true,
+    columns: [
+      { key: 'numero', label: 'Numero' },
+      { key: 'serie', label: 'Serie' },
+      { key: 'competencia', label: 'Competencia' },
+      { key: 'client_name', label: 'Cliente' },
+      { key: 'cpf_cnpj', label: 'CPF/CNPJ' },
+      { key: 'chave_acesso', label: 'Chave de Acesso' },
+      { key: 'protocolo', label: 'Protocolo' },
+      { key: 'valor', label: 'Valor', format: 'money' },
+      { key: 'ambiente', label: 'Ambiente' },
+      { key: 'emitida_at', label: 'Emitida em', format: 'datetime' },
+    ],
+  },
+  'fiscal/nfcom-rejeitadas': {
+    title: 'NFComs Rejeitadas',
+    endpoint: '/isp/reports/fiscal/nfcom-rejeitadas',
+    type: 'fiscal_nfcom_rejeitadas',
+    dateRange: true,
+    columns: [
+      { key: 'numero', label: 'Numero' },
+      { key: 'serie', label: 'Serie' },
+      { key: 'competencia', label: 'Competencia' },
+      { key: 'client_name', label: 'Cliente' },
+      { key: 'cpf_cnpj', label: 'CPF/CNPJ' },
+      { key: 'valor', label: 'Valor', format: 'money' },
+      { key: 'erro_codigo', label: 'Codigo Erro' },
+      { key: 'erro_mensagem', label: 'Motivo Rejeicao' },
+      { key: 'created_at', label: 'Tentativa em', format: 'datetime' },
+    ],
+  },
+  'fiscal/nfcom-canceladas': {
+    title: 'NFComs Canceladas',
+    endpoint: '/isp/reports/fiscal/nfcom-canceladas',
+    type: 'fiscal_nfcom_canceladas',
+    dateRange: true,
+    columns: [
+      { key: 'numero', label: 'Numero' },
+      { key: 'serie', label: 'Serie' },
+      { key: 'competencia', label: 'Competencia' },
+      { key: 'client_name', label: 'Cliente' },
+      { key: 'cpf_cnpj', label: 'CPF/CNPJ' },
+      { key: 'chave_acesso', label: 'Chave de Acesso' },
+      { key: 'valor', label: 'Valor', format: 'money' },
+      { key: 'motivo_cancelamento', label: 'Motivo Cancelamento' },
+      { key: 'cancelada_at', label: 'Cancelada em', format: 'datetime' },
+    ],
+  },
+  'fiscal/nfcom-resumo-competencia': {
+    title: 'Resumo NFCom por Competencia',
+    endpoint: '/isp/reports/fiscal/nfcom-resumo-competencia',
+    type: 'fiscal_nfcom_resumo_competencia',
+    columns: [
+      { key: 'competencia', label: 'Competencia' },
+      { key: 'status', label: 'Status' },
+      { key: 'quantidade', label: 'Quantidade' },
+      { key: 'valor_total', label: 'Valor Total', format: 'money' },
+    ],
+  },
 };
 
 export function getReportDef(category: string, report: string): ReportDef | null {
@@ -194,6 +302,8 @@ export const REPORT_MENU = [
       { href: '/relatorios/financeiro/boletos-recebidos', label: 'Boletos Recebidos' },
       { href: '/relatorios/financeiro/boletos-cancelados', label: 'Boletos Cancelados' },
       { href: '/relatorios/financeiro/boletos-baixados', label: 'Boletos Baixados' },
+      { href: '/relatorios/financeiro/faturas-por-nas', label: 'Faturas por NAS' },
+      { href: '/relatorios/financeiro/promessas-pagamento', label: 'Promessas de Pagamento' },
     ],
   },
   {
@@ -223,6 +333,15 @@ export const REPORT_MENU = [
     items: [
       { href: '/relatorios/ftth/onu', label: 'ONU' },
       { href: '/relatorios/ftth/onu-sinal', label: 'ONU Sinal' },
+    ],
+  },
+  {
+    label: 'Fiscal',
+    items: [
+      { href: '/relatorios/fiscal/nfcom-autorizadas', label: 'NFComs Autorizadas' },
+      { href: '/relatorios/fiscal/nfcom-rejeitadas', label: 'NFComs Rejeitadas' },
+      { href: '/relatorios/fiscal/nfcom-canceladas', label: 'NFComs Canceladas' },
+      { href: '/relatorios/fiscal/nfcom-resumo-competencia', label: 'Resumo por Competencia' },
     ],
   },
 ];

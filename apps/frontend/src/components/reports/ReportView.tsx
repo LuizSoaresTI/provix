@@ -64,6 +64,7 @@ export default function ReportView({ def }: Props) {
   const dates = defaultDates();
   const [startDate, setStartDate] = useState(dates.start);
   const [endDate, setEndDate] = useState(dates.end);
+  const [status, setStatus] = useState(def.defaultStatus ?? '');
   const [nasId, setNasId] = useState('');
   const [oltId, setOltId] = useState('');
   const [nasList, setNasList] = useState<any[]>([]);
@@ -92,9 +93,12 @@ export default function ReportView({ def }: Props) {
           setLoading(false);
           return;
         }
-        params.start = startDate;
-        params.end = endDate;
+        const startKey = def.dateParams?.start ?? 'start';
+        const endKey = def.dateParams?.end ?? 'end';
+        params[startKey] = startDate;
+        params[endKey] = endDate;
       }
+      if (def.statusOptions) params.status = status || def.defaultStatus || 'online';
       if (def.nasFilter && nasId) params.nas_id = nasId;
       if (def.oltFilter && oltId) params.olt_id = oltId;
 
@@ -109,18 +113,26 @@ export default function ReportView({ def }: Props) {
 
   const exportExcel = useCallback(() => {
     if (!result?.rows?.length) return;
-    const flat = result.rows.map((row: Record<string, unknown>) => {
-      const out: Record<string, string> = {};
-      def.columns.forEach((col) => {
-        out[col.label] = formatCell(row[col.key], col.format);
+    try {
+      const flat = result.rows.map((row: Record<string, unknown>) => {
+        const out: Record<string, string> = {};
+        def.columns.forEach((col) => {
+          if (col.showWhenStatus && col.showWhenStatus !== status) return;
+          out[col.label] = formatCell(row[col.key], col.format);
+        });
+        return out;
       });
-      return out;
-    });
-    const slug = def.type.replace(/_/g, '-');
-    exportToExcel(flat, `relatorio-${slug}-${startDate}-${endDate}`);
-  }, [result, def, startDate, endDate]);
+      const slug = def.type.replace(/_/g, '-');
+      exportToExcel(flat, `relatorio-${slug}-${startDate}-${endDate}`);
+    } catch {
+      setError('Erro ao exportar Excel');
+    }
+  }, [result, def, startDate, endDate, status]);
 
   const rows = result?.rows || [];
+  const visibleColumns = def.columns.filter(
+    (col) => !col.showWhenStatus || col.showWhenStatus === status,
+  );
   const providerName = user?.provider?.name || company?.trade_name || company?.company_name || 'Provedor';
 
   return (
@@ -150,6 +162,22 @@ export default function ReportView({ def }: Props) {
                 />
               </div>
             </>
+          )}
+          {def.statusOptions && (
+            <div>
+              <label className="provix-label mb-1 block">Status</label>
+              <select
+                value={status}
+                onChange={(e) => setStatus(e.target.value)}
+                className="rounded-lg border border-gray-200 px-3 py-2 text-sm dark:border-gray-700 dark:bg-gray-900"
+              >
+                {def.statusOptions.map((opt) => (
+                  <option key={opt.value || 'all'} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
           )}
           {def.nasFilter && (
             <div>
@@ -217,7 +245,7 @@ export default function ReportView({ def }: Props) {
               )}
               {result.source === 'pppoe_sessions' && (
                 <p className="text-xs text-amber-600">
-                  Dados de sessoes PPPoE (coleta Mikrotik em modulo futuro)
+                  Dados de sessoes PPPoE sincronizados com o Mikrotik a cada 5 minutos
                 </p>
               )}
             </div>
@@ -265,7 +293,7 @@ export default function ReportView({ def }: Props) {
               <table className="provix-table w-full min-w-[640px] text-sm">
                 <thead>
                   <tr>
-                    {def.columns.map((col) => (
+                    {visibleColumns.map((col) => (
                       <th key={col.key} className="text-left">
                         {col.label}
                       </th>
@@ -275,11 +303,21 @@ export default function ReportView({ def }: Props) {
                 <tbody>
                   {rows.map((row: Record<string, unknown>, idx: number) => (
                     <tr key={idx}>
-                      {def.columns.map((col) => (
+                      {visibleColumns.map((col) => (
                         <td key={col.key}>
                           {col.key === 'signal_quality'
                             ? signalBadge(String(row[col.key] || ''))
-                            : formatCell(row[col.key], col.format)}
+                            : col.key === 'connection_status'
+                              ? (
+                                <span className={`inline-block rounded-full border px-2 py-0.5 text-[10px] font-medium ${
+                                  row[col.key] === 'Online'
+                                    ? 'border-green-300 bg-green-100 text-green-700'
+                                    : 'border-red-300 bg-red-100 text-red-700'
+                                }`}>
+                                  {String(row[col.key] || '—')}
+                                </span>
+                              )
+                              : formatCell(row[col.key], col.format)}
                         </td>
                       ))}
                     </tr>

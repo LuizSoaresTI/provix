@@ -305,22 +305,38 @@ export class MikrotikService {
       upload?: string;
       profile?: string;
       service?: string;
+      interfaceName?: string;
     }>
   > {
     let api: RouterOSAPI | undefined;
     try {
       api = await this.connect(host, port, username, password, vpnOptions);
       const sessions = await this.writeAll(api, '/ppp/active/print');
+      const interfaces = await this.writeAll(api, '/interface/print');
+      const interfaceByLogin = new Map<string, string>();
+      for (const iface of interfaces) {
+        if ((iface.type || '').toLowerCase() !== 'pppoe-in') continue;
+        const ifaceName = String(iface.name || '').trim();
+        const bracketMatch = ifaceName.match(/^<pppoe-(.+)>$/i);
+        const plainMatch = ifaceName.match(/^pppoe-(.+)$/i);
+        const login = (bracketMatch?.[1] || plainMatch?.[1] || '').trim().toLowerCase();
+        if (login) interfaceByLogin.set(login, ifaceName);
+      }
+
       return sessions
-        .map((session) => ({
-          pppoeLogin: String(session.name || '').trim(),
-          address: session.address,
-          macAddress: session['caller-id'],
-          download: session['bytes-in'],
-          upload: session['bytes-out'],
-          profile: session.profile,
-          service: session.service,
-        }))
+        .map((session) => {
+          const pppoeLogin = String(session.name || '').trim();
+          return {
+            pppoeLogin,
+            address: session.address,
+            macAddress: session['caller-id'],
+            download: session['bytes-in'],
+            upload: session['bytes-out'],
+            profile: session.profile,
+            service: session.service,
+            interfaceName: interfaceByLogin.get(pppoeLogin.toLowerCase()),
+          };
+        })
         .filter((session) => session.pppoeLogin.length > 0);
     } finally {
       await this.closeApi(api);

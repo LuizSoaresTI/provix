@@ -154,6 +154,7 @@ export class PppoeService {
     session: {
       address?: string;
       macAddress?: string;
+      interfaceName?: string;
       service?: string;
       profile?: string;
       download?: string | number;
@@ -175,15 +176,16 @@ export class PppoeService {
     if (!existing) {
       await this.dataSource.query(
         `INSERT INTO \`${s}\`.\`pppoe_sessions\`
-          (contract_id, pppoe_username, nas_id, ip_address, interface, service, profile,
+          (contract_id, pppoe_username, nas_id, ip_address, interface, interface_name, service, profile,
            connected_at, bytes_in, bytes_out)
-         VALUES (?, ?, ?, ?, ?, ?, ?, NOW(), ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, NOW(), ?, ?)`,
         [
           contractId,
           username,
           nasId,
           session.address || null,
           session.macAddress || null,
+          session.interfaceName || null,
           session.service || null,
           session.profile || null,
           bytesIn,
@@ -194,6 +196,7 @@ export class PppoeService {
       await this.dataSource.query(
         `UPDATE \`${s}\`.\`pppoe_sessions\`
          SET bytes_in = ?, bytes_out = ?, ip_address = ?, interface = COALESCE(?, interface),
+             interface_name = COALESCE(?, interface_name),
              service = COALESCE(?, service), profile = COALESCE(?, profile)
          WHERE id = ?`,
         [
@@ -201,6 +204,7 @@ export class PppoeService {
           bytesOut,
           session.address || null,
           session.macAddress || null,
+          session.interfaceName || null,
           session.service || null,
           session.profile || null,
           existing.id,
@@ -518,6 +522,7 @@ export class PppoeService {
           {
             address: mikrotikSession.address,
             macAddress: mikrotikSession.macAddress,
+            interfaceName: mikrotikSession.interfaceName,
             service: mikrotikSession.service,
             profile: mikrotikSession.profile,
             download: mikrotikSession.download,

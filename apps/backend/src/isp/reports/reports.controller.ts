@@ -96,8 +96,20 @@ export class ReportsController {
   }
 
   @Get('tecnico/clientes-conectados')
-  clientesConectados(@ProviderSlug() slug: string, @Query('nas_id') nasId?: string) {
-    return this.reportsService.clientesConectadosPorNas(slug, nasId ? parseInt(nasId, 10) : undefined);
+  clientesConectados(
+    @ProviderSlug() slug: string,
+    @Query('nas_id') nasId?: string,
+    @Query('status') status?: string,
+  ) {
+    const allowed = ['online', 'offline', 'todos'] as const;
+    const connectionStatus = allowed.includes(status as (typeof allowed)[number])
+      ? (status as (typeof allowed)[number])
+      : 'online';
+    return this.reportsService.clientesConectadosPorNas(
+      slug,
+      nasId ? parseInt(nasId, 10) : undefined,
+      connectionStatus,
+    );
   }
 
   @Get('tecnico/ip-fixo')
@@ -113,6 +125,63 @@ export class ReportsController {
   @Get('ftth/onu-sinal')
   onuSinal(@ProviderSlug() slug: string, @Query('olt_id') oltId?: string) {
     return this.reportsService.onuSinalReport(slug, oltId ? parseInt(oltId, 10) : undefined);
+  }
+
+  @Get('promessas-pagamento')
+  promessasPagamento(
+    @ProviderSlug() slug: string,
+    @Query('status') status: string,
+    @Query('date_from') dateFrom: string,
+    @Query('date_to') dateTo: string,
+    @Request() req: any,
+  ) {
+    return this.reportsService.promessasPagamento(
+      slug,
+      dateFrom,
+      dateTo,
+      status || undefined,
+      req.user?.id,
+    );
+  }
+
+  @Get('fiscal/nfcom-autorizadas')
+  nfcomAutorizadas(
+    @ProviderSlug() slug: string,
+    @Query('start') start: string,
+    @Query('end') end: string,
+    @Query('ambiente') ambiente?: string,
+    @Request() req?: any,
+  ) {
+    return this.reportsService.nfcomAutorizadas(slug, start, end, ambiente, req?.user?.id);
+  }
+
+  @Get('fiscal/nfcom-rejeitadas')
+  nfcomRejeitadas(
+    @ProviderSlug() slug: string,
+    @Query('start') start: string,
+    @Query('end') end: string,
+    @Request() req: any,
+  ) {
+    return this.reportsService.nfcomRejeitadas(slug, start, end, req.user?.id);
+  }
+
+  @Get('fiscal/nfcom-canceladas')
+  nfcomCanceladas(
+    @ProviderSlug() slug: string,
+    @Query('start') start: string,
+    @Query('end') end: string,
+    @Request() req: any,
+  ) {
+    return this.reportsService.nfcomCanceladas(slug, start, end, req.user?.id);
+  }
+
+  @Get('fiscal/nfcom-resumo-competencia')
+  nfcomResumoCompetencia(
+    @ProviderSlug() slug: string,
+    @Query('competencia') competencia?: string,
+    @Request() req?: any,
+  ) {
+    return this.reportsService.nfcomResumoCompetencia(slug, competencia, req?.user?.id);
   }
 
   @Get('saved')

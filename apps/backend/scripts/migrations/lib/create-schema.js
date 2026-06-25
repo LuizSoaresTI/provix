@@ -56,6 +56,7 @@ async function createSchema(conn, slug) {
       \`id\` INT UNSIGNED NOT NULL AUTO_INCREMENT,
       \`name\` VARCHAR(150) NOT NULL,
       \`cpf_cnpj\` VARCHAR(18) NULL,
+      \`person_type\` ENUM('pf','pj','uso_proprio') NULL,
       \`email\` VARCHAR(180) NULL,
       \`phone\` VARCHAR(20) NULL,
       \`whatsapp\` VARCHAR(20) NULL,
@@ -67,6 +68,8 @@ async function createSchema(conn, slug) {
       \`address_neighborhood\` VARCHAR(100) NULL,
       \`address_city\` VARCHAR(100) NULL,
       \`address_state\` CHAR(2) NULL,
+      \`address_ibge_code\` VARCHAR(7) NULL,
+      \`address_zone\` ENUM('urbana','rural') NULL,
       \`address_zip\` VARCHAR(9) NULL,
       \`address_lat\` DECIMAL(10,7) NULL,
       \`address_lng\` DECIMAL(10,7) NULL,
@@ -160,7 +163,7 @@ async function createSchema(conn, slug) {
       \`due_day\` TINYINT NOT NULL DEFAULT 10,
       \`price\` DECIMAL(10,2) NOT NULL,
       \`portador\` VARCHAR(100) NULL,
-      \`gateway\` ENUM('efi','asaas','internal') NULL,
+      \`gateway\` ENUM('efi','asaas','internal','sicoob') NULL,
       \`payment_method\` ENUM('boleto','carne') NOT NULL DEFAULT 'boleto',
       \`payment_type\` ENUM('boleto','carne') NULL,
       \`start_date\` DATE NOT NULL,
@@ -177,6 +180,8 @@ async function createSchema(conn, slug) {
       \`mikrotik_synced\` TINYINT(1) NOT NULL DEFAULT 0,
       \`mikrotik_sync_error\` TEXT NULL,
       \`notes\` TEXT NULL,
+      \`access_medium\` VARCHAR(40) NULL,
+      \`access_technology\` VARCHAR(40) NULL,
       \`created_at\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
       \`updated_at\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
       PRIMARY KEY (\`id\`),
@@ -220,14 +225,18 @@ async function createSchema(conn, slug) {
       \`paid_by\` VARCHAR(150) NULL,
       \`paid_by_id\` INT UNSIGNED NULL,
       \`payment_method\` VARCHAR(50) NULL,
-      \`gateway\` ENUM('efi','asaas','internal') NULL,
+      \`gateway\` ENUM('efi','asaas','internal','sicoob') NULL,
       \`gateway_charge_id\` VARCHAR(100) NULL,
       \`pix_qrcode\` TEXT NULL,
       \`pix_qrcode_image\` TEXT NULL,
       \`boleto_barcode\` VARCHAR(255) NULL,
       \`boleto_link\` VARCHAR(500) NULL,
-      \`boleto_pdf\` VARCHAR(500) NULL,
+      \`boleto_pdf\` LONGTEXT NULL,
       \`gateway_paid_at\` DATETIME NULL,
+      \`cancelled_at\` DATETIME NULL COMMENT 'Data do cancelamento do titulo',
+      \`cancelled_by\` VARCHAR(150) NULL COMMENT 'Usuario que cancelou',
+      \`cancelled_by_id\` INT UNSIGNED NULL COMMENT 'ID do usuario que cancelou',
+      \`cancellation_reason\` VARCHAR(500) NULL COMMENT 'Motivo do cancelamento',
       \`notes\` TEXT NULL,
       \`created_at\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
       \`updated_at\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -244,6 +253,7 @@ async function createSchema(conn, slug) {
       \`nas_id\` INT UNSIGNED NULL,
       \`ip_address\` VARCHAR(45) NULL,
       \`interface\` VARCHAR(100) NULL,
+      \`interface_name\` VARCHAR(100) NULL,
       \`service\` VARCHAR(100) NULL,
       \`profile\` VARCHAR(100) NULL,
       \`connected_at\` DATETIME NOT NULL,
@@ -325,11 +335,18 @@ async function createSchema(conn, slug) {
 
     `CREATE TABLE IF NOT EXISTS \`${schema}\`.\`gateway_configs\` (
       \`id\` INT UNSIGNED NOT NULL AUTO_INCREMENT,
-      \`gateway\` ENUM('efi','asaas') NOT NULL,
+      \`gateway\` ENUM('efi','asaas','sicoob') NOT NULL,
       \`sandbox\` TINYINT(1) NOT NULL DEFAULT 1,
       \`client_id\` VARCHAR(255) NOT NULL,
       \`client_secret\` VARCHAR(255) NOT NULL,
       \`pix_cert_path\` VARCHAR(500) NULL,
+      \`sicoob_cert_path\` VARCHAR(500) NULL,
+      \`sicoob_cert_password\` VARCHAR(500) NULL,
+      \`sicoob_numero_cooperativa\` VARCHAR(20) NULL,
+      \`sicoob_numero_conta\` VARCHAR(20) NULL,
+      \`sicoob_conta_cedente\` VARCHAR(20) NULL,
+      \`sicoob_pix_key\` VARCHAR(255) NULL,
+      \`sicoob_numero_contrato_cobranca\` VARCHAR(20) NULL COMMENT 'Numero do contrato de cobranca Sicoob',
       \`pix_key\` VARCHAR(255) NULL,
       \`auto_boleto\` TINYINT(1) NOT NULL DEFAULT 0,
       \`auto_boleto_months\` TINYINT UNSIGNED NOT NULL DEFAULT 6,
@@ -410,6 +427,34 @@ async function createSchema(conn, slug) {
       KEY \`idx_created_at\` (\`created_at\`)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 
+    `CREATE TABLE IF NOT EXISTS \`${schema}\`.\`access_logs\` (
+      \`id\` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+      \`user_id\` INT UNSIGNED NOT NULL,
+      \`user_name\` VARCHAR(150) NOT NULL,
+      \`action\` ENUM('login_ok', 'login_failed', 'logout') NOT NULL,
+      \`ip\` VARCHAR(45) NULL,
+      \`device\` VARCHAR(50) NULL COMMENT 'Desktop ou Mobile',
+      \`os\` VARCHAR(80) NULL,
+      \`browser\` VARCHAR(80) NULL,
+      \`created_at\` DATETIME DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (\`id\`),
+      KEY \`idx_user_id\` (\`user_id\`),
+      KEY \`idx_action\` (\`action\`),
+      KEY \`idx_created_at\` (\`created_at\`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+    `CREATE TABLE IF NOT EXISTS \`${schema}\`.\`user_sessions\` (
+      \`id\` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+      \`user_id\` INT UNSIGNED NOT NULL,
+      \`logged_in_at\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      \`logged_out_at\` DATETIME NULL,
+      \`ip\` VARCHAR(45) NULL,
+      PRIMARY KEY (\`id\`),
+      UNIQUE KEY \`uq_user_active\` (\`user_id\`, \`logged_out_at\`),
+      KEY \`idx_user_id\` (\`user_id\`),
+      KEY \`idx_logged_out_at\` (\`logged_out_at\`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
     `CREATE TABLE IF NOT EXISTS \`${schema}\`.\`isp_settings\` (
       \`id\` INT UNSIGNED NOT NULL AUTO_INCREMENT,
       \`key\` VARCHAR(100) NOT NULL,
@@ -446,6 +491,137 @@ async function createSchema(conn, slug) {
       \`created_at\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
       PRIMARY KEY (\`id\`)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+    `CREATE TABLE IF NOT EXISTS \`${schema}\`.\`fin_categories\` (
+      \`id\` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+      \`name\` VARCHAR(100) NOT NULL,
+      \`type\` ENUM('expense', 'revenue') NOT NULL,
+      \`is_default\` TINYINT(1) NOT NULL DEFAULT 0 COMMENT '1 = categoria fixa do sistema',
+      \`active\` TINYINT(1) NOT NULL DEFAULT 1,
+      \`created_at\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      \`updated_at\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      PRIMARY KEY (\`id\`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+    `CREATE TABLE IF NOT EXISTS \`${schema}\`.\`fin_expense_subtypes\` (
+      \`id\` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+      \`category_id\` INT UNSIGNED NOT NULL,
+      \`name\` VARCHAR(100) NOT NULL,
+      \`is_default\` TINYINT(1) NOT NULL DEFAULT 0,
+      \`active\` TINYINT(1) NOT NULL DEFAULT 1,
+      \`created_at\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (\`id\`),
+      KEY \`idx_fin_expense_subtypes_category\` (\`category_id\`),
+      CONSTRAINT \`fk_fin_expense_subtypes_category\`
+        FOREIGN KEY (\`category_id\`) REFERENCES \`${schema}\`.\`fin_categories\` (\`id\`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+    `CREATE TABLE IF NOT EXISTS \`${schema}\`.\`fin_accounts_payable\` (
+      \`id\` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+      \`category_id\` INT UNSIGNED NOT NULL,
+      \`subtype_id\` INT UNSIGNED NULL,
+      \`description\` VARCHAR(255) NOT NULL,
+      \`supplier\` VARCHAR(150) NULL COMMENT 'Nome do fornecedor',
+      \`amount\` DECIMAL(10,2) NOT NULL,
+      \`due_date\` DATE NOT NULL,
+      \`status\` ENUM('pending', 'paid', 'overdue', 'cancelled') NOT NULL DEFAULT 'pending',
+      \`paid_at\` DATETIME NULL,
+      \`paid_amount\` DECIMAL(10,2) NULL,
+      \`payment_method\` VARCHAR(50) NULL,
+      \`notes\` TEXT NULL,
+      \`created_by\` INT UNSIGNED NULL,
+      \`created_at\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      \`updated_at\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      PRIMARY KEY (\`id\`),
+      KEY \`idx_fin_accounts_payable_category\` (\`category_id\`),
+      KEY \`idx_fin_accounts_payable_status\` (\`status\`),
+      KEY \`idx_fin_accounts_payable_due_date\` (\`due_date\`),
+      CONSTRAINT \`fk_fin_accounts_payable_category\`
+        FOREIGN KEY (\`category_id\`) REFERENCES \`${schema}\`.\`fin_categories\` (\`id\`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+    `CREATE TABLE IF NOT EXISTS \`${schema}\`.\`fin_accounts_receivable\` (
+      \`id\` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+      \`type\` ENUM('equipment_sale', 'service', 'other') NOT NULL,
+      \`description\` VARCHAR(255) NOT NULL,
+      \`client_id\` INT UNSIGNED NULL COMMENT 'Opcional — vinculo com cliente',
+      \`client_name\` VARCHAR(150) NULL,
+      \`amount\` DECIMAL(10,2) NOT NULL,
+      \`due_date\` DATE NOT NULL,
+      \`status\` ENUM('pending', 'received', 'overdue', 'cancelled') NOT NULL DEFAULT 'pending',
+      \`received_at\` DATETIME NULL,
+      \`received_amount\` DECIMAL(10,2) NULL,
+      \`payment_method\` VARCHAR(50) NULL,
+      \`notes\` TEXT NULL,
+      \`created_by\` INT UNSIGNED NULL,
+      \`created_at\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      \`updated_at\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      PRIMARY KEY (\`id\`),
+      KEY \`idx_fin_accounts_receivable_status\` (\`status\`),
+      KEY \`idx_fin_accounts_receivable_due_date\` (\`due_date\`),
+      KEY \`idx_fin_accounts_receivable_client\` (\`client_id\`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+    `CREATE TABLE IF NOT EXISTS \`${schema}\`.\`fin_transactions\` (
+      \`id\` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+      \`type\` ENUM('income', 'expense') NOT NULL,
+      \`category_id\` INT UNSIGNED NULL,
+      \`description\` VARCHAR(255) NOT NULL,
+      \`amount\` DECIMAL(10,2) NOT NULL,
+      \`transaction_date\` DATE NOT NULL,
+      \`payment_method\` VARCHAR(50) NULL,
+      \`notes\` TEXT NULL,
+      \`created_by\` INT UNSIGNED NULL,
+      \`created_at\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      \`updated_at\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      PRIMARY KEY (\`id\`),
+      KEY \`idx_fin_transactions_type\` (\`type\`),
+      KEY \`idx_fin_transactions_date\` (\`transaction_date\`),
+      KEY \`idx_fin_transactions_category\` (\`category_id\`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+    `CREATE TABLE IF NOT EXISTS \`${schema}\`.\`fin_financing\` (
+      \`id\` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+      \`type\` ENUM('vehicle', 'equipment', 'loan') NOT NULL
+        COMMENT 'vehicle=Veiculo, equipment=Equipamento de Rede, loan=Emprestimo Bancario',
+      \`description\` VARCHAR(255) NOT NULL,
+      \`total_amount\` DECIMAL(10,2) NOT NULL COMMENT 'Valor total financiado',
+      \`down_payment\` DECIMAL(10,2) NOT NULL DEFAULT 0 COMMENT 'Valor de entrada',
+      \`interest_rate\` DECIMAL(5,4) NOT NULL COMMENT 'Taxa de juros mensal ex: 0.0199 = 1.99%',
+      \`iof\` DECIMAL(10,2) NOT NULL DEFAULT 0 COMMENT 'Valor do IOF',
+      \`installments_count\` INT UNSIGNED NOT NULL COMMENT 'Numero de parcelas',
+      \`start_date\` DATE NOT NULL COMMENT 'Data da primeira parcela',
+      \`status\` ENUM('active', 'paid_off', 'cancelled') NOT NULL DEFAULT 'active',
+      \`notes\` TEXT NULL,
+      \`created_by\` INT UNSIGNED NULL,
+      \`created_at\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      \`updated_at\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      PRIMARY KEY (\`id\`),
+      KEY \`idx_fin_financing_status\` (\`status\`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+    `CREATE TABLE IF NOT EXISTS \`${schema}\`.\`fin_financing_installments\` (
+      \`id\` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+      \`financing_id\` INT UNSIGNED NOT NULL,
+      \`installment_number\` INT UNSIGNED NOT NULL COMMENT 'Numero da parcela ex: 1, 2, 3',
+      \`due_date\` DATE NOT NULL,
+      \`principal_amount\` DECIMAL(10,2) NOT NULL COMMENT 'Valor do principal',
+      \`interest_amount\` DECIMAL(10,2) NOT NULL COMMENT 'Valor dos juros',
+      \`total_amount\` DECIMAL(10,2) NOT NULL COMMENT 'Principal + juros',
+      \`remaining_balance\` DECIMAL(10,2) NOT NULL COMMENT 'Saldo devedor apos pagamento',
+      \`status\` ENUM('pending', 'paid', 'overdue') NOT NULL DEFAULT 'pending',
+      \`paid_at\` DATETIME NULL,
+      \`paid_amount\` DECIMAL(10,2) NULL,
+      \`payment_method\` VARCHAR(50) NULL,
+      \`created_at\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      \`updated_at\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      PRIMARY KEY (\`id\`),
+      KEY \`idx_fin_financing_installments_financing\` (\`financing_id\`),
+      KEY \`idx_fin_financing_installments_status\` (\`status\`),
+      KEY \`idx_fin_financing_installments_due_date\` (\`due_date\`),
+      CONSTRAINT \`fk_fin_financing_installments_financing\`
+        FOREIGN KEY (\`financing_id\`) REFERENCES \`${schema}\`.\`fin_financing\` (\`id\`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
   ];
 
   for (const sql of tables) {
@@ -464,6 +640,42 @@ async function createSchema(conn, slug) {
         ('invoice_days_before', '5', 'number', 'Dias antes do vencimento para gerar fatura'),
         ('support_email', '', 'string', 'E-mail de suporte ao cliente'),
         ('support_whatsapp', '', 'string', 'WhatsApp de suporte ao cliente')
+    `);
+  }
+
+  const [finCatCount] = await conn.query(
+    `SELECT COUNT(*) AS c FROM \`${schema}\`.\`fin_categories\``,
+  );
+  if (finCatCount[0].c === 0) {
+    await conn.query(`
+      INSERT INTO \`${schema}\`.\`fin_categories\` (\`name\`, \`type\`, \`is_default\`) VALUES
+        ('Energia', 'expense', 1),
+        ('Aluguel de Postes', 'expense', 1),
+        ('Financiamento', 'expense', 1),
+        ('Infraestrutura', 'expense', 1),
+        ('Pessoal', 'expense', 1),
+        ('Material e Equipamento', 'expense', 1),
+        ('Servicos', 'expense', 1),
+        ('Impostos', 'expense', 1),
+        ('Outros', 'expense', 1),
+        ('Venda de Equipamento', 'revenue', 1),
+        ('Servico Avulso', 'revenue', 1),
+        ('Outras Receitas', 'revenue', 1)
+    `);
+    await conn.query(`
+      INSERT INTO \`${schema}\`.\`fin_expense_subtypes\` (\`category_id\`, \`name\`, \`is_default\`)
+      SELECT id, 'Veiculo', 1 FROM \`${schema}\`.\`fin_categories\`
+      WHERE name = 'Financiamento' AND is_default = 1
+    `);
+    await conn.query(`
+      INSERT INTO \`${schema}\`.\`fin_expense_subtypes\` (\`category_id\`, \`name\`, \`is_default\`)
+      SELECT id, 'Equipamento de Rede', 1 FROM \`${schema}\`.\`fin_categories\`
+      WHERE name = 'Financiamento' AND is_default = 1
+    `);
+    await conn.query(`
+      INSERT INTO \`${schema}\`.\`fin_expense_subtypes\` (\`category_id\`, \`name\`, \`is_default\`)
+      SELECT id, 'Emprestimo Bancario', 1 FROM \`${schema}\`.\`fin_categories\`
+      WHERE name = 'Financiamento' AND is_default = 1
     `);
   }
 
