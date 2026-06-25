@@ -3,7 +3,7 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import * as crypto from 'crypto';
 import { RouterOSAPI } from 'node-routeros';
-import { MikrotikService } from '../nas/mikrotik.service';
+import { MikrotikService, mikrotikVpnOptionsFromNas } from '../nas/mikrotik.service';
 
 @Injectable()
 export class PppoeService {
@@ -96,12 +96,14 @@ export class PppoeService {
     }
 
     const creds = this.nasCredentials(nas);
+    const vpnOpts = mikrotikVpnOptionsFromNas(nas);
     const session = await this.mikrotikService.getActiveSession(
       creds.host,
       creds.port,
       creds.user,
       creds.password,
       contract.pppoe_username,
+      vpnOpts,
     );
 
     if (!session.online) {
@@ -295,7 +297,14 @@ export class PppoeService {
     slug: string,
     contractId: number | string,
     pppoeUsername: string,
-    nas: { id: string; host: string; port: number; username: string },
+    nas: {
+      id: string;
+      host: string;
+      port: number;
+      username: string;
+      connection_type?: string;
+      vpn_tunnel_ip?: string | null;
+    },
     password: string,
   ) {
     await new Promise((resolve) => setTimeout(resolve, 2000));
@@ -310,6 +319,7 @@ export class PppoeService {
         nas.username,
         password,
         pppoeUsername,
+        mikrotikVpnOptionsFromNas(nas),
       );
       if (active.online) {
         blockingIp = active.address || null;
@@ -396,6 +406,185 @@ export class PppoeService {
       [contractId],
     );
     return row || null;
+  }
+
+  private async closeOpenSession(slug: string, sessionId: number, reason: string) {
+    const s = this.schema(slug);
+    const [row] = await this.dataSource.query(
+      `SELECT connected_at FROM \`${s}\`.\`pppoe_sessions\` WHERE id = ? LIMIT 1`,
+      [sessionId],
+    );
+    if (!row) return;
+
+    const connectedAt = new Date(row.connected_at);
+    const durationSeconds = Math.max(
+      0,
+      Math.floor((Date.now() - connectedAt.getTime()) / 1000),
+    );
+
+    await this.dataSource.query(
+      `UPDATE \`${s}\`.\`pppoe_sessions\`
+       SET disconnected_at = NOW(),
+           duration_seconds = ?,
+           disconnect_reason = ?
+       WHERE id = ? AND disconnected_at IS NULL`,
+      [durationSeconds, reason, sessionId],
+    );
+  }
+
+  /**
+   * Reconcilia pppoe_sessions de um NAS com /ppp/active/print do Mikrotik.
+   * Usado pelo scheduler periodico (modulo 57).
+   */
+  async reconcileNasSessions(
+    slug: string,
+    nas: {
+      id: number | string;
+      name?: string;
+      host: string;
+      port?: number;
+      username: string;
+      password_encrypted?: string;
+      connection_type?: string;
+      vpn_tunnel_ip?: string | null;
+    },
+  ): Promise<{ opened: number; closed: number; updated: number; mikrotik_active: number }> {
+    const stats = { opened: 0, closed: 0, updated: 0, mikrotik_active: 0 };
+
+    if (!nas.password_encrypted) {
+      return stats;
+    }
+
+    const creds = this.nasCredentials(nas);
+    const vpnOpts = mikrotikVpnOptionsFromNas(nas);
+    const mikrotikSessions = await this.mikrotikService.listActivePppoeSessions(
+      creds.host,
+      creds.port,
+      creds.user,
+      creds.password,
+      vpnOpts,
+    );
+    stats.mikrotik_active = mikrotikSessions.length;
+
+    const mikrotikByLogin = new Map<string, (typeof mikrotikSessions)[number]>();
+    for (const session of mikrotikSessions) {
+      mikrotikByLogin.set(session.pppoeLogin.toLowerCase(), session);
+    }
+
+    const s = this.schema(slug);
+    const contracts = await this.dataSource.query(
+      `SELECT id, pppoe_username
+       FROM \`${s}\`.\`contracts\`
+       WHERE nas_id = ?
+         AND status = 'active'
+         AND pppoe_username IS NOT NULL
+         AND TRIM(pppoe_username) != ''`,
+      [nas.id],
+    );
+
+    if (contracts.length === 0) {
+      return stats;
+    }
+
+    const contractIds = contracts.map((c: { id: number }) => c.id);
+    const placeholders = contractIds.map(() => '?').join(',');
+    const openSessions = await this.dataSource.query(
+      `SELECT id, contract_id, pppoe_username
+       FROM \`${s}\`.\`pppoe_sessions\`
+       WHERE contract_id IN (${placeholders})
+         AND disconnected_at IS NULL`,
+      contractIds,
+    );
+
+    const openByContractId = new Map<number, { id: number; pppoe_username: string }>();
+    for (const row of openSessions) {
+      openByContractId.set(Number(row.contract_id), {
+        id: Number(row.id),
+        pppoe_username: row.pppoe_username,
+      });
+    }
+
+    for (const contract of contracts) {
+      const login = String(contract.pppoe_username).trim().toLowerCase();
+      const mikrotikSession = mikrotikByLogin.get(login);
+      const openDb = openByContractId.get(Number(contract.id));
+
+      if (mikrotikSession) {
+        const hadOpen = !!openDb;
+        await this.upsertActiveSession(
+          slug,
+          contract.id,
+          contract.pppoe_username,
+          {
+            address: mikrotikSession.address,
+            macAddress: mikrotikSession.macAddress,
+            service: mikrotikSession.service,
+            profile: mikrotikSession.profile,
+            download: mikrotikSession.download,
+            upload: mikrotikSession.upload,
+          },
+          String(nas.id),
+        );
+        if (hadOpen) stats.updated++;
+        else stats.opened++;
+      } else if (openDb) {
+        await this.closeOpenSession(
+          slug,
+          openDb.id,
+          'Sincronizacao automatica Mikrotik — sessao encerrada no roteador',
+        );
+        stats.closed++;
+      }
+    }
+
+    return stats;
+  }
+
+  /** Sincroniza pppoe_sessions de todos os NAS Mikrotik ativos do provedor. */
+  async syncAllNasSessionsForProvider(slug: string): Promise<
+    Array<{
+      nas_id: number;
+      nas_name: string;
+      ok: boolean;
+      error?: string;
+      stats?: { opened: number; closed: number; updated: number; mikrotik_active: number };
+    }>
+  > {
+    const s = this.schema(slug);
+    const nasList = await this.dataSource.query(
+      `SELECT id, name, host, port, username, password_encrypted, connection_type, vpn_tunnel_ip
+       FROM \`${s}\`.\`nas\`
+       WHERE is_active = 1 AND type = 'mikrotik_api'`,
+    );
+
+    const results: Array<{
+      nas_id: number;
+      nas_name: string;
+      ok: boolean;
+      error?: string;
+      stats?: { opened: number; closed: number; updated: number; mikrotik_active: number };
+    }> = [];
+
+    for (const nas of nasList) {
+      try {
+        const stats = await this.reconcileNasSessions(slug, nas);
+        results.push({
+          nas_id: Number(nas.id),
+          nas_name: String(nas.name || ''),
+          ok: true,
+          stats,
+        });
+      } catch (err: any) {
+        results.push({
+          nas_id: Number(nas.id),
+          nas_name: String(nas.name || ''),
+          ok: false,
+          error: err?.message || String(err),
+        });
+      }
+    }
+
+    return results;
   }
 
   async getSessionHistory(slug: string, contractId: number | string, limit = 50) {

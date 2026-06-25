@@ -4,14 +4,49 @@ import { RouterOSAPI } from 'node-routeros';
 export const MIKROTIK_SUSPENDED_PROFILE = 'suspenso';
 export const MIKROTIK_BLOCKING_POOL = 'bloqueio';
 
+/** Mikrotik PPP rate-limit = rx/tx (ponto de vista do roteador): rx = upload do cliente, tx = download do cliente. */
+export function buildMikrotikRateLimit(downloadMbps: number, uploadMbps: number): string {
+  return `${uploadMbps}M/${downloadMbps}M`;
+}
+
 type MikrotikRow = Record<string, string>;
+
+export interface MikrotikVpnOptions {
+  connection_type?: string;
+  vpn_tunnel_ip?: string | null;
+}
 
 @Injectable()
 export class MikrotikService {
   private readonly logger = new Logger(MikrotikService.name);
 
-  private async connect(host: string, port: number, username: string, password: string): Promise<RouterOSAPI> {
-    const api = new RouterOSAPI({ host, port, user: username, password, timeout: 15 });
+  resolveConnectionHost(host: string, options?: MikrotikVpnOptions): string | null {
+    const mode = options?.connection_type || 'direct';
+    if (mode !== 'vpn') {
+      return host;
+    }
+    const tunnelIp = options?.vpn_tunnel_ip?.trim();
+    if (!tunnelIp) {
+      this.logger.error(
+        `Conexao Mikrotik VPN sem vpn_tunnel_ip configurado (host cadastrado: ${host})`,
+      );
+      return null;
+    }
+    return tunnelIp;
+  }
+
+  private async connect(
+    host: string,
+    port: number,
+    username: string,
+    password: string,
+    vpnOptions?: MikrotikVpnOptions,
+  ): Promise<RouterOSAPI> {
+    const resolvedHost = this.resolveConnectionHost(host, vpnOptions);
+    if (!resolvedHost) {
+      throw new BadRequestException('Mikrotik VPN: IP do tunel nao configurado');
+    }
+    const api = new RouterOSAPI({ host: resolvedHost, port, user: username, password, timeout: 15 });
     try {
       await api.connect();
       return api;
@@ -45,10 +80,16 @@ export class MikrotikService {
     }
   }
 
-  async testConnection(host: string, port: number, username: string, password: string) {
+  async testConnection(
+    host: string,
+    port: number,
+    username: string,
+    password: string,
+    vpnOptions?: MikrotikVpnOptions,
+  ) {
     let api: RouterOSAPI | undefined;
     try {
-      api = await this.connect(host, port, username, password);
+      api = await this.connect(host, port, username, password, vpnOptions);
       const result = await this.writeAll(api, '/system/identity/print');
       return { success: true, message: 'Conexao bem-sucedida', identity: result[0]?.name || 'Desconhecido' };
     } catch (error: any) {
@@ -59,15 +100,29 @@ export class MikrotikService {
   }
 
   /** @deprecated Use ensureBlockingPool + ensureSuspendedProfile */
-  async createBlockingProfile(host: string, port: number, username: string, password: string, _profileName?: string, _blockingPool?: string) {
-    await this.ensureBlockingPool(host, port, username, password);
-    await this.ensureSuspendedProfile(host, port, username, password);
+  async createBlockingProfile(
+    host: string,
+    port: number,
+    username: string,
+    password: string,
+    _profileName?: string,
+    _blockingPool?: string,
+    vpnOptions?: MikrotikVpnOptions,
+  ) {
+    await this.ensureBlockingPool(host, port, username, password, vpnOptions);
+    await this.ensureSuspendedProfile(host, port, username, password, vpnOptions);
   }
 
-  async ensureBlockingPool(host: string, port: number, username: string, password: string): Promise<void> {
+  async ensureBlockingPool(
+    host: string,
+    port: number,
+    username: string,
+    password: string,
+    vpnOptions?: MikrotikVpnOptions,
+  ): Promise<void> {
     let api: RouterOSAPI | undefined;
     try {
-      api = await this.connect(host, port, username, password);
+      api = await this.connect(host, port, username, password, vpnOptions);
       const pool = await this.findByName(api, '/ip/pool/print', MIKROTIK_BLOCKING_POOL);
       if (pool) return;
 
@@ -85,10 +140,16 @@ export class MikrotikService {
     }
   }
 
-  async ensureSuspendedProfile(host: string, port: number, username: string, password: string): Promise<void> {
+  async ensureSuspendedProfile(
+    host: string,
+    port: number,
+    username: string,
+    password: string,
+    vpnOptions?: MikrotikVpnOptions,
+  ): Promise<void> {
     let api: RouterOSAPI | undefined;
     try {
-      api = await this.connect(host, port, username, password);
+      api = await this.connect(host, port, username, password, vpnOptions);
       const profile = await this.findByName(api, '/ppp/profile/print', MIKROTIK_SUSPENDED_PROFILE);
       if (profile) return;
 
@@ -108,9 +169,15 @@ export class MikrotikService {
     }
   }
 
-  async ensureSuspensionSetup(host: string, port: number, username: string, password: string): Promise<void> {
-    await this.ensureBlockingPool(host, port, username, password);
-    await this.ensureSuspendedProfile(host, port, username, password);
+  async ensureSuspensionSetup(
+    host: string,
+    port: number,
+    username: string,
+    password: string,
+    vpnOptions?: MikrotikVpnOptions,
+  ): Promise<void> {
+    await this.ensureBlockingPool(host, port, username, password, vpnOptions);
+    await this.ensureSuspendedProfile(host, port, username, password, vpnOptions);
   }
 
   async ensurePlanProfile(
@@ -120,13 +187,14 @@ export class MikrotikService {
     password: string,
     profileName: string,
     rateLimit?: string,
+    vpnOptions?: MikrotikVpnOptions,
   ): Promise<void> {
     const profile = profileName?.trim() || 'default';
     if (profile === 'default') return;
 
     let api: RouterOSAPI | undefined;
     try {
-      api = await this.connect(host, port, username, password);
+      api = await this.connect(host, port, username, password, vpnOptions);
       const existing = await this.findByName(api, '/ppp/profile/print', profile);
       if (existing) return;
 
@@ -148,20 +216,21 @@ export class MikrotikService {
     username: string,
     password: string,
     plans: Array<{ name: string; downloadMbps: number; uploadMbps: number; mikrotikProfile?: string | null }>,
+    vpnOptions?: MikrotikVpnOptions,
   ) {
     let api: RouterOSAPI | undefined;
     const errors: string[] = [];
     let synced = 0;
 
     try {
-      api = await this.connect(host, port, username, password);
+      api = await this.connect(host, port, username, password, vpnOptions);
       const allProfiles = await this.writeAll(api, '/ppp/profile/print');
 
       for (const plan of plans) {
         try {
           const profileName = plan.mikrotikProfile?.trim()
             || plan.name.toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9-]/g, '');
-          const rateLimit = `${plan.downloadMbps}M/${plan.uploadMbps}M`;
+          const rateLimit = buildMikrotikRateLimit(plan.downloadMbps, plan.uploadMbps);
           const existing = allProfiles.find(
             (row) => (row.name || '').toLowerCase() === profileName.toLowerCase(),
           );
@@ -186,10 +255,17 @@ export class MikrotikService {
     return { synced, errors, message: `${synced} plano(s) sincronizado(s)${errors.length ? `, ${errors.length} erro(s)` : ''}` };
   }
 
-  async getActiveSession(host: string, port: number, username: string, password: string, pppoeLogin: string) {
+  async getActiveSession(
+    host: string,
+    port: number,
+    username: string,
+    password: string,
+    pppoeLogin: string,
+    vpnOptions?: MikrotikVpnOptions,
+  ) {
     let api: RouterOSAPI | undefined;
     try {
-      api = await this.connect(host, port, username, password);
+      api = await this.connect(host, port, username, password, vpnOptions);
       const sessions = await this.writeAll(api, '/ppp/active/print');
       const login = pppoeLogin.trim().toLowerCase();
       const session = sessions.find((s) => (s.name || '').toLowerCase() === login);
@@ -213,24 +289,82 @@ export class MikrotikService {
     }
   }
 
-  async listSecrets(host: string, port: number, username: string, password: string) {
+  /** Lista todas as sessoes PPPoE ativas no NAS (uma unica chamada /ppp/active/print). */
+  async listActivePppoeSessions(
+    host: string,
+    port: number,
+    username: string,
+    password: string,
+    vpnOptions?: MikrotikVpnOptions,
+  ): Promise<
+    Array<{
+      pppoeLogin: string;
+      address?: string;
+      macAddress?: string;
+      download?: string;
+      upload?: string;
+      profile?: string;
+      service?: string;
+    }>
+  > {
     let api: RouterOSAPI | undefined;
     try {
-      api = await this.connect(host, port, username, password);
+      api = await this.connect(host, port, username, password, vpnOptions);
+      const sessions = await this.writeAll(api, '/ppp/active/print');
+      return sessions
+        .map((session) => ({
+          pppoeLogin: String(session.name || '').trim(),
+          address: session.address,
+          macAddress: session['caller-id'],
+          download: session['bytes-in'],
+          upload: session['bytes-out'],
+          profile: session.profile,
+          service: session.service,
+        }))
+        .filter((session) => session.pppoeLogin.length > 0);
+    } finally {
+      await this.closeApi(api);
+    }
+  }
+
+  async listSecrets(
+    host: string,
+    port: number,
+    username: string,
+    password: string,
+    vpnOptions?: MikrotikVpnOptions,
+  ) {
+    let api: RouterOSAPI | undefined;
+    try {
+      api = await this.connect(host, port, username, password, vpnOptions);
       return this.writeAll(api, '/ppp/secret/print');
     } finally {
       await this.closeApi(api);
     }
   }
 
-  async disconnectSession(host: string, port: number, username: string, password: string, pppoeLogin: string) {
-    return this.terminateSession(host, port, username, password, pppoeLogin);
+  async disconnectSession(
+    host: string,
+    port: number,
+    username: string,
+    password: string,
+    pppoeLogin: string,
+    vpnOptions?: MikrotikVpnOptions,
+  ) {
+    return this.terminateSession(host, port, username, password, pppoeLogin, vpnOptions);
   }
 
-  async terminateSession(host: string, port: number, username: string, password: string, pppoeLogin: string): Promise<void> {
+  async terminateSession(
+    host: string,
+    port: number,
+    username: string,
+    password: string,
+    pppoeLogin: string,
+    vpnOptions?: MikrotikVpnOptions,
+  ): Promise<void> {
     let api: RouterOSAPI | undefined;
     try {
-      api = await this.connect(host, port, username, password);
+      api = await this.connect(host, port, username, password, vpnOptions);
       const sessions = await this.writeAll(api, '/ppp/active/print');
       const login = pppoeLogin.trim().toLowerCase();
       const session = sessions.find((s) => (s.name || '').toLowerCase() === login);
@@ -259,16 +393,17 @@ export class MikrotikService {
     pppoeLogin: string,
     profile: string,
     rateLimit?: string,
+    vpnOptions?: MikrotikVpnOptions,
   ): Promise<void> {
     if (profile === MIKROTIK_SUSPENDED_PROFILE) {
-      await this.ensureSuspensionSetup(host, port, username, password);
+      await this.ensureSuspensionSetup(host, port, username, password, vpnOptions);
     } else {
-      await this.ensurePlanProfile(host, port, username, password, profile, rateLimit);
+      await this.ensurePlanProfile(host, port, username, password, profile, rateLimit, vpnOptions);
     }
 
     let api: RouterOSAPI | undefined;
     try {
-      api = await this.connect(host, port, username, password);
+      api = await this.connect(host, port, username, password, vpnOptions);
       const secret = await this.findPppoeSecret(api, pppoeLogin);
       if (!secret) {
         throw new BadRequestException(`Secret PPPoE '${pppoeLogin}' nao encontrado no Mikrotik`);
@@ -290,14 +425,15 @@ export class MikrotikService {
     profileName: string,
     rateLimit?: string,
     enable = true,
+    vpnOptions?: MikrotikVpnOptions,
   ): Promise<void> {
-    await this.ensureSuspensionSetup(host, port, username, password);
+    await this.ensureSuspensionSetup(host, port, username, password, vpnOptions);
     const profile = profileName?.trim() || 'default';
-    await this.ensurePlanProfile(host, port, username, password, profile, rateLimit);
+    await this.ensurePlanProfile(host, port, username, password, profile, rateLimit, vpnOptions);
 
     let api: RouterOSAPI | undefined;
     try {
-      api = await this.connect(host, port, username, password);
+      api = await this.connect(host, port, username, password, vpnOptions);
       const secret = await this.findPppoeSecret(api, pppoeLogin);
       if (!secret) {
         await api.write('/ppp/secret/add', [
@@ -332,14 +468,33 @@ export class MikrotikService {
     pppoePassword: string,
     profileName: string,
     rateLimit?: string,
+    vpnOptions?: MikrotikVpnOptions,
   ) {
-    await this.syncPppoeSecret(host, port, username, password, pppoeLogin, pppoePassword, profileName, rateLimit, false);
+    await this.syncPppoeSecret(
+      host,
+      port,
+      username,
+      password,
+      pppoeLogin,
+      pppoePassword,
+      profileName,
+      rateLimit,
+      false,
+      vpnOptions,
+    );
   }
 
-  async enablePppoeSecret(host: string, port: number, username: string, password: string, pppoeLogin: string) {
+  async enablePppoeSecret(
+    host: string,
+    port: number,
+    username: string,
+    password: string,
+    pppoeLogin: string,
+    vpnOptions?: MikrotikVpnOptions,
+  ) {
     let api: RouterOSAPI | undefined;
     try {
-      api = await this.connect(host, port, username, password);
+      api = await this.connect(host, port, username, password, vpnOptions);
       const secret = await this.findPppoeSecret(api, pppoeLogin);
       if (!secret) return;
       await api.write('/ppp/secret/set', [`=.id=${secret['.id']}`, '=disabled=no']);
@@ -356,10 +511,11 @@ export class MikrotikService {
     oldLogin: string,
     newLogin: string,
     newPassword: string,
+    vpnOptions?: MikrotikVpnOptions,
   ): Promise<void> {
     let api: RouterOSAPI | undefined;
     try {
-      api = await this.connect(host, port, username, password);
+      api = await this.connect(host, port, username, password, vpnOptions);
       const secret = await this.findPppoeSecret(api, oldLogin);
       if (!secret) {
         throw new BadRequestException(`Secret PPPoE '${oldLogin}' nao encontrado no Mikrotik`);
@@ -384,15 +540,32 @@ export class MikrotikService {
     } finally {
       await this.closeApi(api);
     }
-    await this.terminateSession(host, port, username, password, oldLogin);
+    await this.terminateSession(host, port, username, password, oldLogin, vpnOptions);
     if (newLogin.trim().toLowerCase() !== oldLogin.trim().toLowerCase()) {
-      await this.terminateSession(host, port, username, password, newLogin);
+      await this.terminateSession(host, port, username, password, newLogin, vpnOptions);
     }
   }
 
   /** Suspende: apenas troca profile para `suspenso` (sem desabilitar secret nem derrubar sessao). */
-  async suspendPppoeSecret(host: string, port: number, username: string, password: string, pppoeLogin: string, _blockingProfile?: string) {
-    await this.changePppoeProfile(host, port, username, password, pppoeLogin, MIKROTIK_SUSPENDED_PROFILE);
+  async suspendPppoeSecret(
+    host: string,
+    port: number,
+    username: string,
+    password: string,
+    pppoeLogin: string,
+    _blockingProfile?: string,
+    vpnOptions?: MikrotikVpnOptions,
+  ) {
+    await this.changePppoeProfile(
+      host,
+      port,
+      username,
+      password,
+      pppoeLogin,
+      MIKROTIK_SUSPENDED_PROFILE,
+      undefined,
+      vpnOptions,
+    );
   }
 
   /** Reativa: restaura profile do plano e derruba sessao para reconectar. */
@@ -404,10 +577,20 @@ export class MikrotikService {
     pppoeLogin: string,
     originalProfile: string,
     rateLimit?: string,
+    vpnOptions?: MikrotikVpnOptions,
   ) {
     const profile = originalProfile?.trim() || 'default';
-    await this.changePppoeProfile(host, port, username, password, pppoeLogin, profile, rateLimit);
-    await this.terminateSession(host, port, username, password, pppoeLogin);
+    await this.changePppoeProfile(
+      host,
+      port,
+      username,
+      password,
+      pppoeLogin,
+      profile,
+      rateLimit,
+      vpnOptions,
+    );
+    await this.terminateSession(host, port, username, password, pppoeLogin, vpnOptions);
   }
 
   async createRemoteNatRule(
@@ -423,6 +606,7 @@ export class MikrotikService {
       comment: string;
       durationMinutes: number;
     },
+    vpnOptions?: MikrotikVpnOptions,
   ): Promise<void> {
     let api: RouterOSAPI | undefined;
     const scriptName = `provixrm${Date.now().toString(36).slice(-10)}`;
@@ -439,7 +623,7 @@ export class MikrotikService {
     ];
 
     try {
-      api = await this.connect(host, port, username, password);
+      api = await this.connect(host, port, username, password, vpnOptions);
 
       try {
         await api.write('/ip/firewall/nat/add', natArgs('to-ports'));
@@ -497,10 +681,11 @@ export class MikrotikService {
     username: string,
     password: string,
     comment: string,
+    vpnOptions?: MikrotikVpnOptions,
   ): Promise<void> {
     let api: RouterOSAPI | undefined;
     try {
-      api = await this.connect(host, port, username, password);
+      api = await this.connect(host, port, username, password, vpnOptions);
       const rules = await this.writeAll(api, '/ip/firewall/nat/print');
       for (const rule of rules) {
         if ((rule.comment || '') === comment) {
@@ -532,4 +717,14 @@ export class MikrotikService {
     if (trimmed.includes('-') || /^[a-z0-9]+$/i.test(trimmed)) return trimmed;
     return trimmed.toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9-]/g, '') || 'default';
   }
+}
+
+export function mikrotikVpnOptionsFromNas(nas: {
+  connection_type?: string;
+  vpn_tunnel_ip?: string | null;
+}): MikrotikVpnOptions {
+  return {
+    connection_type: nas.connection_type || 'direct',
+    vpn_tunnel_ip: nas.vpn_tunnel_ip,
+  };
 }

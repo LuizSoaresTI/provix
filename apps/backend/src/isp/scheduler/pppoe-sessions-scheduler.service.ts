@@ -1,0 +1,52 @@
+import { Injectable, Logger } from '@nestjs/common';
+import { Cron } from '@nestjs/schedule';
+import { InjectDataSource } from '@nestjs/typeorm';
+import { DataSource } from 'typeorm';
+import { PppoeService } from '../pppoe/pppoe.service';
+
+@Injectable()
+export class PppoeSessionsSchedulerService {
+  private readonly logger = new Logger(PppoeSessionsSchedulerService.name);
+
+  constructor(
+    @InjectDataSource() private dataSource: DataSource,
+    private pppoeService: PppoeService,
+  ) {}
+
+  /** A cada 5 minutos — reconcilia pppoe_sessions com sessoes ativas no Mikrotik. */
+  @Cron('*/5 * * * *')
+  async syncPppoeSessions(): Promise<void> {
+    await this.runSync('cron');
+  }
+
+  /** Execucao manual (testes ou diagnostico). */
+  async runSync(trigger = 'manual'): Promise<void> {
+    this.logger.log(`Scheduler PPPoE Mikrotik iniciado (${trigger})`);
+
+    const providers = await this.dataSource.query(
+      `SELECT slug FROM provix_core.providers WHERE status IN ('active', 'trial')`,
+    );
+
+    for (const provider of providers) {
+      const slug = String(provider.slug);
+      try {
+        const results = await this.pppoeService.syncAllNasSessionsForProvider(slug);
+        for (const row of results) {
+          if (row.ok && row.stats) {
+            this.logger.log(
+              `${slug} NAS ${row.nas_name} (${row.nas_id}): mikrotik=${row.stats.mikrotik_active} abertas=${row.stats.opened} atualizadas=${row.stats.updated} fechadas=${row.stats.closed}`,
+            );
+          } else if (!row.ok) {
+            this.logger.error(
+              `${slug} NAS ${row.nas_name} (${row.nas_id}): falha na sincronizacao — ${row.error}`,
+            );
+          }
+        }
+      } catch (err: any) {
+        this.logger.error(`${slug}: erro no scheduler PPPoE — ${err?.message || err}`);
+      }
+    }
+
+    this.logger.log(`Scheduler PPPoE Mikrotik concluido (${trigger})`);
+  }
+}
