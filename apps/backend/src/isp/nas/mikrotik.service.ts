@@ -4,12 +4,11 @@ import { RouterOSAPI } from 'node-routeros';
 export const MIKROTIK_SUSPENDED_PROFILE = 'suspenso';
 export const MIKROTIK_BLOCKING_POOL = 'bloqueio';
 
-/** Rotulo exibido da interface do servidor PPPoE (ex: pppoe-server internet). */
+/** Service-name do servidor PPPoE no Mikrotik (ex: VLAN-1001-OLT-HW-NVC, internet). */
 export function formatPppoeServerInterfaceLabel(serviceName: string): string {
   const trimmed = String(serviceName || '').trim();
   if (!trimmed) return '';
-  if (/^pppoe-server\s+/i.test(trimmed)) return trimmed;
-  return `pppoe-server ${trimmed}`;
+  return trimmed.replace(/^pppoe-server\s+/i, '');
 }
 
 /** Mikrotik PPP rate-limit = rx/tx (ponto de vista do roteador): rx = upload do cliente, tx = download do cliente. */

@@ -11,11 +11,11 @@ A coluna **Interface** exibia a interface dinamica do cliente (`<pppoe-login>`),
 O operador precisa do **servidor PPPoE** (service-name), no formato exibido no Mikrotik:
 
 ```
-pppoe-server {service-name}
+{service-name}
 ```
 
-Exemplo SuperGet: `pppoe-server VLAN-1001-OLT-HW-NVC`  
-Exemplo generico: `pppoe-server internet`
+Exemplo SuperGet: `VLAN-1001-OLT-HW-NVC`  
+Exemplo generico: `internet`
 
 ---
 
