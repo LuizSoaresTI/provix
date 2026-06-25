@@ -13,6 +13,7 @@ import { ContractsModule } from './isp/contracts/contracts.module';
 import { InvoicesModule } from './isp/invoices/invoices.module';
 import { IspStatsModule } from './isp/isp-stats/isp-stats.module';
 import { SaasInvoicesModule } from './saas/saas-invoices/saas-invoices.module';
+import { SaasInternalBillingModule } from './saas/internal-billing/saas-internal-billing.module';
 import { PopsModule } from './isp/pops/pops.module';
 import { NasModule } from './isp/nas/nas.module';
 import { ContractModelsModule } from './isp/contract-models/contract-models.module';
@@ -72,6 +73,7 @@ import { HealthModule } from './health/health.module';
     IspStatsModule,
     InvoicesModule,
     SaasInvoicesModule,
+    SaasInternalBillingModule,
     PopsModule,
     NasModule,
     ServiceOrdersModule,

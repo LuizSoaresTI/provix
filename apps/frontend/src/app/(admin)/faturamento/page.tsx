@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useState, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
-import { Plus, Receipt } from 'lucide-react';
+import { Plus, Receipt, Settings } from 'lucide-react';
 import { getSaasInvoices, getSaasStats, paySaasInvoice, cancelSaasInvoice } from '@/lib/saas-invoices-api';
 import InvoiceStatusBadge from '@/components/invoices/InvoiceStatusBadge';
 
@@ -32,7 +32,12 @@ export default function FaturamentoSaasPage() {
     <div>
       <div className="flex items-center justify-between mb-6">
         <h1 className="text-2xl font-bold">Faturamento SaaS</h1>
-        <button onClick={() => router.push('/faturamento/gerar')} className="flex items-center gap-2 px-4 py-2 bg-primary hover:bg-primary-hover text-white rounded-md text-sm font-medium"><Plus size={16} />Gerar Fatura</button>
+        <div className="flex items-center gap-2">
+          <button onClick={() => router.push('/faturamento/configuracoes')} className="flex items-center gap-2 px-4 py-2 border border-border rounded-md text-sm font-medium hover:bg-accent">
+            <Settings size={16} />Configurar Gateway Interno
+          </button>
+          <button onClick={() => router.push('/faturamento/gerar')} className="flex items-center gap-2 px-4 py-2 bg-primary hover:bg-primary-hover text-white rounded-md text-sm font-medium"><Plus size={16} />Gerar Fatura</button>
+        </div>
       </div>
 
       {stats && <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
