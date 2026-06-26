@@ -83,6 +83,12 @@ export class Nas {
   @Column({ name: 'vpn_tunnel_ip', type: 'varchar', length: 15, nullable: true })
   vpn_tunnel_ip: string | null;
 
+  @Column({ name: 'fixed_ip_range_start', type: 'varchar', length: 15, nullable: true })
+  fixed_ip_range_start: string | null;
+
+  @Column({ name: 'fixed_ip_range_end', type: 'varchar', length: 15, nullable: true })
+  fixed_ip_range_end: string | null;
+
   @CreateDateColumn({ name: 'created_at', type: 'datetime' })
   created_at: Date;
 

@@ -16,4 +16,6 @@ export class UpdateNasDto {
   @IsOptional() @IsString() notes?: string;
   @IsOptional() @IsEnum(['direct', 'vpn']) connectionType?: string;
   @IsOptional() @IsString() vpnTunnelIp?: string | null;
+  @IsOptional() @IsString() fixedIpRangeStart?: string | null;
+  @IsOptional() @IsString() fixedIpRangeEnd?: string | null;
 }

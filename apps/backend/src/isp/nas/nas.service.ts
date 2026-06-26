@@ -5,6 +5,12 @@ import * as crypto from 'crypto';
 import { CreateNasDto } from './dto/create-nas.dto';
 import { UpdateNasDto } from './dto/update-nas.dto';
 import { MikrotikService, MIKROTIK_SUSPENDED_PROFILE, mikrotikVpnOptionsFromNas } from './mikrotik.service';
+import {
+  isIpInRange,
+  isValidIpv4,
+  listAvailableIpsInRange,
+  listIpsInRange,
+} from './fixed-ip-pool.util';
 
 @Injectable()
 export class NasService {
@@ -97,8 +103,107 @@ export class NasService {
     if (dto.notes !== undefined) { fields.push('notes = ?'); values.push(dto.notes); }
     if (dto.connectionType !== undefined) { fields.push('connection_type = ?'); values.push(dto.connectionType); }
     if (dto.vpnTunnelIp !== undefined) { fields.push('vpn_tunnel_ip = ?'); values.push(dto.vpnTunnelIp); }
+    if (dto.fixedIpRangeStart !== undefined) { fields.push('fixed_ip_range_start = ?'); values.push(dto.fixedIpRangeStart || null); }
+    if (dto.fixedIpRangeEnd !== undefined) { fields.push('fixed_ip_range_end = ?'); values.push(dto.fixedIpRangeEnd || null); }
     if (fields.length > 0) { values.push(id); await this.dataSource.query(`UPDATE \`${schema}\`.\`nas\` SET ${fields.join(', ')} WHERE id = ?`, values); }
     return this.findOne(providerSlug, id);
+  }
+
+  private async getUsedFixedIpsOnNas(
+    providerSlug: string,
+    nasId: number | string,
+    excludeContractId?: number | string,
+  ): Promise<string[]> {
+    const schema = `provix_isp_${providerSlug}`;
+    const params: (number | string)[] = [nasId];
+    let excludeSql = '';
+    if (excludeContractId != null) {
+      excludeSql = ' AND id != ?';
+      params.push(excludeContractId);
+    }
+    const rows = await this.dataSource.query(
+      `SELECT ip_address FROM \`${schema}\`.\`contracts\`
+       WHERE nas_id = ?
+         AND status IN ('active', 'suspended')
+         AND ip_address IS NOT NULL
+         AND TRIM(ip_address) != ''
+         ${excludeSql}`,
+      params,
+    );
+    return rows.map((r: { ip_address: string }) => r.ip_address.trim());
+  }
+
+  private assertNasFixedIpRangeConfigured(nas: {
+    fixed_ip_range_start?: string | null;
+    fixed_ip_range_end?: string | null;
+  }) {
+    const start = nas.fixed_ip_range_start?.trim();
+    const end = nas.fixed_ip_range_end?.trim();
+    if (!start || !end) {
+      throw new BadRequestException('Faixa de IP fixo nao configurada para este NAS');
+    }
+    if (!isValidIpv4(start) || !isValidIpv4(end)) {
+      throw new BadRequestException('Faixa de IP fixo do NAS invalida');
+    }
+    return { start, end };
+  }
+
+  async getIpPoolSummary(providerSlug: string, nasId: number | string) {
+    const nas = await this.findOne(providerSlug, nasId);
+    const start = nas.fixed_ip_range_start?.trim() || null;
+    const end = nas.fixed_ip_range_end?.trim() || null;
+
+    if (!start || !end) {
+      return {
+        fixed_ip_range_start: start,
+        fixed_ip_range_end: end,
+        total_in_range: 0,
+        in_use: 0,
+        available: 0,
+      };
+    }
+
+    const used = await this.getUsedFixedIpsOnNas(providerSlug, nasId);
+    const totalInRange = listIpsInRange(start, end).length;
+    const availableList = listAvailableIpsInRange(start, end, used);
+
+    return {
+      fixed_ip_range_start: start,
+      fixed_ip_range_end: end,
+      total_in_range: totalInRange,
+      in_use: used.length,
+      available: availableList.length,
+    };
+  }
+
+  async getAvailableIps(providerSlug: string, nasId: number | string) {
+    const nas = await this.findOne(providerSlug, nasId);
+    const { start, end } = this.assertNasFixedIpRangeConfigured(nas);
+    const used = await this.getUsedFixedIpsOnNas(providerSlug, nasId);
+    const ips = listAvailableIpsInRange(start, end, used);
+    return { ips, total: ips.length };
+  }
+
+  async assertIpAvailableOnNas(
+    providerSlug: string,
+    nasId: number | string,
+    ip: string,
+    excludeContractId?: number | string,
+  ) {
+    const nas = await this.findOne(providerSlug, nasId);
+    const { start, end } = this.assertNasFixedIpRangeConfigured(nas);
+    const trimmed = ip.trim();
+    if (!isValidIpv4(trimmed)) {
+      throw new BadRequestException('IP invalido');
+    }
+    if (!isIpInRange(trimmed, start, end)) {
+      throw new BadRequestException('IP fora da faixa configurada para este NAS');
+    }
+    const used = await this.getUsedFixedIpsOnNas(providerSlug, nasId, excludeContractId);
+    if (used.includes(trimmed)) {
+      throw new BadRequestException('Este IP ja esta em uso por outro contrato');
+    }
+    return trimmed;
   }
 
   async testConnection(providerSlug: string, id: string) {

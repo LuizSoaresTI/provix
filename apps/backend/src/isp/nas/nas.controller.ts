@@ -16,6 +16,16 @@ export class NasController {
   @Get('by-pop/:popId')
   findByPop(@ProviderSlug() slug: string, @Param('popId') popId: string) { return this.service.findByPop(slug, popId); }
 
+  @Get(':id/ip-pool/available')
+  ipPoolAvailable(@ProviderSlug() slug: string, @Param('id') id: string) {
+    return this.service.getAvailableIps(slug, id);
+  }
+
+  @Get(':id/ip-pool')
+  ipPoolSummary(@ProviderSlug() slug: string, @Param('id') id: string) {
+    return this.service.getIpPoolSummary(slug, id);
+  }
+
   @Get(':id')
   findOne(@ProviderSlug() slug: string, @Param('id') id: string) { return this.service.findOne(slug, id); }
 

@@ -7,6 +7,7 @@ import { ProviderSlug } from '../../common/decorators/provider-slug.decorator';
 import { getClientIp } from '../../common/client-ip';
 import { CreateContractDto } from './dto/create-contract.dto';
 import { UpdateContractDto } from './dto/update-contract.dto';
+import { SetFixedIpDto } from './dto/set-fixed-ip.dto';
 import { CarneService } from '../financial/carne.service';
 import { ContractStockService } from '../stock/contract-stock.service';
 
@@ -99,6 +100,20 @@ export class ContractsController {
   @Post()
   create(@ProviderSlug() slug: string, @Body() dto: CreateContractDto, @Request() req: any) {
     return this.service.create(slug, dto, req.user?.id);
+  }
+
+  @Patch(':id/fixed-ip')
+  setFixedIp(
+    @ProviderSlug() slug: string,
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: SetFixedIpDto,
+    @Request() req: any,
+  ) {
+    return this.service.setFixedIp(slug, id, dto.ip_address ?? null, {
+      userId: req.user?.id,
+      userName: req.user?.name,
+      ipAddress: getClientIp(req) || undefined,
+    });
   }
 
   @Patch(':id')

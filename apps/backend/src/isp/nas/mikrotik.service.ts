@@ -448,34 +448,51 @@ export class MikrotikService {
     rateLimit?: string,
     enable = true,
     vpnOptions?: MikrotikVpnOptions,
+    remoteAddress?: string,
   ): Promise<void> {
     await this.ensureSuspensionSetup(host, port, username, password, vpnOptions);
     const profile = profileName?.trim() || 'default';
     await this.ensurePlanProfile(host, port, username, password, profile, rateLimit, vpnOptions);
+    const remoteProvided = remoteAddress !== undefined;
+    const remote = remoteAddress?.trim() ?? '';
 
     let api: RouterOSAPI | undefined;
     try {
       api = await this.connect(host, port, username, password, vpnOptions);
       const secret = await this.findPppoeSecret(api, pppoeLogin);
       if (!secret) {
-        await api.write('/ppp/secret/add', [
+        const addArgs = [
           `=name=${pppoeLogin}`,
           `=password=${pppoePassword}`,
           `=profile=${profile}`,
           '=service=pppoe',
           `=disabled=${enable ? 'no' : 'yes'}`,
-        ]);
-        this.logger.log(`Secret PPPoE '${pppoeLogin}' criado em ${host} (profile=${profile})`);
+        ];
+        if (remoteProvided && remote) {
+          addArgs.push(`=remote-address=${remote}`);
+        }
+        await api.write('/ppp/secret/add', addArgs);
+        this.logger.log(
+          `Secret PPPoE '${pppoeLogin}' criado em ${host} (profile=${profile}${remote ? `, remote-address=${remote}` : ''})`,
+        );
         return;
       }
 
-      await api.write('/ppp/secret/set', [
+      const setArgs = [
         `=.id=${secret['.id']}`,
         `=password=${pppoePassword}`,
         `=profile=${profile}`,
         `=disabled=${enable ? 'no' : 'yes'}`,
-      ]);
-      this.logger.log(`Secret PPPoE '${pppoeLogin}' atualizado em ${host} (profile=${profile})`);
+      ];
+      if (remoteProvided) {
+        setArgs.push(`=remote-address=${remote}`);
+      }
+      await api.write('/ppp/secret/set', setArgs);
+      this.logger.log(
+        `Secret PPPoE '${pppoeLogin}' atualizado em ${host} (profile=${profile}${
+          remoteProvided ? `, remote-address=${remote || '(limpo)'}` : ''
+        })`,
+      );
     } finally {
       await this.closeApi(api);
     }
@@ -491,6 +508,7 @@ export class MikrotikService {
     profileName: string,
     rateLimit?: string,
     vpnOptions?: MikrotikVpnOptions,
+    remoteAddress?: string,
   ) {
     await this.syncPppoeSecret(
       host,
@@ -503,6 +521,7 @@ export class MikrotikService {
       rateLimit,
       false,
       vpnOptions,
+      remoteAddress,
     );
   }
 

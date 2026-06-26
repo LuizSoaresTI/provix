@@ -6,7 +6,13 @@ import { CreateContractDto } from './dto/create-contract.dto';
 import { UpdateContractDto } from './dto/update-contract.dto';
 import { contractNasNameExpr } from '../common/contract-nas-name.sql';
 import { ServiceOrdersService } from '../service-orders/service-orders.service';
-import { MikrotikService, MIKROTIK_SUSPENDED_PROFILE, mikrotikVpnOptionsFromNas } from '../nas/mikrotik.service';
+import {
+  MikrotikService,
+  MIKROTIK_SUSPENDED_PROFILE,
+  buildMikrotikRateLimit,
+  mikrotikVpnOptionsFromNas,
+} from '../nas/mikrotik.service';
+import { NasService } from '../nas/nas.service';
 import { PppoeService } from '../pppoe/pppoe.service';
 import { ActivityLogsService } from '../clients/activity-logs/activity-logs.service';
 import { EfiService } from '../gateways/efi/efi.service';
@@ -14,6 +20,7 @@ import { AsaasService } from '../gateways/asaas/asaas.service';
 import { GatewaysService } from '../gateways/gateways.service';
 import { OnuService } from '../olt/onu.service';
 import { OccurrencesService } from '../occurrences/occurrences.service';
+import { OccurrenceServiceOrdersService } from '../occurrences/occurrence-service-orders.service';
 import { CarneService } from '../financial/carne.service';
 import { InternalBillingService } from '../gateways/internal/internal-billing.service';
 import {
@@ -34,6 +41,7 @@ export class ContractsService {
     @InjectDataSource() private dataSource: DataSource,
     private serviceOrdersService: ServiceOrdersService,
     private mikrotikService: MikrotikService,
+    private nasService: NasService,
     private pppoeService: PppoeService,
     private activityLogsService: ActivityLogsService,
     private efiService: EfiService,
@@ -41,6 +49,7 @@ export class ContractsService {
     private gatewaysService: GatewaysService,
     private onuService: OnuService,
     private occurrencesService: OccurrencesService,
+    private occurrenceServiceOrdersService: OccurrenceServiceOrdersService,
     private carneService: CarneService,
     private internalBillingService: InternalBillingService,
   ) {}
@@ -81,7 +90,7 @@ export class ContractsService {
     );
     const profile = plan?.mikrotik_profile?.trim()
       || this.mikrotikService.resolvePlanProfile(plan?.name || 'default');
-    const rateLimit = `${plan?.download_mbps || 0}M/${plan?.upload_mbps || 0}M`;
+    const rateLimit = buildMikrotikRateLimit(plan?.download_mbps || 0, plan?.upload_mbps || 0);
     return { profile, rateLimit };
   }
 
@@ -152,6 +161,56 @@ export class ContractsService {
     const password = this.decryptPassword(nas.password_encrypted);
     await action(nas, password);
     return { applied: true };
+  }
+
+  private contractRemoteAddressParam(ipAddress: string | null | undefined): string | undefined {
+    const trimmed = ipAddress?.trim();
+    return trimmed || undefined;
+  }
+
+  private async syncPppoeSecretForContract(
+    providerSlug: string,
+    contract: {
+      id?: number | string;
+      nas_id?: number | string;
+      pop_id?: number | string;
+      service_plan_id?: number | string;
+      pppoe_username?: string;
+      pppoe_password?: string;
+      status?: string;
+      ip_address?: string | null;
+    },
+    options?: { remoteAddress?: string; enable?: boolean },
+  ): Promise<{ applied: boolean; warning?: string }> {
+    if (!contract.pppoe_username?.trim() || !contract.pppoe_password) {
+      return { applied: false, warning: 'Contrato sem login ou senha PPPoE configurados' };
+    }
+
+    const { profile, rateLimit } = await this.getPlanMikrotikInfo(
+      providerSlug,
+      contract.service_plan_id!,
+    );
+    const enable = options?.enable ?? contract.status === 'active';
+    const remoteAddress =
+      options?.remoteAddress !== undefined
+        ? options.remoteAddress
+        : this.contractRemoteAddressParam(contract.ip_address);
+
+    return this.applyMikrotik(providerSlug, contract, async (nas, password) => {
+      await this.mikrotikService.syncPppoeSecret(
+        nas.host,
+        nas.port,
+        nas.username,
+        password,
+        contract.pppoe_username!,
+        contract.pppoe_password!,
+        profile,
+        rateLimit,
+        enable,
+        mikrotikVpnOptionsFromNas(nas),
+        remoteAddress,
+      );
+    });
   }
 
   private contractSelectExtras(schema: string) {
@@ -339,6 +398,7 @@ export class ContractsService {
             rateLimit,
             false,
             mikrotikVpnOptionsFromNas(nas),
+            undefined,
           );
           await this.dataSource.query(
             `UPDATE \`${schema}\`.\`contracts\` SET mikrotik_synced = 1, mikrotik_sync_error = NULL WHERE id = ?`,
@@ -671,22 +731,8 @@ export class ContractsService {
       throw new BadRequestException('Contrato sem login ou senha PPPoE configurados');
     }
 
-    const { profile, rateLimit } = await this.getPlanMikrotikInfo(providerSlug, contract.service_plan_id);
-    const enable = contract.status === 'active';
-
-    const result = await this.applyMikrotik(providerSlug, contract, async (nas, password) => {
-      await this.mikrotikService.syncPppoeSecret(
-        nas.host,
-        nas.port,
-        nas.username,
-        password,
-        contract.pppoe_username,
-        contract.pppoe_password,
-        profile,
-        rateLimit,
-        enable,
-        mikrotikVpnOptionsFromNas(nas),
-      );
+    const result = await this.syncPppoeSecretForContract(providerSlug, contract, {
+      enable: contract.status === 'active',
     });
 
     if (!result.applied) {
@@ -716,30 +762,11 @@ export class ContractsService {
 
     if (contract.pppoe_username?.trim() && contract.pppoe_password) {
       try {
-        const { profile, rateLimit } = await this.getPlanMikrotikInfo(providerSlug, contract.service_plan_id);
-        const result = await this.applyMikrotik(providerSlug, { ...contract, id }, async (nas, password) => {
-          const vpnOpts = mikrotikVpnOptionsFromNas(nas);
-          await this.mikrotikService.syncPppoeSecret(
-            nas.host,
-            nas.port,
-            nas.username,
-            password,
-            contract.pppoe_username,
-            contract.pppoe_password,
-            profile,
-            rateLimit,
-            true,
-            vpnOpts,
-          );
-          await this.mikrotikService.terminateSession(
-            nas.host,
-            nas.port,
-            nas.username,
-            password,
-            contract.pppoe_username,
-            vpnOpts,
-          );
-        });
+        const result = await this.syncPppoeSecretForContract(
+          providerSlug,
+          { ...contract, id },
+          { enable: true },
+        );
         if (!result.applied) {
           mikrotikWarning = result.warning;
           await this.dataSource.query(
@@ -751,6 +778,22 @@ export class ContractsService {
             `UPDATE \`${schema}\`.\`contracts\` SET mikrotik_synced = 1, mikrotik_sync_error = NULL WHERE id = ?`,
             [id],
           );
+          try {
+            const nas = await this.getNasForContract(providerSlug, { ...contract, id });
+            if (nas?.password_encrypted) {
+              const password = this.decryptPassword(nas.password_encrypted);
+              await this.mikrotikService.terminateSession(
+                nas.host,
+                nas.port,
+                nas.username,
+                password,
+                contract.pppoe_username,
+                mikrotikVpnOptionsFromNas(nas),
+              );
+            }
+          } catch (termErr: any) {
+            console.error(`[Ativacao] Erro ao derrubar sessao PPPoE: ${termErr.message}`);
+          }
         }
       } catch (e: any) {
         mikrotikWarning = e.message;
@@ -901,6 +944,273 @@ export class ContractsService {
     };
   }
 
+  async setFixedIp(
+    providerSlug: string,
+    contractId: number | string,
+    ipAddress: string | null,
+    logContext?: LogContext,
+  ) {
+    const schema = `provix_isp_${providerSlug}`;
+    const contract = await this.findOne(providerSlug, contractId);
+    let ipToSave: string | null = null;
+
+    if (ipAddress != null && String(ipAddress).trim() !== '') {
+      if (!contract.nas_id) {
+        throw new BadRequestException(
+          'Contrato sem NAS associado, nao e possivel atribuir IP fixo',
+        );
+      }
+      ipToSave = await this.nasService.assertIpAvailableOnNas(
+        providerSlug,
+        contract.nas_id,
+        String(ipAddress),
+        contractId,
+      );
+    }
+
+    await this.dataSource.query(
+      `UPDATE \`${schema}\`.\`contracts\` SET ip_address = ?, updated_at = NOW() WHERE id = ?`,
+      [ipToSave, contractId],
+    );
+
+    let mikrotikWarning: string | undefined;
+    if (contract.status === 'active') {
+      const remoteAddress = ipToSave ?? '';
+      const syncResult = await this.syncPppoeSecretForContract(
+        providerSlug,
+        {
+          ...contract,
+          id: contractId,
+          ip_address: ipToSave,
+        },
+        { enable: true, remoteAddress },
+      );
+      if (!syncResult.applied) {
+        mikrotikWarning = syncResult.warning;
+        await this.dataSource.query(
+          `UPDATE \`${schema}\`.\`contracts\` SET mikrotik_sync_error = ? WHERE id = ?`,
+          [syncResult.warning, contractId],
+        );
+      } else {
+        await this.dataSource.query(
+          `UPDATE \`${schema}\`.\`contracts\` SET mikrotik_synced = 1, mikrotik_sync_error = NULL WHERE id = ?`,
+          [contractId],
+        );
+      }
+    }
+
+    await this.activityLogsService.log(providerSlug, {
+      clientId: contract.client_id,
+      contractId,
+      application: 'provix',
+      userId: logContext?.userId,
+      userName: logContext?.userName,
+      relatedObject: `Contrato #${String(contractId).slice(0, 8)}`,
+      action: ipToSave
+        ? `IP fixo atribuido: ${ipToSave}`
+        : 'IP fixo removido do contrato',
+      ipAddress: logContext?.ipAddress,
+    });
+
+    const updated = await this.findOne(providerSlug, contractId);
+    return {
+      message: mikrotikWarning
+        ? `IP fixo salvo, mas houve problema ao sincronizar Mikrotik: ${mikrotikWarning}`
+        : ipToSave
+          ? 'IP fixo atribuido com sucesso'
+          : 'IP fixo removido com sucesso',
+      mikrotikWarning,
+      ...updated,
+    };
+  }
+
+  private formatCollectionField(value: unknown, fallback = 'nao informado'): string {
+    const s = value != null ? String(value).trim() : '';
+    return s || fallback;
+  }
+
+  private buildClientAddressLine(client: {
+    address_street?: string | null;
+    address_number?: string | null;
+    address_neighborhood?: string | null;
+    address_city?: string | null;
+  }): string {
+    const parts = [
+      client.address_street,
+      client.address_number,
+      client.address_neighborhood,
+      client.address_city,
+    ]
+      .map((p) => (p != null ? String(p).trim() : ''))
+      .filter(Boolean);
+    return parts.length > 0 ? parts.join(', ') : 'Endereco do cliente nao cadastrado';
+  }
+
+  private buildCollectionEquipmentLines(
+    items: Array<{
+      product_name: string;
+      tombamento_code: string;
+      serial_number: string | null;
+      install_latitude: string | null;
+      install_longitude: string | null;
+    }>,
+  ): string[] {
+    return items.map((item) => {
+      const product = this.formatCollectionField(item.product_name);
+      const tombamento = this.formatCollectionField(item.tombamento_code);
+      const serial = item.serial_number?.trim() ? item.serial_number.trim() : 'nao informado';
+      let line = `- ${product} | Tombamento: ${tombamento} | Serie: ${serial}`;
+      const lat = item.install_latitude?.trim() || '';
+      const lng = item.install_longitude?.trim() || '';
+      if (lat && lng) {
+        line += ` | Geo: https://www.google.com/maps?q=${lat},${lng}`;
+      }
+      return line;
+    });
+  }
+
+  private buildCollectionDescription(
+    items: Array<{
+      product_name: string;
+      tombamento_code: string;
+      serial_number: string | null;
+      install_latitude: string | null;
+      install_longitude: string | null;
+    }>,
+    clientAddress: string,
+    installationAddress: string | null,
+  ): string {
+    const lines = [
+      'Contrato cancelado. Equipamentos de comodato pendentes de recolhimento:',
+      '',
+      'Equipamentos:',
+      ...this.buildCollectionEquipmentLines(items),
+      '',
+      `Endereco do cliente: ${clientAddress}`,
+    ];
+    const installAddr = installationAddress?.trim();
+    lines.push(
+      installAddr
+        ? `Endereco de instalacao: ${installAddr}`
+        : 'Endereco de instalacao: nao informado',
+    );
+    return lines.join('\n');
+  }
+
+  private buildCollectionComplaint(
+    items: Array<{
+      product_name: string;
+      tombamento_code: string;
+      serial_number: string | null;
+      install_latitude: string | null;
+      install_longitude: string | null;
+    }>,
+  ): string {
+    return ['Recolhimento automatico — contrato cancelado.', ...this.buildCollectionEquipmentLines(items)].join(
+      '\n',
+    );
+  }
+
+  private async createCollectionOccurrenceOnCancel(
+    providerSlug: string,
+    contractId: number,
+    contract: any,
+    logContext?: LogContext,
+  ): Promise<void> {
+    const schema = `provix_isp_${providerSlug}`;
+
+    const pendingItems = await this.dataSource.query(
+      `SELECT
+        csi.stock_item_id,
+        csi.install_latitude,
+        csi.install_longitude,
+        si.serial_number,
+        si.tombamento_code,
+        sp.name AS product_name,
+        sp.category,
+        sp.manufacturer,
+        sp.model
+       FROM \`${schema}\`.\`contract_stock_items\` csi
+       INNER JOIN \`${schema}\`.\`stock_items\` si ON si.id = csi.stock_item_id
+       INNER JOIN \`${schema}\`.\`stock_products\` sp ON sp.id = si.product_id
+       WHERE csi.contract_id = ? AND csi.removed_at IS NULL`,
+      [contractId],
+    );
+
+    if (!pendingItems.length) return;
+
+    const [existingOs] = await this.dataSource.query(
+      `SELECT id, number FROM \`${schema}\`.\`occurrence_service_orders\`
+       WHERE contract_id = ? AND reason = 'Recolhimento' AND status != 'closed'
+       LIMIT 1`,
+      [contractId],
+    );
+
+    if (existingOs) {
+      console.error(
+        `OS de recolhimento ja aberta (contrato ${contractId}, OS #${existingOs.number}) — criacao ignorada`,
+      );
+      return;
+    }
+
+    const [client] = await this.dataSource.query(
+      `SELECT address_street, address_number, address_neighborhood, address_city
+       FROM \`${schema}\`.\`clients\` WHERE id = ?`,
+      [contract.client_id],
+    );
+
+    const mappedItems = pendingItems.map((row: any) => ({
+      stock_item_id: Number(row.stock_item_id),
+      product_name: String(row.product_name || ''),
+      tombamento_code: String(row.tombamento_code || ''),
+      serial_number: row.serial_number?.trim() ? row.serial_number.trim() : null,
+      install_latitude:
+        row.install_latitude != null ? String(row.install_latitude) : null,
+      install_longitude:
+        row.install_longitude != null ? String(row.install_longitude) : null,
+    }));
+
+    const clientAddress = this.buildClientAddressLine(client || {});
+    const description = this.buildCollectionDescription(
+      mappedItems,
+      clientAddress,
+      contract.installation_address,
+    );
+    const complaint = this.buildCollectionComplaint(mappedItems);
+    const equipment = mappedItems.map((item) => ({
+      product_name: item.product_name,
+      tombamento_code: item.tombamento_code,
+      serial_number: item.serial_number,
+      stock_item_id: item.stock_item_id,
+    }));
+
+    const clientName = contract.client_name || 'Cliente';
+    const occurrence = await this.occurrencesService.create(
+      providerSlug,
+      contractId,
+      {
+        type: 'presential',
+        title: `Recolhimento de equipamento — ${clientName}`,
+        description,
+      },
+      logContext?.userId,
+      logContext?.ipAddress,
+    );
+
+    await this.occurrenceServiceOrdersService.create(
+      providerSlug,
+      occurrence.id,
+      {
+        contractId,
+        reason: 'Recolhimento',
+        complaint,
+        equipment,
+      },
+      logContext?.userId,
+      logContext?.ipAddress,
+    );
+  }
+
   async updateStatus(providerSlug: string, id: number, status: string, logContext?: LogContext) {
     const contract = await this.findOne(providerSlug, id);
 
@@ -938,6 +1248,11 @@ export class ContractsService {
     }
 
     if (status === 'cancelled') {
+      await this.dataSource.query(
+        `UPDATE \`${schema}\`.\`contracts\` SET ip_address = NULL, updated_at = NOW() WHERE id = ?`,
+        [id],
+      );
+
       try {
         const onu = await this.onuService.findByContract(providerSlug, id);
         if (onu && onu.status === 'provisioned') {
@@ -945,6 +1260,14 @@ export class ContractsService {
         }
       } catch (e: any) {
         console.error(`Erro ao remover ONU contrato ${id}: ${e.message}`);
+      }
+
+      if (contract.status !== 'cancelled') {
+        try {
+          await this.createCollectionOccurrenceOnCancel(providerSlug, id, contract, logContext);
+        } catch (e: any) {
+          console.error(`Erro ao gerar ocorrencia/OS de recolhimento contrato ${id}: ${e.message}`);
+        }
       }
     }
 
