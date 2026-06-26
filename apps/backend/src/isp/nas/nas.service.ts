@@ -4,7 +4,7 @@ import { DataSource } from 'typeorm';
 import * as crypto from 'crypto';
 import { CreateNasDto } from './dto/create-nas.dto';
 import { UpdateNasDto } from './dto/update-nas.dto';
-import { MikrotikService } from './mikrotik.service';
+import { MikrotikService, MIKROTIK_SUSPENDED_PROFILE, mikrotikVpnOptionsFromNas } from './mikrotik.service';
 
 @Injectable()
 export class NasService {
@@ -52,8 +52,8 @@ export class NasService {
     const encRadius = dto.radiusSecret ? this.encryptPassword(dto.radiusSecret) : null;
 
     const result = await this.dataSource.query(
-      `INSERT INTO \`${schema}\`.\`nas\` (pop_id, name, type, host, port, username, password_encrypted, radius_secret, radius_port, blocking_profile, blocking_pool, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [dto.popId || null, dto.name, dto.type, dto.host, dto.port || 8728, dto.username || null, encPass, encRadius, dto.radiusPort || 1812, dto.blockingProfile || 'bloqueio', dto.blockingPool || '10.24.0.0/22', dto.notes || null]
+      `INSERT INTO \`${schema}\`.\`nas\` (pop_id, name, type, host, port, username, password_encrypted, radius_secret, radius_port, blocking_profile, blocking_pool, notes, emite_nfcom) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [dto.popId || null, dto.name, dto.type, dto.host, dto.port || 8728, dto.username || null, encPass, encRadius, dto.radiusPort || 1812, dto.blockingProfile || 'bloqueio', dto.blockingPool || '10.24.0.0/22', dto.notes || null, dto.emiteNfcom !== false ? 1 : 0]
     );
     const id = result.insertId;
 
@@ -95,6 +95,9 @@ export class NasService {
     if (dto.blockingProfile) { fields.push('blocking_profile = ?'); values.push(dto.blockingProfile); }
     if (dto.blockingPool) { fields.push('blocking_pool = ?'); values.push(dto.blockingPool); }
     if (dto.notes !== undefined) { fields.push('notes = ?'); values.push(dto.notes); }
+    if (dto.connectionType !== undefined) { fields.push('connection_type = ?'); values.push(dto.connectionType); }
+    if (dto.vpnTunnelIp !== undefined) { fields.push('vpn_tunnel_ip = ?'); values.push(dto.vpnTunnelIp); }
+    if (dto.emiteNfcom !== undefined) { fields.push('emite_nfcom = ?'); values.push(dto.emiteNfcom ? 1 : 0); }
     if (fields.length > 0) { values.push(id); await this.dataSource.query(`UPDATE \`${schema}\`.\`nas\` SET ${fields.join(', ')} WHERE id = ?`, values); }
     return this.findOne(providerSlug, id);
   }
@@ -104,7 +107,13 @@ export class NasService {
     const nas = await this.findOne(providerSlug, id);
     if (nas.type !== 'mikrotik_api') throw new BadRequestException('Teste de conexão disponível apenas para Mikrotik API');
     const password = this.decryptPassword(nas.password_encrypted);
-    const result = await this.mikrotikService.testConnection(nas.host, nas.port, nas.username, password);
+    const result = await this.mikrotikService.testConnection(
+      nas.host,
+      nas.port,
+      nas.username,
+      password,
+      mikrotikVpnOptionsFromNas(nas),
+    );
     const status = result.success ? 'online' : 'error';
     await this.dataSource.query(`UPDATE \`${schema}\`.\`nas\` SET last_check_at = NOW(), last_check_status = ? WHERE id = ?`, [status, id]);
     return result;
@@ -115,9 +124,22 @@ export class NasService {
     const nas = await this.findOne(providerSlug, id);
     if (nas.type !== 'mikrotik_api') throw new BadRequestException('Sincronização disponível apenas para Mikrotik API');
     const password = this.decryptPassword(nas.password_encrypted);
-    await this.mikrotikService.ensureSuspensionSetup(nas.host, nas.port, nas.username, password);
+    await this.mikrotikService.ensureSuspensionSetup(
+      nas.host,
+      nas.port,
+      nas.username,
+      password,
+      mikrotikVpnOptionsFromNas(nas),
+    );
     const plans = await this.dataSource.query(`SELECT name, download_mbps as downloadMbps, upload_mbps as uploadMbps, mikrotik_profile as mikrotikProfile FROM \`${schema}\`.\`service_plans\` WHERE is_active = 1`);
-    const result = await this.mikrotikService.syncPlans(nas.host, nas.port, nas.username, password, plans);
+    const result = await this.mikrotikService.syncPlans(
+      nas.host,
+      nas.port,
+      nas.username,
+      password,
+      plans,
+      mikrotikVpnOptionsFromNas(nas),
+    );
     await this.dataSource.query(`UPDATE \`${schema}\`.\`nas\` SET last_sync_at = NOW() WHERE id = ?`, [id]);
     return result;
   }
@@ -131,7 +153,13 @@ export class NasService {
     const nas = await this.findOne(providerSlug, id);
     if (nas.type !== 'mikrotik_api') throw new BadRequestException('Sessões disponíveis apenas para Mikrotik API');
     const password = this.decryptPassword(nas.password_encrypted);
-    return this.mikrotikService.listSecrets(nas.host, nas.port, nas.username, password);
+    return this.mikrotikService.listSecrets(
+      nas.host,
+      nas.port,
+      nas.username,
+      password,
+      mikrotikVpnOptionsFromNas(nas),
+    );
   }
 
   async toggleStatus(providerSlug: string, id: string) {

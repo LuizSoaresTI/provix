@@ -1,4 +1,4 @@
-import { IsString, IsEnum, IsOptional, IsNumber, MinLength } from 'class-validator';
+import { IsString, IsEnum, IsOptional, IsNumber, IsBoolean, MinLength } from 'class-validator';
 import { Type } from 'class-transformer';
 
 export class UpdateNasDto {
@@ -14,4 +14,7 @@ export class UpdateNasDto {
   @IsOptional() @IsString() blockingProfile?: string;
   @IsOptional() @IsString() blockingPool?: string;
   @IsOptional() @IsString() notes?: string;
+  @IsOptional() @IsEnum(['direct', 'vpn']) connectionType?: string;
+  @IsOptional() @IsString() vpnTunnelIp?: string | null;
+  @IsOptional() @IsBoolean() emiteNfcom?: boolean;
 }

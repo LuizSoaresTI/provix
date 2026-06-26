@@ -2,17 +2,42 @@
 import { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { Wifi, RefreshCw } from 'lucide-react';
-import { getNas, testNasConnection, syncNasPlans, syncNasProfiles, getNasSessions } from '@/lib/network-api';
+import { getNas, testNasConnection, syncNasPlans, syncNasProfiles, getNasSessions, updateNas } from '@/lib/network-api';
 import { StatusBadge } from '@/components/ui/StatusBadge';
+import { VpnConnectivitySection } from '@/components/rede/VpnConnectivitySection';
+import { getUser } from '@/lib/auth';
 
 export default function NasDetailPage() {
   const { id } = useParams();
   const router = useRouter();
   const [nas, setNas] = useState<any>(null);
   const [sessions, setSessions] = useState<any[]>([]);
+  const [emiteNfcom, setEmiteNfcom] = useState(true);
+  const [salvandoNfcom, setSalvandoNfcom] = useState(false);
 
-  const load = () => { if (id) getNas(id as string).then(r => setNas(r.data)).catch(() => {}); };
+  const providerSlug = getUser()?.provider?.slug || '';
+
+  const load = () => {
+    if (id) {
+      getNas(id as string).then((r) => {
+        setNas(r.data);
+        setEmiteNfcom(r.data.emite_nfcom !== 0 && r.data.emite_nfcom !== false);
+      }).catch(() => {});
+    }
+  };
   useEffect(load, [id]);
+
+  const handleSalvarEmiteNfcom = async () => {
+    setSalvandoNfcom(true);
+    try {
+      await updateNas(id as string, { emiteNfcom });
+      load();
+      alert('Configuracao de emissao NFCom salva.');
+    } catch (e: any) {
+      alert(e.response?.data?.message || 'Erro ao salvar configuracao NFCom');
+    }
+    setSalvandoNfcom(false);
+  };
 
   const handleTest = async () => {
     const r = await testNasConnection(id as string);
@@ -81,7 +106,39 @@ export default function NasDetailPage() {
           <div className="flex justify-between"><span className="text-gray-500">Pool bloqueio</span><span className="font-mono">bloqueio (10.24.0.0/22)</span></div>
           {nas.last_check_at && <div className="flex justify-between"><span className="text-gray-500">Última verificação</span><span>{new Date(nas.last_check_at).toLocaleString('pt-BR')}</span></div>}
           {nas.last_sync_at && <div className="flex justify-between"><span className="text-gray-500">Última sincronização</span><span>{new Date(nas.last_sync_at).toLocaleString('pt-BR')}</span></div>}
+          <div className="border-t border-gray-200 dark:border-gray-700 pt-3 mt-3">
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={emiteNfcom}
+                onChange={(e) => setEmiteNfcom(e.target.checked)}
+                className="rounded border-gray-300 text-[#DC2626] focus:ring-primary"
+              />
+              <span className="font-medium">Emite NFCom</span>
+            </label>
+            <p className="text-xs text-gray-500 mt-1">
+              Quando desligado, contratos deste NAS nao podem emitir nota fiscal NFCom.
+            </p>
+            <button
+              type="button"
+              onClick={handleSalvarEmiteNfcom}
+              disabled={salvandoNfcom}
+              className="mt-2 px-3 py-1.5 text-sm bg-[#DC2626] hover:bg-[#B91C1C] text-white rounded-lg disabled:opacity-50"
+            >
+              {salvandoNfcom ? 'Salvando...' : 'Salvar NFCom'}
+            </button>
+          </div>
         </div>
+
+        {nas.type === 'mikrotik_api' && providerSlug && (
+          <VpnConnectivitySection
+            nasId={id as string}
+            providerSlug={providerSlug}
+            connectionType={nas.connection_type}
+            vpnTunnelIp={nas.vpn_tunnel_ip}
+            onUpdated={load}
+          />
+        )}
       </div>
 
       {nas.type === 'mikrotik_api' && <div className="bg-white dark:bg-[#111111] border border-gray-200 dark:border-gray-800 rounded-xl p-5">
