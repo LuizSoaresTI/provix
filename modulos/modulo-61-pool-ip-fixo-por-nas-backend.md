@@ -118,4 +118,20 @@ node apps/backend/scripts/migrations/v031_nas_fixed_ip_pool.js --all
 
 ---
 
+## Testes em producao (bflink — 26/06/2026)
+
+Ambiente: contrato descartavel `id=4` (`teste.modulo61.ipfixo`), faixa RFC5737 `192.0.2.10`–`192.0.2.15` no NAS `BFLINK-BNG-JC`. **Nenhum contrato real alterado** (`id=1` luizsoaresti permaneceu `ip_address=NULL`).
+
+| Teste | Resultado |
+|-------|-----------|
+| GET `/isp/nas/1/ip-pool` | `total_in_range: 6, in_use: 0, available: 6` |
+| GET `/isp/nas/1/ip-pool/available` | 6 IPs listados `192.0.2.10`–`.15` |
+| IP fora da faixa (`192.0.2.20`) | `IP fora da faixa configurada para este NAS` |
+| Contrato sem NAS | `Contrato sem NAS associado, nao e possivel atribuir IP fixo` |
+| IP em uso (outro contrato, reserva suspensa) | `Este IP ja esta em uso por outro contrato` |
+| Atribuicao + sync active | Log: `Secret PPPoE 'teste.modulo61.ipfixo' atualizado ... remote-address=192.0.2.10` |
+| Cleanup | Faixa NAS e `ip_address` do contrato teste restaurados para NULL |
+
+---
+
 *Provix — Modulo 61 — 26/06/2026*
