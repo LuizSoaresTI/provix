@@ -5,6 +5,7 @@ import { Wifi, RefreshCw } from 'lucide-react';
 import { getNas, testNasConnection, syncNasPlans, syncNasProfiles, getNasSessions } from '@/lib/network-api';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import { VpnConnectivitySection } from '@/components/rede/VpnConnectivitySection';
+import NasFixedIpPoolCard from '@/components/rede/NasFixedIpPoolCard';
 import { getUser } from '@/lib/auth';
 
 export default function NasDetailPage() {
@@ -97,6 +98,13 @@ export default function NasDetailPage() {
           />
         )}
       </div>
+
+      <NasFixedIpPoolCard
+        nasId={id as string}
+        initialStart={nas.fixed_ip_range_start}
+        initialEnd={nas.fixed_ip_range_end}
+        onSaved={load}
+      />
 
       {nas.type === 'mikrotik_api' && <div className="bg-white dark:bg-[#111111] border border-gray-200 dark:border-gray-800 rounded-xl p-5">
         <div className="flex items-center justify-between mb-4">

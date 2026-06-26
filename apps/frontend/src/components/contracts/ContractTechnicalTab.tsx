@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Loader2, RefreshCw, Activity, History, Wifi } from 'lucide-react';
 import { getPppoeSession, getPppoeHistory, syncPppoeLogs } from '@/lib/isp-api';
 import ContractOnuTab from './ContractOnuTab';
+import ContractFixedIpSection from './ContractFixedIpSection';
 import RemoteAccessModal from './RemoteAccessModal';
 import { TabBar } from '@/components/ui/TabBar';
 
@@ -48,9 +49,15 @@ function getConnectionBadge(contractStatus: string, online: boolean) {
 export default function ContractTechnicalTab({
   contractId,
   clientName,
+  nasId,
+  ipAddress,
+  onContractUpdated,
 }: {
   contractId: string;
   clientName?: string;
+  nasId?: number | string | null;
+  ipAddress?: string | null;
+  onContractUpdated?: () => void;
 }) {
   const [subTab, setSubTab] = useState<SubTab>('conexao');
   const [session, setSession] = useState<any>(null);
@@ -125,6 +132,13 @@ export default function ContractTechnicalTab({
 
   return (
     <div className="space-y-4">
+      <ContractFixedIpSection
+        contractId={contractId}
+        nasId={nasId}
+        ipAddress={ipAddress}
+        onUpdated={() => onContractUpdated?.()}
+      />
+
       <TabBar tabs={subTabs} active={subTab} onChange={(id) => setSubTab(id as SubTab)} />
 
       {subTab === 'conexao' && (

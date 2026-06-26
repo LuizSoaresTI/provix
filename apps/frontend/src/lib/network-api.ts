@@ -9,7 +9,18 @@ export const togglePop = (id: string) => api.patch(`/isp/pops/${id}/toggle`);
 export const getNasList = () => api.get('/isp/nas');
 export const getNas = (id: string) => api.get(`/isp/nas/${id}`);
 export const createNas = (data: object) => api.post('/isp/nas', data);
-export const updateNas = (id: string, data: object) => api.patch(`/isp/nas/${id}`, data);
+
+export type UpdateNasPayload = {
+  name?: string;
+  host?: string;
+  port?: number;
+  popId?: number | null;
+  fixedIpRangeStart?: string | null;
+  fixedIpRangeEnd?: string | null;
+  [key: string]: unknown;
+};
+
+export const updateNas = (id: string, data: UpdateNasPayload) => api.patch(`/isp/nas/${id}`, data);
 export const toggleNas = (id: string) => api.patch(`/isp/nas/${id}/toggle`);
 export const testNasConnection = (id: string) => api.post(`/isp/nas/${id}/test`);
 export const syncNasPlans = (id: string) => api.post(`/isp/nas/${id}/sync-plans`);

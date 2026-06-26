@@ -29,6 +29,9 @@ export const updatePppoeCredentials = (
   data: { pppoe_username?: string; pppoe_password?: string },
 ) => api.patch(`/isp/contracts/${contractId}/pppoe-credentials`, data);
 
+export const setContractFixedIp = (contractId: string | number, ipAddress: string | null) =>
+  api.patch(`/isp/contracts/${contractId}/fixed-ip`, { ip_address: ipAddress });
+
 // --- PPPoE (aba técnica do contrato) ---
 export const getPppoeSession = (contractId: string) =>
   api.get(`/isp/contracts/${contractId}/pppoe/session`);

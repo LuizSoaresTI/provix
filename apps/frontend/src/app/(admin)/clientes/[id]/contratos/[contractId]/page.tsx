@@ -400,7 +400,13 @@ export default function ContractDetailPage() {
       )}
 
       {tab === 'tecnico' && contractId && (
-        <ContractTechnicalTab contractId={contractId as string} clientName={contract.client_name} />
+        <ContractTechnicalTab
+          contractId={contractId as string}
+          clientName={contract.client_name}
+          nasId={contract.nas_id}
+          ipAddress={contract.ip_address}
+          onContractUpdated={load}
+        />
       )}
 
       {contractModal && (
