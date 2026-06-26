@@ -51,3 +51,17 @@ Interface para o tecnico configurar a faixa de IP fixo no NAS e atribuir/remover
 - A interface nova nao menciona Mikrotik, secret ou remote-address ao tecnico
 - Deploy: `./deploy.sh frontend` na VPS-APP (187.77.237.188)
 - Teste realizado com contrato descartavel bflink id=4 (`teste.modulo61.ipfixo`) e NAS id=1
+
+## Testes (26/06/2026)
+
+| Etapa | Resultado |
+|-------|-----------|
+| PATCH NAS faixa `192.0.2.10`–`192.0.2.15` | OK — resumo `total: 6, in_use: 0, available: 6` |
+| GET `/ip-pool/available` | OK — 6 IPs listados |
+| PATCH contrato 4 com `192.0.2.10` | OK — `ip_address=192.0.2.10` no banco |
+| PATCH remover IP (`null`) | OK — `ip_address=NULL` |
+| Cleanup faixa NAS | OK — faixa voltou a NULL |
+| Deploy frontend VPS-APP | OK — build Next.js sem erros |
+| Commit/push | `dbd3e4a` |
+
+Contrato real id=1 e superget nao foram alterados.
