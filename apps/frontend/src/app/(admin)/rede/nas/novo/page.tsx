@@ -9,13 +9,13 @@ export default function NovoNasPage() {
   const [pops, setPops] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
   const [testResult, setTestResult] = useState<any>(null);
-  const [form, setForm] = useState({ popId: '', name: '', type: 'mikrotik_api', host: '', port: 8728, username: '', password: '', radiusSecret: '', radiusPort: 1812, blockingProfile: 'bloqueio', blockingPool: '10.24.0.0/22', notes: '', emiteNfcom: true });
+  const [form, setForm] = useState({ popId: '', name: '', type: 'mikrotik_api', host: '', port: 8728, username: '', password: '', radiusSecret: '', radiusPort: 1812, blockingProfile: 'bloqueio', blockingPool: '10.24.0.0/22', notes: '' });
 
   useEffect(() => { getPops().then(r => setPops(r.data)).catch(() => {}); }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault(); setLoading(true);
-    try { await createNas({ ...form, emiteNfcom: form.emiteNfcom }); router.push('/rede/nas'); } catch (err: any) { alert(err.response?.data?.message || 'Erro'); setLoading(false); }
+    try { await createNas(form); router.push('/rede/nas'); } catch (err: any) { alert(err.response?.data?.message || 'Erro'); setLoading(false); }
   };
 
   const isMikrotikApi = form.type === 'mikrotik_api';
@@ -48,17 +48,6 @@ export default function NovoNasPage() {
         {!isMikrotikApi && !isMikrotikRadius && <p className="text-sm text-amber-500 border border-amber-200 dark:border-amber-800 rounded-lg p-3 bg-amber-50 dark:bg-amber-950/30">Integração com {form.type} em desenvolvimento.</p>}
 
         <div><label className="block text-sm font-medium mb-1">Observações</label><textarea value={form.notes} onChange={e => setForm({...form, notes: e.target.value})} rows={2} className="w-full px-3 py-2 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-sm focus:ring-2 focus:ring-primary focus:outline-none" /></div>
-
-        <label className="flex items-center gap-2 text-sm cursor-pointer">
-          <input
-            type="checkbox"
-            checked={form.emiteNfcom}
-            onChange={(e) => setForm({ ...form, emiteNfcom: e.target.checked })}
-            className="rounded border-gray-300 text-[#DC2626] focus:ring-primary"
-          />
-          Emite NFCom
-        </label>
-        <p className="text-xs text-gray-500 -mt-2">Quando desligado, contratos deste NAS nao podem emitir nota fiscal NFCom.</p>
 
         <div className="flex gap-3 pt-2">
           <button type="button" onClick={() => router.push('/rede/nas')} className="px-4 py-2 border border-gray-200 dark:border-gray-700 rounded-lg text-sm hover:bg-gray-50 dark:hover:bg-gray-800">Cancelar</button>

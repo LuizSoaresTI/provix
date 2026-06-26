@@ -1,4 +1,4 @@
-import { IsString, IsOptional, IsNumber, MinLength } from 'class-validator';
+import { IsString, IsOptional, IsNumber, IsBoolean, MinLength } from 'class-validator';
 import { Type } from 'class-transformer';
 
 export class UpdatePopDto {
@@ -8,4 +8,5 @@ export class UpdatePopDto {
   @IsOptional() @IsString() city?: string;
   @IsOptional() @IsNumber() @Type(() => Number) lat?: number;
   @IsOptional() @IsNumber() @Type(() => Number) lng?: number;
+  @IsOptional() @IsBoolean() emiteNfcom?: boolean;
 }

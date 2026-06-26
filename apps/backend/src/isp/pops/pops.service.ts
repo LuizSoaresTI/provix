@@ -40,6 +40,7 @@ export class PopsService {
     if (dto.city !== undefined) { fields.push('city = ?'); values.push(dto.city); }
     if (dto.lat !== undefined) { fields.push('lat = ?'); values.push(dto.lat); }
     if (dto.lng !== undefined) { fields.push('lng = ?'); values.push(dto.lng); }
+    if (dto.emiteNfcom !== undefined) { fields.push('emite_nfcom = ?'); values.push(dto.emiteNfcom ? 1 : 0); }
     if (fields.length > 0) { values.push(id); await this.dataSource.query(`UPDATE \`${schema}\`.\`pops\` SET ${fields.join(', ')} WHERE id = ?`, values); }
     return this.findOne(providerSlug, id);
   }

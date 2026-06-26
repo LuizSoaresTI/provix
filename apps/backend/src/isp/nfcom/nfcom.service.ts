@@ -15,8 +15,8 @@ import { NfcomDanfeService } from './nfcom-danfe.service';
 
 const NFCOM_SERVICE_URL = 'http://localhost:5001';
 
-export const NFCOM_NAS_BLOQUEADO_MSG =
-  'Este NAS nao esta habilitado a emitir nota fiscal NFCom';
+export const NFCOM_POP_BLOQUEADO_MSG =
+  'Este POP nao esta habilitado a emitir nota fiscal NFCom';
 
 @Injectable()
 export class NfcomService {
@@ -34,62 +34,63 @@ export class NfcomService {
   }
 
   /**
-   * Contratos sem nas_id (NULL) sao permitidos — legado ou cadastro incompleto;
-   * bloquear poderia impedir emissao sem NAS associado. Contratos com nas_id
-   * consultam nas.emite_nfcom; valor 0 bloqueia com mensagem clara.
+   * POP efetivo: COALESCE(contracts.pop_id, nas.pop_id).
+   * Se nao resolvivel (ambos NULL), permite — legado/cadastro incompleto.
    */
-  async assertNasPermiteNfcom(slug: string, contractId: number | null | undefined): Promise<void> {
+  async assertPopPermiteNfcom(slug: string, contractId: number | null | undefined): Promise<void> {
     if (!contractId) return;
 
     const schema = this.schema(slug);
     const rows = await this.dataSource.query(
-      `SELECT ct.nas_id, n.emite_nfcom
+      `SELECT COALESCE(ct.pop_id, n.pop_id) AS pop_efetivo, p.emite_nfcom
        FROM \`${schema}\`.contracts ct
        LEFT JOIN \`${schema}\`.nas n ON n.id = ct.nas_id
+       LEFT JOIN \`${schema}\`.pops p ON p.id = COALESCE(ct.pop_id, n.pop_id)
        WHERE ct.id = ?`,
       [contractId],
     );
     if (!rows[0]) throw new NotFoundException('Contrato nao encontrado');
 
-    const { nas_id, emite_nfcom } = rows[0];
-    if (nas_id == null) return;
+    const { pop_efetivo, emite_nfcom } = rows[0];
+    if (pop_efetivo == null) return;
     if (Number(emite_nfcom) === 0) {
-      throw new BadRequestException(NFCOM_NAS_BLOQUEADO_MSG);
+      throw new BadRequestException(NFCOM_POP_BLOQUEADO_MSG);
     }
   }
 
-  /** Filtro SQL: contratos sem NAS ou com NAS que emite NFCom. */
-  private loteNasPermiteFilter(schema: string): string {
+  /** Filtro SQL: contratos sem POP efetivo ou com POP que emite NFCom. */
+  private lotePopPermiteFilter(schema: string): string {
     return `AND (
-      ct.nas_id IS NULL
+      COALESCE(ct.pop_id, n.pop_id) IS NULL
       OR EXISTS (
-        SELECT 1 FROM \`${schema}\`.nas n
-        WHERE n.id = ct.nas_id AND n.emite_nfcom = 1
+        SELECT 1 FROM \`${schema}\`.pops p
+        WHERE p.id = COALESCE(ct.pop_id, n.pop_id) AND p.emite_nfcom = 1
       )
     )`;
   }
 
-  private async logFaturasOmitidasPorNas(slug: string, competencia: string): Promise<void> {
+  private async logFaturasOmitidasPorPop(slug: string, competencia: string): Promise<void> {
     const schema = this.schema(slug);
     const [row] = await this.dataSource.query(
       `SELECT COUNT(DISTINCT i.id) AS qtd
        FROM \`${schema}\`.invoices i
        LEFT JOIN \`${schema}\`.clients c ON c.id = i.client_id
        LEFT JOIN \`${schema}\`.contracts ct ON ct.id = i.contract_id
+       LEFT JOIN \`${schema}\`.nas n ON n.id = ct.nas_id
        WHERE i.reference_month = ?
          AND i.status != 'cancelled'
          AND c.nfcom_automatica = 1
-         AND ct.nas_id IS NOT NULL
+         AND COALESCE(ct.pop_id, n.pop_id) IS NOT NULL
          AND NOT EXISTS (
-           SELECT 1 FROM \`${schema}\`.nas n
-           WHERE n.id = ct.nas_id AND n.emite_nfcom = 1
+           SELECT 1 FROM \`${schema}\`.pops p
+           WHERE p.id = COALESCE(ct.pop_id, n.pop_id) AND p.emite_nfcom = 1
          )`,
       [competencia],
     );
     const qtd = Number(row?.qtd || 0);
     if (qtd > 0) {
       this.logger.log(
-        `[NFCom] ${slug} competencia ${competencia}: ${qtd} fatura(s) omitida(s) do lote — NAS sem emissao NFCom habilitada`,
+        `[NFCom] ${slug} competencia ${competencia}: ${qtd} fatura(s) omitida(s) do lote — POP sem emissao NFCom habilitada`,
       );
     }
   }
@@ -214,7 +215,7 @@ export class NfcomService {
     if (!invoices[0]) throw new NotFoundException('Fatura nao encontrada ou cancelada');
     const invoice = invoices[0];
 
-    await this.assertNasPermiteNfcom(slug, invoice.contract_id);
+    await this.assertPopPermiteNfcom(slug, invoice.contract_id);
 
     const settings = await this.dataSource.query(
       `SELECT nfcom_ativo, nfcom_ambiente, nfcom_serie, nfcom_regime, nfcom_cfop, nfcom_cclass,
@@ -394,7 +395,7 @@ export class NfcomService {
     }
     const nfcom = nfcoms[0];
 
-    await this.assertNasPermiteNfcom(slug, nfcom.contract_id);
+    await this.assertPopPermiteNfcom(slug, nfcom.contract_id);
 
     if (!nfcom.xml_enviado?.trim()) {
       throw new BadRequestException('XML assinado nao encontrado para esta NFCom');
@@ -480,16 +481,17 @@ export class NfcomService {
   async prepararLote(slug: string, competencia: string) {
     const schema = this.schema(slug);
 
-    await this.logFaturasOmitidasPorNas(slug, competencia);
+    await this.logFaturasOmitidasPorPop(slug, competencia);
 
     const invoices = await this.dataSource.query(
       `SELECT i.id FROM \`${schema}\`.invoices i
        LEFT JOIN \`${schema}\`.clients c ON c.id = i.client_id
        LEFT JOIN \`${schema}\`.contracts ct ON ct.id = i.contract_id
+       LEFT JOIN \`${schema}\`.nas n ON n.id = ct.nas_id
        WHERE i.reference_month = ?
          AND i.status != 'cancelled'
          AND c.nfcom_automatica = 1
-         ${this.loteNasPermiteFilter(schema)}
+         ${this.lotePopPermiteFilter(schema)}
          AND NOT EXISTS (
            SELECT 1 FROM \`${schema}\`.nfcoms n
            WHERE n.invoice_id = i.id
@@ -586,16 +588,17 @@ export class NfcomService {
   async emitirLote(slug: string, competencia: string) {
     const schema = this.schema(slug);
 
-    await this.logFaturasOmitidasPorNas(slug, competencia);
+    await this.logFaturasOmitidasPorPop(slug, competencia);
 
     const invoices = await this.dataSource.query(
       `SELECT i.id FROM \`${schema}\`.invoices i
        LEFT JOIN \`${schema}\`.clients c ON c.id = i.client_id
        LEFT JOIN \`${schema}\`.contracts ct ON ct.id = i.contract_id
+       LEFT JOIN \`${schema}\`.nas n ON n.id = ct.nas_id
        WHERE i.reference_month = ?
          AND i.status != 'cancelled'
          AND c.nfcom_automatica = 1
-         ${this.loteNasPermiteFilter(schema)}
+         ${this.lotePopPermiteFilter(schema)}
          AND NOT EXISTS (
            SELECT 1 FROM \`${schema}\`.nfcoms n
            WHERE n.invoice_id = i.id AND n.status = 'autorizada' AND n.tipo = 'normal'

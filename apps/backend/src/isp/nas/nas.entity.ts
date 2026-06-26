@@ -55,9 +55,6 @@ export class Nas {
   @Column({ name: 'is_active', type: 'boolean', default: true })
   is_active: boolean;
 
-  @Column({ name: 'emite_nfcom', type: 'boolean', default: true })
-  emite_nfcom: boolean;
-
   @Column({ name: 'last_sync_at', type: 'datetime', nullable: true })
   last_sync_at: Date | null;
 

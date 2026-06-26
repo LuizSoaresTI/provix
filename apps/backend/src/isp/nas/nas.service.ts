@@ -52,8 +52,8 @@ export class NasService {
     const encRadius = dto.radiusSecret ? this.encryptPassword(dto.radiusSecret) : null;
 
     const result = await this.dataSource.query(
-      `INSERT INTO \`${schema}\`.\`nas\` (pop_id, name, type, host, port, username, password_encrypted, radius_secret, radius_port, blocking_profile, blocking_pool, notes, emite_nfcom) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [dto.popId || null, dto.name, dto.type, dto.host, dto.port || 8728, dto.username || null, encPass, encRadius, dto.radiusPort || 1812, dto.blockingProfile || 'bloqueio', dto.blockingPool || '10.24.0.0/22', dto.notes || null, dto.emiteNfcom !== false ? 1 : 0]
+      `INSERT INTO \`${schema}\`.\`nas\` (pop_id, name, type, host, port, username, password_encrypted, radius_secret, radius_port, blocking_profile, blocking_pool, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [dto.popId || null, dto.name, dto.type, dto.host, dto.port || 8728, dto.username || null, encPass, encRadius, dto.radiusPort || 1812, dto.blockingProfile || 'bloqueio', dto.blockingPool || '10.24.0.0/22', dto.notes || null]
     );
     const id = result.insertId;
 
@@ -97,7 +97,6 @@ export class NasService {
     if (dto.notes !== undefined) { fields.push('notes = ?'); values.push(dto.notes); }
     if (dto.connectionType !== undefined) { fields.push('connection_type = ?'); values.push(dto.connectionType); }
     if (dto.vpnTunnelIp !== undefined) { fields.push('vpn_tunnel_ip = ?'); values.push(dto.vpnTunnelIp); }
-    if (dto.emiteNfcom !== undefined) { fields.push('emite_nfcom = ?'); values.push(dto.emiteNfcom ? 1 : 0); }
     if (fields.length > 0) { values.push(id); await this.dataSource.query(`UPDATE \`${schema}\`.\`nas\` SET ${fields.join(', ')} WHERE id = ?`, values); }
     return this.findOne(providerSlug, id);
   }

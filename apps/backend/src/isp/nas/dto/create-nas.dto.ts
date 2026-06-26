@@ -1,4 +1,4 @@
-import { IsString, IsEnum, IsOptional, IsNumber, IsBoolean, MinLength } from 'class-validator';
+import { IsString, IsEnum, IsOptional, IsNumber, MinLength } from 'class-validator';
 import { Type } from 'class-transformer';
 
 export class CreateNasDto {
@@ -14,5 +14,4 @@ export class CreateNasDto {
   @IsOptional() @IsString() blockingProfile?: string;
   @IsOptional() @IsString() blockingPool?: string;
   @IsOptional() @IsString() notes?: string;
-  @IsOptional() @IsBoolean() emiteNfcom?: boolean;
 }
