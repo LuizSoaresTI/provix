@@ -1,16 +1,24 @@
-import { Controller, Get, Post, Patch, Param, Body, Query, Request, UseGuards, ParseIntPipe } from '@nestjs/common';
+import { Controller, Get, Post, Patch, Param, Body, Query, Request, UseGuards, ParseIntPipe, UseInterceptors, UploadedFile, BadRequestException } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { memoryStorage } from 'multer';
 import { InvoicesService } from './invoices.service';
+import { EfiImportService } from './efi-import.service';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
+import { Roles, RolesGuard } from '../../auth/roles.guard';
 import { ProviderSlug } from '../../common/decorators/provider-slug.decorator';
 import { getClientIp } from '../../common/client-ip';
 import { GenerateInvoiceDto } from './dto/generate-invoice.dto';
 import { GenerateBatchDto } from './dto/generate-batch.dto';
 import { PayInvoiceDto } from './dto/pay-invoice.dto';
+import { CommitEfiImportDto } from './dto/commit-efi-import.dto';
 
 @Controller('isp/invoices')
 @UseGuards(JwtAuthGuard)
 export class InvoicesController {
-  constructor(private readonly service: InvoicesService) {}
+  constructor(
+    private readonly service: InvoicesService,
+    private readonly efiImportService: EfiImportService,
+  ) {}
 
   @Get()
   findAll(@ProviderSlug() slug: string, @Query('status') status?: string, @Query('clientId') clientId?: string, @Query('referenceMonth') referenceMonth?: string, @Query('page') page?: string, @Query('limit') limit?: string) {
@@ -19,6 +27,35 @@ export class InvoicesController {
 
   @Get('stats')
   getStats(@ProviderSlug() slug: string) { return this.service.getMonthlyStats(slug); }
+
+  @Post('import-efi/preview')
+  @UseGuards(RolesGuard)
+  @Roles('admin', 'financial')
+  @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } }))
+  previewEfiImport(
+    @ProviderSlug() slug: string,
+    @UploadedFile() file: Express.Multer.File,
+    @Request() req: any,
+  ) {
+    this.efiImportService.assertFinancialRole(req.user?.role);
+    if (!file?.buffer?.length) throw new BadRequestException('Arquivo XLS obrigatorio');
+    return this.efiImportService.preview(slug, file.buffer);
+  }
+
+  @Post('import-efi/commit')
+  @UseGuards(RolesGuard)
+  @Roles('admin', 'financial')
+  commitEfiImport(
+    @ProviderSlug() slug: string,
+    @Body() dto: CommitEfiImportDto,
+    @Request() req: any,
+  ) {
+    this.efiImportService.assertFinancialRole(req.user?.role);
+    return this.efiImportService.commit(slug, dto.lines, {
+      userId: req.user?.id,
+      userName: req.user?.name,
+    });
+  }
 
   @Get(':id')
   findOne(@ProviderSlug() slug: string, @Param('id', ParseIntPipe) id: number) { return this.service.findOne(slug, id); }
@@ -51,7 +88,19 @@ export class InvoicesController {
   }
 
   @Patch(':id/cancel')
-  cancel(@ProviderSlug() slug: string, @Param('id', ParseIntPipe) id: number) { return this.service.cancelInvoice(slug, id); }
+  cancel(
+    @ProviderSlug() slug: string,
+    @Param('id', ParseIntPipe) id: number,
+    @Body('reason') reason: string,
+    @Request() req: any,
+  ) {
+    return this.service.cancelInvoice(slug, id, reason, {
+      userId: req.user?.id,
+      userName: req.user?.name,
+      userRole: req.user?.role,
+      ipAddress: getClientIp(req) || undefined,
+    });
+  }
 
   @Patch('update-overdue')
   updateOverdue(@ProviderSlug() slug: string) { return this.service.updateOverdueInvoices(slug); }
