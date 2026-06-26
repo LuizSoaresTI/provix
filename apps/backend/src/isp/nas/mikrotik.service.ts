@@ -484,7 +484,18 @@ export class MikrotikService {
         `=profile=${profile}`,
         `=disabled=${enable ? 'no' : 'yes'}`,
       ];
-      if (remoteProvided) {
+      if (remoteProvided && !remote) {
+        await api.write('/ppp/secret/set', setArgs);
+        await api.write('/ppp/secret/unset', [
+          `=numbers=${secret['.id']}`,
+          '=value-name=remote-address',
+        ]);
+        this.logger.log(
+          `Secret PPPoE '${pppoeLogin}' atualizado em ${host} (profile=${profile}, remote-address removido)`,
+        );
+        return;
+      }
+      if (remoteProvided && remote) {
         setArgs.push(`=remote-address=${remote}`);
       }
       await api.write('/ppp/secret/set', setArgs);

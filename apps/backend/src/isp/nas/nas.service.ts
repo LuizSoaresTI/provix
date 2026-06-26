@@ -6,10 +6,11 @@ import { CreateNasDto } from './dto/create-nas.dto';
 import { UpdateNasDto } from './dto/update-nas.dto';
 import { MikrotikService, MIKROTIK_SUSPENDED_PROFILE, mikrotikVpnOptionsFromNas } from './mikrotik.service';
 import {
+  isAssignableFixedHostIp,
   isIpInRange,
   isValidIpv4,
+  listAssignableIpsInRange,
   listAvailableIpsInRange,
-  listIpsInRange,
 } from './fixed-ip-pool.util';
 
 @Injectable()
@@ -164,7 +165,7 @@ export class NasService {
     }
 
     const used = await this.getUsedFixedIpsOnNas(providerSlug, nasId);
-    const totalInRange = listIpsInRange(start, end).length;
+    const totalInRange = listAssignableIpsInRange(start, end).length;
     const availableList = listAvailableIpsInRange(start, end, used);
 
     return {
@@ -198,6 +199,11 @@ export class NasService {
     }
     if (!isIpInRange(trimmed, start, end)) {
       throw new BadRequestException('IP fora da faixa configurada para este NAS');
+    }
+    if (!isAssignableFixedHostIp(trimmed)) {
+      throw new BadRequestException(
+        'Este IP nao pode ser atribuido (endereco de rede ou broadcast). Escolha outro IP da faixa.',
+      );
     }
     const used = await this.getUsedFixedIpsOnNas(providerSlug, nasId, excludeContractId);
     if (used.includes(trimmed)) {

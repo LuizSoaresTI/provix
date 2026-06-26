@@ -67,6 +67,7 @@ export function listAvailableIpsInRange(
   const available: string[] = [];
   for (let current = rangeStart; current <= rangeEnd; current++) {
     const candidate = intToIp(current);
+    if (!isAssignableFixedHostIp(candidate)) continue;
     if (!used.has(candidate)) {
       available.push(candidate);
     }
@@ -77,4 +78,17 @@ export function listAvailableIpsInRange(
 export function isIpInRange(ip: string, start: string, end: string): boolean {
   const value = ipToInt(ip);
   return value >= ipToInt(start) && value <= ipToInt(end);
+}
+
+/** Host utilizavel em PPPoE — exclui .0 (rede) e .255 (broadcast). */
+export function isAssignableFixedHostIp(ip: string): boolean {
+  const parts = ip.trim().split('.');
+  if (parts.length !== 4) return false;
+  const last = parseInt(parts[3], 10);
+  if (Number.isNaN(last)) return false;
+  return last !== 0 && last !== 255;
+}
+
+export function listAssignableIpsInRange(start: string, end: string): string[] {
+  return listIpsInRange(start, end).filter(isAssignableFixedHostIp);
 }

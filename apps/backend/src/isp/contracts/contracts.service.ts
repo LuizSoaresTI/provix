@@ -159,8 +159,12 @@ export class ContractsService {
     }
 
     const password = this.decryptPassword(nas.password_encrypted);
-    await action(nas, password);
-    return { applied: true };
+    try {
+      await action(nas, password);
+      return { applied: true };
+    } catch (e: any) {
+      return { applied: false, warning: e?.message || 'Erro ao sincronizar Mikrotik' };
+    }
   }
 
   private contractRemoteAddressParam(ipAddress: string | null | undefined): string | undefined {
