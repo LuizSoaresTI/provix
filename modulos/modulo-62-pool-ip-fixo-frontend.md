@@ -1,8 +1,14 @@
-# Modulo 62 — Pool de IP Fixo (Frontend)
+# Modulo 62 — Pool de IP Fixo (Frontend) — CONCLUIDO
 
 ## Descricao
 
 Interface para o tecnico configurar a faixa de IP fixo no NAS e atribuir/remover IP fixo no contrato do cliente, sem acesso direto ao equipamento de rede.
+
+Depende do backend do **modulo 61** (`modulo-61-pool-ip-fixo-por-nas-backend.md`).
+
+**Status:** concluido e validado em producao (VPS-APP, bflink) em 26/06/2026.
+
+---
 
 ## O que foi implementado
 
@@ -21,47 +27,116 @@ Interface para o tecnico configurar a faixa de IP fixo no NAS e atribuir/remover
 - Exibicao do IP atual com botao **Remover IP Fixo**, ou seletor de IPs disponiveis + **Atribuir**
 - Chamadas `GET /isp/nas/:id/ip-pool/available` e `PATCH /isp/contracts/:id/fixed-ip`
 - Mensagens de erro da API exibidas ao usuario (sem erros genericos)
+- A interface nova **nao menciona** Mikrotik, secret ou remote-address ao tecnico
+
+---
 
 ## Arquivos criados
 
-- `apps/frontend/src/lib/nas-ip-pool-api.ts`
-- `apps/frontend/src/components/rede/NasFixedIpPoolCard.tsx`
-- `apps/frontend/src/components/contracts/ContractFixedIpSection.tsx`
-- `modulos/modulo-62-pool-ip-fixo-frontend.md`
+| Arquivo | Descricao |
+|---------|-----------|
+| `apps/frontend/src/lib/nas-ip-pool-api.ts` | Cliente API do pool (`getNasIpPool`, `getNasIpPoolAvailable`) |
+| `apps/frontend/src/components/rede/NasFixedIpPoolCard.tsx` | Card de configuracao da faixa no NAS |
+| `apps/frontend/src/components/contracts/ContractFixedIpSection.tsx` | Secao IP Fixo na aba Tecnico |
+| `modulos/modulo-62-pool-ip-fixo-frontend.md` | Este relatorio |
 
-## Arquivos modificados
+## Arquivos modificados (frontend)
 
-- `apps/frontend/src/lib/network-api.ts` — tipo `UpdateNasPayload` com faixa de IP
-- `apps/frontend/src/lib/isp-api.ts` — `setContractFixedIp`
-- `apps/frontend/src/app/(admin)/rede/nas/[id]/page.tsx` — card Pool de IP Fixo
-- `apps/frontend/src/components/contracts/ContractTechnicalTab.tsx` — secao IP Fixo
-- `apps/frontend/src/app/(admin)/clientes/[id]/contratos/[contractId]/page.tsx` — props para aba Tecnico
+| Arquivo | Alteracao |
+|---------|-----------|
+| `apps/frontend/src/lib/network-api.ts` | Tipo `UpdateNasPayload` com faixa de IP |
+| `apps/frontend/src/lib/isp-api.ts` | `setContractFixedIp` |
+| `apps/frontend/src/app/(admin)/rede/nas/[id]/page.tsx` | Integracao do card Pool de IP Fixo |
+| `apps/frontend/src/components/contracts/ContractTechnicalTab.tsx` | Secao IP Fixo no topo da aba |
+| `apps/frontend/src/app/(admin)/clientes/[id]/contratos/[contractId]/page.tsx` | Props `nas_id` e `ip_address` |
 
-## Endpoints utilizados (backend modulo 61 — sem alteracao)
+## Endpoints utilizados
 
-| Metodo | Rota |
-|--------|------|
-| PATCH | `/isp/nas/:id` |
-| GET | `/isp/nas/:id/ip-pool` |
-| GET | `/isp/nas/:id/ip-pool/available` |
-| PATCH | `/isp/contracts/:id/fixed-ip` |
+| Metodo | Rota | Origem |
+|--------|------|--------|
+| PATCH | `/isp/nas/:id` | Modulo 61 |
+| GET | `/isp/nas/:id/ip-pool` | Modulo 61 |
+| GET | `/isp/nas/:id/ip-pool/available` | Modulo 61 |
+| PATCH | `/isp/contracts/:id/fixed-ip` | Modulo 61 |
 
-## Observacoes
+Nenhum endpoint de backend foi alterado neste modulo.
 
-- A interface nova nao menciona Mikrotik, secret ou remote-address ao tecnico
-- Deploy: `./deploy.sh frontend` na VPS-APP (187.77.237.188)
-- Teste realizado com contrato descartavel bflink id=4 (`teste.modulo61.ipfixo`) e NAS id=1
+---
 
-## Testes (26/06/2026)
+## Correcao pos-implantacao (erro 500)
 
-| Etapa | Resultado |
-|-------|-----------|
-| PATCH NAS faixa `192.0.2.10`–`192.0.2.15` | OK — resumo `total: 6, in_use: 0, available: 6` |
-| GET `/ip-pool/available` | OK — 6 IPs listados |
-| PATCH contrato 4 com `192.0.2.10` | OK — `ip_address=192.0.2.10` no banco |
-| PATCH remover IP (`null`) | OK — `ip_address=NULL` |
-| Cleanup faixa NAS | OK — faixa voltou a NULL |
-| Deploy frontend VPS-APP | OK — build Next.js sem erros |
-| Commit/push | `dbd3e4a` |
+Durante validacao em producao com faixa real `170.244.120.0`–`170.244.120.254` (NAS bflink id=1), o endpoint retornou HTTP 500 ao atribuir o primeiro IP (`.0`).
 
-Contrato real id=1 e superget nao foram alterados.
+**Causa:** o Mikrotik rejeita `170.244.120.0` como `remote-address` (endereco de rede). O erro nao era capturado e propagava 500.
+
+**Correcao aplicada** (`e409ea8`, backend):
+
+| Arquivo | Alteracao |
+|---------|-----------|
+| `fixed-ip-pool.util.ts` | Exclui `.0` e `.255` do pool atribuivel |
+| `nas.service.ts` | Valida IP atribuivel; resumo conta apenas hosts validos |
+| `mikrotik.service.ts` | Remove `remote-address` via `/ppp/secret/unset` |
+| `contracts.service.ts` | `applyMikrotik` com try/catch (aviso em vez de 500) |
+
+Documentacao detalhada: `correcao-fixed-ip-500-rede-broadcast.md`
+
+---
+
+## Testes realizados
+
+### Ambiente de desenvolvimento (contrato descartavel)
+
+| Etapa | Contrato | Resultado |
+|-------|----------|-----------|
+| Configurar faixa RFC5737 no NAS | NAS id=1, `192.0.2.10`–`192.0.2.15` | OK |
+| Resumo do pool | — | `total: 6, disponiveis: 6` |
+| Atribuir IP | Contrato id=4 (`teste.modulo61.ipfixo`) | OK |
+| Remover IP | Contrato id=4 | OK |
+| Cleanup faixa | NAS id=1 | OK |
+
+### Validacao em producao (confirmada pelo usuario)
+
+| Etapa | Contrato | Resultado |
+|-------|----------|-----------|
+| Faixa real no NAS bflink | `170.244.120.0`–`170.244.120.254` | OK |
+| Primeiro IP no seletor | — | `170.244.120.1` (`.0` excluido) |
+| Atribuir IP fixo | Contrato id=3 (`luizsoaresti`, ativo) | OK |
+| Remover IP fixo | Contrato id=3 | OK |
+| Sync Mikrotik | Secret `luizsoaresti` | `remote-address` aplicado e removido com sucesso |
+
+---
+
+## Deploy e versionamento
+
+| Item | Valor |
+|------|-------|
+| Servidor | VPS-APP `187.77.237.188` |
+| Frontend | `./deploy.sh frontend` |
+| Backend (correcao) | `./deploy.sh backend` |
+| Commits | `dbd3e4a` (frontend), `fa0e4c5` (doc), `e409ea8` (correcao backend) |
+| Branch | `main` (push concluido) |
+
+---
+
+## Observacoes importantes
+
+1. **Faixa recomendada:** iniciar em `.1` (ex: `170.244.120.1`–`170.244.120.254`). O sistema ignora `.0` e `.255` automaticamente.
+2. **Contrato ativo:** ao atribuir/remover IP, o backend sincroniza o equipamento automaticamente (modulo 61). O tecnico nao ve esse processo na tela.
+3. **Contrato sem NAS:** a tela exibe aviso orientando associar um NAS antes de atribuir IP.
+4. **NAS sem faixa:** a tela exibe link para `/rede/nas/[id]` para configuracao.
+
+---
+
+## Escopo concluido
+
+- [x] Card Pool de IP Fixo na pagina do NAS
+- [x] Resumo total / em uso / disponiveis
+- [x] Secao IP Fixo na aba Tecnico do contrato
+- [x] Atribuir e remover IP pela interface
+- [x] Mensagens de erro claras da API
+- [x] Interface sem termos Mikrotik/secret/remote-address
+- [x] Deploy VPS-APP
+- [x] Correcao erro 500 com faixa real
+- [x] Validacao em producao confirmada
+
+**Modulo 62 — finalizado.**
