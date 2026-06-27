@@ -1,179 +1,233 @@
 # Provix — Regras do Projeto para o Cursor
 
-> Este arquivo define as regras obrigatórias de trabalho no projeto Provix.
-> Leia este arquivo antes de qualquer tarefa, junto com o CONTEXTO.md e os arquivos da pasta modulos/.
+> Leia este arquivo antes de qualquer tarefa, junto com CONTEXTO.md e todos os arquivos da pasta modulos/.
+> Estas regras sao obrigatorias e nao podem ser ignoradas.
 
 ---
 
 ## 1. PAPEIS NO PROJETO
 
-- Claude e Luiz sao os programadores do projeto. Eles definem a logica, a arquitetura e as decisoes do sistema.
-- Cursor e o executor. Recebe os prompts com instrucoes detalhadas e implementa o codigo.
-- O Cursor nao deve tomar decisoes de arquitetura por conta propria. Se houver duvida, perguntar antes de implementar.
-- Bugs e problemas encontrados em atualizacoes serao mostrados por Luiz ao Cursor para correcao.
+- Claude e Luiz sao os arquitetos do sistema — definem logica, arquitetura e decisoes tecnicas.
+- O Cursor e o executor — recebe os prompts e implementa o codigo.
+- O Cursor nao toma decisoes de arquitetura por conta propria. Em caso de duvida, perguntar antes de implementar.
+- Bugs e problemas encontrados serao descritos por Luiz ao Cursor para correcao.
 
 ---
 
-## 2. CORRECAO DE BUGS
+## 2. CONSCIENCIA SITUACIONAL — OBRIGATORIO ANTES DE QUALQUER TAREFA
 
-- Se uma atualizacao causar bug ou problema, Luiz ira descrever o problema ao Cursor.
-- O Cursor deve corrigir apenas o que foi apontado — nao alterar outros arquivos que nao tenham relacao com o problema.
-- Nunca reverter implementacoes anteriores que estejam funcionando para corrigir um bug.
-- Sempre confirmar apos a correcao que o restante do sistema continua funcionando.
+O Cursor esta conectado ao servidor de desenvolvimento via SSH remoto (perfil: srv-dev).
+Nao existe etapa de upload ou SCP. O Cursor edita e executa tudo diretamente no servidor.
 
----
+Antes de escrever ou alterar qualquer arquivo:
 
-## 3. ICONES E VISUAL
+1. Ler REGRAS.md, CONTEXTO.md e todos os arquivos em modulos/
+2. Listar a estrutura de diretorios relevante para a tarefa
+3. Ler os arquivos que serao alterados antes de modifica-los
+4. Verificar migrations existentes antes de criar novas
+5. Verificar modulos existentes no backend e frontend antes de criar novos
+6. So entao comecar a implementar
 
-- Nao usar emojis em nenhuma parte do codigo — nem no frontend, nem em mensagens, nem em logs.
-- Icones devem vir exclusivamente da pasta `/icones` do projeto.
-- A identidade visual do Provix e:
-  - Vermelho principal: #DC2626
-  - Tema escuro por padrao
-  - Sidebar preta: #0a0a0a
-  - Hover laranja (modo claro): #F97316
+Nunca assumir que um arquivo existe ou tem determinado conteudo — sempre verificar primeiro.
 
 ---
 
-## 4. CUIDADO COM O PROJETO
+## 3. AMBIENTE DO SERVIDOR
 
-- Nunca alterar arquivos de modulos ja concluidos sem instrucao explicita.
-- Nunca rodar `synchronize: true` no TypeORM.
-- Nunca rodar `DROP TABLE`, `DROP DATABASE` ou `DROP SCHEMA` sem confirmacao explicita de Luiz.
-- Sempre usar `ADD COLUMN IF NOT EXISTS` e `CREATE TABLE IF NOT EXISTS`.
-- Soft delete em todos os registros — nunca `DELETE FROM` em clientes, usuarios ou contratos.
-- O `providerSlug` sempre vem do JWT via `@ProviderSlug()` decorator — nunca aceitar do body ou query param.
-- Antes de qualquer alteracao em arquivo existente, ler o arquivo completo para entender o contexto.
-- Em caso de duvida sobre o impacto de uma mudanca, perguntar antes de implementar.
+| Item | Valor |
+|------|-------|
+| Conexao | SSH remoto — perfil: srv-dev |
+| IP (dev) | 170.233.123.26 |
+| VPS-APP (producao) | 187.77.237.188 (vps-app-provix) |
+| Usuario SSH | root |
+| Pasta do projeto | /var/www/provix/ |
+| Backend | /var/www/provix/apps/backend (porta 3001) |
+| Frontend | /var/www/provix/apps/frontend (porta 3000) |
+| OLT Huawei | NestJS SSH direto — apps/backend/src/isp/olt/ |
+| Microservico NFCom | /var/www/provix/nfcom-service (porta 5001) |
+| Dominio | app.provixisp.com.br (SSL Let's Encrypt) |
+| Proxy reverso | Apache2 |
+| Processos | PM2 + systemd |
+| Banco de dados | MariaDB 11.8 |
 
-### Exclusao de tabelas ou colunas
-
-Se for necessario excluir uma tabela, coluna ou dado permanentemente:
-1. Informar qual tabela ou coluna precisa ser excluida
-2. Explicar o motivo da exclusao
-3. Aguardar confirmacao de Luiz antes de executar qualquer comando
-4. Nunca executar DROP sem confirmacao explicita
-
----
-
-## 5. DOCUMENTACAO OBRIGATORIA
-
-- Toda atualizacao ou alteracao deve gerar um arquivo `.md` de documentacao.
-- O arquivo deve ficar na pasta `/var/www/html/provix/modulos/` (ambiente local).
-- Nomenclatura obrigatoria:
-  - Novo modulo: `modulo-10.md`, `modulo-09-2.md`
-  - Atualizacao de modulo existente: `modulo-10-atualizacao.md`, `modulo-05-correcao-suspensao.md`
-  - Correcao pontual: `correcao-badge-suspenso.md`, `correcao-status-contrato.md`
-- O arquivo `.md` deve conter obrigatoriamente:
-  - Nome e descricao do modulo/atualizacao
-  - O que foi implementado ou alterado
-  - Arquivos criados e arquivos modificados
-  - Endpoints criados (se houver)
-  - Observacoes importantes
-- Os arquivos `.md` sao apenas para documentacao local — nao precisam ser enviados ao servidor.
-
----
-
-## 6. DEPLOY — REGRAS OBRIGATORIAS
-
-### Upload para o servidor
-
-- Todo codigo novo deve ser enviado ao servidor via SCP antes do build.
-- O build nunca roda na maquina local — apenas no servidor remoto.
-- Nunca rodar `npm install`, `npm run build` ou `pm2 restart` localmente.
-
-### Script de deploy (usar sempre)
-
-Apos enviar os arquivos via SCP, executar no servidor:
-
-```bash
-cd /var/www/provix
-
-# Apenas frontend:
-./deploy.sh frontend
-
-# Apenas backend:
-./deploy.sh backend
-
-# Backend + frontend:
-./deploy.sh all
-```
-
-### Frontend — regras criticas
-
-- Sempre rodar `rm -rf .next` antes de buildar o frontend.
-- Nunca dar apenas `pm2 restart` sem rebuildar — o build antigo causara erros.
-- Apos deploy do frontend, limpar o cache do navegador (Ctrl+Shift+R).
-
-### Variavel de ambiente
-
-- `NEXT_PUBLIC_API_URL` deve sempre apontar para `http://45.169.83.155/api` (via Apache).
-- Nunca apontar diretamente para a porta `3001`.
-- Alterar o `.env.local` exige rebuild obrigatorio do frontend.
-
----
-
-## 7. CONEXAO SSH
-
-### Acesso padrao
-
-```bash
-ssh root@45.169.83.155
-```
-
-Aguardar Luiz digitar a senha — nunca automatizar.
-
-### Se a conexao SSH falhar
-
-Executar a importacao da chave SSH antes de tentar novamente:
-
-```bash
-ssh-copy-id root@45.169.83.155
-```
-
----
-
-## 8. BANCO DE DADOS
-
-- Senha do MariaDB: Pr0v1x2026SecureDB
-- Schema central: provix_core
-- Schema por provedor: provix_isp_{slug} (ex: provix_isp_bflink)
-- Migrations sempre via script `.js` em `apps/backend/scripts/`
-- Nunca executar migrations direto no MySQL sem script versionado
-- Sempre executar migrations para todos os provedores ativos em `provix_core.providers`
-
----
-
-## 9. ESTRUTURA DO SERVIDOR
+Estrutura do projeto:
 
 ```
 /var/www/provix/
-├── apps/
-│   ├── backend/     → NestJS porta 3001
-│   └── frontend/    → Next.js porta 3000
-├── modulos/         → documentacao .md de cada modulo
-├── certs/           → certificados .p12 dos gateways
-└── deploy.sh        → script de deploy
+├── apps/backend/    -> NestJS porta 3001
+├── apps/frontend/   -> Next.js porta 3000
+├── nfcom-service/   -> Python Flask porta 5001 (NFCom)
+├── modulos/         -> documentacao .md de cada modulo
+├── certs/           -> certificados .p12 dos gateways
+└── deploy.sh        -> script de deploy
 ```
 
-- Apache faz proxy: `/api` → `127.0.0.1:3001` e `/` → `127.0.0.1:3000`
-- Acesso externo sempre pela porta 80: `http://45.169.83.155`
+Apache faz proxy: /api -> 127.0.0.1:3001 e / -> 127.0.0.1:3000
 
 ---
 
-## 10. BOAS PRATICAS GERAIS
+## 4. DEPLOY
 
-- Ler todos os arquivos relevantes antes de escrever codigo.
-- Nao criar arquivos desnecessarios — cada arquivo deve ter uma responsabilidade clara.
-- Nao deixar `console.log` de debug no codigo de producao.
-- Erros do Mikrotik nao devem travar o sistema — tratar com try/catch e logar.
-- Sempre usar `--legacy-peer-deps` no `npm install` do backend.
+- O Cursor esta no servidor — nao existe upload via SCP.
+- Apos finalizar as alteracoes, rodar ./deploy.sh no terminal.
+- Opcoes do script:
+
+```bash
+./deploy.sh frontend   # apenas frontend
+./deploy.sh backend    # apenas backend
+./deploy.sh all        # backend + frontend
+```
+
+- Sempre rodar rm -rf .next antes de buildar o frontend.
+- Nunca dar pm2 restart sem rebuildar — o build antigo causara erros.
+- Se o deploy.sh falhar, reportar ao Luiz antes de tentar alternativa.
+- NEXT_PUBLIC_API_URL deve sempre apontar para https://app.provixisp.com.br/api — nunca direto para porta 3001.
+
+### DEPLOY EM PRODUCAO (rsync)
+
+NUNCA copiar `.env.local` do srv-dev para producao (frontend).
+NUNCA copiar `.env` do backend entre ambientes — o de producao tem `DB_HOST` do banco remoto.
+
+Comando correto para sincronizar o **backend**:
+
+```bash
+rsync -az --exclude node_modules --exclude dist --exclude .env \
+  /var/www/provix/apps/backend/ \
+  root@187.77.237.188:/var/www/provix/apps/backend/
+```
+
+Comando correto para sincronizar o **frontend**:
+
+```bash
+rsync -az --exclude node_modules --exclude .next --exclude .env.local \
+  /var/www/provix/apps/frontend/ \
+  root@187.77.237.188:/var/www/provix/apps/frontend/
+```
+
+Checklist obrigatorio apos rsync e antes de buildar em producao:
+
+1. Conferir `.env` do backend: `grep DB_HOST /var/www/provix/apps/backend/.env` — em producao deve ser `187.77.238.94`, nunca `localhost`
+2. Conferir `.env.local` do frontend: `cat /var/www/provix/apps/frontend/.env.local`
+3. Confirmar que o valor e exatamente: `NEXT_PUBLIC_API_URL=https://app.provixisp.com.br/api`
+4. Nunca usar IP direto, HTTP ou URL do srv-dev em producao
+5. Rodar `./deploy.sh` no servidor de producao — o script valida API + banco via `GET /api/health`
+6. Verificar no DevTools que chamadas vao para `https://app.provixisp.com.br/api`
+
+---
+
+## 5. CONEXAO SSH
+
+Se a conexao SSH falhar, executar antes de tentar novamente:
+
+```bash
+ssh-copy-id root@170.233.123.26    # srv-dev (Cursor)
+ssh-copy-id root@187.77.237.188    # VPS-APP (producao)
+```
+
+---
+
+## 6. BANCO DE DADOS
+
+- NUNCA usar synchronize: true no TypeORM — sempre false.
+- NUNCA executar DROP TABLE, DROP DATABASE ou DROP SCHEMA sem confirmacao explicita de Luiz.
+- Sempre usar ADD COLUMN IF NOT EXISTS e CREATE TABLE IF NOT EXISTS.
+- Alteracoes de schema: exclusivamente via migrations versionadas.
+- Migrations existentes (v001 a v005): nunca alterar.
+- Novas migrations: v006_descricao.sql, v007_descricao.sql, etc.
+- Executar migrations para todos os provedores ativos em provix_core.providers.
+- Chaves primarias: INT UNSIGNED AUTO_INCREMENT — nunca UUID.
+- Schema central: provix_core
+- Schema por provedor: provix_isp_{slug} (ex: provix_isp_bflink, provix_isp_superget)
+
+| Item | Valor |
+|------|-------|
+| Usuario | provix |
+| Senha | Pr0v1x2026SecureDB |
+
+---
+
+## 7. REGRAS DE CODIGO
+
+- Nunca usar emojis — icones vem exclusivamente da pasta /icones do projeto.
+- Nunca alterar modulos concluidos sem instrucao explicita dos arquitetos.
+- providerSlug sempre via @ProviderSlug() decorator do JWT — nunca via body ou query param.
+- Nunca usar SELECT * — sempre especificar os campos.
+- Nunca deixar console.log em codigo de producao.
+- Sempre usar try/catch em operacoes com Mikrotik, OLT e servicos externos.
+- Soft delete em todos os registros — nunca DELETE FROM em clientes, usuarios ou contratos.
+- Dependencias com conflito: usar --legacy-peer-deps.
 - Queries SQL sempre com backticks nas tabelas.
-- Nunca usar `SELECT *` em queries de producao — sempre especificar as colunas.
+- Antes de alterar qualquer arquivo existente, ler o arquivo completo primeiro.
 
 ---
 
-## 11. MODULOS CONCLUIDOS (nao alterar sem instrucao)
+## 8. CORRECAO DE BUGS
+
+- Corrigir apenas o que foi apontado — nao alterar arquivos sem relacao com o problema.
+- Nunca reverter implementacoes anteriores que estejam funcionando.
+- Confirmar apos a correcao que o restante do sistema continua funcionando.
+
+---
+
+## 9. EXCLUSAO DE TABELAS OU COLUNAS
+
+Se for necessario excluir tabela, coluna ou dado permanentemente:
+
+1. Informar qual tabela ou coluna precisa ser excluida
+2. Explicar o motivo
+3. Aguardar confirmacao explicita de Luiz
+4. Nunca executar DROP sem confirmacao
+
+---
+
+## 10. MIKROTIK
+
+- Suspensao: alterar perfil PPPoE para "bloqueado" — NUNCA desabilitar o usuario.
+- Mikrotik offline nao bloqueia cadastro — salvar com mikrotik_sync = false.
+- Erros do Mikrotik nao devem travar o sistema — tratar com try/catch e logar.
+
+---
+
+## 11. OLT HUAWEI
+
+OLT Huawei, via NestJS direto por SSH:
+
+- Comunicacao via SSH direto do NestJS usando a biblioteca ssh2, atraves do SshExecutorService.
+- Nao existe microservico Python separado para OLT, diferente do NFCom, que usa microservico na porta 5001.
+- Modulo em apps/backend/src/isp/olt/
+- Componentes: OltService, OnuService, SshExecutorService, OltTemplatesService, AuthorizedOnusService
+- Apache tem ProxyTimeout 300 configurado para operacoes longas de SSH/OLT.
+
+---
+
+## 12. IDENTIDADE VISUAL
+
+- Cor primaria: #DC2626 (vermelho)
+- Sidebar: fundo preto (#0a0a0a claro / #111111 escuro), hover laranja #F97316
+- Modo padrao: escuro (dark mode)
+
+---
+
+## 13. DOCUMENTACAO OBRIGATORIA
+
+Toda atualizacao ou alteracao deve gerar um arquivo .md em modulos/:
+
+- Novo modulo: modulo-10.md
+- Atualizacao: modulo-10-atualizacao.md
+- Correcao: correcao-badge-suspenso.md
+
+O arquivo deve conter:
+- Nome e descricao do modulo/atualizacao
+- O que foi implementado ou alterado
+- Arquivos criados e arquivos modificados
+- Endpoints criados (se houver)
+- Observacoes importantes
+
+Os arquivos .md nao precisam ser enviados ao servidor — ficam apenas no repositorio.
+
+---
+
+## 14. MODULOS CONCLUIDOS — NAO ALTERAR SEM INSTRUCAO
 
 | Modulo | Descricao |
 |--------|-----------|
@@ -183,6 +237,7 @@ ssh-copy-id root@45.169.83.155
 | 04 | Financeiro — faturas |
 | 05 | Rede — POP, NAS, Mikrotik RouterOS |
 | 06 | Formulario unificado cliente + contrato + OS |
+| 07 | OLT Huawei GPON via NestJS SSH (SshExecutorService) |
 | 08 | Planos de servico com promocao |
 | 09.1 | Integracao Gerencianet Efi — PIX + Boleto + Webhook |
 | 10 | Gestao de usuarios e permissoes |
@@ -193,14 +248,52 @@ ssh-copy-id root@45.169.83.155
 
 ---
 
-## 12. PROXIMOS MODULOS
+## 15. PROXIMOS MODULOS
 
 | Modulo | Descricao | Status |
 |--------|-----------|--------|
-| 07 | Contrato PDF com CKEditor | Pendente |
 | 09.2 | Integracao Asaas | Prompt pronto |
 | 09.3 | Scheduler de cobrancas automaticas | Pendente |
+| 11 | API Publica | Pendente |
 
 ---
 
-*Provix — Arquivo de regras para o Cursor — atualizado em 04/06/2026*
+## 16. PROVEDORES ATIVOS
+
+| Provedor | Slug | Observacao |
+|----------|------|------------|
+| bflink | bflink | Provedor de teste — admin: Ramon@bflink.com.br |
+| SuperGet | superget | Primeiro provedor real |
+
+---
+
+*Provix — REGRAS.md — atualizado em 11/06/2026*
+
+---
+
+## 17. REGRA CRITICA — NEXT_PUBLIC_API_URL
+
+NUNCA usar IP direto ou HTTP no NEXT_PUBLIC_API_URL.
+
+O valor correto e SEMPRE:
+```
+NEXT_PUBLIC_API_URL=https://app.provixisp.com.br/api
+```
+
+NUNCA usar:
+- http://170.233.123.26/api
+- http://187.77.237.188/api
+- http://localhost:3001/api
+- Qualquer URL com HTTP (sem S)
+- Qualquer URL com IP diretamente
+
+Antes de qualquer deploy do frontend, verificar o arquivo .env.local ou .env.production:
+```bash
+cat /var/www/provix/apps/frontend/.env.local
+cat /var/www/provix/apps/frontend/.env.production
+```
+
+Se o valor nao for exatamente https://app.provixisp.com.br/api, CORRIGIR ANTES de buildar.
+
+Mixed Content (HTTP em pagina HTTPS) bloqueia todas as requisicoes do sistema.
+Esta regra nao pode ser ignorada sob nenhuma circunstancia.
