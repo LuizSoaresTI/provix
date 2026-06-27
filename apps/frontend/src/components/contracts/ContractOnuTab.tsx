@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { Loader2, RefreshCw, Search } from 'lucide-react';
+import { useToast } from '@/components/ui/Toast';
 import { getContract } from '@/lib/isp-api';
 import {
   autofindOnus,
@@ -45,9 +46,13 @@ type OltRow = {
   model?: string;
   ip_address: string;
   active: number;
+  default_vlan?: number | null;
+  default_lineprofile?: string | null;
+  default_srvprofile?: string | null;
 };
 
 export default function ContractOnuTab({ contractId }: { contractId: string }) {
+  const toast = useToast();
   const [olts, setOlts] = useState<OltRow[]>([]);
   const [onu, setOnu] = useState<any>(null);
   const [contract, setContract] = useState<any>(null);
@@ -78,7 +83,7 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
     ont_id: 0,
     lineprofile: '',
     srvprofile: '',
-    vlan: 100,
+    vlan: 0,
     descricao: '',
     template_id: 0,
   });
@@ -137,11 +142,9 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
     }
   }, [contractId, onu?.ont_id]);
 
-  useEffect(() => {
-    if (onu?.ont_id) refreshStatus();
-  }, [onu?.id, onu?.ont_id]); // eslint-disable-line react-hooks/exhaustive-deps
-
   const handleAutofind = async (olt: OltRow) => {
+    if (autofindLoading) return;
+
     setAutofindOlt(olt);
     setAutofindOpen(true);
     setAutofindLoading(true);
@@ -167,9 +170,9 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
       slot: parseInt(selected.slot, 10) || 0,
       port: parseInt(selected.port, 10) || 0,
       ont_id: parseInt(selected.ont_id || '0', 10) || 0,
-      lineprofile: '',
-      srvprofile: '',
-      vlan: 100,
+      lineprofile: autofindOlt.default_lineprofile || '',
+      srvprofile: autofindOlt.default_srvprofile || '',
+      vlan: autofindOlt.default_vlan ?? 0,
       descricao: '',
       template_id: 0,
     });
@@ -218,7 +221,6 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
       alert('Selecione um template');
       return;
     }
-    if (!confirm('Executar script de provisionamento na OLT?')) return;
     setProvisionLoading(true);
     try {
       const { data } = await provisionOnu(contractId, {
@@ -228,10 +230,31 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
       setLog(data.output || data.error || '');
       setProvisionOpen(false);
       setPreviewOpen(false);
+
+      const provisionOk = data.success || data.status === 'provisioned';
+      if (provisionOk) {
+        toast.success(
+          data.message ||
+            `ONU liberada com sucesso na OLT${data.ont_id != null ? ` (ONTID ${data.ont_id})` : ''}.`,
+        );
+      } else {
+        const detail =
+          data.message ||
+          data.error ||
+          (data.output ? String(data.output).slice(-400) : '');
+        toast.error(detail || 'Falha na liberacao da ONU');
+      }
+
       await loadOnu();
-      if (!data.success) alert(data.error || 'Falha no provisionamento');
     } catch (e: any) {
-      alert(e.response?.data?.message || 'Erro ao provisionar');
+      const status = e.response?.status;
+      const msg =
+        e.code === 'ECONNABORTED'
+          ? 'Tempo esgotado aguardando a OLT (mais de 5 min). Verifique o log e tente novamente.'
+          : status === 502 || status === 504
+            ? 'Servidor demorou para responder. A operacao pode ainda estar rodando na OLT.'
+            : e.response?.data?.message || e.response?.data?.error || 'Erro ao liberar ONU';
+      toast.error(msg);
     } finally {
       setProvisionLoading(false);
     }
@@ -243,10 +266,21 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
     try {
       const { data } = await removeOnu(contractId);
       setLog(data.output || data.error || '');
+
+      const removeOk = data.success || data.status === 'removed';
+      if (removeOk) {
+        toast.success(data.message || 'ONU removida com sucesso da OLT.');
+      } else {
+        const detail =
+          data.message ||
+          data.error ||
+          (data.output ? String(data.output).slice(-400) : '');
+        toast.error(detail || 'Falha na remocao da ONU');
+      }
+
       await loadOnu();
-      if (!data.success) alert(data.error || 'Falha na remocao');
     } catch (e: any) {
-      alert(e.response?.data?.message || 'Erro ao remover');
+      toast.error(e.response?.data?.message || 'Erro ao remover ONU');
     } finally {
       setRemoving(false);
     }
@@ -272,6 +306,11 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
   const online = statusData?.online;
   const signal = statusData?.signal ?? onu?.last_signal;
   const hasProvisioned = onu && onu.status === 'provisioned';
+  const hasOnuRecord = onu && onu.status !== 'removed';
+  const canRemoveOnu =
+    hasOnuRecord &&
+    onu.ont_id != null &&
+    ['provisioned', 'error', 'pending'].includes(onu.status);
   const canCheckSignal = onu && onu.ont_id != null;
 
   return (
@@ -279,10 +318,10 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
       <div>
         <h3 className="font-medium mb-4">FTTx / ONU</h3>
 
-        {hasProvisioned || canCheckSignal ? (
+        {hasOnuRecord && (hasProvisioned || canCheckSignal || onu.status === 'error' || onu.status === 'pending') ? (
           <div className="border border-gray-200 dark:border-gray-800 rounded-lg p-4 space-y-3">
             <p className="font-medium text-gray-700 dark:text-gray-300">
-              {hasProvisioned ? 'ONU provisionada' : 'ONU cadastrada'}
+              {hasProvisioned ? 'ONU provisionada' : onu.status === 'error' ? 'ONU com erro' : 'ONU cadastrada'}
             </p>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               <div>
@@ -342,7 +381,7 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
                   Atualizar Sinal
                 </button>
               )}
-              {hasProvisioned && (
+              {canRemoveOnu && (
                 <button
                   type="button"
                   onClick={handleRemove}
@@ -374,10 +413,15 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
                     <button
                       type="button"
                       onClick={() => handleAutofind(olt)}
-                      className="flex items-center gap-1 px-3 py-1.5 bg-[#DC2626] text-white rounded-lg text-xs hover:bg-red-700"
+                      disabled={autofindLoading}
+                      className="flex items-center gap-1 px-3 py-1.5 bg-[#DC2626] text-white rounded-lg text-xs hover:bg-red-700 disabled:opacity-50 disabled:cursor-not-allowed"
                     >
-                      <Search size={14} />
-                      Buscar ONU
+                      {autofindLoading && autofindOlt?.id === olt.id ? (
+                        <Loader2 size={14} className="animate-spin" />
+                      ) : (
+                        <Search size={14} />
+                      )}
+                      {autofindLoading && autofindOlt?.id === olt.id ? 'Buscando...' : 'Buscar ONU'}
                     </button>
                   </div>
                 ))}
@@ -531,9 +575,14 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
               <button type="button" onClick={() => setProvisionOpen(false)} className="px-4 py-2 text-sm border rounded-lg">Cancelar</button>
               <button type="button" onClick={handlePreview} className="px-4 py-2 text-sm border border-[#F97316] text-[#F97316] rounded-lg">Ver Preview do Script</button>
               <button type="button" onClick={handleProvision} disabled={provisionLoading} className="px-4 py-2 text-sm bg-[#DC2626] text-white rounded-lg disabled:opacity-50">
-                {provisionLoading ? 'Provisionando...' : 'Provisionar'}
+                {provisionLoading ? 'Provisionando na OLT...' : 'Provisionar'}
               </button>
             </div>
+            {provisionLoading && (
+              <p className="text-xs text-gray-500 mt-2 text-right">
+                Conectando via SSH na OLT. Pode levar ate 3 minutos — nao feche esta janela.
+              </p>
+            )}
           </div>
         </div>
       )}
@@ -548,9 +597,14 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
             <div className="flex justify-end gap-2">
               <button type="button" onClick={() => setPreviewOpen(false)} className="px-4 py-2 text-sm border rounded-lg">Fechar Preview</button>
               <button type="button" onClick={handleProvision} disabled={provisionLoading} className="px-4 py-2 text-sm bg-[#DC2626] text-white rounded-lg disabled:opacity-50">
-                {provisionLoading ? 'Provisionando...' : 'Provisionar'}
+                {provisionLoading ? 'Provisionando na OLT...' : 'Provisionar'}
               </button>
             </div>
+            {provisionLoading && (
+              <p className="text-xs text-gray-500 mt-2 text-right">
+                Conectando via SSH na OLT. Pode levar ate 3 minutos — nao feche esta janela.
+              </p>
+            )}
           </div>
         </div>
       )}

@@ -1,7 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { Loader2, Plus, ArrowLeft, Printer } from 'lucide-react';
+import { Loader2, Plus, ArrowLeft, Printer, CheckCircle2 } from 'lucide-react';
+import { captureInstallGeoPosition } from '@/lib/stock-install-geo.util';
 import api from '@/lib/api';
 import {
   getClientOccurrences,
@@ -20,7 +21,7 @@ import { openServiceOrderPrint, DEFAULT_SERVICES_DONE } from '../contracts/Servi
 
 type View = 'list' | 'occurrence' | 'os';
 
-const OS_REASONS = ['Instalação', 'Corretiva', 'Manutenção', 'Mudança de Endereço', 'Outros'];
+const OS_REASONS = ['Instalação', 'Corretiva', 'Manutenção', 'Mudança de Endereço', 'Recolhimento', 'Outros'];
 
 const CONTRACT_STATUS: Record<string, string> = {
   active: 'Ativo',
@@ -71,6 +72,8 @@ export default function ClientOccurrencesTab({
     vehicleKm: '',
   });
   const [soForm, setSoForm] = useState<any>(null);
+  const [geoSuccessNotice, setGeoSuccessNotice] = useState('');
+  const [geoNotice, setGeoNotice] = useState('');
 
   const loadContractData = useCallback(async (contractId: string) => {
     try {
@@ -125,6 +128,8 @@ export default function ClientOccurrencesTab({
       const r = await getOccurrenceServiceOrder(selectedOcc.id, soId);
       const so = r.data;
       setSelectedSo(so);
+      setGeoSuccessNotice('');
+      setGeoNotice('');
       setSoForm({
         reason: so.reason,
         complaint: so.complaint || '',
@@ -217,8 +222,10 @@ export default function ClientOccurrencesTab({
   const handleSaveOs = async () => {
     if (!selectedOcc || !selectedSo || !soForm) return;
     setSaving(true);
+    setGeoSuccessNotice('');
+    setGeoNotice('');
     try {
-      await updateOccurrenceServiceOrder(selectedOcc.id, selectedSo.id, {
+      const payload: Record<string, unknown> = {
         reason: soForm.reason,
         complaint: soForm.complaint,
         technicianId: soForm.technicianId || undefined,
@@ -232,7 +239,22 @@ export default function ClientOccurrencesTab({
         status: soForm.status,
         servicesDone: soForm.servicesDone,
         equipment: soForm.equipment,
-      });
+      };
+
+      if (selectedSo.status !== 'closed' && soForm.status === 'closed') {
+        const geo = await captureInstallGeoPosition(5000);
+        if (geo.latitude != null && geo.longitude != null) {
+          payload.completionLatitude = geo.latitude;
+          payload.completionLongitude = geo.longitude;
+          if (geo.succeeded) {
+            setGeoSuccessNotice('Localizacao de conclusao capturada com sucesso');
+          }
+        } else {
+          setGeoNotice('Localizacao de conclusao nao capturada. A OS sera fechada sem coordenadas.');
+        }
+      }
+
+      await updateOccurrenceServiceOrder(selectedOcc.id, selectedSo.id, payload);
       await openServiceOrder(selectedSo.id);
       alert('OS salva');
     } catch (e: any) {
@@ -341,6 +363,15 @@ export default function ClientOccurrencesTab({
             <button type="button" onClick={handleSaveOs} disabled={saving} className="px-4 py-2 bg-[#DC2626] text-white rounded-lg text-sm disabled:opacity-50">Salvar OS</button>
           </div>
         </div>
+        {geoSuccessNotice && (
+          <div className="flex items-center gap-2 rounded-lg border border-green-500/30 bg-green-500/10 px-3 py-2 text-sm text-green-400">
+            <CheckCircle2 size={16} />
+            {geoSuccessNotice}
+          </div>
+        )}
+        {geoNotice && (
+          <p className="text-xs text-amber-500/90">{geoNotice}</p>
+        )}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 bg-white dark:bg-[#111111] border rounded-xl p-5">
           <div><label className="block text-gray-500 mb-1">Motivo</label>
             <select value={soForm.reason} onChange={(e) => setSoForm({ ...soForm, reason: e.target.value })} className={inp}>
@@ -352,6 +383,18 @@ export default function ClientOccurrencesTab({
               <option value="in_progress">Em andamento</option>
               <option value="closed">Fechada</option>
             </select></div>
+          {selectedSo.completion_latitude != null && selectedSo.completion_longitude != null && (
+            <div className="md:col-span-2">
+              <a
+                href={`https://www.google.com/maps?q=${selectedSo.completion_latitude},${selectedSo.completion_longitude}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-sm text-[#DC2626] hover:underline"
+              >
+                Ver localizacao da conclusao no mapa
+              </a>
+            </div>
+          )}
           <div className="md:col-span-2"><label className="block text-gray-500 mb-1">Reclamação</label>
             <textarea value={soForm.complaint} onChange={(e) => setSoForm({ ...soForm, complaint: e.target.value })} rows={3} className={inp} /></div>
           <div><label className="block text-gray-500 mb-1">Técnico</label>

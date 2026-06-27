@@ -45,9 +45,15 @@ export default function PlanosServicoPage() {
                 <button onClick={() => handleToggle(plan.id)} className={`px-2 py-0.5 rounded text-xs font-medium ${plan.is_active ? 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-300' : 'bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-400'}`}>{plan.is_active ? 'Ativo' : 'Inativo'}</button>
               </div>
               {plan.description && <p className="text-xs text-gray-500 mb-2">{plan.description}</p>}
-              <div className="flex items-center gap-3 text-sm text-gray-600 dark:text-gray-400 mb-3">
-                <span>↓ {plan.download_mbps} Mbps</span>
-                <span>↑ {plan.upload_mbps} Mbps</span>
+              <div className="space-y-1 text-sm text-gray-600 dark:text-gray-400 mb-3">
+                <div className="flex justify-between">
+                  <span>Upload</span>
+                  <span className="font-medium text-gray-900 dark:text-gray-100">{plan.upload_mbps} Mbps</span>
+                </div>
+                <div className="flex justify-between">
+                  <span>Download</span>
+                  <span className="font-medium text-gray-900 dark:text-gray-100">{plan.download_mbps} Mbps</span>
+                </div>
               </div>
               <p className="text-xl font-bold text-gray-900 dark:text-gray-100 mb-2">R$ {Number(plan.price).toFixed(2).replace('.', ',')}<span className="text-sm font-normal text-gray-500">/mês</span></p>
               {plan.promo_enabled ? <PromoBadge promoPrice={plan.promo_price} promoMonths={plan.promo_months} /> : null}

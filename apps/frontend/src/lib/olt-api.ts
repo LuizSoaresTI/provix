@@ -24,12 +24,19 @@ export const getContractOnu = (contractId: string) =>
   api.get(`/isp/contracts/${contractId}/onu`);
 export const saveContractOnu = (contractId: string, data: Record<string, unknown>) =>
   api.post(`/isp/contracts/${contractId}/onu`, data);
+const OLT_SSH_TIMEOUT_MS = 300000;
+
 export const provisionOnu = (
   contractId: string,
   data: { template_id: number; onu_data: Record<string, unknown> },
-) => api.post(`/isp/contracts/${contractId}/onu/provision`, data);
+) =>
+  api.post(`/isp/contracts/${contractId}/onu/provision`, data, {
+    timeout: OLT_SSH_TIMEOUT_MS,
+  });
 export const removeOnu = (contractId: string) =>
-  api.post(`/isp/contracts/${contractId}/onu/remove`);
+  api.post(`/isp/contracts/${contractId}/onu/remove`, undefined, {
+    timeout: OLT_SSH_TIMEOUT_MS,
+  });
 export const checkOnuStatus = (contractId: string) =>
   api.get(`/isp/contracts/${contractId}/onu/status`);
 

@@ -1,284 +1,323 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
-import { Copy, Loader2 } from 'lucide-react';
-import api, {
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { FileText, Loader2, Receipt } from 'lucide-react';
+import InvoiceStatusBadge from '@/components/invoices/InvoiceStatusBadge';
+import CancelTituloModal from '@/components/clients/CancelTituloModal';
+import PaymentPromiseModal from '@/components/clients/PaymentPromiseModal';
+import PaymentPromiseBadge from '@/components/clients/PaymentPromiseBadge';
+import { BoletoPdfModal } from '@/components/clients/BoletoPdfModal';
+import { HybridBoletoModal } from '@/components/clients/HybridBoletoModal';
+import { InvoiceReceiptModal } from '@/components/clients/InvoiceReceiptModal';
+import { CarneModal } from '@/components/clients/CarneModal';
+import {
+  cancelTitulo,
+  deleteInvoice,
   generateClientBoleto,
   generateClientPix,
   generateHybridBoleto,
-  getAsaasConfig,
   getCarnePrintData,
-  getInternalConfig,
   getClientBilling,
+  getConfiguredGateways,
+  getInternalConfig,
   getInvoiceReceipt,
+  getActivePaymentPromises,
+  getPaymentPromiseSettings,
+  createPaymentPromise,
+  cancelPaymentPromise,
   manualPayInvoice,
   updateInvoiceDueDate,
+  emitirNfcom,
+  getNfcomByInvoice,
 } from '@/lib/api';
 import { printCarneCompleto } from '@/lib/carne-print';
-import { getUser } from '@/lib/auth';
-import { InvoiceReceiptModal, type ReceiptData } from '@/components/clients/InvoiceReceiptModal';
-import { HybridBoletoModal, type HybridBoletoData } from '@/components/clients/HybridBoletoModal';
-import { CarneModal } from '@/components/clients/CarneModal';
+import { useToast } from '@/components/ui/Toast';
+
+type Contract = {
+  id: string | number;
+  plan_name?: string;
+  status?: string;
+  pppoe_username?: string;
+  gateway?: string | null;
+};
 
 type Invoice = {
   id: string | number;
   contract_id: string | number;
-  plan_name: string;
-  total: number;
+  reference_month?: string;
+  amount: number | string;
+  total: number | string;
   due_date: string;
   status: string;
   paid_at?: string;
   paid_by?: string;
-  gateway?: 'efi' | 'asaas' | 'internal' | string;
-  payment_method?: string;
-  gateway_charge_id?: string;
-  pix_qrcode?: string;
-  pix_qrcode_image?: string;
-  boleto_barcode?: string;
-  boleto_link?: string;
+  gateway?: string | null;
+  payment_method?: string | null;
+  gateway_charge_id?: string | null;
+  pix_qrcode?: string | null;
+  pix_qrcode_image?: string | null;
+  boleto_barcode?: string | null;
+  boleto_link?: string | null;
+  boleto_pdf?: string | null;
+  cancelled_at?: string;
+  cancelled_by?: string;
+  cancellation_reason?: string;
+  plan_name?: string;
   contract_status?: string;
+  contract_gateway?: string | null;
+};
+
+type TituloSection = 'aberto' | 'pagos' | 'cancelados';
+
+type ActivePromise = {
+  id: number;
+  invoice_id: number;
+  contract_id: number;
+  promised_date: string;
+  status: string;
+};
+
+type NfcomInvoiceRow = {
+  id?: number;
+  status?: string;
+  erro_mensagem?: string | null;
+  xmotivo?: string;
+  autorizada?: boolean;
+  nfcom_id?: number;
 };
 
 type Props = {
   clientId: string;
   clientName: string;
-  contracts: { id: string | number; plan_name?: string; status?: string; pppoe_username?: string }[];
+  contracts: Contract[];
 };
 
-const fmt = (v: number) =>
-  new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(v);
+const fmt = (v: number | string) =>
+  new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(+v);
 
-const shortId = (id: string | number) => String(id).slice(0, 8);
+const fmtDate = (d?: string) => (d ? new Date(d).toLocaleDateString('pt-BR') : '—');
 
-function statusBadge(status: string) {
-  const map: Record<string, string> = {
-    pending: 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-300',
-    paid: 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-300',
-    overdue: 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-300',
-    cancelled: 'bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-400',
-  };
-  const labels: Record<string, string> = {
-    pending: 'Pendente',
-    paid: 'Pago',
-    overdue: 'Vencida',
-    cancelled: 'Cancelada',
-  };
-  return (
-    <span className={`px-2 py-0.5 rounded text-xs font-medium ${map[status] || map.pending}`}>
-      {labels[status] || status}
-    </span>
-  );
+const MESES_REF = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
+
+const fmtRefMonth = (ref?: string) => {
+  if (!ref) return '—';
+  const ym = ref.slice(0, 7);
+  const [y, m] = ym.split('-');
+  const idx = parseInt(m, 10) - 1;
+  return idx >= 0 && idx < 12 ? `${MESES_REF[idx]}/${y}` : ym;
+};
+
+const SECTION_TABS: { id: TituloSection; label: string }[] = [
+  { id: 'aberto', label: 'Em Aberto' },
+  { id: 'pagos', label: 'Pagos' },
+  { id: 'cancelados', label: 'Cancelados' },
+];
+
+function pickGatewayForContract(
+  contractId: string | number | null | undefined,
+  contracts: Contract[],
+  flags: { internal: boolean; efi: boolean; asaas: boolean; sicoob: boolean },
+  contractGatewayHint?: string | null,
+): string {
+  const contract = contractId
+    ? contracts.find((c) => String(c.id) === String(contractId))
+    : contracts[0];
+  const gw = contract?.gateway || contractGatewayHint;
+
+  // Portador do contrato tem prioridade absoluta — nao depende de flags carregadas
+  if (gw === 'sicoob' || gw === 'efi' || gw === 'asaas' || gw === 'internal') {
+    return gw;
+  }
+
+  if (flags.sicoob) return 'sicoob';
+  if (flags.efi) return 'efi';
+  if (flags.asaas) return 'asaas';
+  if (flags.internal) return 'internal';
+  return 'sicoob';
+}
+
+function hasCobrancaGerada(inv: Invoice): boolean {
+  return Boolean(inv.gateway_charge_id || inv.pix_qrcode || inv.boleto_barcode || inv.boleto_pdf);
+}
+
+function hasBoletoPdf(inv: Invoice): boolean {
+  return Boolean(inv.boleto_pdf || inv.boleto_link);
+}
+
+function isOpenInvoice(status: string): boolean {
+  return status === 'pending' || status === 'overdue' || status === 'open';
 }
 
 export default function ClientBillingTab({ clientId, clientName, contracts }: Props) {
+  const router = useRouter();
+  const toast = useToast();
+  const [section, setSection] = useState<TituloSection>('aberto');
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [loading, setLoading] = useState(true);
   const [contractFilter, setContractFilter] = useState('');
+  const [gateway, setGateway] = useState('internal');
   const [efiOk, setEfiOk] = useState(false);
   const [asaasOk, setAsaasOk] = useState(false);
+  const [sicoobOk, setSicoobOk] = useState(false);
   const [internalOk, setInternalOk] = useState(false);
-  const [internalConfig, setInternalConfig] = useState<{
-    pix_key?: string;
-    merchant_name?: string;
-  } | null>(null);
-  const [gateway, setGateway] = useState<'efi' | 'asaas' | 'internal'>('internal');
   const [busy, setBusy] = useState(false);
-  const [copied, setCopied] = useState('');
-  const [pixModal, setPixModal] = useState<Invoice | null>(null);
-  const [boletoModal, setBoletoModal] = useState<Invoice | null>(null);
-  const [payModal, setPayModal] = useState<Invoice | null>(null);
-  const [dueModal, setDueModal] = useState<Invoice | null>(null);
-  const [paidAt, setPaidAt] = useState(new Date().toISOString().split('T')[0]);
-  const [newDueDate, setNewDueDate] = useState('');
-  const [selectedInvoiceId, setSelectedInvoiceId] = useState('');
-  const [receiptData, setReceiptData] = useState<ReceiptData | null>(null);
-  const [showReceipt, setShowReceipt] = useState(false);
-  const [hybridBoletoData, setHybridBoletoData] = useState<HybridBoletoData | null>(null);
-  const [carneModal, setCarneModal] = useState(false);
+  const [hybridData, setHybridData] = useState<any>(null);
+  const [receiptData, setReceiptData] = useState<any>(null);
+  const [carneOpen, setCarneOpen] = useState(false);
+  const [cancelTarget, setCancelTarget] = useState<Invoice | null>(null);
+  const [boletoTarget, setBoletoTarget] = useState<Invoice | null>(null);
+  const [promiseTarget, setPromiseTarget] = useState<Invoice | null>(null);
+  const [activePromises, setActivePromises] = useState<Record<string, ActivePromise>>({});
+  const [promiseMaxDays, setPromiseMaxDays] = useState(5);
+  const [selectedInvoiceId, setSelectedInvoiceId] = useState<string | number | null>(null);
+  const [nfcomStatus, setNfcomStatus] = useState<Record<number, NfcomInvoiceRow | null>>({});
+  const [nfcomBusyId, setNfcomBusyId] = useState<number | null>(null);
 
-  const role = getUser()?.role;
-  const canFinancial = role === 'admin' || role === 'financial';
+  const gatewayFlags = useMemo(
+    () => ({ internal: internalOk, efi: efiOk, asaas: asaasOk, sicoob: sicoobOk }),
+    [internalOk, efiOk, asaasOk, sicoobOk],
+  );
+
+  const loadPromises = useCallback(() => {
+    getActivePaymentPromises()
+      .then((r) => {
+        const map: Record<string, ActivePromise> = {};
+        (Array.isArray(r.data) ? r.data : []).forEach((p: ActivePromise) => {
+          map[String(p.invoice_id)] = p;
+        });
+        setActivePromises(map);
+      })
+      .catch(() => setActivePromises({}));
+  }, []);
 
   const load = useCallback(() => {
     setLoading(true);
     getClientBilling(clientId, contractFilter || undefined)
-      .then((r) => setInvoices(r.data))
+      .then((r) => setInvoices(r.data || []))
       .catch(() => setInvoices([]))
       .finally(() => setLoading(false));
   }, [clientId, contractFilter]);
 
-  useEffect(() => {
+  const refreshAll = useCallback(() => {
     load();
-    Promise.all([
-      api.get('/isp/gateways/efi/config').catch(() => ({ data: null })),
-      getAsaasConfig().catch(() => ({ data: null })),
-      getInternalConfig().catch(() => ({ data: null })),
-    ]).then(([efi, asaas, internal]) => {
-      const hasEfi = !!efi.data;
-      const hasAsaas = !!asaas.data;
-      const hasInternal = !!internal.data;
-      setEfiOk(hasEfi);
-      setAsaasOk(hasAsaas);
-      setInternalOk(hasInternal);
-      setInternalConfig(internal.data);
-      if (hasInternal) setGateway('internal');
-      else if (hasEfi) setGateway('efi');
-      else if (hasAsaas) setGateway('asaas');
+    loadPromises();
+  }, [load, loadPromises]);
+
+  useEffect(() => {
+    refreshAll();
+  }, [refreshAll]);
+
+  const loadNfcomStatus = useCallback((invoiceList: Invoice[]) => {
+    const abertas = invoiceList.filter((i) => isOpenInvoice(i.status));
+    if (!abertas.length) {
+      setNfcomStatus({});
+      return;
+    }
+    Promise.all(
+      abertas.map((inv) =>
+        getNfcomByInvoice(Number(inv.id))
+          .then((r) => ({ invoiceId: Number(inv.id), notas: r.data || [] }))
+          .catch(() => ({ invoiceId: Number(inv.id), notas: [] as NfcomInvoiceRow[] })),
+      ),
+    ).then((results) => {
+      const statusMap: Record<number, NfcomInvoiceRow | null> = {};
+      results.forEach(({ invoiceId, notas }) => {
+        const notasArr = Array.isArray(notas) ? notas : [];
+        statusMap[invoiceId] =
+          notasArr.find((n) => n.status === 'autorizada') || notasArr[0] || null;
+      });
+      setNfcomStatus(statusMap);
     });
-  }, [load]);
+  }, []);
 
-  const copyText = (text: string, key: string) => {
-    navigator.clipboard.writeText(text);
-    setCopied(key);
-    setTimeout(() => setCopied(''), 2000);
-  };
+  useEffect(() => {
+    if (!loading) {
+      loadNfcomStatus(invoices);
+    }
+  }, [invoices, loading, loadNfcomStatus]);
 
-  const isChargeable = (inv: Invoice) =>
-    inv.status !== 'paid' && inv.status !== 'cancelled';
+  useEffect(() => {
+    getPaymentPromiseSettings()
+      .then((r) => setPromiseMaxDays(Number(r.data?.promise_max_days) || 5))
+      .catch(() => setPromiseMaxDays(5));
+  }, []);
 
-  const chargeableInvoices = invoices.filter(isChargeable);
+  useEffect(() => {
+    Promise.all([getConfiguredGateways(), getInternalConfig()])
+      .then(([cfg, internal]) => {
+        const list: { value: string; label: string }[] = Array.isArray(cfg.data)
+          ? cfg.data
+          : cfg.data?.gateways || [];
+        const hasEfi = list.some((g) => g.value === 'efi');
+        const hasAsaas = list.some((g) => g.value === 'asaas');
+        const hasSicoob = list.some((g) => g.value === 'sicoob');
+        const hasInternal =
+          list.some((g) => g.value === 'internal') ||
+          Boolean(internal.data?.pix_key || internal.data?.enabled);
+        setEfiOk(hasEfi);
+        setAsaasOk(hasAsaas);
+        setSicoobOk(hasSicoob);
+        setInternalOk(hasInternal);
+        const gw = pickGatewayForContract(contractFilter || contracts[0]?.id, contracts, {
+          internal: hasInternal,
+          efi: hasEfi,
+          asaas: hasAsaas,
+          sicoob: hasSicoob,
+        });
+        setGateway(gw);
+      })
+      .catch(() => {});
+  }, [contractFilter, contracts]);
+
+  const filteredInvoices = useMemo(() => {
+    if (section === 'pagos') return invoices.filter((i) => i.status === 'paid');
+    if (section === 'cancelados') return invoices.filter((i) => i.status === 'cancelled');
+    return invoices.filter((i) => isOpenInvoice(i.status));
+  }, [invoices, section]);
+
+  const sectionCounts = useMemo(
+    () => ({
+      aberto: invoices.filter((i) => isOpenInvoice(i.status)).length,
+      pagos: invoices.filter((i) => i.status === 'paid').length,
+      cancelados: invoices.filter((i) => i.status === 'cancelled').length,
+    }),
+    [invoices],
+  );
+
+  const chargeableInvoices = filteredInvoices.filter((i) => isOpenInvoice(i.status));
 
   const selectedInvoice =
     chargeableInvoices.find((i) => String(i.id) === String(selectedInvoiceId)) ||
     chargeableInvoices[0] ||
     null;
 
-  const gatewayReady =
-    (gateway === 'internal' && internalOk) ||
-    (gateway === 'efi' && efiOk) ||
-    (gateway === 'asaas' && asaasOk);
+  const selectedContractGateway = selectedInvoice
+    ? pickGatewayForContract(
+        selectedInvoice.contract_id,
+        contracts,
+        gatewayFlags,
+        selectedInvoice.contract_gateway,
+      )
+    : pickGatewayForContract(
+        contractFilter || contracts[0]?.id,
+        contracts,
+        gatewayFlags,
+        contracts[0]?.gateway,
+      );
+
+  const isBankGateway = (gw: string) => ['sicoob', 'efi', 'asaas'].includes(gw);
 
   useEffect(() => {
-    if (!chargeableInvoices.length) {
-      setSelectedInvoiceId('');
-      return;
-    }
-    setSelectedInvoiceId((prev) =>
-      chargeableInvoices.some((i) => String(i.id) === String(prev))
-        ? prev
-        : String(chargeableInvoices[0].id),
+    if (!contracts.length) return;
+    const gw = pickGatewayForContract(
+      selectedInvoice?.contract_id || contractFilter || contracts[0]?.id,
+      contracts,
+      gatewayFlags,
+      selectedInvoice?.contract_gateway || contracts[0]?.gateway,
     );
-  }, [invoices, contractFilter]);
-
-  const handleGeneratePix = async (invoice?: Invoice) => {
-    const target = invoice || selectedInvoice;
-    if (!target) {
-      alert('Nenhuma fatura em aberto para gerar cobranca');
-      return;
-    }
-    setBusy(true);
-    try {
-      const res = await generateClientPix(clientId, { invoice_id: target.id, gateway });
-      setPixModal({
-        ...target,
-        gateway,
-        payment_method: 'pix',
-        gateway_charge_id: res.data.tx_id,
-        pix_qrcode: res.data.qrcode,
-        pix_qrcode_image: res.data.qrcode_image,
-      });
-      load();
-    } catch (e: any) {
-      alert(e.response?.data?.message || 'Erro ao gerar PIX');
-    }
-    setBusy(false);
-  };
-
-  const handleGenerateBoleto = async (invoice?: Invoice) => {
-    const target = invoice || selectedInvoice;
-    if (!target) {
-      alert('Nenhuma fatura em aberto para gerar cobranca');
-      return;
-    }
-    if (gateway === 'internal') {
-      alert('Cobranca Interna suporta apenas PIX');
-      return;
-    }
-    setBusy(true);
-    try {
-      await generateClientBoleto(clientId, { invoice_id: target.id, gateway });
-      load();
-    } catch (e: any) {
-      alert(e.response?.data?.message || 'Erro ao gerar boleto');
-    }
-    setBusy(false);
-  };
-
-  const handleManualPay = async () => {
-    if (!payModal) return;
-    setBusy(true);
-    try {
-      await manualPayInvoice(clientId, payModal.id, paidAt);
-      setPayModal(null);
-      load();
-    } catch (e: any) {
-      alert(e.response?.data?.message || 'Erro na baixa');
-    }
-    setBusy(false);
-  };
-
-  const handleUpdateDue = async () => {
-    if (!dueModal || !newDueDate) return;
-    setBusy(true);
-    try {
-      await updateInvoiceDueDate(clientId, dueModal.id, newDueDate);
-      setDueModal(null);
-      load();
-    } catch (e: any) {
-      alert(e.response?.data?.message || 'Erro ao atualizar vencimento');
-    }
-    setBusy(false);
-  };
-
-  const hasCharge = (inv: Invoice) =>
-    !!(inv.gateway_charge_id || inv.pix_qrcode || inv.boleto_barcode);
-
-  const chargeBadge = (inv: Invoice) => {
-    if (inv.status === 'paid') {
-      const label = inv.payment_method === 'boleto' ? 'Boleto pago' : 'PIX pago';
-      return (
-        <span className="px-2 py-0.5 rounded text-xs font-medium bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-300">
-          {label}
-        </span>
-      );
-    }
-    if (inv.payment_method === 'boleto' && (inv.boleto_barcode || inv.gateway_charge_id)) {
-      return (
-        <span className="px-2 py-0.5 rounded text-xs font-medium bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-300">
-          Boleto gerado
-        </span>
-      );
-    }
-    if (inv.payment_method === 'pix' && (inv.pix_qrcode || inv.gateway_charge_id)) {
-      return (
-        <span className="px-2 py-0.5 rounded text-xs font-medium bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-300">
-          PIX gerado
-        </span>
-      );
-    }
-    return <span className="text-gray-400">—</span>;
-  };
-
-  const handleGenerateHybridBoleto = async (invoice?: Invoice) => {
-    const target = invoice || selectedInvoice;
-    if (!target) {
-      alert('Nenhuma fatura em aberto para gerar boleto');
-      return;
-    }
-    if (!internalOk) {
-      alert('Configure a Cobranca Interna em Gateway antes de gerar o boleto PIX');
-      return;
-    }
-    setBusy(true);
-    try {
-      const { data } = await generateHybridBoleto(clientId, target.id);
-      setHybridBoletoData(data);
-      load();
-    } catch (e: any) {
-      alert(e.response?.data?.message || 'Erro ao gerar boleto PIX');
-    }
-    setBusy(false);
-  };
+    setGateway(gw);
+  }, [selectedInvoice, contractFilter, contracts, gatewayFlags]);
 
   const resolveCarneContractId = () => {
     if (contractFilter) return String(contractFilter);
@@ -286,496 +325,668 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
     return '';
   };
 
+  const handleGeneratePix = async (invoice?: Invoice) => {
+    const target = invoice || selectedInvoice;
+    if (!target) {
+      alert('Nenhum titulo em aberto selecionado');
+      return;
+    }
+    const gw = pickGatewayForContract(
+      target.contract_id,
+      contracts,
+      gatewayFlags,
+      target.contract_gateway,
+    );
+    setBusy(true);
+    try {
+      await generateClientPix(clientId, { invoice_id: target.id, gateway: gw });
+      refreshAll();
+    } catch (err: unknown) {
+      const error = err as { response?: { data?: { message?: string } } };
+      alert(error.response?.data?.message || 'Erro ao gerar PIX');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleGenerateBoleto = async (invoice?: Invoice) => {
+    const target = invoice || selectedInvoice;
+    if (!target) {
+      alert('Nenhum titulo em aberto selecionado');
+      return;
+    }
+    const gw = pickGatewayForContract(
+      target.contract_id,
+      contracts,
+      gatewayFlags,
+      target.contract_gateway,
+    );
+    if (gw === 'internal') {
+      alert('Este contrato usa Cobranca Interna. Use Boleto PIX (Interno).');
+      return;
+    }
+    setBusy(true);
+    try {
+      await generateClientBoleto(clientId, { invoice_id: target.id, gateway: gw });
+      refreshAll();
+    } catch (err: unknown) {
+      const error = err as { response?: { data?: { message?: string } } };
+      alert(error.response?.data?.message || 'Erro ao gerar boleto');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleGenerateHybridBoleto = async (invoice?: Invoice) => {
+    const target = invoice || selectedInvoice;
+    if (!target) {
+      alert('Nenhum titulo em aberto para gerar boleto');
+      return;
+    }
+    const gw = pickGatewayForContract(
+      target.contract_id,
+      contracts,
+      gatewayFlags,
+      target.contract_gateway,
+    );
+    if (gw !== 'internal') {
+      alert('Este contrato usa portador bancario. Use Gerar Boleto do portador.');
+      return;
+    }
+    setBusy(true);
+    try {
+      const { data } = await generateHybridBoleto(clientId, target.id);
+      setHybridData(data);
+      refreshAll();
+    } catch (err: unknown) {
+      const error = err as { response?: { data?: { message?: string } } };
+      alert(error.response?.data?.message || 'Erro ao gerar boleto interno');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleManualPay = async (invoice: Invoice) => {
+    if (!confirm(`Confirmar baixa manual do titulo #${invoice.id}?`)) return;
+    setBusy(true);
+    try {
+      await manualPayInvoice(clientId, invoice.id);
+      refreshAll();
+    } catch (err: unknown) {
+      const error = err as { response?: { data?: { message?: string } } };
+      alert(error.response?.data?.message || 'Erro na baixa manual');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleUpdateDueDate = async (invoice: Invoice) => {
+    const newDate = prompt('Novo vencimento (AAAA-MM-DD):', invoice.due_date?.slice(0, 10));
+    if (!newDate) return;
+    setBusy(true);
+    try {
+      await updateInvoiceDueDate(clientId, invoice.id, newDate);
+      refreshAll();
+    } catch (err: unknown) {
+      const error = err as { response?: { data?: { message?: string } } };
+      alert(error.response?.data?.message || 'Erro ao alterar vencimento');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCancelTitulo = async (reason: string) => {
+    if (!cancelTarget) return;
+    const result = await cancelTitulo(clientId, cancelTarget.id, reason);
+    if (result.data?.gateway_warning) {
+      alert(
+        `Titulo cancelado no sistema.\n\nAviso do portador: ${result.data.gateway_warning}`,
+      );
+    }
+    setCancelTarget(null);
+    refreshAll();
+  };
+
+  const handleCreatePromise = async (promisedDate: string) => {
+    if (!promiseTarget) return;
+    await createPaymentPromise({
+      invoice_id: Number(promiseTarget.id),
+      promised_date: promisedDate,
+    });
+    setPromiseTarget(null);
+    refreshAll();
+  };
+
+  const handleCancelPromise = async (promiseId: number) => {
+    if (!confirm('Cancelar promessa de pagamento deste titulo?')) return;
+    setBusy(true);
+    try {
+      await cancelPaymentPromise(promiseId);
+      refreshAll();
+    } catch (err: unknown) {
+      const error = err as { response?: { data?: { message?: string } } };
+      alert(error.response?.data?.message || 'Erro ao cancelar promessa');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeleteDraft = async (invoice: Invoice) => {
+    if (!confirm(`Excluir titulo #${invoice.id} (sem cobranca gerada)?`)) return;
+    setBusy(true);
+    try {
+      await deleteInvoice(clientId, invoice.id);
+      refreshAll();
+    } catch (err: unknown) {
+      const error = err as { response?: { data?: { message?: string } } };
+      alert(error.response?.data?.message || 'Erro ao excluir titulo');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleOpenReceipt = async (invoice: Invoice) => {
+    setBusy(true);
+    try {
+      const { data } = await getInvoiceReceipt(clientId, invoice.id);
+      setReceiptData(data);
+    } catch (err: unknown) {
+      const error = err as { response?: { data?: { message?: string } } };
+      alert(error.response?.data?.message || 'Erro ao carregar comprovante');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handlePrintCarne = async () => {
     const contractId = resolveCarneContractId();
     if (!contractId) {
-      alert('Selecione um contrato no filtro para imprimir o carne');
+      alert('Selecione um contrato para imprimir o carne');
       return;
     }
     setBusy(true);
     try {
       const { data } = await getCarnePrintData(contractId);
-      const boletos = (data.parcelas || []).map((p: any, idx: number) => ({
+      const cover = data.cover;
+      const parcelasPix = data.parcelas || [];
+      if (!cover || !parcelasPix.length) {
+        alert('Nenhuma parcela de carne encontrada para este contrato');
+        return;
+      }
+      const boletos = parcelasPix.map((p: any, idx: number) => ({
         invoice_id: p.invoice_id,
-        client_name: data.cover.client_name,
-        client_document: data.cover.client_document,
-        plan_name: data.cover.plan_name,
+        client_name: cover.client_name,
+        client_document: cover.client_document,
+        plan_name: cover.plan_name,
         amount: p.amount,
         due_date: p.due_date,
         pix_qrcode: p.pix_qrcode,
         pix_qrcode_image: p.pix_qrcode_image,
-        provider_trade_name: data.cover.provider_trade_name,
-        provider_name: data.cover.provider_name,
-        provider_cnpj: data.cover.provider_cnpj,
-        provider_phone: data.cover.provider_phone,
-        provider_logo: data.cover.provider_logo,
+        provider_trade_name: cover.provider_trade_name,
+        provider_name: cover.provider_name,
+        provider_cnpj: cover.provider_cnpj,
+        provider_phone: cover.provider_phone,
+        provider_logo: cover.provider_logo,
         parcela_numero: idx + 1,
       }));
-      printCarneCompleto(clientName, data.cover, boletos);
-    } catch (e: any) {
-      alert(e.response?.data?.message || 'Erro ao preparar impressao do carne');
+      printCarneCompleto(clientName, cover, boletos);
+    } catch (err: unknown) {
+      const error = err as { response?: { data?: { message?: string } } };
+      alert(error.response?.data?.message || 'Erro ao imprimir carne');
+    } finally {
+      setBusy(false);
     }
-    setBusy(false);
   };
 
-  const handleViewReceipt = async (invoiceId: string | number) => {
-    setBusy(true);
-    try {
-      const { data } = await getInvoiceReceipt(clientId, invoiceId);
-      setReceiptData(data);
-      setShowReceipt(true);
-    } catch (e: any) {
-      alert(e.response?.data?.message || 'Erro ao carregar comprovante');
-    }
-    setBusy(false);
-  };
-
-  const inp =
-    'px-3 py-2 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-sm';
+  const carneContractId = resolveCarneContractId();
 
   return (
     <div>
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
-        <h3 className="font-semibold">Financeiro — {clientName}</h3>
-        <div className="flex flex-wrap gap-2 items-center">
-          {(efiOk || asaasOk || internalOk) && (
-            <select
-              value={gateway}
-              onChange={(e) => setGateway(e.target.value as 'efi' | 'asaas' | 'internal')}
-              className={`${inp} text-sm`}
-            >
-              {internalOk && <option value="internal">Cobranca Interna</option>}
-              {efiOk && <option value="efi">Efi</option>}
-              {asaasOk && <option value="asaas">Asaas</option>}
-            </select>
-          )}
-          {chargeableInvoices.length > 0 && (
-            <select
-              value={selectedInvoice?.id || ''}
-              onChange={(e) => setSelectedInvoiceId(e.target.value)}
-              className={`${inp} text-sm min-w-[180px]`}
-            >
-              {chargeableInvoices.map((inv) => (
-                <option key={inv.id} value={inv.id}>
-                  {new Date(inv.due_date).toLocaleDateString('pt-BR')} — {fmt(+inv.total)}
-                </option>
-              ))}
-            </select>
-          )}
-          <button
-            onClick={() => handleGeneratePix()}
-            disabled={busy || !selectedInvoice || !gatewayReady || (selectedInvoice && hasCharge(selectedInvoice))}
-            className="px-3 py-2 bg-[#DC2626] hover:bg-[#B91C1C] text-white rounded-lg text-sm font-medium disabled:opacity-50"
-          >
-            Gerar PIX
-          </button>
-          {internalOk && (
-            <button
-              onClick={() => handleGenerateHybridBoleto()}
-              disabled={busy || !selectedInvoice}
-              className="px-3 py-2 border border-[#DC2626] text-[#DC2626] rounded-lg text-sm font-medium disabled:opacity-50"
-            >
-              Gerar Boleto PIX
-            </button>
-          )}
-          {internalOk && contracts.length > 0 && (
-            <>
-              <button
-                onClick={() => {
-                  if (!resolveCarneContractId()) {
-                    alert('Selecione um contrato no filtro para gerar o carne');
-                    return;
-                  }
-                  setCarneModal(true);
-                }}
-                disabled={busy}
-                className="px-3 py-2 border border-[#DC2626] text-[#DC2626] rounded-lg text-sm font-medium disabled:opacity-50"
-              >
-                Gerar Carne
-              </button>
-              <button
-                onClick={handlePrintCarne}
-                disabled={busy}
-                className="px-3 py-2 bg-[#DC2626] hover:bg-[#B91C1C] text-white rounded-lg text-sm font-medium disabled:opacity-50"
-              >
-                Imprimir Carne (com capa)
-              </button>
-            </>
-          )}
-          {canFinancial && gateway !== 'internal' && (efiOk || asaasOk) && (
-            <button
-              onClick={() => handleGenerateBoleto()}
-              disabled={busy || !selectedInvoice || !gatewayReady}
-              className="px-3 py-2 border border-[#DC2626] text-[#DC2626] rounded-lg text-sm font-medium disabled:opacity-50"
-            >
-              Gerar Boleto
-            </button>
-          )}
-        </div>
-        {!loading && chargeableInvoices.length === 0 && (
-          <p className="text-xs text-gray-500 mt-2">
-            Nenhuma fatura em aberto. Gere faturas no modulo Financeiro para habilitar cobranca.
+      <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h3 className="font-semibold">Titulos</h3>
+          <p className="text-sm text-gray-500">
+            Contas a receber do cliente — em aberto, pagos e cancelados
           </p>
-        )}
-      </div>
-
-      <div className="mb-4">
-        <label className="block text-sm text-gray-500 mb-1">Filtrar por contrato</label>
+        </div>
         <select
           value={contractFilter}
           onChange={(e) => setContractFilter(e.target.value)}
-          className={`${inp} max-w-md`}
+          className="rounded-lg border border-gray-200 bg-transparent px-3 py-2 text-sm dark:border-gray-700"
         >
-          <option value="">Todos</option>
+          <option value="">Todos os contratos</option>
           {contracts.map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.id} - {c.pppoe_username || '—'}
+            <option key={c.id} value={String(c.id)}>
+              #{c.id} — {c.plan_name || 'Plano'}
             </option>
           ))}
         </select>
       </div>
 
+      <div className="mb-4 flex flex-wrap gap-2">
+        {SECTION_TABS.map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            onClick={() => setSection(tab.id)}
+            className={`rounded-lg px-4 py-2 text-sm font-medium transition-colors ${
+              section === tab.id
+                ? 'bg-[#DC2626] text-white'
+                : 'border border-gray-200 text-gray-600 hover:border-[#F97316] hover:text-[#F97316] dark:border-gray-700 dark:text-gray-300'
+            }`}
+          >
+            {tab.label}
+            <span className="ml-2 opacity-80">({sectionCounts[tab.id]})</span>
+          </button>
+        ))}
+      </div>
+
+      {section === 'aberto' && (
+        <div className="mb-4 flex flex-wrap items-center gap-2">
+          <select
+            value={gateway}
+            onChange={(e) => setGateway(e.target.value)}
+            className="rounded-lg border border-gray-200 bg-transparent px-3 py-2 text-sm dark:border-gray-700"
+          >
+            {internalOk && <option value="internal">Cobranca Interna</option>}
+            {efiOk && <option value="efi">Efi (Gerencianet)</option>}
+            {asaasOk && <option value="asaas">Asaas</option>}
+            {sicoobOk && <option value="sicoob">Sicoob</option>}
+          </select>
+          <button
+            type="button"
+            onClick={() => handleGeneratePix()}
+            disabled={busy || !selectedInvoice}
+            className="rounded-lg bg-[#DC2626] px-3 py-2 text-sm font-medium text-white hover:bg-[#B91C1C] disabled:opacity-50"
+          >
+            Gerar PIX
+          </button>
+          {selectedContractGateway === 'internal' && internalOk && (
+            <button
+              type="button"
+              onClick={() => handleGenerateHybridBoleto()}
+              disabled={busy || !selectedInvoice}
+              className="rounded-lg border border-[#DC2626] px-3 py-2 text-sm font-medium text-[#DC2626] disabled:opacity-50"
+            >
+              Boleto PIX (Interno)
+            </button>
+          )}
+          {isBankGateway(selectedContractGateway) && (
+            <button
+              type="button"
+              onClick={() => handleGenerateBoleto()}
+              disabled={busy || !selectedInvoice}
+              className="rounded-lg border border-[#DC2626] px-3 py-2 text-sm font-medium text-[#DC2626] disabled:opacity-50"
+            >
+              Gerar Boleto {selectedContractGateway === 'sicoob' ? 'Sicoob' : selectedContractGateway.toUpperCase()}
+            </button>
+          )}
+          {carneContractId && (
+            <>
+              <button
+                type="button"
+                onClick={() => setCarneOpen(true)}
+                className="rounded-lg border border-gray-200 px-3 py-2 text-sm dark:border-gray-700"
+              >
+                Gerar Carne
+              </button>
+              <button
+                type="button"
+                onClick={handlePrintCarne}
+                disabled={busy}
+                className="rounded-lg border border-gray-200 px-3 py-2 text-sm dark:border-gray-700"
+              >
+                Imprimir Carne
+              </button>
+            </>
+          )}
+        </div>
+      )}
+
       {loading ? (
-        <div className="flex justify-center py-8">
-          <Loader2 className="animate-spin text-[#DC2626]" />
+        <div className="flex justify-center py-12">
+          <Loader2 className="animate-spin text-gray-400" size={24} />
+        </div>
+      ) : filteredInvoices.length === 0 ? (
+        <div className="rounded-xl border border-gray-200 bg-white px-6 py-10 text-center text-sm text-gray-500 dark:border-gray-800 dark:bg-[#111111]">
+          Nenhum titulo nesta secao.
         </div>
       ) : (
-        <div className="bg-white dark:bg-[#111111] border border-gray-200 dark:border-gray-800 rounded-xl overflow-x-auto">
-          <table className="w-full text-sm min-w-[720px]">
+        <div className="overflow-x-auto rounded-xl border border-gray-200 bg-white dark:border-gray-800 dark:bg-[#111111]">
+          <table className="w-full min-w-[900px] text-sm">
             <thead>
               <tr className="border-b border-gray-200 dark:border-gray-800">
-                <th className="text-left p-3 text-gray-500 font-medium">Vencimento</th>
-                <th className="text-left p-3 text-gray-500 font-medium">Plano</th>
-                <th className="text-right p-3 text-gray-500 font-medium">Valor</th>
-                <th className="text-left p-3 text-gray-500 font-medium">Status</th>
-                <th className="text-left p-3 text-gray-500 font-medium">Cobranca</th>
-                <th className="text-left p-3 text-gray-500 font-medium">Acoes</th>
+                <th className="p-3 text-left font-medium text-gray-500">Titulo</th>
+                <th className="p-3 text-left font-medium text-gray-500">Contrato</th>
+                <th className="p-3 text-left font-medium text-gray-500">Vencimento</th>
+                <th className="p-3 text-left font-medium text-gray-500">Valor</th>
+                <th className="p-3 text-left font-medium text-gray-500">Portador</th>
+                <th className="p-3 text-left font-medium text-gray-500">Status</th>
+                {section === 'pagos' && (
+                  <th className="p-3 text-left font-medium text-gray-500">Pago em</th>
+                )}
+                {section === 'cancelados' && (
+                  <>
+                    <th className="p-3 text-left font-medium text-gray-500">Cancelado em</th>
+                    <th className="p-3 text-left font-medium text-gray-500">Motivo</th>
+                  </>
+                )}
+                <th className="p-3 text-right font-medium text-gray-500">Acoes</th>
               </tr>
             </thead>
             <tbody>
-              {invoices.length === 0 ? (
-                <tr>
-                  <td colSpan={6} className="p-6 text-center text-gray-500">
-                    Nenhuma fatura encontrada
+              {filteredInvoices.map((inv) => (
+                <tr
+                  key={inv.id}
+                  className={`border-b border-gray-100 dark:border-gray-800 ${
+                    selectedInvoice && String(selectedInvoice.id) === String(inv.id)
+                      ? 'bg-orange-50/50 dark:bg-orange-950/20'
+                      : ''
+                  }`}
+                  onClick={() => {
+                    if (section === 'aberto') setSelectedInvoiceId(inv.id);
+                  }}
+                >
+                  <td className="p-3 font-medium">#{inv.id}</td>
+                  <td className="p-3 text-gray-600">
+                    #{inv.contract_id}
+                    {inv.plan_name ? ` · ${inv.plan_name}` : ''}
                   </td>
-                </tr>
-              ) : (
-                invoices.map((inv) => (
-                  <tr key={inv.id} className="border-b border-gray-100 dark:border-gray-800 last:border-0">
-                    <td className="p-3">{new Date(inv.due_date).toLocaleDateString('pt-BR')}</td>
-                    <td className="p-3">{inv.plan_name}</td>
-                    <td className="p-3 text-right font-medium">{fmt(+inv.total)}</td>
-                    <td className="p-3">{statusBadge(inv.status)}</td>
-                    <td className="p-3">{chargeBadge(inv)}</td>
-                    <td className="p-3">
-                      <div className="flex flex-wrap gap-1">
-                        {inv.status === 'paid' && (
-                          <>
+                  <td className="p-3">{fmtDate(inv.due_date)}</td>
+                  <td className="p-3">{fmt(inv.total || inv.amount)}</td>
+                  <td className="p-3 uppercase text-gray-500">
+                    {pickGatewayForContract(inv.contract_id, contracts, gatewayFlags, inv.contract_gateway)}
+                  </td>
+                  <td className="p-3">
+                    <div className="flex flex-col items-start gap-1">
+                      <InvoiceStatusBadge status={inv.status} />
+                      {section === 'aberto' && activePromises[String(inv.id)] && (
+                        <PaymentPromiseBadge
+                          promisedDate={activePromises[String(inv.id)].promised_date}
+                          onCancel={() =>
+                            handleCancelPromise(activePromises[String(inv.id)].id)
+                          }
+                          cancelDisabled={busy}
+                        />
+                      )}
+                    </div>
+                  </td>
+                  {section === 'pagos' && (
+                    <td className="p-3 text-gray-600">{fmtDate(inv.paid_at)}</td>
+                  )}
+                  {section === 'cancelados' && (
+                    <>
+                      <td className="p-3 text-gray-600">{fmtDate(inv.cancelled_at)}</td>
+                      <td className="p-3 max-w-[200px] truncate text-gray-600" title={inv.cancellation_reason}>
+                        {inv.cancellation_reason || '—'}
+                      </td>
+                    </>
+                  )}
+                  <td className="p-3">
+                    <div className="flex justify-end gap-1">
+                      {section === 'aberto' && (
+                        <>
+                          {!inv.pix_qrcode && (
                             <button
                               type="button"
-                              onClick={() => handleViewReceipt(inv.id)}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleGeneratePix(inv);
+                              }}
                               disabled={busy}
-                              className="px-2 py-1 text-xs bg-green-600 text-white rounded hover:bg-green-700 disabled:opacity-50"
+                              className="rounded px-2 py-1 text-xs text-[#DC2626] hover:bg-red-50"
                             >
-                              Ver Comprovante
+                              PIX
                             </button>
-                            {inv.payment_method === 'pix' && inv.pix_qrcode && (
-                              <button
-                                type="button"
-                                onClick={() => setPixModal(inv)}
-                                className="px-2 py-1 text-xs border border-gray-200 dark:border-gray-700 rounded hover:bg-gray-50 dark:hover:bg-gray-800"
-                              >
-                                Ver PIX
-                              </button>
-                            )}
-                          </>
-                        )}
-                        {isChargeable(inv) && !hasCharge(inv) && gatewayReady && (
-                          <>
+                          )}
+                          {hasBoletoPdf(inv) && (
                             <button
                               type="button"
-                              onClick={() => handleGeneratePix(inv)}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setBoletoTarget(inv);
+                              }}
+                              className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs text-[#DC2626] hover:bg-red-50"
+                            >
+                              <FileText size={12} />
+                              Boleto
+                            </button>
+                          )}
+                          {!inv.boleto_barcode && !inv.boleto_pdf && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                const gw = pickGatewayForContract(
+                                  inv.contract_id,
+                                  contracts,
+                                  gatewayFlags,
+                                  inv.contract_gateway,
+                                );
+                                if (gw === 'internal') handleGenerateHybridBoleto(inv);
+                                else handleGenerateBoleto(inv);
+                              }}
                               disabled={busy}
-                              className="px-2 py-1 text-xs bg-[#DC2626] text-white rounded hover:bg-[#B91C1C] disabled:opacity-50"
+                              className="rounded px-2 py-1 text-xs text-[#DC2626] hover:bg-red-50"
                             >
-                              Gerar PIX
+                              Gerar
                             </button>
-                            {internalOk && (
-                              <button
-                                type="button"
-                                onClick={() => handleGenerateHybridBoleto(inv)}
-                                disabled={busy}
-                                className="px-2 py-1 text-xs border border-[#DC2626] text-[#DC2626] rounded hover:bg-red-50 dark:hover:bg-red-900/20 disabled:opacity-50"
-                              >
-                                Boleto PIX
-                              </button>
-                            )}
-                            {canFinancial && gateway !== 'internal' && (efiOk || asaasOk) && (
-                              <button
-                                type="button"
-                                onClick={() => handleGenerateBoleto(inv)}
-                                disabled={busy}
-                                className="px-2 py-1 text-xs border border-[#DC2626] text-[#DC2626] rounded hover:bg-red-50 dark:hover:bg-red-900/20 disabled:opacity-50"
-                              >
-                                Gerar Boleto
-                              </button>
-                            )}
-                          </>
-                        )}
-                        {isChargeable(inv) && inv.payment_method === 'pix' && inv.pix_qrcode && (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => setPixModal(inv)}
-                              className="px-2 py-1 text-xs border border-gray-200 dark:border-gray-700 rounded hover:bg-gray-50 dark:hover:bg-gray-800"
-                            >
-                              Ver PIX
-                            </button>
-                            {internalOk && inv.gateway === 'internal' && (
-                              <button
-                                type="button"
-                                onClick={() => handleGenerateHybridBoleto(inv)}
-                                disabled={busy}
-                                className="px-2 py-1 text-xs border border-[#DC2626] text-[#DC2626] rounded hover:bg-red-50 dark:hover:bg-red-900/20 disabled:opacity-50"
-                              >
-                                Boleto PIX
-                              </button>
-                            )}
-                          </>
-                        )}
-                        {isChargeable(inv) && inv.payment_method === 'boleto' && inv.boleto_barcode && (
+                          )}
                           <button
                             type="button"
-                            onClick={() => setBoletoModal(inv)}
-                            className="px-2 py-1 text-xs border border-gray-200 dark:border-gray-700 rounded hover:bg-gray-50 dark:hover:bg-gray-800"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleManualPay(inv);
+                            }}
+                            disabled={busy}
+                            className="rounded px-2 py-1 text-xs hover:bg-gray-100 dark:hover:bg-gray-800"
                           >
-                            Ver Boleto
+                            Baixa
                           </button>
-                        )}
-                        {canFinancial && isChargeable(inv) && (
-                          <>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleUpdateDueDate(inv);
+                            }}
+                            disabled={busy}
+                            className="rounded px-2 py-1 text-xs hover:bg-gray-100 dark:hover:bg-gray-800"
+                          >
+                            Venc.
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setCancelTarget(inv);
+                            }}
+                            disabled={busy}
+                            className="rounded px-2 py-1 text-xs text-red-600 hover:bg-red-50"
+                          >
+                            Cancelar
+                          </button>
+                          {!hasCobrancaGerada(inv) && (
                             <button
                               type="button"
-                              onClick={() => {
-                                setPayModal(inv);
-                                setPaidAt(new Date().toISOString().split('T')[0]);
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleDeleteDraft(inv);
                               }}
-                              className="px-2 py-1 text-xs border border-green-600 text-green-600 rounded hover:bg-green-50 dark:hover:bg-green-900/20"
+                              disabled={busy}
+                              className="rounded px-2 py-1 text-xs text-gray-500 hover:bg-gray-100"
                             >
-                              Baixa Manual
+                              Excluir
                             </button>
-                            {inv.payment_method === 'boleto' && (
+                          )}
+                          {isOpenInvoice(inv.status) && !activePromises[String(inv.id)] && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setPromiseTarget(inv);
+                              }}
+                              disabled={busy}
+                              className="rounded px-2 py-1 text-xs text-amber-700 hover:bg-amber-50 dark:text-amber-400"
+                              title="Promessa de Pagamento"
+                            >
+                              Promessa
+                            </button>
+                          )}
+                          {(() => {
+                            const invId = Number(inv.id);
+                            const nfcom = nfcomStatus[invId];
+                            const nfcomBusy = nfcomBusyId === invId;
+                            const rejeicaoMsg = nfcom?.erro_mensagem || nfcom?.xmotivo || '';
+
+                            if (nfcom?.status === 'autorizada') {
+                              return (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    router.push(`/financeiro/nfcom?invoice=${invId}`);
+                                  }}
+                                  className="rounded-md border border-green-200 bg-green-50 px-2 py-0.5 text-xs text-green-700 hover:bg-green-100 dark:border-green-900 dark:bg-green-950/30 dark:text-green-400"
+                                  title="NFCom autorizada — clique para ver detalhes"
+                                >
+                                  NFCom OK
+                                </button>
+                              );
+                            }
+
+                            return (
                               <button
                                 type="button"
-                                onClick={() => {
-                                  setDueModal(inv);
-                                  setNewDueDate(inv.due_date?.split('T')[0] || '');
+                                disabled={nfcomBusy}
+                                onClick={async (e) => {
+                                  e.stopPropagation();
+                                  if (
+                                    !confirm(
+                                      `Emitir NFCom para a fatura de ${fmtRefMonth(inv.reference_month)}?`,
+                                    )
+                                  ) {
+                                    return;
+                                  }
+                                  setNfcomBusyId(invId);
+                                  try {
+                                    const { data } = await emitirNfcom(invId);
+                                    if (data?.autorizada) {
+                                      toast.success(
+                                        `NFCom emitida com sucesso para ${clientName} — fatura ${fmtRefMonth(inv.reference_month)}.`,
+                                      );
+                                      setNfcomStatus((prev) => ({
+                                        ...prev,
+                                        [invId]: {
+                                          status: 'autorizada',
+                                          id: data.nfcom_id,
+                                          ...data,
+                                        },
+                                      }));
+                                    } else {
+                                      toast.error(
+                                        `NFCom rejeitada para ${clientName}: ${data?.xmotivo || data?.erro_mensagem || 'Verifique os dados fiscais.'}`,
+                                      );
+                                      setNfcomStatus((prev) => ({
+                                        ...prev,
+                                        [invId]: {
+                                          status: 'rejeitada',
+                                          erro_mensagem: data?.xmotivo || data?.erro_mensagem,
+                                          ...data,
+                                        },
+                                      }));
+                                    }
+                                  } catch (err: unknown) {
+                                    const error = err as {
+                                      response?: { data?: { message?: string } };
+                                      message?: string;
+                                    };
+                                    toast.error(
+                                      `Erro ao emitir NFCom: ${error.response?.data?.message || error.message}`,
+                                    );
+                                  } finally {
+                                    setNfcomBusyId(null);
+                                  }
                                 }}
-                                className="px-2 py-1 text-xs border border-gray-200 dark:border-gray-700 rounded hover:bg-gray-50 dark:hover:bg-gray-800"
+                                className="rounded-md border border-gray-200 bg-gray-50 px-2 py-0.5 text-xs text-gray-700 hover:bg-gray-100 disabled:opacity-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300"
+                                title={
+                                  nfcom?.status === 'rejeitada'
+                                    ? `Rejeitada: ${rejeicaoMsg}`
+                                    : 'Emitir NFCom'
+                                }
                               >
-                                Atualizar Venc.
+                                {nfcomBusy
+                                  ? '...'
+                                  : nfcom?.status === 'rejeitada'
+                                    ? 'NFCom (retry)'
+                                    : 'NFCom'}
                               </button>
-                            )}
-                          </>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                ))
-              )}
+                            );
+                          })()}
+                        </>
+                      )}
+                      {section === 'pagos' && (
+                        <button
+                          type="button"
+                          onClick={() => handleOpenReceipt(inv)}
+                          className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs hover:bg-gray-100 dark:hover:bg-gray-800"
+                        >
+                          <Receipt size={12} />
+                          Comprovante
+                        </button>
+                      )}
+                      {section === 'cancelados' && inv.cancelled_by && (
+                        <span className="text-xs text-gray-400">por {inv.cancelled_by}</span>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              ))}
             </tbody>
           </table>
         </div>
       )}
 
-      {pixModal && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4" onClick={() => setPixModal(null)}>
-          <div className="bg-white dark:bg-[#111111] rounded-xl p-6 max-w-md w-full" onClick={(e) => e.stopPropagation()}>
-            <div className="flex items-center justify-between mb-4">
-              <h4 className="font-semibold">
-                PIX — Fatura #{shortId(pixModal.id)} — {fmt(+pixModal.total)}
-              </h4>
-              {pixModal.status === 'paid' && (
-                <span className="px-2 py-0.5 rounded text-xs font-medium bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-300">
-                  PAGO
-                </span>
-              )}
-            </div>
-            {pixModal.pix_qrcode_image && (
-              <img
-                src={pixModal.pix_qrcode_image}
-                alt="QR Code"
-                className={`w-48 h-48 mx-auto mb-4 ${pixModal.status === 'paid' ? 'opacity-40 grayscale' : ''}`}
-              />
-            )}
-            {pixModal.status === 'paid' ? (
-              <div className="text-sm space-y-2 mb-4">
-                <p className="text-gray-500">
-                  Este PIX foi utilizado para quitacao desta fatura.
-                </p>
-                {pixModal.paid_at && (
-                  <p>
-                    <span className="text-gray-500">Data do pagamento:</span>{' '}
-                    {new Date(pixModal.paid_at).toLocaleString('pt-BR')}
-                  </p>
-                )}
-                {pixModal.paid_by && (
-                  <p>
-                    <span className="text-gray-500">Baixa realizada por:</span> {pixModal.paid_by}
-                  </p>
-                )}
-                <button
-                  type="button"
-                  onClick={() => handleViewReceipt(pixModal.id)}
-                  disabled={busy}
-                  className="w-full py-2 bg-green-600 text-white rounded-lg text-sm font-medium hover:bg-green-700 disabled:opacity-50"
-                >
-                  Ver Comprovante
-                </button>
-              </div>
-            ) : (
-              <>
-                {pixModal.gateway === 'internal' && internalConfig && (
-                  <div className="text-sm space-y-1 mb-4">
-                    <p><span className="text-gray-500">Chave PIX:</span> {internalConfig.pix_key}</p>
-                    <p><span className="text-gray-500">Favorecido:</span> {internalConfig.merchant_name}</p>
-                    <p><span className="text-gray-500">Valor:</span> {fmt(+pixModal.total)}</p>
-                  </div>
-                )}
-                <p className="text-xs text-gray-500 mb-1">Copia e cola</p>
-                <div className="flex gap-2">
-                  <input readOnly value={pixModal.pix_qrcode || ''} className={`${inp} flex-1 text-xs font-mono`} />
-                  <button type="button" onClick={() => copyText(pixModal.pix_qrcode || '', 'pix')} className="p-2 border rounded-lg">
-                    {copied === 'pix' ? 'OK' : <Copy size={14} />}
-                  </button>
-                </div>
-                <p className="text-sm text-gray-500 mt-3">
-                  Vence em: {new Date(pixModal.due_date).toLocaleDateString('pt-BR')}
-                </p>
-                {pixModal.gateway === 'internal' && (
-                  <p className="text-xs text-amber-700 dark:text-amber-400 mt-3 border border-amber-200 dark:border-amber-800 rounded-lg p-3">
-                    ATENCAO: Apos o pagamento, envie o comprovante para nossa equipe pelo WhatsApp ou email.
-                    A baixa sera realizada manualmente.
-                  </p>
-                )}
-              </>
-            )}
-            <button type="button" onClick={() => setPixModal(null)} className="mt-4 w-full py-2 border rounded-lg text-sm">
-              Fechar
-            </button>
-          </div>
-        </div>
+      <PaymentPromiseModal
+        open={Boolean(promiseTarget)}
+        invoice={promiseTarget}
+        promiseMaxDays={promiseMaxDays}
+        onClose={() => setPromiseTarget(null)}
+        onConfirm={handleCreatePromise}
+      />
+
+      <CancelTituloModal
+        open={Boolean(cancelTarget)}
+        tituloLabel={
+          cancelTarget
+            ? `Titulo #${cancelTarget.id} — ${fmt(cancelTarget.total || cancelTarget.amount)} — venc. ${fmtDate(cancelTarget.due_date)}`
+            : ''
+        }
+        onClose={() => setCancelTarget(null)}
+        onConfirm={handleCancelTitulo}
+      />
+
+      {boletoTarget && (
+        <BoletoPdfModal invoice={boletoTarget} onClose={() => setBoletoTarget(null)} />
       )}
 
-      {boletoModal && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4" onClick={() => setBoletoModal(null)}>
-          <div className="bg-white dark:bg-[#111111] rounded-xl p-6 max-w-md w-full" onClick={(e) => e.stopPropagation()}>
-            <h4 className="font-semibold mb-4">
-              Boleto — Fatura #{shortId(boletoModal.id)} — {fmt(+boletoModal.total)}
-            </h4>
-            <p className="text-xs text-gray-500 mb-1">Linha digitavel</p>
-            <div className="flex gap-2 mb-4">
-              <input readOnly value={boletoModal.boleto_barcode || ''} className={`${inp} flex-1 text-xs font-mono`} />
-              <button type="button" onClick={() => copyText(boletoModal.boleto_barcode || '', 'bar')} className="p-2 border rounded-lg">
-                {copied === 'bar' ? 'OK' : <Copy size={14} />}
-              </button>
-            </div>
-            {boletoModal.boleto_link && (
-              <a
-                href={boletoModal.boleto_link}
-                target="_blank"
-                rel="noreferrer"
-                className="block text-center py-2 bg-[#DC2626] text-white rounded-lg text-sm mb-3"
-              >
-                Abrir PDF do Boleto
-              </a>
-            )}
-            <p className="text-sm text-gray-500">
-              Vence em: {new Date(boletoModal.due_date).toLocaleDateString('pt-BR')}
-            </p>
-            <button type="button" onClick={() => setBoletoModal(null)} className="mt-4 w-full py-2 border rounded-lg text-sm">
-              Fechar
-            </button>
-          </div>
-        </div>
+      {hybridData && (
+        <HybridBoletoModal data={hybridData} onClose={() => setHybridData(null)} />
       )}
 
-      {payModal && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4" onClick={() => setPayModal(null)}>
-          <div className="bg-white dark:bg-[#111111] rounded-xl p-6 max-w-sm w-full" onClick={(e) => e.stopPropagation()}>
-            <h4 className="font-semibold mb-4">Baixa Manual — Fatura #{shortId(payModal.id)}</h4>
-            <p className="text-sm mb-2">Valor: {fmt(+payModal.total)}</p>
-            <label className="block text-sm font-medium mb-1">Data do pagamento</label>
-            <input type="date" value={paidAt} onChange={(e) => setPaidAt(e.target.value)} className={`${inp} w-full mb-4`} />
-            <div className="flex gap-2">
-              <button type="button" onClick={() => setPayModal(null)} className="flex-1 py-2 border rounded-lg text-sm">
-                Cancelar
-              </button>
-              <button
-                type="button"
-                onClick={handleManualPay}
-                disabled={busy}
-                className="flex-1 py-2 bg-green-600 text-white rounded-lg text-sm disabled:opacity-50"
-              >
-                Confirmar Baixa
-              </button>
-            </div>
-          </div>
-        </div>
+      {receiptData && (
+        <InvoiceReceiptModal data={receiptData} onClose={() => setReceiptData(null)} />
       )}
 
-      {showReceipt && receiptData && (
-        <InvoiceReceiptModal
-          data={receiptData}
-          onClose={() => {
-            setShowReceipt(false);
-            setReceiptData(null);
-          }}
-        />
-      )}
-
-      {hybridBoletoData && (
-        <HybridBoletoModal
-          data={hybridBoletoData}
-          onClose={() => setHybridBoletoData(null)}
-        />
-      )}
-
-      {dueModal && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4" onClick={() => setDueModal(null)}>
-          <div className="bg-white dark:bg-[#111111] rounded-xl p-6 max-w-sm w-full" onClick={(e) => e.stopPropagation()}>
-            <h4 className="font-semibold mb-4">Atualizar Vencimento</h4>
-            <label className="block text-sm font-medium mb-1">Nova data</label>
-            <input type="date" value={newDueDate} onChange={(e) => setNewDueDate(e.target.value)} className={`${inp} w-full mb-4`} />
-            <div className="flex gap-2">
-              <button type="button" onClick={() => setDueModal(null)} className="flex-1 py-2 border rounded-lg text-sm">
-                Cancelar
-              </button>
-              <button
-                type="button"
-                onClick={handleUpdateDue}
-                disabled={busy}
-                className="flex-1 py-2 bg-[#DC2626] text-white rounded-lg text-sm disabled:opacity-50"
-              >
-                Salvar
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {carneModal && (
+      {carneContractId && (
         <CarneModal
-          open={carneModal}
-          onClose={() => {
-            setCarneModal(false);
-            load();
-          }}
-          contractId={resolveCarneContractId()}
+          open={carneOpen}
+          onClose={() => setCarneOpen(false)}
+          contractId={carneContractId}
           clientId={clientId}
           clientName={clientName}
+          planName={contracts.find((c) => String(c.id) === carneContractId)?.plan_name}
           mode="manual"
-          onSuccess={() => load()}
+          onSuccess={load}
         />
       )}
     </div>

@@ -10,6 +10,8 @@ export interface ProviderAdminAccess {
 export interface CreateProviderResponse {
   provider: Provider;
   adminAccess: ProviderAdminAccess;
+  migrationsApplied?: string[];
+  migrationsMessage?: string;
 }
 
 export interface ProvidersResponse {

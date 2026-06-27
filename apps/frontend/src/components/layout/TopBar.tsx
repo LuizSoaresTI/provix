@@ -4,6 +4,8 @@ import { useAuth } from '@/hooks/useAuth';
 import { useTheme } from 'next-themes';
 import { Sun, Moon, LogOut, Menu } from 'lucide-react';
 import { ChangelogButton } from './ChangelogModal';
+import OnlineUsersPopover from './OnlineUsersPopover';
+import { initials } from '@/lib/dashboard-utils';
 
 interface TopBarProps {
   onMenuClick?: () => void;
@@ -12,6 +14,7 @@ interface TopBarProps {
 export default function TopBar({ onMenuClick }: TopBarProps) {
   const { user, logout } = useAuth();
   const { theme, setTheme } = useTheme();
+  const isAdmin = user?.role === 'admin';
 
   return (
     <header className="provix-topbar">
@@ -39,8 +42,13 @@ export default function TopBar({ onMenuClick }: TopBarProps) {
           {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
         </button>
 
+        {isAdmin && <OnlineUsersPopover />}
+
         <div className="flex items-center gap-2">
-          <div className="provix-avatar h-7 w-7 text-xs">{user?.name?.slice(0, 2).toUpperCase()}</div>
+          <div className="relative">
+            <div className="provix-avatar h-7 w-7 text-xs">{initials(user?.name || '')}</div>
+            <span className="absolute bottom-0 right-0 h-2 w-2 rounded-full bg-green-500 ring-1 ring-black" />
+          </div>
           <span className="hidden text-sm text-white/60 md:block">
             {user?.name}
           </span>

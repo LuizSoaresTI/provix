@@ -18,11 +18,17 @@ import {
   Wifi,
   Lock,
   Unlock,
+  LogIn,
 } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import { DashboardMetricCard } from '@/components/dashboard/DashboardMetricCard';
 import { StatusBadge } from '@/components/ui/StatusBadge';
+import AccessLogActionBadge from '@/components/access-logs/AccessLogActionBadge';
 import api from '@/lib/api';
+import { getAccessLogsRecent } from '@/lib/isp-api';
+import { formatAccessLogDate } from '@/lib/access-logs-utils';
+import { PendingCollectionWidget } from '@/components/dashboard/PendingCollectionWidget';
+import { NasConnectionsWidget } from '@/components/dashboard/NasConnectionsWidget';
 import {
   fmtCurrency,
   formatDashboardDate,
@@ -47,6 +53,7 @@ export default function ProviderDashboard() {
   const [metrics, setMetrics] = useState<any>(null);
   const [recentClients, setRecentClients] = useState<any[]>([]);
   const [activity, setActivity] = useState<any[]>([]);
+  const [accessLogs, setAccessLogs] = useState<any[]>([]);
 
   useEffect(() => {
     if (loading || !isProvider) return;
@@ -54,6 +61,7 @@ export default function ProviderDashboard() {
     api.get('/isp/dashboard/metrics').then((r) => setMetrics(r.data)).catch(() => {});
     api.get('/isp/dashboard/recent-clients', { params: { limit: 5 } }).then((r) => setRecentClients(r.data)).catch(() => {});
     api.get('/isp/dashboard/activity', { params: { limit: 5 } }).then((r) => setActivity(r.data)).catch(() => {});
+    getAccessLogsRecent(10).then((r) => setAccessLogs(Array.isArray(r.data) ? r.data : [])).catch(() => {});
   }, [loading, isProvider]);
 
   const providerName = user?.provider?.name || user?.name || 'Provedor';
@@ -172,6 +180,11 @@ export default function ProviderDashboard() {
         />
       </div>
 
+      <div className="mb-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <NasConnectionsWidget />
+        <PendingCollectionWidget />
+      </div>
+
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <div className="provix-panel">
           <div className="mb-4 flex items-center justify-between">
@@ -230,6 +243,48 @@ export default function ProviderDashboard() {
                 </div>
               );
             })
+          )}
+        </div>
+      </div>
+
+      <div className="mt-4">
+        <div className="provix-panel">
+          <div className="mb-4 flex items-center justify-between">
+            <div className="provix-panel-title">
+              <LogIn size={16} className="text-[#F97316]" />
+              Acessos
+            </div>
+            <Link href="/configuracoes/logs-acesso" className="provix-panel-link">
+              Ver todos
+            </Link>
+          </div>
+          {accessLogs.length === 0 ? (
+            <p className="py-4 text-center text-sm provix-label">Nenhum acesso registrado</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="provix-table">
+                <thead>
+                  <tr>
+                    <th>Usuario</th>
+                    <th>Acao</th>
+                    <th>Data/Hora</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {accessLogs.map((row, index) => (
+                    <tr key={`${row.user_name}-${row.created_at}-${index}`}>
+                      <td>{row.user_name || '—'}</td>
+                      <td>
+                        <AccessLogActionBadge action={row.action} />
+                      </td>
+                      <td className="whitespace-nowrap text-xs provix-label">
+                        {formatAccessLogDate(row.created_at)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
         </div>
       </div>

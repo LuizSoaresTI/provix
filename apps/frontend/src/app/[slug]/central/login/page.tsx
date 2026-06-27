@@ -65,6 +65,8 @@ export default function PortalLoginPage() {
             <label className="mb-1 block text-xs font-medium text-gray-600">CPF ou CNPJ</label>
             <input
               type="text"
+              name="username"
+              autoComplete="username"
               inputMode="numeric"
               value={cpfCnpj}
               onChange={(e) => setCpfCnpj(formatCpfCnpj(e.target.value))}
@@ -78,6 +80,8 @@ export default function PortalLoginPage() {
             <label className="mb-1 block text-xs font-medium text-gray-600">Senha</label>
             <input
               type="password"
+              name="password"
+              autoComplete="current-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               className="w-full rounded-lg border border-gray-200 px-3 py-2.5 text-sm"

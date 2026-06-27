@@ -2,44 +2,104 @@
 
 import { useEffect, useState, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
-import { Plus, Search, Pencil, Users } from 'lucide-react';
-import { getClients } from '@/lib/isp-api';
+import { Plus, Search, Pencil, Trash2, Users, AlertTriangle } from 'lucide-react';
+import { getClients, canDeleteClient, deleteClient } from '@/lib/isp-api';
 import ClientStatusBadge from '@/components/clients/ClientStatusBadge';
+
+type ClientRow = {
+  id: number;
+  name: string;
+  cpf_cnpj?: string;
+  email?: string;
+  phone?: string;
+  whatsapp?: string;
+  status: string;
+};
+
+type DeleteWarning = {
+  client: ClientRow;
+  contract_id: number;
+  pppoe_username?: string;
+};
 
 export default function ClientesPage() {
   const router = useRouter();
-  const [clients, setClients] = useState<any[]>([]);
+  const [clients, setClients] = useState<ClientRow[]>([]);
   const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(0);
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [loading, setLoading] = useState(true);
+  const [deleteWarning, setDeleteWarning] = useState<DeleteWarning | null>(null);
+  const [deleteConfirm, setDeleteConfirm] = useState<ClientRow | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
-  const fetch = useCallback(async () => {
+  const fetchClients = useCallback(async () => {
     setLoading(true);
     try {
-      const params: any = { page, limit: 15 };
+      const params: Record<string, string | number> = { page, limit: 15 };
       if (statusFilter) params.status = statusFilter;
       if (search) params.search = search;
       const { data } = await getClients(params);
       setClients(data.data);
       setTotal(data.total);
       setTotalPages(data.totalPages);
-    } catch (e) {}
+    } catch {
+      setClients([]);
+    }
     setLoading(false);
   }, [page, search, statusFilter]);
 
-  useEffect(() => { fetch(); }, [fetch]);
   useEffect(() => {
-    const t = setTimeout(() => { setPage(1); fetch(); }, 400);
+    fetchClients();
+  }, [fetchClients]);
+
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setPage(1);
+    }, 400);
     return () => clearTimeout(t);
   }, [search, statusFilter]);
+
+  const handleDeleteClient = async (client: ClientRow) => {
+    try {
+      const { data } = await canDeleteClient(client.id);
+      if (!data.can_delete) {
+        setDeleteWarning({
+          client,
+          contract_id: data.contract_id,
+          pppoe_username: data.pppoe_username,
+        });
+        return;
+      }
+      setDeleteConfirm(client);
+    } catch {
+      alert('Erro ao verificar o cliente');
+    }
+  };
+
+  const confirmDelete = async () => {
+    if (!deleteConfirm) return;
+    setDeleting(true);
+    try {
+      await deleteClient(deleteConfirm.id);
+      setDeleteConfirm(null);
+      fetchClients();
+    } catch (err: unknown) {
+      const error = err as { response?: { data?: { message?: string } } };
+      alert(error.response?.data?.message || 'Erro ao excluir');
+    } finally {
+      setDeleting(false);
+    }
+  };
 
   return (
     <div>
       <div className="mb-6 flex items-center justify-between">
-        <h1 className="text-2xl font-bold" style={{ color: 'var(--foreground)' }}>Clientes</h1>
+        <h1 className="text-2xl font-bold" style={{ color: 'var(--foreground)' }}>
+          Clientes
+        </h1>
         <button type="button" onClick={() => router.push('/clientes/novo')} className="btn-primary">
           <Plus size={16} /> Novo Cliente
         </button>
@@ -86,7 +146,11 @@ export default function ClientesPage() {
           <tbody>
             {loading ? (
               Array.from({ length: 5 }).map((_, i) => (
-                <tr key={i}><td colSpan={6} className="p-3"><div className="h-4 animate-pulse rounded" style={{ background: 'var(--muted)' }} /></td></tr>
+                <tr key={i}>
+                  <td colSpan={6} className="p-3">
+                    <div className="h-4 animate-pulse rounded" style={{ background: 'var(--muted)' }} />
+                  </td>
+                </tr>
               ))
             ) : clients.length === 0 ? (
               <tr>
@@ -111,11 +175,28 @@ export default function ClientesPage() {
                   <td className="provix-label">{c.cpf_cnpj || '-'}</td>
                   <td className="provix-label">{c.email || '-'}</td>
                   <td className="provix-label">{c.whatsapp || c.phone || '-'}</td>
-                  <td><ClientStatusBadge status={c.status} /></td>
                   <td>
-                    <button type="button" onClick={() => router.push(`/clientes/${c.id}/editar`)} className="btn-neutral p-1.5">
-                      <Pencil size={14} />
-                    </button>
+                    <ClientStatusBadge status={c.status} />
+                  </td>
+                  <td>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => router.push(`/clientes/${c.id}/editar`)}
+                        className="btn-neutral p-1.5"
+                        title="Editar"
+                      >
+                        <Pencil size={14} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteClient(c)}
+                        className="rounded-lg p-1.5 text-[#DC2626] hover:bg-red-50 dark:hover:bg-red-950/30"
+                        title="Excluir cliente"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))
@@ -138,6 +219,72 @@ export default function ClientesPage() {
                 {i + 1}
               </button>
             ))}
+          </div>
+        </div>
+      )}
+
+      {deleteWarning && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <div className="w-full max-w-md rounded-xl border border-gray-200 bg-white p-5 dark:border-gray-800 dark:bg-[#111111]">
+            <div className="mb-4 flex gap-3">
+              <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-lg bg-red-50 dark:bg-red-950/30">
+                <AlertTriangle size={20} className="text-[#DC2626]" />
+              </div>
+              <div>
+                <p className="m-0 font-medium text-gray-900 dark:text-gray-100">Nao e possivel excluir</p>
+                <p className="mt-1 text-sm text-gray-500">
+                  O cliente <strong>{deleteWarning.client.name}</strong> possui contrato ativo{' '}
+                  <strong>#{deleteWarning.contract_id}</strong>
+                  {deleteWarning.pppoe_username ? ` (${deleteWarning.pppoe_username})` : ''}.
+                </p>
+                <p className="mt-2 text-sm text-gray-500">
+                  Cancele o contrato antes de excluir o cadastro do cliente.
+                </p>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setDeleteWarning(null)} className="btn-neutral">
+                Fechar
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const { client, contract_id } = deleteWarning;
+                  setDeleteWarning(null);
+                  router.push(`/clientes/${client.id}/contratos/${contract_id}`);
+                }}
+                className="rounded-lg bg-[#F97316] px-4 py-2 text-sm font-medium text-white hover:bg-orange-600"
+              >
+                Ir para o contrato
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {deleteConfirm && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <div className="w-full max-w-md rounded-xl border border-gray-200 bg-white p-5 dark:border-gray-800 dark:bg-[#111111]">
+            <p className="m-0 font-medium text-gray-900 dark:text-gray-100">Excluir cliente?</p>
+            <div className="mt-2 text-sm text-gray-500">
+              <strong>{deleteConfirm.name}</strong>
+              <br />
+              CPF: {deleteConfirm.cpf_cnpj || '-'}
+              <span className="mt-2 block text-[#DC2626]">Esta acao nao pode ser desfeita.</span>
+            </div>
+            <div className="mt-4 flex justify-end gap-2">
+              <button type="button" onClick={() => setDeleteConfirm(null)} className="btn-neutral">
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={confirmDelete}
+                disabled={deleting}
+                className="rounded-lg bg-[#DC2626] px-4 py-2 text-sm font-medium text-white hover:bg-[#B91C1C] disabled:opacity-50"
+              >
+                {deleting ? 'Excluindo...' : 'Excluir'}
+              </button>
+            </div>
           </div>
         </div>
       )}

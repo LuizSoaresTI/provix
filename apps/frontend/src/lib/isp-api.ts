@@ -6,6 +6,12 @@ export const getClient = (id: string) => api.get(`/isp/clients/${id}`);
 export const createClient = (data: object) => api.post('/isp/clients', data);
 export const updateClient = (id: string, data: object) => api.patch(`/isp/clients/${id}`, data);
 export const removeClient = (id: string) => api.delete(`/isp/clients/${id}`);
+export const checkClientCpf = (cpf: string) =>
+  api.get(`/isp/clients/check-cpf?cpf=${encodeURIComponent(cpf)}`);
+export const canDeleteClient = (clientId: number | string) =>
+  api.get(`/isp/clients/${clientId}/can-delete`);
+export const deleteClient = (clientId: number | string) =>
+  api.delete(`/isp/clients/${clientId}`);
 export const getClientStats = () => api.get('/isp/clients/stats');
 
 // --- Planos de Serviço ---
@@ -57,6 +63,14 @@ export const getIspStats = () => api.get('/isp/stats');
 export const getDashboardMetrics = () => api.get('/isp/dashboard/metrics');
 export const getDashboardActivity = (limit = 5) => api.get('/isp/dashboard/activity', { params: { limit } });
 export const getDashboardRecentClients = (limit = 5) => api.get('/isp/dashboard/recent-clients', { params: { limit } });
+export const getDashboardNasConnections = () => api.get('/isp/dashboard/nas-connections');
+
+// --- Logs de Acesso ---
+export const getAccessLogs = (limit = 100) =>
+  api.get('/isp/access-logs', { params: { limit } });
+export const getAccessLogsRecent = (limit = 10) =>
+  api.get('/isp/access-logs/recent', { params: { limit } });
+export const getOnlineUsers = () => api.get('/isp/access-logs/online');
 
 // --- POPs (re-export for convenience) ---
 export const getPops = () => api.get('/isp/pops');

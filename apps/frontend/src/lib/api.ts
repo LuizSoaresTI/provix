@@ -48,6 +48,18 @@ export const saveAsaasConfig = (data: {
   block_days_after_due?: number;
 }) => api.post('/isp/gateways/asaas/config', data);
 
+export const getSicoobConfig = () => api.get('/isp/gateways/sicoob/config');
+
+export const saveSicoobConfig = (data: FormData) =>
+  api.post('/isp/gateways/sicoob/config', data, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  });
+
+export const registerSicoobWebhook = () => api.post('/isp/gateways/sicoob/register-webhook');
+
+export const registerSicoobWebhookBoleto = () =>
+  api.post('/isp/gateways/sicoob/register-webhook-boleto');
+
 export const getInternalConfig = () => api.get('/isp/gateways/internal/config');
 
 export const saveInternalConfig = (data: {
@@ -105,3 +117,214 @@ export const generateCarne = (contractId: string | number, months: number) =>
 
 export const getCarnePrintData = (contractId: string | number) =>
   api.get(`/isp/contracts/${contractId}/carne/print`);
+
+export const searchFinancialInvoices = (query: string) =>
+  api.get(`/isp/financial/invoices?q=${encodeURIComponent(query)}`);
+
+export const cancelTitulo = (
+  clientId: string | number,
+  invoiceId: string | number,
+  reason: string,
+) => api.patch(`/isp/clients/${clientId}/billing/${invoiceId}/cancel`, { reason });
+
+export const deleteInvoice = (clientId: string | number, invoiceId: string | number) =>
+  api.delete(`/isp/clients/${clientId}/billing/${invoiceId}`);
+
+export const getPaymentPromiseSettings = () => api.get('/isp/payment-promises/settings');
+
+export const getActivePaymentPromises = () => api.get('/isp/payment-promises/active');
+
+export const getPaymentPromisesByContract = (contractId: string | number) =>
+  api.get(`/isp/payment-promises/contract/${contractId}`);
+
+export const createPaymentPromise = (data: { invoice_id: number; promised_date: string }) =>
+  api.post('/isp/payment-promises', data);
+
+export const cancelPaymentPromise = (id: string | number) =>
+  api.delete(`/isp/payment-promises/${id}`);
+
+// --- Financeiro da Empresa (Modulo 12) ---
+
+export const getFinCategories = (type?: string) =>
+  api.get('/isp/company-finance/categories', { params: { type } });
+
+export const getFinCategorySubtypes = (categoryId: number) =>
+  api.get(`/isp/company-finance/categories/${categoryId}/subtypes`);
+
+export const createFinCategory = (data: object) =>
+  api.post('/isp/company-finance/categories', data);
+
+export const updateFinCategory = (id: number, data: object) =>
+  api.patch(`/isp/company-finance/categories/${id}`, data);
+
+export const toggleFinCategory = (id: number) =>
+  api.patch(`/isp/company-finance/categories/${id}/toggle`);
+
+export const getAccountsPayable = (params?: object) =>
+  api.get('/isp/company-finance/accounts-payable', { params });
+
+export const getAccountsPayableStats = () =>
+  api.get('/isp/company-finance/accounts-payable/stats');
+
+export const createAccountPayable = (data: object) =>
+  api.post('/isp/company-finance/accounts-payable', data);
+
+export const updateAccountPayable = (id: number, data: object) =>
+  api.patch(`/isp/company-finance/accounts-payable/${id}`, data);
+
+export const payAccountPayable = (id: number, data: object) =>
+  api.post(`/isp/company-finance/accounts-payable/${id}/pay`, data);
+
+export const cancelAccountPayable = (id: number) =>
+  api.post(`/isp/company-finance/accounts-payable/${id}/cancel`);
+
+export const getAccountsReceivable = (params?: object) =>
+  api.get('/isp/company-finance/accounts-receivable', { params });
+
+export const getAccountsReceivableStats = () =>
+  api.get('/isp/company-finance/accounts-receivable/stats');
+
+export const createAccountReceivable = (data: object) =>
+  api.post('/isp/company-finance/accounts-receivable', data);
+
+export const updateAccountReceivable = (id: number, data: object) =>
+  api.patch(`/isp/company-finance/accounts-receivable/${id}`, data);
+
+export const receiveAccount = (id: number, data: object) =>
+  api.post(`/isp/company-finance/accounts-receivable/${id}/receive`, data);
+
+export const cancelAccountReceivable = (id: number) =>
+  api.post(`/isp/company-finance/accounts-receivable/${id}/cancel`);
+
+export const getTransactions = (params?: object) =>
+  api.get('/isp/company-finance/transactions', { params });
+
+export const createTransaction = (data: object) =>
+  api.post('/isp/company-finance/transactions', data);
+
+export const deleteTransaction = (id: number) =>
+  api.delete(`/isp/company-finance/transactions/${id}`);
+
+export const getFinancings = () =>
+  api.get('/isp/company-finance/financing');
+
+export const getFinancingStats = () =>
+  api.get('/isp/company-finance/financing/stats');
+
+export const getFinancing = (id: number) =>
+  api.get(`/isp/company-finance/financing/${id}`);
+
+export const createFinancing = (data: object) =>
+  api.post('/isp/company-finance/financing', data);
+
+export const payFinancingInstallment = (
+  financingId: number,
+  installmentId: number,
+  data: object,
+) => api.post(`/isp/company-finance/financing/${financingId}/installments/${installmentId}/pay`, data);
+
+export const cancelFinancing = (id: number) =>
+  api.post(`/isp/company-finance/financing/${id}/cancel`);
+
+export const getCashflow = (params?: object) =>
+  api.get('/isp/company-finance/cashflow', { params });
+
+export const getOpenInvoicesByNas = () =>
+  api.get('/isp/company-finance/open-invoices-by-nas');
+
+export const getOpenInvoicesDetailByNas = (params?: {
+  nas_id?: number;
+  status?: string;
+  due_date_from?: string;
+  due_date_to?: string;
+}) => api.get('/isp/company-finance/open-invoices-detail-by-nas', { params });
+
+// NFCom
+export const getNfcomSettings = () =>
+  api.get('/isp/nfcom/settings');
+
+export const updateNfcomSettings = (data: Record<string, unknown>) =>
+  api.patch('/isp/nfcom/settings', data);
+
+export const uploadNfcomCertificado = (file: File, _senha: string) => {
+  const fd = new FormData();
+  fd.append('certificado', file);
+  return api.post('/isp/nfcom/certificado', fd, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  });
+};
+
+export const getNfcomStatusServico = (ambiente: string) =>
+  api.get(`/isp/nfcom/status-servico?ambiente=${ambiente}`);
+
+export const getNfcomList = (params: { competencia?: string; status?: string; tipo?: string }) => {
+  const query = new URLSearchParams();
+  if (params.competencia) query.append('competencia', params.competencia);
+  if (params.status) query.append('status', params.status);
+  if (params.tipo) query.append('tipo', params.tipo);
+  const qs = query.toString();
+  return api.get(`/isp/nfcom${qs ? `?${qs}` : ''}`);
+};
+
+export const getNfcomDetail = (id: number) => api.get(`/isp/nfcom/${id}`);
+
+export const emitirNfcom = (invoiceId: number) =>
+  api.post(`/isp/nfcom/emitir/${invoiceId}`);
+
+export const emitirLoteNfcom = (competencia: string) =>
+  api.post('/isp/nfcom/lote', { competencia });
+
+export const getNfcomPendentesAprovacao = () =>
+  api.get('/isp/nfcom/pendentes-aprovacao');
+
+export const prepararNfcom = (invoiceId: number) =>
+  api.post(`/isp/nfcom/preparar/${invoiceId}`);
+
+export const prepararLoteNfcom = (competencia: string) =>
+  api.post('/isp/nfcom/preparar-lote', { competencia });
+
+export const aprovarNfcom = (id: number) =>
+  api.post(`/isp/nfcom/${id}/aprovar`);
+
+export const aprovarLoteNfcom = (ids: number[]) =>
+  api.post('/isp/nfcom/aprovar-lote', { ids });
+
+export const cancelarNfcom = (id: number, motivo: string) =>
+  api.post(`/isp/nfcom/${id}/cancelar`, { motivo });
+
+export const downloadNfcomXml = (id: number) =>
+  api.get(`/isp/nfcom/${id}/xml`, { responseType: 'blob' });
+
+export const downloadNfcomDanfe = (id: number) =>
+  api.get(`/isp/nfcom/${id}/danfe`, { responseType: 'blob' });
+
+export const downloadNfcomXmlsLote = (competencia: string) =>
+  api.get(`/isp/nfcom/lote/${competencia}/xml`, { responseType: 'blob' });
+
+export const getNfcomByInvoice = (invoiceId: number) =>
+  api.get(`/isp/nfcom/invoice/${invoiceId}`);
+
+// NFCom — Grupos Fiscais
+export const getNfcomGruposFiscais = () =>
+  api.get('/isp/nfcom/grupos-fiscais');
+
+export const getNfcomGrupoFiscal = (id: number) =>
+  api.get(`/isp/nfcom/grupos-fiscais/${id}`);
+
+export const createNfcomGrupoFiscal = (data: Record<string, unknown>) =>
+  api.post('/isp/nfcom/grupos-fiscais', data);
+
+export const updateNfcomGrupoFiscal = (id: number, data: Record<string, unknown>) =>
+  api.patch(`/isp/nfcom/grupos-fiscais/${id}`, data);
+
+export const deleteNfcomGrupoFiscal = (id: number) =>
+  api.delete(`/isp/nfcom/grupos-fiscais/${id}`);
+
+export const vincularGrupoFiscalPlano = (planoId: number, grupoId: number | null) =>
+  api.patch(`/isp/nfcom/grupos-fiscais/plano/${planoId}/vincular`, { grupo_fiscal_id: grupoId });
+
+export const vincularGrupoFiscalContrato = (contratoId: number, grupoId: number | null) =>
+  api.patch(`/isp/nfcom/grupos-fiscais/contrato/${contratoId}/vincular`, { grupo_fiscal_id: grupoId });
+
+export const resolverGrupoFiscalContrato = (contratoId: number) =>
+  api.get(`/isp/nfcom/grupos-fiscais/resolver/${contratoId}`);

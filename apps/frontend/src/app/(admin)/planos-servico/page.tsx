@@ -30,8 +30,8 @@ export default function PlanosServicoPage() {
               <button onClick={() => handleToggle(p.id)} className={`px-2 py-1 rounded text-xs font-medium ${p.is_active ? 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-300' : 'bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-400'}`}>{p.is_active ? 'Ativo' : 'Inativo'}</button>
             </div>
             <div className="space-y-1 text-sm mb-3">
-              <div className="flex justify-between"><span className="text-muted-foreground">Download</span><span className="font-medium">{p.download_mbps} Mbps</span></div>
               <div className="flex justify-between"><span className="text-muted-foreground">Upload</span><span className="font-medium">{p.upload_mbps} Mbps</span></div>
+              <div className="flex justify-between"><span className="text-muted-foreground">Download</span><span className="font-medium">{p.download_mbps} Mbps</span></div>
               <div className="flex justify-between"><span className="text-muted-foreground">Preço</span><span className="font-medium">R$ {(+p.price).toFixed(2)}</span></div>
             </div>
             {p.description && <p className="text-xs text-muted-foreground">{p.description}</p>}

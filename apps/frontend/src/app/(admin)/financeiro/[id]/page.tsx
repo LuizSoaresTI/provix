@@ -5,6 +5,7 @@ import { Copy, Loader2 } from 'lucide-react';
 import { getInvoice, payInvoice, cancelInvoice } from '@/lib/invoices-api';
 import InvoiceStatusBadge from '@/components/invoices/InvoiceStatusBadge';
 import api, { getInternalConfig } from '@/lib/api';
+import { downloadPdfFromSource, usePdfDisplayUrl } from '@/lib/pdf-blob';
 
 const fmt = (v: number) => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(v);
 
@@ -15,15 +16,18 @@ export default function InvoiceDetailPage() {
   const [showPay, setShowPay] = useState(false);
   const [showCharge, setShowCharge] = useState(false);
   const [chargeMethod, setChargeMethod] = useState<'pix' | 'boleto'>('pix');
-  const [chargeGateway, setChargeGateway] = useState<'efi' | 'asaas' | 'internal'>('internal');
+  const [chargeGateway, setChargeGateway] = useState<'efi' | 'asaas' | 'sicoob' | 'internal'>('internal');
   const [efiConfigured, setEfiConfigured] = useState(false);
   const [asaasConfigured, setAsaasConfigured] = useState(false);
+  const [sicoobConfigured, setSicoobConfigured] = useState(false);
   const [internalConfigured, setInternalConfigured] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [chargeResult, setChargeResult] = useState<any>(null);
   const [payForm, setPayForm] = useState({ paidAt: new Date().toISOString().split('T')[0], paymentMethod: 'pix', notes: '' });
   const [loading, setLoading] = useState(false);
   const [copied, setCopied] = useState('');
+  const boletoPdfSource = inv?.boleto_pdf || inv?.boleto_link || null;
+  const boletoPdfUrl = usePdfDisplayUrl(boletoPdfSource);
 
   const load = () => { if (id) getInvoice(id as string).then(r => setInv(r.data)).catch(() => {}); };
   useEffect(load, [id]);
@@ -35,27 +39,38 @@ export default function InvoiceDetailPage() {
   };
 
   const handleCancel = async () => {
-    if (!confirm('Cancelar esta fatura?')) return;
-    try { await cancelInvoice(id as string); load(); } catch (e: any) { alert(e.response?.data?.message || 'Erro'); }
+    const reason = prompt('Motivo do cancelamento do titulo:');
+    if (!reason?.trim()) return;
+    if (!confirm('Cancelar este titulo?')) return;
+    try {
+      const result = await cancelInvoice(id as string, reason.trim());
+      if (result.data?.gateway_warning) {
+        alert(`Titulo cancelado.\n\nAviso portador: ${result.data.gateway_warning}`);
+      }
+      load();
+    } catch (e: any) { alert(e.response?.data?.message || 'Erro'); }
   };
 
   const openChargeModal = async () => {
     try {
-      const [efiRes, asaasRes, internalRes] = await Promise.all([
+      const [efiRes, asaasRes, sicoobRes, internalRes] = await Promise.all([
         api.get('/isp/gateways/efi/config').catch(() => ({ data: null })),
         api.get('/isp/gateways/asaas/config').catch(() => ({ data: null })),
+        api.get('/isp/gateways/sicoob/config').catch(() => ({ data: null })),
         getInternalConfig().catch(() => ({ data: null })),
       ]);
       const hasEfi = !!efiRes.data;
       const hasAsaas = !!asaasRes.data;
+      const hasSicoob = !!sicoobRes.data;
       const hasInternal = !!internalRes.data;
       setEfiConfigured(hasEfi);
       setAsaasConfigured(hasAsaas);
+      setSicoobConfigured(hasSicoob);
       setInternalConfigured(hasInternal);
       if (hasInternal) setChargeGateway('internal');
-      else if (hasEfi && !hasAsaas) setChargeGateway('efi');
-      else if (!hasEfi && hasAsaas) setChargeGateway('asaas');
       else if (hasEfi) setChargeGateway('efi');
+      else if (hasAsaas) setChargeGateway('asaas');
+      else if (hasSicoob) setChargeGateway('sicoob');
       setShowCharge(true);
     } catch {
       alert('Erro ao carregar configuracao dos gateways');
@@ -167,10 +182,29 @@ export default function InvoiceDetailPage() {
                     </button>
                   </div>
                 </div>
-                <div className="flex gap-2">
-                  {inv.boleto_link && <a href={inv.boleto_link} target="_blank" rel="noreferrer" className="px-3 py-2 bg-[#DC2626] hover:bg-[#B91C1C] text-white rounded-lg text-xs font-medium">Ver Boleto PDF</a>}
+                <div className="flex flex-wrap gap-2">
+                  {boletoPdfUrl && (
+                    <a href={boletoPdfUrl} target="_blank" rel="noreferrer" className="px-3 py-2 bg-[#DC2626] hover:bg-[#B91C1C] text-white rounded-lg text-xs font-medium">
+                      Abrir Boleto PDF
+                    </a>
+                  )}
+                  {boletoPdfSource && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const ok = downloadPdfFromSource(boletoPdfSource, `boleto-fatura-${inv.id}.pdf`);
+                        if (!ok) alert('Nao foi possivel baixar o PDF do boleto');
+                      }}
+                      className="px-3 py-2 border border-[#DC2626] text-[#DC2626] rounded-lg text-xs font-medium hover:bg-red-50 dark:hover:bg-red-950"
+                    >
+                      Baixar PDF
+                    </button>
+                  )}
                   {inv.pix_qrcode && <button onClick={() => copyToClipboard(inv.pix_qrcode, 'pix_boleto')} className="px-3 py-2 border border-gray-200 dark:border-gray-700 rounded-lg text-xs hover:bg-gray-50 dark:hover:bg-gray-800">{copied === 'pix_boleto' ? '✓ Copiado' : 'Pagar com PIX'}</button>}
                 </div>
+                {boletoPdfUrl && (
+                  <iframe title="Boleto PDF" src={boletoPdfUrl} className="mt-3 h-96 w-full rounded-lg border border-gray-200 dark:border-gray-700" />
+                )}
               </div>
             )}
           </div>
@@ -212,6 +246,16 @@ export default function InvoiceDetailPage() {
                   />
                   <span>Asaas {!asaasConfigured && '(nao configurado)'}</span>
                 </label>
+                <label className={`flex items-center gap-2 text-sm ${sicoobConfigured ? 'cursor-pointer' : 'opacity-50 cursor-not-allowed'}`}>
+                  <input
+                    type="radio"
+                    checked={chargeGateway === 'sicoob'}
+                    disabled={!sicoobConfigured}
+                    onChange={() => setChargeGateway('sicoob')}
+                    className="accent-primary"
+                  />
+                  <span>Sicoob {!sicoobConfigured && '(nao configurado)'}</span>
+                </label>
                 <label className={`flex items-center gap-2 text-sm ${internalConfigured ? 'cursor-pointer' : 'opacity-50 cursor-not-allowed'}`}>
                   <input
                     type="radio"
@@ -246,7 +290,7 @@ export default function InvoiceDetailPage() {
             </div>
             <div className="flex gap-3">
               <button onClick={() => setShowCharge(false)} className="px-4 py-2 border border-gray-200 dark:border-gray-700 rounded-lg text-sm hover:bg-gray-50 dark:hover:bg-gray-800">Cancelar</button>
-              <button onClick={handleGenerateCharge} disabled={generating || (!efiConfigured && !asaasConfigured && !internalConfigured)} className="px-4 py-2 bg-[#DC2626] hover:bg-[#B91C1C] text-white rounded-lg text-sm font-medium disabled:opacity-50 flex items-center gap-2">
+              <button onClick={handleGenerateCharge} disabled={generating || (!efiConfigured && !asaasConfigured && !sicoobConfigured && !internalConfigured)} className="px-4 py-2 bg-[#DC2626] hover:bg-[#B91C1C] text-white rounded-lg text-sm font-medium disabled:opacity-50 flex items-center gap-2">
                 {generating && <Loader2 size={14} className="animate-spin" />}Gerar
               </button>
             </div>

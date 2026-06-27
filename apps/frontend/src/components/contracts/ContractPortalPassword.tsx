@@ -12,7 +12,8 @@ export default function ContractPortalPassword({ contractId }: Props) {
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
 
-  const handleSave = async () => {
+  const handleSave = async (e?: React.FormEvent) => {
+    e?.preventDefault();
     if (password.length < 6) {
       alert('Senha deve ter no minimo 6 caracteres');
       return;
@@ -31,9 +32,25 @@ export default function ContractPortalPassword({ contractId }: Props) {
   return (
     <div className="md:col-span-3 rounded-lg border border-gray-200 p-4 dark:border-gray-700">
       <span className="provix-label block mb-2">Senha da Central do Cliente</span>
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+      <form
+        onSubmit={handleSave}
+        className="flex flex-col gap-2 sm:flex-row sm:items-center"
+        autoComplete="off"
+      >
+        <input
+          type="text"
+          name="username"
+          autoComplete="username"
+          tabIndex={-1}
+          aria-hidden="true"
+          className="sr-only"
+          defaultValue=""
+          readOnly
+        />
         <input
           type="password"
+          name="portal-password"
+          autoComplete="new-password"
           value={password}
           onChange={(e) => setPassword(e.target.value)}
           placeholder="Minimo 6 caracteres"
@@ -41,14 +58,13 @@ export default function ContractPortalPassword({ contractId }: Props) {
           minLength={6}
         />
         <button
-          type="button"
-          onClick={handleSave}
+          type="submit"
           disabled={loading}
           className="btn-primary shrink-0 disabled:opacity-50"
         >
           {loading ? <Loader2 size={14} className="animate-spin" /> : 'Definir Senha'}
         </button>
-      </div>
+      </form>
       <p className="mt-2 text-xs provix-label">
         Senha que o cliente usara para acessar a central junto com o CPF/CNPJ
       </p>

@@ -1,6 +1,7 @@
 'use client';
 
 import { fmtDate, fmtMoney } from '@/lib/portal-utils';
+import { usePdfDisplayUrl } from '@/lib/pdf-blob';
 
 type Invoice = {
   id: number;
@@ -23,7 +24,7 @@ export default function PortalBoletoModal({ invoice, onClose }: Props) {
     alert('Linha digitavel copiada');
   };
 
-  const pdfUrl = invoice.boleto_pdf || invoice.boleto_link;
+  const pdfUrl = usePdfDisplayUrl(invoice.boleto_pdf || invoice.boleto_link);
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-4 sm:items-center">

@@ -5,6 +5,20 @@ import { Check, FileText, X } from 'lucide-react';
 
 const CHANGELOG = [
   {
+    version: '1.1.0',
+    date: '16/06/2026',
+    features: [
+      'Integracao Sicoob completa — PIX, boleto, webhook e autenticacao mTLS',
+      'Modulo 12 — Financeiro da Empresa (contas a pagar/receber, lancamentos, financiamentos e categorias)',
+      'Faturas em aberto por NAS — dashboard e relatorio',
+      'Titulos no padrao SGP — secoes Em Aberto, Pagos e Cancelados com cancelamento profissional',
+      'Logs de acesso — login/logout, usuarios online, widget no dashboard e tela de configuracoes',
+      'Carne respeitando gateway configurado no contrato',
+      'Download de boleto Sicoob em PDF',
+      'Correcao de suspensao PPPoE — perfil bloqueado aplicado corretamente',
+    ],
+  },
+  {
     version: '1.0.0-beta',
     date: '08/06/2026',
     features: [
@@ -54,7 +68,7 @@ export function ChangelogButton() {
       >
         <FileText size={15} aria-hidden="true" />
         <span className="absolute -right-1 -top-1 rounded-full bg-[#DC2626] px-1 py-px text-[8px] font-medium leading-tight text-white">
-          beta
+          {current.version}
         </span>
       </button>
 

@@ -4,10 +4,19 @@ import { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { Loader2 } from 'lucide-react';
 import { getClient, updateClient } from '@/lib/isp-api';
+import {
+  ADDRESS_ZONE_OPTIONS,
+  PERSON_TYPE_OPTIONS,
+  fieldsFromViaCep,
+  inferPersonTypeFromDocument,
+  type AddressZone,
+  type PersonType,
+} from '@/lib/client-dici';
 
 type ClientForm = {
   name: string;
   cpfCnpj: string;
+  personType: PersonType;
   email: string;
   phone: string;
   whatsapp: string;
@@ -19,6 +28,8 @@ type ClientForm = {
   addressNeighborhood: string;
   addressCity: string;
   addressState: string;
+  addressIbgeCode: string;
+  addressZone: AddressZone;
   addressZip: string;
   notes: string;
 };
@@ -26,6 +37,7 @@ type ClientForm = {
 const emptyForm: ClientForm = {
   name: '',
   cpfCnpj: '',
+  personType: '',
   email: '',
   phone: '',
   whatsapp: '',
@@ -37,6 +49,8 @@ const emptyForm: ClientForm = {
   addressNeighborhood: '',
   addressCity: '',
   addressState: '',
+  addressIbgeCode: '',
+  addressZone: '',
   addressZip: '',
   notes: '',
 };
@@ -55,6 +69,7 @@ export default function EditarClientePage() {
         setForm({
           name: c.name || '',
           cpfCnpj: c.cpf_cnpj || '',
+          personType: (c.person_type || '') as PersonType,
           email: c.email || '',
           phone: c.phone || '',
           whatsapp: c.whatsapp || '',
@@ -66,6 +81,8 @@ export default function EditarClientePage() {
           addressNeighborhood: c.address_neighborhood || '',
           addressCity: c.address_city || '',
           addressState: c.address_state || '',
+          addressIbgeCode: c.address_ibge_code || '',
+          addressZone: (c.address_zone || '') as AddressZone,
           addressZip: c.address_zip || '',
           notes: c.notes || '',
         });
@@ -88,10 +105,7 @@ export default function EditarClientePage() {
           f
             ? {
                 ...f,
-                addressStreet: d.logradouro || f.addressStreet,
-                addressNeighborhood: d.bairro || f.addressNeighborhood,
-                addressCity: d.localidade || f.addressCity,
-                addressState: d.uf || f.addressState,
+                ...fieldsFromViaCep(d),
               }
             : f,
         );
@@ -106,7 +120,12 @@ export default function EditarClientePage() {
     if (!form) return;
     setLoading(true);
     try {
-      await updateClient(id as string, form);
+      await updateClient(id as string, {
+        ...form,
+        personType: form.personType || undefined,
+        addressIbgeCode: form.addressIbgeCode || undefined,
+        addressZone: form.addressZone || undefined,
+      });
       router.push(`/clientes/${id}`);
     } catch (err: unknown) {
       const message =
@@ -149,9 +168,32 @@ export default function EditarClientePage() {
               <label className="block text-sm font-medium mb-1">CPF/CNPJ</label>
               <input
                 value={form.cpfCnpj}
-                onChange={(e) => set('cpfCnpj', e.target.value)}
+                onChange={(e) => {
+                  const cpfCnpj = e.target.value;
+                  setForm((f) => {
+                    if (!f) return f;
+                    const next = { ...f, cpfCnpj };
+                    if (f.personType !== 'uso_proprio') {
+                      next.personType = inferPersonTypeFromDocument(cpfCnpj);
+                    }
+                    return next;
+                  });
+                }}
                 className={inp}
               />
+            </div>
+            <div>
+              <label className="block text-sm font-medium mb-1">Tipo de pessoa</label>
+              <select
+                value={form.personType}
+                onChange={(e) => set('personType', e.target.value)}
+                className={inp}
+              >
+                <option value="">Selecione...</option>
+                {PERSON_TYPE_OPTIONS.map((o) => (
+                  <option key={o.value} value={o.value}>{o.label}</option>
+                ))}
+              </select>
             </div>
             <div>
               <label className="block text-sm font-medium mb-1">Data nascimento</label>
@@ -271,6 +313,28 @@ export default function EditarClientePage() {
                 maxLength={2}
                 className={inp}
               />
+            </div>
+            <div>
+              <label className="block text-sm font-medium mb-1">Codigo IBGE</label>
+              <input
+                value={form.addressIbgeCode}
+                readOnly
+                className={`${inp} bg-gray-50 dark:bg-gray-900`}
+                placeholder="Preenchido pela busca de CEP"
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium mb-1">Zona</label>
+              <select
+                value={form.addressZone}
+                onChange={(e) => set('addressZone', e.target.value)}
+                className={inp}
+              >
+                <option value="">Selecione...</option>
+                {ADDRESS_ZONE_OPTIONS.map((o) => (
+                  <option key={o.value} value={o.value}>{o.label}</option>
+                ))}
+              </select>
             </div>
           </div>
         </section>

@@ -32,19 +32,18 @@ const TEMPLATE_VARS = [
   '{fsp}',
 ];
 
-const DEFAULT_PROVISION = `enable
-config
-interface gpon 0/{slot}
+const DEFAULT_PROVISION = `interface gpon 0/{slot}
 ont add {port} sn-auth {serial_number} omci ont-lineprofile-id {lineprofile} ont-srvprofile-id {srvprofile} desc "{pppoe_login}"
+quit
+interface gpon 0/{slot}
 ont port native-vlan {port} {ont_id} eth 1 vlan {vlan}
 quit
-quit`;
+service-port vlan {vlan} gpon 0/{slot}/{port} ont {ont_id} gemport 1 multi-service user-vlan {vlan} tag-transform translate`;
 
-const DEFAULT_REMOVE = `enable
-config
+const DEFAULT_REMOVE = `display service-port port 0/{slot}/{port} ont {ont_id}
+undo service-port {index}
 interface gpon 0/{slot}
 ont delete {port} {ont_id}
-quit
 quit`;
 
 type TemplateRow = {

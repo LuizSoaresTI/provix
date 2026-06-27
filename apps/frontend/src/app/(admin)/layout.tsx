@@ -7,6 +7,7 @@ import SuperAdminSidebar from '@/components/layout/SuperAdminSidebar';
 import ProviderSidebar from '@/components/layout/ProviderSidebar';
 import TopBar from '@/components/layout/TopBar';
 import { Footer } from '@/components/layout/Footer';
+import { ToastProvider } from '@/components/ui/Toast';
 
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
   const { user, loading, isSuperAdmin } = useAuth();
@@ -28,6 +29,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   const closeMobile = () => setMobileOpen(false);
 
   return (
+    <ToastProvider>
     <div className="flex min-h-screen overflow-x-hidden" style={{ backgroundColor: 'var(--page-bg)' }}>
       {mobileOpen && (
         <button
@@ -58,5 +60,6 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
         </main>
       </div>
     </div>
+    </ToastProvider>
   );
 }

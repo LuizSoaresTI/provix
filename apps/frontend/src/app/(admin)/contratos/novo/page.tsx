@@ -4,6 +4,8 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { Loader2 } from 'lucide-react';
 import { createContract, getClients, getServicePlans, getPops } from '@/lib/isp-api';
 import api from '@/lib/api';
+import ContractDiciFields from '@/components/contracts/ContractDiciFields';
+import type { AccessMedium } from '@/lib/contract-dici';
 
 export default function NovoContratoPage() {
   const router = useRouter();
@@ -27,6 +29,8 @@ export default function NovoContratoPage() {
     ipAddress: '',
     macAddress: '',
     notes: '',
+    accessMedium: '' as AccessMedium,
+    accessTechnology: '',
   });
 
   useEffect(() => {
@@ -83,6 +87,9 @@ export default function NovoContratoPage() {
         pppoePassword: form.pppoePassword || undefined,
         macAddress: form.macAddress || undefined,
         notes: form.notes || undefined,
+        ...(form.accessMedium && form.accessTechnology
+          ? { accessMedium: form.accessMedium, accessTechnology: form.accessTechnology }
+          : {}),
       });
       router.push('/contratos');
     } catch (err: any) {
@@ -130,6 +137,14 @@ export default function NovoContratoPage() {
           <div><label className="block text-sm font-medium mb-1">IP Address</label><input value={form.ipAddress} onChange={e => set('ipAddress', e.target.value)} className="w-full px-3 py-2 rounded-md border border-border bg-background text-sm focus:ring-2 focus:ring-primary focus:outline-none" /></div>
           <div><label className="block text-sm font-medium mb-1">MAC Address</label><input value={form.macAddress} onChange={e => set('macAddress', e.target.value)} className="w-full px-3 py-2 rounded-md border border-border bg-background text-sm focus:ring-2 focus:ring-primary focus:outline-none" /></div>
         </div>
+        <ContractDiciFields
+          mode="create"
+          accessMedium={form.accessMedium}
+          accessTechnology={form.accessTechnology}
+          onChange={({ accessMedium, accessTechnology }) =>
+            setForm((f) => ({ ...f, accessMedium, accessTechnology }))
+          }
+        />
         <div><label className="block text-sm font-medium mb-1">Observacoes</label><textarea value={form.notes} onChange={e => set('notes', e.target.value)} rows={2} className="w-full px-3 py-2 rounded-md border border-border bg-background text-sm focus:ring-2 focus:ring-primary focus:outline-none" /></div>
         <div className="flex gap-3 pt-2">
           <button type="button" onClick={() => router.push('/contratos')} className="px-4 py-2 border border-border rounded-md text-sm hover:bg-accent">Cancelar</button>

@@ -16,6 +16,9 @@ type OltRow = {
   username: string;
   active: number;
   template_count?: number;
+  default_vlan?: number | null;
+  default_lineprofile?: string | null;
+  default_srvprofile?: string | null;
 };
 
 function OltsPageContent() {
@@ -40,6 +43,9 @@ function OltsPageContent() {
     username: '',
     password: '',
     enable_password: '',
+    default_vlan: '' as number | '',
+    default_lineprofile: '',
+    default_srvprofile: '',
   });
 
   const setTab = (tab: 'olts' | 'onus', oltId?: number) => {
@@ -68,7 +74,18 @@ function OltsPageContent() {
 
   const openNew = () => {
     setEditId(null);
-    setForm({ name: '', model: '', ip_address: '', ssh_port: 22, username: '', password: '', enable_password: '' });
+    setForm({
+      name: '',
+      model: '',
+      ip_address: '',
+      ssh_port: 22,
+      username: '',
+      password: '',
+      enable_password: '',
+      default_vlan: '',
+      default_lineprofile: '',
+      default_srvprofile: '',
+    });
     setTestResult('');
     setFormOpen(true);
   };
@@ -85,6 +102,9 @@ function OltsPageContent() {
         username: data.username || '',
         password: data.password || '',
         enable_password: data.enable_password || '',
+        default_vlan: data.default_vlan ?? '',
+        default_lineprofile: data.default_lineprofile || '',
+        default_srvprofile: data.default_srvprofile || '',
       });
       setTestResult('');
       setFormOpen(true);
@@ -100,7 +120,12 @@ function OltsPageContent() {
     }
     setSaving(true);
     try {
-      const payload: Record<string, unknown> = { ...form };
+      const payload: Record<string, unknown> = {
+        ...form,
+        default_vlan: form.default_vlan === '' ? null : form.default_vlan,
+        default_lineprofile: form.default_lineprofile || null,
+        default_srvprofile: form.default_srvprofile || null,
+      };
       if (editId && !form.password) delete payload.password;
       if (editId) await updateOlt(editId, payload);
       else await createOlt(payload);
@@ -294,9 +319,17 @@ function OltsPageContent() {
 
       {formOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="bg-white dark:bg-[#111111] rounded-xl w-full max-w-lg p-6 border border-gray-200 dark:border-gray-800">
+          <div className="bg-white dark:bg-[#111111] rounded-xl w-full max-w-lg p-6 border border-gray-200 dark:border-gray-800 max-h-[90vh] overflow-y-auto">
             <h2 className="text-lg font-semibold mb-4">{editId ? 'Editar OLT' : 'Nova OLT'}</h2>
-            <div className="grid grid-cols-2 gap-3 text-sm">
+            <form
+              id="olt-edit-form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                handleSave();
+              }}
+              className="grid grid-cols-2 gap-3 text-sm"
+              autoComplete="off"
+            >
               <div className="col-span-2">
                 <label className="block text-gray-500 mb-1">Nome *</label>
                 <input
@@ -334,6 +367,8 @@ function OltsPageContent() {
               <div>
                 <label className="block text-gray-500 mb-1">Usuario *</label>
                 <input
+                  name="olt-username"
+                  autoComplete="username"
                   className="w-full border rounded-lg px-3 py-2 dark:bg-[#0a0a0a] dark:border-gray-700"
                   value={form.username}
                   onChange={(e) => setForm({ ...form, username: e.target.value })}
@@ -343,6 +378,8 @@ function OltsPageContent() {
                 <label className="block text-gray-500 mb-1">Senha {editId ? '(vazio = manter)' : '*'}</label>
                 <input
                   type="password"
+                  name="olt-password"
+                  autoComplete="new-password"
                   className="w-full border rounded-lg px-3 py-2 dark:bg-[#0a0a0a] dark:border-gray-700"
                   value={form.password}
                   onChange={(e) => setForm({ ...form, password: e.target.value })}
@@ -352,12 +389,76 @@ function OltsPageContent() {
                 <label className="block text-gray-500 mb-1">Senha Enable (opcional)</label>
                 <input
                   type="password"
+                  name="olt-enable-password"
+                  autoComplete="new-password"
                   className="w-full border rounded-lg px-3 py-2 dark:bg-[#0a0a0a] dark:border-gray-700"
                   value={form.enable_password}
                   onChange={(e) => setForm({ ...form, enable_password: e.target.value })}
                 />
               </div>
-            </div>
+
+              <div className="col-span-2" style={{ borderTop: '0.5px solid #e5e7eb', paddingTop: '14px', marginTop: '4px' }}>
+                <div
+                  style={{
+                    fontSize: '11px',
+                    fontWeight: 500,
+                    color: '#9ca3af',
+                    textTransform: 'uppercase',
+                    letterSpacing: '0.6px',
+                    marginBottom: '12px',
+                  }}
+                >
+                  Valores Padrao de Provisionamento
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-gray-500 mb-1">VLAN Padrao</label>
+                <input
+                  type="number"
+                  placeholder="Ex: 1001"
+                  className="w-full border rounded-lg px-3 py-2 dark:bg-[#0a0a0a] dark:border-gray-700"
+                  value={form.default_vlan}
+                  onChange={(e) =>
+                    setForm({
+                      ...form,
+                      default_vlan: e.target.value === '' ? '' : +e.target.value,
+                    })
+                  }
+                />
+                <span style={{ fontSize: '11px', color: '#9ca3af' }}>
+                  VLAN usada no provisionamento da ONU
+                </span>
+              </div>
+
+              <div>
+                <label className="block text-gray-500 mb-1">Line Profile Padrao</label>
+                <input
+                  type="text"
+                  placeholder="Ex: 10"
+                  className="w-full border rounded-lg px-3 py-2 dark:bg-[#0a0a0a] dark:border-gray-700"
+                  value={form.default_lineprofile}
+                  onChange={(e) => setForm({ ...form, default_lineprofile: e.target.value })}
+                />
+                <span style={{ fontSize: '11px', color: '#9ca3af' }}>
+                  Line Profile padrao para novas ONUs
+                </span>
+              </div>
+
+              <div className="col-span-2">
+                <label className="block text-gray-500 mb-1">Srv Profile Padrao</label>
+                <input
+                  type="text"
+                  placeholder="Ex: 10"
+                  className="w-full border rounded-lg px-3 py-2 dark:bg-[#0a0a0a] dark:border-gray-700"
+                  value={form.default_srvprofile}
+                  onChange={(e) => setForm({ ...form, default_srvprofile: e.target.value })}
+                />
+                <span style={{ fontSize: '11px', color: '#9ca3af' }}>
+                  Srv Profile padrao para novas ONUs
+                </span>
+              </div>
+            </form>
             {testResult && (
               <pre className="mt-3 p-2 bg-gray-50 dark:bg-[#0a0a0a] rounded text-xs font-mono max-h-24 overflow-auto whitespace-pre-wrap">
                 {testResult}
@@ -379,8 +480,8 @@ function OltsPageContent() {
                 </button>
               )}
               <button
-                type="button"
-                onClick={handleSave}
+                type="submit"
+                form="olt-edit-form"
                 disabled={saving}
                 className="px-4 py-2 text-sm bg-[#DC2626] text-white rounded-lg disabled:opacity-50"
               >

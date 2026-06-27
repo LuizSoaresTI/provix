@@ -1,11 +1,22 @@
 'use client';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
-import { Loader2 } from 'lucide-react';
-import { createClient } from '@/lib/isp-api';
+import Link from 'next/link';
+import { Loader2, AlertCircle } from 'lucide-react';
+import { createClient, checkClientCpf } from '@/lib/isp-api';
+import {
+  ADDRESS_ZONE_OPTIONS,
+  PERSON_TYPE_OPTIONS,
+  fieldsFromViaCep,
+  inferPersonTypeFromDocument,
+  type AddressZone,
+  type PersonType,
+} from '@/lib/client-dici';
 import { getServicePlans, getPops } from '@/lib/isp-api';
 import { getConfiguredGateways } from '@/lib/api';
 import api from '@/lib/api';
+import ContractDiciFields from '@/components/contracts/ContractDiciFields';
+import type { AccessMedium } from '@/lib/contract-dici';
 
 export default function NovoClientePage() {
   const router = useRouter();
@@ -16,12 +27,55 @@ export default function NovoClientePage() {
   const [gateways, setGateways] = useState<any[]>([]);
 
   // Client fields
-  const [client, setClient] = useState({ name: '', cpfCnpj: '', rg: '', email: '', phone: '', whatsapp: '', birthDate: '', addressStreet: '', addressNumber: '', addressComplement: '', addressNeighborhood: '', addressCity: '', addressState: '', addressZip: '', notes: '' });
+  const [client, setClient] = useState({
+    name: '',
+    cpfCnpj: '',
+    rg: '',
+    personType: '' as PersonType,
+    email: '',
+    phone: '',
+    whatsapp: '',
+    birthDate: '',
+    addressStreet: '',
+    addressNumber: '',
+    addressComplement: '',
+    addressNeighborhood: '',
+    addressCity: '',
+    addressState: '',
+    addressIbgeCode: '',
+    addressZone: '' as AddressZone,
+    addressZip: '',
+    notes: '',
+  });
 
   // Contract fields
-  const [contract, setContract] = useState({ type: 'residencial', popId: '', nasId: '', servicePlanId: '', pppoeUsername: '', pppoePassword: '', macAddress: '', price: 0, gateway: '', paymentMethod: 'boleto', dueDay: 10, startDate: new Date().toISOString().split('T')[0], installationAddress: '', billingAddress: '' });
+  const [contract, setContract] = useState({
+    type: 'residencial',
+    popId: '',
+    nasId: '',
+    servicePlanId: '',
+    pppoeUsername: '',
+    pppoePassword: '',
+    macAddress: '',
+    price: 0,
+    gateway: '',
+    paymentMethod: 'boleto',
+    dueDay: 10,
+    startDate: new Date().toISOString().split('T')[0],
+    installationAddress: '',
+    billingAddress: '',
+    accessMedium: '' as AccessMedium,
+    accessTechnology: '',
+  });
 
   const [generateInstallationOccurrence, setGenerateInstallationOccurrence] = useState(false);
+  const [cpfWarning, setCpfWarning] = useState<{
+    client_id: number;
+    client_name: string;
+    contract_id?: number;
+    contract_status?: string;
+  } | null>(null);
+  const cpfCheckRef = useRef<ReturnType<typeof setTimeout>>();
 
   // Comodato
   const [comodato, setComodato] = useState({ equipmentType: '', brand: '', model: '', serialNumber: '', macAddress: '', deliveredAt: '' });
@@ -56,16 +110,53 @@ export default function NovoClientePage() {
     try {
       const r = await fetch(`https://viacep.com.br/ws/${cep}/json/`);
       const d = await r.json();
-      if (!d.erro) setClient(c => ({ ...c, addressStreet: d.logradouro || '', addressNeighborhood: d.bairro || '', addressCity: d.localidade || '', addressState: d.uf || '' }));
+      if (!d.erro) {
+        setClient((c) => ({
+          ...c,
+          ...fieldsFromViaCep(d),
+        }));
+      }
     } catch {}
+  };
+
+  const handleCpfChange = (value: string) => {
+    setClient((c) => {
+      const next = { ...c, cpfCnpj: value };
+      if (c.personType !== 'uso_proprio') {
+        next.personType = inferPersonTypeFromDocument(value);
+      }
+      return next;
+    });
+    clearTimeout(cpfCheckRef.current);
+
+    const cpfClean = value.replace(/\D/g, '');
+    if (cpfClean.length !== 11 && cpfClean.length !== 14) {
+      setCpfWarning(null);
+      return;
+    }
+
+    cpfCheckRef.current = setTimeout(async () => {
+      try {
+        const { data } = await checkClientCpf(cpfClean);
+        setCpfWarning(data.exists ? data : null);
+      } catch {
+        setCpfWarning(null);
+      }
+    }, 400);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (cpfWarning) return;
     setLoading(true);
     try {
       // 1. Create client
-      const clientRes = await createClient(client);
+      const clientRes = await createClient({
+        ...client,
+        personType: client.personType || undefined,
+        addressIbgeCode: client.addressIbgeCode || undefined,
+        addressZone: client.addressZone || undefined,
+      });
       const clientId = clientRes.data.id;
 
       // 2. Create contract (backend creates OS + Mikrotik secret automatically)
@@ -76,6 +167,10 @@ export default function NovoClientePage() {
         generateInstallationOccurrence,
       };
       if (contract.type === 'residencial_comodato') contractData.comodato = comodato;
+      if (contract.accessMedium && contract.accessTechnology) {
+        contractData.accessMedium = contract.accessMedium;
+        contractData.accessTechnology = contract.accessTechnology;
+      }
 
       await api.post('/isp/contracts', contractData);
       router.push(`/clientes/${clientId}`);
@@ -98,7 +193,47 @@ export default function NovoClientePage() {
           <h2 className="text-lg font-semibold mb-4 text-primary">Dados Cadastrais</h2>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div className="md:col-span-2"><label className="block text-sm font-medium mb-1">Nome completo *</label><input required value={client.name} onChange={e => setClient({...client, name: e.target.value})} className={inp} /></div>
-            <div><label className="block text-sm font-medium mb-1">CPF/CNPJ</label><input value={client.cpfCnpj} onChange={e => setClient({...client, cpfCnpj: e.target.value})} className={inp} /></div>
+            <div>
+              <label className="block text-sm font-medium mb-1">CPF/CNPJ</label>
+              <input value={client.cpfCnpj} onChange={(e) => handleCpfChange(e.target.value)} className={inp} />
+              {cpfWarning && (
+                <div className="mt-1.5 flex gap-2.5 rounded-lg border border-red-200 bg-red-50 p-3 dark:border-red-900 dark:bg-red-950/30">
+                  <AlertCircle size={16} className="mt-0.5 flex-shrink-0 text-[#DC2626]" />
+                  <div>
+                    <p className="m-0 text-sm font-medium text-[#DC2626]">CPF ja cadastrado</p>
+                    <p className="m-0 mt-1 text-xs text-gray-600 dark:text-gray-400">
+                      Cliente: <strong>{cpfWarning.client_name}</strong> (ID #{cpfWarning.client_id})
+                      {cpfWarning.contract_id && (
+                        <>
+                          {' '}
+                          — Contrato <strong>#{cpfWarning.contract_id}</strong> (
+                          {cpfWarning.contract_status === 'active' ? 'Ativo' : cpfWarning.contract_status})
+                        </>
+                      )}
+                    </p>
+                    <Link
+                      href={`/clientes/${cpfWarning.client_id}`}
+                      className="mt-1 inline-block text-xs text-[#F97316] hover:underline"
+                    >
+                      Ver cadastro existente
+                    </Link>
+                  </div>
+                </div>
+              )}
+            </div>
+            <div>
+              <label className="block text-sm font-medium mb-1">Tipo de pessoa</label>
+              <select
+                value={client.personType}
+                onChange={(e) => setClient({ ...client, personType: e.target.value as PersonType })}
+                className={inp}
+              >
+                <option value="">Selecione...</option>
+                {PERSON_TYPE_OPTIONS.map((o) => (
+                  <option key={o.value} value={o.value}>{o.label}</option>
+                ))}
+              </select>
+            </div>
             <div><label className="block text-sm font-medium mb-1">RG</label><input value={client.rg} onChange={e => setClient({...client, rg: e.target.value})} className={inp} /></div>
             <div><label className="block text-sm font-medium mb-1">Data nascimento</label><input type="date" value={client.birthDate} onChange={e => setClient({...client, birthDate: e.target.value})} className={inp} /></div>
             <div><label className="block text-sm font-medium mb-1">E-mail</label><input type="email" value={client.email} onChange={e => setClient({...client, email: e.target.value})} className={inp} /></div>
@@ -113,6 +248,23 @@ export default function NovoClientePage() {
             <div><label className="block text-sm font-medium mb-1">Bairro</label><input value={client.addressNeighborhood} onChange={e => setClient({...client, addressNeighborhood: e.target.value})} className={inp} /></div>
             <div><label className="block text-sm font-medium mb-1">Cidade</label><input value={client.addressCity} onChange={e => setClient({...client, addressCity: e.target.value})} className={inp} /></div>
             <div><label className="block text-sm font-medium mb-1">Estado</label><input value={client.addressState} onChange={e => setClient({...client, addressState: e.target.value})} maxLength={2} className={inp} /></div>
+            <div>
+              <label className="block text-sm font-medium mb-1">Codigo IBGE</label>
+              <input value={client.addressIbgeCode} readOnly className={`${inp} bg-gray-50 dark:bg-gray-900`} placeholder="Preenchido pela busca de CEP" />
+            </div>
+            <div>
+              <label className="block text-sm font-medium mb-1">Zona</label>
+              <select
+                value={client.addressZone}
+                onChange={(e) => setClient({ ...client, addressZone: e.target.value as AddressZone })}
+                className={inp}
+              >
+                <option value="">Selecione...</option>
+                {ADDRESS_ZONE_OPTIONS.map((o) => (
+                  <option key={o.value} value={o.value}>{o.label}</option>
+                ))}
+              </select>
+            </div>
           </div>
         </section>
 
@@ -143,6 +295,15 @@ export default function NovoClientePage() {
             </div>
             <div><label className="block text-sm font-medium mb-1">Data início</label><input type="date" value={contract.startDate} onChange={e => setContract({...contract, startDate: e.target.value})} className={inp} /></div>
           </div>
+
+          <ContractDiciFields
+            mode="create"
+            accessMedium={contract.accessMedium}
+            accessTechnology={contract.accessTechnology}
+            onChange={({ accessMedium, accessTechnology }) =>
+              setContract((c) => ({ ...c, accessMedium, accessTechnology }))
+            }
+          />
 
           {contract.type === 'residencial_comodato' && (
             <div className="mt-4 p-4 border border-gray-200 dark:border-gray-700 rounded-lg">
@@ -179,7 +340,7 @@ export default function NovoClientePage() {
 
         <div className="flex gap-3 pt-4 border-t border-gray-200 dark:border-gray-700">
           <button type="button" onClick={() => router.push('/clientes')} className="px-4 py-2 border border-gray-200 dark:border-gray-700 rounded-lg text-sm hover:bg-gray-50 dark:hover:bg-gray-800">Cancelar</button>
-          <button type="submit" disabled={loading} className="px-6 py-2 bg-[#DC2626] hover:bg-[#B91C1C] text-white rounded-lg text-sm font-medium disabled:opacity-50 flex items-center gap-2">
+          <button type="submit" disabled={loading || !!cpfWarning} className="px-6 py-2 bg-[#DC2626] hover:bg-[#B91C1C] text-white rounded-lg text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2">
             {loading ? <><Loader2 size={14} className="animate-spin" />Salvando...</> : 'Salvar'}
           </button>
         </div>

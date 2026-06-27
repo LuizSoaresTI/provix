@@ -2,39 +2,50 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { CreditCard, MoreVertical } from 'lucide-react';
-import api, { getAsaasConfig, getInternalConfig } from '@/lib/api';
+import api, { getAsaasConfig, getInternalConfig, getSicoobConfig } from '@/lib/api';
 import { getUser } from '@/lib/auth';
 import GatewayConfigModal from '@/components/gateways/GatewayConfigModal';
 
-type GatewayId = 'efi' | 'asaas' | 'internal';
+type GatewayId = 'efi' | 'asaas' | 'sicoob' | 'internal';
 
 const GATEWAY_META: Record<
   GatewayId,
-  { name: string; initials: string; subtitle: string; methods: string[] }
+  { name: string; initials: string; subtitle: string; methods: string[]; color: string }
 > = {
   efi: {
     name: 'Gerencianet Efi',
     initials: 'EF',
     subtitle: 'OAuth2 + certificado .p12',
     methods: ['PIX', 'Boleto'],
+    color: '#DC2626',
   },
   asaas: {
     name: 'Asaas',
     initials: 'AS',
     subtitle: 'API Key no header access_token',
     methods: ['PIX', 'Boleto'],
+    color: '#DC2626',
+  },
+  sicoob: {
+    name: 'Sicoob',
+    initials: 'SC',
+    subtitle: 'PIX e Boleto via Sicoob Cooperativa',
+    methods: ['PIX', 'Boleto'],
+    color: '#006B3F',
   },
   internal: {
     name: 'Cobranca Interna',
     initials: 'PI',
     subtitle: 'PIX proprio — QR Code EMV sem gateway',
     methods: ['PIX'],
+    color: '#DC2626',
   },
 };
 
 export default function GatewayPage() {
   const [efiConfig, setEfiConfig] = useState<Record<string, unknown> | null>(null);
   const [asaasConfig, setAsaasConfig] = useState<Record<string, unknown> | null>(null);
+  const [sicoobConfig, setSicoobConfig] = useState<Record<string, unknown> | null>(null);
   const [internalConfig, setInternalConfig] = useState<Record<string, unknown> | null>(null);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
@@ -50,11 +61,13 @@ export default function GatewayPage() {
     Promise.all([
       api.get('/isp/gateways/efi/config').catch(() => ({ data: null })),
       getAsaasConfig().catch(() => ({ data: null })),
+      getSicoobConfig().catch(() => ({ data: null })),
       getInternalConfig().catch(() => ({ data: null })),
     ])
-      .then(([efiRes, asaasRes, internalRes]) => {
+      .then(([efiRes, asaasRes, sicoobRes, internalRes]) => {
         setEfiConfig(efiRes.data);
         setAsaasConfig(asaasRes.data);
+        setSicoobConfig(sicoobRes.data);
         setInternalConfig(internalRes.data);
       })
       .finally(() => setLoading(false));
@@ -66,9 +79,15 @@ export default function GatewayPage() {
 
   const items = useMemo(
     () =>
-      (['efi', 'asaas', 'internal'] as GatewayId[]).map((id) => {
+      (['efi', 'asaas', 'sicoob', 'internal'] as GatewayId[]).map((id) => {
         const config =
-          id === 'efi' ? efiConfig : id === 'asaas' ? asaasConfig : internalConfig;
+          id === 'efi'
+            ? efiConfig
+            : id === 'asaas'
+              ? asaasConfig
+              : id === 'sicoob'
+                ? sicoobConfig
+                : internalConfig;
         const meta = GATEWAY_META[id];
         const configured = !!config;
         const sandbox = configured ? !!config.sandbox : null;
@@ -80,22 +99,27 @@ export default function GatewayPage() {
         if (id === 'asaas' && configured) {
           detail = `${sandbox ? 'Sandbox' : 'Producao'} · ${String(config.api_key_preview || 'API Key cadastrada')}`;
         }
+        if (id === 'sicoob' && configured) {
+          detail = `${sandbox ? 'Sandbox' : 'Producao'} · Coop. ${String(config.sicoob_numero_cooperativa || '')} · Conta ${String(config.sicoob_numero_conta || '')}`;
+        }
         if (id === 'internal' && configured) {
           detail = `${String(config.merchant_name || '')} · ${String(config.pix_key || '').slice(0, 20)}`;
         }
 
         let webhook = '';
         if (id === 'efi') {
-          webhook = `Webhook PIX e Boleto · ${apiBase}/webhooks/efi/.../${providerSlug}`;
+          webhook = `Webhook PIX · ${apiBase}/webhooks/efi/pix/${providerSlug} · Boleto · ${apiBase}/webhooks/efi/boleto/${providerSlug}`;
         } else if (id === 'asaas') {
           webhook = `Webhook · ${apiBase}/webhooks/asaas/${providerSlug}`;
+        } else if (id === 'sicoob') {
+          webhook = `Webhook PIX · ${apiBase}/webhooks/sicoob/pix/${providerSlug}`;
         } else {
           webhook = 'Baixa manual — sem webhook';
         }
 
         return { id, meta, configured, sandbox, detail, webhook };
       }),
-    [efiConfig, asaasConfig, internalConfig, apiBase, providerSlug],
+    [efiConfig, asaasConfig, sicoobConfig, internalConfig, apiBase, providerSlug],
   );
 
   const filtered = items.filter((item) => {
@@ -119,6 +143,13 @@ export default function GatewayPage() {
   const copyWebhook = (text: string) => {
     navigator.clipboard.writeText(text);
     setMenuOpen(null);
+  };
+
+  const webhookUrl = (id: GatewayId) => {
+    if (id === 'efi') return `${apiBase}/webhooks/efi/pix/${providerSlug}`;
+    if (id === 'asaas') return `${apiBase}/webhooks/asaas/${providerSlug}`;
+    if (id === 'sicoob') return `${apiBase}/webhooks/sicoob/pix/${providerSlug}`;
+    return '';
   };
 
   const inp =
@@ -146,7 +177,7 @@ export default function GatewayPage() {
 
       {loading ? (
         <div className="space-y-3">
-          {Array.from({ length: 3 }).map((_, i) => (
+          {Array.from({ length: 4 }).map((_, i) => (
             <div key={i} className="h-20 bg-gray-100 dark:bg-gray-800 rounded-xl animate-pulse" />
           ))}
         </div>
@@ -164,7 +195,7 @@ export default function GatewayPage() {
             >
               <div
                 className="w-10 h-10 rounded-full flex items-center justify-center text-white text-sm font-bold shrink-0"
-                style={{ backgroundColor: '#DC2626' }}
+                style={{ backgroundColor: item.meta.color }}
               >
                 {item.meta.initials}
               </div>
@@ -218,13 +249,7 @@ export default function GatewayPage() {
                       <button
                         type="button"
                         className="w-full text-left px-3 py-2 hover:bg-gray-50 dark:hover:bg-gray-800"
-                        onClick={() =>
-                          copyWebhook(
-                            item.id === 'efi'
-                              ? `${apiBase}/webhooks/efi/pix/${providerSlug}`
-                              : `${apiBase}/webhooks/asaas/${providerSlug}`,
-                          )
-                        }
+                        onClick={() => copyWebhook(webhookUrl(item.id))}
                       >
                         Copiar URL webhook
                       </button>
@@ -242,6 +267,7 @@ export default function GatewayPage() {
         gateway={configGateway}
         efiConfig={efiConfig}
         asaasConfig={asaasConfig}
+        sicoobConfig={sicoobConfig}
         internalConfig={internalConfig}
         providerSlug={providerSlug}
         onClose={() => setConfigGateway(null)}

@@ -1,0 +1,739 @@
+'use client';
+
+import { useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
+import { CheckCircle2, FileText, Loader2, Send, Settings } from 'lucide-react';
+import {
+  aprovarLoteNfcom,
+  aprovarNfcom,
+  cancelarNfcom,
+  downloadNfcomDanfe,
+  downloadNfcomXml,
+  downloadNfcomXmlsLote,
+  emitirNfcom,
+  getNfcomDetail,
+  getNfcomList,
+  getNfcomPendentesAprovacao,
+  prepararLoteNfcom,
+} from '@/lib/api';
+import { NfcomStatusBadge } from '@/components/nfcom/NfcomStatusBadge';
+import { useToast } from '@/components/ui/Toast';
+
+type NfcomRow = {
+  id: number;
+  invoice_id: number;
+  competencia: string;
+  numero: number;
+  serie: string;
+  tipo: string;
+  status: string;
+  valor: number | string;
+  client_name: string;
+  cpf_cnpj: string;
+  emitida_at: string | null;
+};
+
+type PendenteRow = NfcomRow & {
+  chave_acesso: string | null;
+};
+
+const fmtMoney = (v: number | string) =>
+  new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(+v);
+
+const MESES = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
+
+function currentCompetencia() {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+}
+
+function fmtCompetencia(ym: string) {
+  const [y, m] = ym.split('-');
+  const idx = parseInt(m, 10) - 1;
+  return idx >= 0 && idx < 12 ? `${MESES[idx]}/${y}` : ym;
+}
+
+function fmtDoc(doc: string) {
+  const d = (doc || '').replace(/\D/g, '');
+  if (d.length === 11) return d.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, '$1.$2.$3-$4');
+  if (d.length === 14) return d.replace(/(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})/, '$1.$2.$3/$4-$5');
+  return doc || '—';
+}
+
+function fmtDateTime(iso: string | null) {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  return d.toLocaleString('pt-BR', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+function fmtTipo(tipo: string) {
+  if (tipo === 'normal') return 'Normal';
+  if (tipo === 'substituicao') return 'Substituicao';
+  return tipo;
+}
+
+function fmtChaveParcial(chave: string | null) {
+  if (!chave) return '—';
+  if (chave.length <= 16) return chave;
+  return `${chave.slice(0, 8)}...${chave.slice(-4)}`;
+}
+
+export default function NfcomPage() {
+  const toast = useToast();
+  const [nfcoms, setNfcoms] = useState<NfcomRow[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [filtroCompetencia, setFiltroCompetencia] = useState(currentCompetencia);
+  const [filtroStatus, setFiltroStatus] = useState('');
+  const [emitindo, setEmitindo] = useState(false);
+  const [cancelandoId, setCancelandoId] = useState<number | null>(null);
+  const [reemitindoId, setReemitindoId] = useState<number | null>(null);
+  const [xmlModal, setXmlModal] = useState({ open: false, xml: '' });
+  const [xmlLoading, setXmlLoading] = useState(false);
+  const [downloadingId, setDownloadingId] = useState<number | null>(null);
+  const [downloadingDanfeId, setDownloadingDanfeId] = useState<number | null>(null);
+  const [downloadingZip, setDownloadingZip] = useState(false);
+  const [pendentesAprovacao, setPendentesAprovacao] = useState<PendenteRow[]>([]);
+  const [selecionados, setSelecionados] = useState<number[]>([]);
+  const [aprovando, setAprovando] = useState(false);
+  const [aprovandoLoteAtivo, setAprovandoLoteAtivo] = useState(false);
+  const [carregandoPendentes, setCarregandoPendentes] = useState(false);
+
+  const saveBlob = (blob: Blob, filename: string) => {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  const filenameFromDisposition = (header?: string, fallback = 'download') => {
+    if (!header) return fallback;
+    const m = /filename="?([^";\n]+)"?/i.exec(header);
+    return m?.[1] || fallback;
+  };
+
+  const carregarPendentes = useCallback(async () => {
+    setCarregandoPendentes(true);
+    try {
+      const { data } = await getNfcomPendentesAprovacao();
+      setPendentesAprovacao(data || []);
+      setSelecionados((prev) => prev.filter((id) => (data || []).some((n: PendenteRow) => n.id === id)));
+    } catch (err: unknown) {
+      const apiErr = err as { response?: { data?: { message?: string } } };
+      toast.error(apiErr.response?.data?.message || 'Erro ao carregar pendentes de aprovacao');
+      setPendentesAprovacao([]);
+    }
+    setCarregandoPendentes(false);
+  }, [toast]);
+
+  useEffect(() => {
+    carregarPendentes();
+  }, [carregarPendentes]);
+
+  const fetchList = useCallback(async () => {
+    setLoading(true);
+    try {
+      const { data } = await getNfcomList({
+        competencia: filtroCompetencia,
+        status: filtroStatus || undefined,
+      });
+      setNfcoms(data || []);
+    } catch (err: unknown) {
+      const apiErr = err as { response?: { data?: { message?: string } } };
+      alert(apiErr.response?.data?.message || 'Erro ao carregar NFComs');
+      setNfcoms([]);
+    }
+    setLoading(false);
+  }, [filtroCompetencia, filtroStatus]);
+
+  const stats = {
+    total: nfcoms.length,
+    autorizadas: nfcoms.filter((n) => n.status === 'autorizada').length,
+    rejeitadas: nfcoms.filter((n) => n.status === 'rejeitada').length,
+    pendentes: nfcoms.filter((n) => n.status === 'pendente').length,
+    aguardandoAprovacao: pendentesAprovacao.length,
+  };
+
+  const toggleSelecionado = (id: number) => {
+    setSelecionados((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
+
+  const toggleSelecionarTodos = () => {
+    if (selecionados.length === pendentesAprovacao.length) {
+      setSelecionados([]);
+    } else {
+      setSelecionados(pendentesAprovacao.map((n) => n.id));
+    }
+  };
+
+  const handleAprovar = async (id: number) => {
+    if (!confirm('Aprovar e transmitir esta NFCom para a SEFAZ? Esta acao nao pode ser desfeita.')) return;
+    setAprovando(true);
+    try {
+      const { data: result } = await aprovarNfcom(id);
+      if (result.autorizada) {
+        toast.success('NFCom autorizada com sucesso.');
+      } else {
+        toast.error(`NFCom rejeitada pela SEFAZ: ${result.xmotivo || 'verifique os dados.'}`);
+      }
+      await carregarPendentes();
+      await fetchList();
+    } catch (err: unknown) {
+      const apiErr = err as { response?: { data?: { message?: string } }; message?: string };
+      toast.error(apiErr.response?.data?.message || apiErr.message || 'Erro ao aprovar');
+    } finally {
+      setAprovando(false);
+    }
+  };
+
+  const handleAprovarLote = async (apenasSelecionados: boolean) => {
+    const ids = apenasSelecionados
+      ? selecionados
+      : pendentesAprovacao.map((n) => n.id);
+    if (ids.length === 0) return;
+    if (
+      !confirm(
+        `Aprovar e transmitir ${ids.length} NFCom(s) para a SEFAZ? Esta acao nao pode ser desfeita.`,
+      )
+    ) {
+      return;
+    }
+    setAprovandoLoteAtivo(true);
+    try {
+      const { data: result } = await aprovarLoteNfcom(ids);
+      toast.success(
+        `Lote concluido. Autorizadas: ${result.autorizadas}. Rejeitadas: ${result.rejeitadas}.`,
+      );
+      setSelecionados([]);
+      await carregarPendentes();
+      await fetchList();
+    } catch (err: unknown) {
+      const apiErr = err as { response?: { data?: { message?: string } }; message?: string };
+      toast.error(apiErr.response?.data?.message || apiErr.message || 'Erro ao aprovar lote');
+    } finally {
+      setAprovandoLoteAtivo(false);
+    }
+  };
+
+  const handlePrepararLote = async () => {
+    const msg = `Preparar NFCom em lote para a competencia ${fmtCompetencia(filtroCompetencia)}?\n\nAs notas serao montadas e assinadas, mas NAO transmitidas a SEFAZ. Apos a preparacao, aprove individualmente ou em lote na secao Aguardando Aprovacao.\n\nApenas faturas com nfcom_automatica=1 e sem nota autorizada ou pendente serao processadas.`;
+    if (!confirm(msg)) return;
+    setEmitindo(true);
+    try {
+      const { data } = await prepararLoteNfcom(filtroCompetencia);
+      toast.success(
+        `Lote NFCom preparado — ${data.preparadas} preparada(s), ${data.rejeitadas} rejeitada(s) de ${data.total} fatura(s). Aguardando aprovacao.`,
+      );
+      await carregarPendentes();
+      await fetchList();
+    } catch (err: unknown) {
+      const apiErr = err as { response?: { data?: { message?: string } } };
+      toast.error(apiErr.response?.data?.message || 'Erro ao preparar lote');
+    }
+    setEmitindo(false);
+  };
+
+  const handleCancelar = async (row: NfcomRow) => {
+    const motivo = prompt('Motivo do cancelamento da NFCom (minimo 15 caracteres):');
+    if (!motivo?.trim()) return;
+    if (motivo.trim().length < 15) {
+      alert('O motivo deve ter pelo menos 15 caracteres (exigencia da SEFAZ).');
+      return;
+    }
+    if (!confirm(`Cancelar NFCom #${row.numero}/${row.serie} de ${row.client_name}?`)) return;
+    setCancelandoId(row.id);
+    try {
+      await cancelarNfcom(row.id, motivo.trim());
+      toast.success(
+        `NFCom ${row.numero}/${row.serie} cancelada com sucesso para ${row.client_name}.`,
+      );
+      await fetchList();
+    } catch (err: unknown) {
+      const apiErr = err as { response?: { data?: { message?: string } } };
+      toast.error(apiErr.response?.data?.message || 'Erro ao cancelar NFCom');
+    }
+    setCancelandoId(null);
+  };
+
+  const handleReemitir = async (row: NfcomRow) => {
+    if (!confirm(`Re-emitir NFCom para a fatura #${row.invoice_id}?`)) return;
+    setReemitindoId(row.id);
+    try {
+      const { data } = await emitirNfcom(row.invoice_id);
+      if (data.autorizada) {
+        toast.success(
+          `NFCom emitida com sucesso para ${row.client_name} — competencia ${fmtCompetencia(row.competencia)}.`,
+        );
+      } else {
+        toast.error(
+          `NFCom rejeitada para ${row.client_name}: ${data.xmotivo || data.erro_mensagem || 'verifique os detalhes'}`,
+        );
+      }
+      await fetchList();
+    } catch (err: unknown) {
+      const apiErr = err as { response?: { data?: { message?: string } } };
+      toast.error(apiErr.response?.data?.message || 'Erro ao re-emitir NFCom');
+    }
+    setReemitindoId(null);
+  };
+
+  const handleXml = async (row: NfcomRow | PendenteRow) => {
+    setXmlLoading(true);
+    try {
+      const { data } = await getNfcomDetail(row.id);
+      const xml = data.xml_enviado || data.xml_retorno;
+      if (!xml) {
+        alert('XML nao disponivel para esta nota.');
+        return;
+      }
+      setXmlModal({ open: true, xml });
+    } catch (err: unknown) {
+      const apiErr = err as { response?: { data?: { message?: string } } };
+      alert(apiErr.response?.data?.message || 'Erro ao carregar XML');
+    }
+    setXmlLoading(false);
+  };
+
+  const handleDownloadXml = async (row: NfcomRow) => {
+    setDownloadingId(row.id);
+    try {
+      const res = await downloadNfcomXml(row.id);
+      const filename = filenameFromDisposition(
+        res.headers['content-disposition'],
+        `NFCom-${row.numero}-${row.serie}.xml`,
+      );
+      saveBlob(res.data, filename);
+    } catch (err: unknown) {
+      const apiErr = err as { response?: { data?: { message?: string } } };
+      alert(apiErr.response?.data?.message || 'Erro ao baixar XML');
+    }
+    setDownloadingId(null);
+  };
+
+  const handleDownloadDanfe = async (row: NfcomRow) => {
+    setDownloadingDanfeId(row.id);
+    try {
+      const res = await downloadNfcomDanfe(row.id);
+      const filename = filenameFromDisposition(
+        res.headers['content-disposition'],
+        `DANFE-NFCom-${row.numero}-${row.serie}.pdf`,
+      );
+      saveBlob(res.data, filename);
+    } catch (err: unknown) {
+      const apiErr = err as { response?: { data?: { message?: string } } };
+      alert(apiErr.response?.data?.message || 'Erro ao gerar DANFE');
+    }
+    setDownloadingDanfeId(null);
+  };
+
+  const parseBlobError = async (data: unknown): Promise<string> => {
+    if (data instanceof Blob) {
+      try {
+        const text = await data.text();
+        const json = JSON.parse(text) as { message?: string };
+        return json.message || 'Erro ao baixar ZIP';
+      } catch {
+        return 'Erro ao baixar ZIP';
+      }
+    }
+    return (data as { message?: string })?.message || 'Erro ao baixar ZIP';
+  };
+
+  const handleDownloadXmlsLote = async () => {
+    if (!filtroCompetencia) {
+      alert('Selecione uma competencia primeiro.');
+      return;
+    }
+    setDownloadingZip(true);
+    try {
+      const res = await downloadNfcomXmlsLote(filtroCompetencia);
+      const filename = filenameFromDisposition(
+        res.headers['content-disposition'],
+        `NFCom-${filtroCompetencia}.zip`,
+      );
+      saveBlob(res.data, filename);
+    } catch (err: unknown) {
+      const apiErr = err as { response?: { data?: unknown } };
+      const message = await parseBlobError(apiErr.response?.data);
+      alert(message);
+    }
+    setDownloadingZip(false);
+  };
+
+  const inp =
+    'w-full px-3 py-2 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-sm focus:ring-2 focus:ring-primary focus:outline-none';
+
+  return (
+    <div>
+      <div className="mb-6 flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold">Notas Fiscais NFCom</h1>
+          <p className="mt-1 text-sm text-gray-500">Modelo 62 — Servico de Comunicacao</p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={handlePrepararLote}
+            disabled={emitindo}
+            className="flex items-center gap-2 rounded-md bg-[#DC2626] px-4 py-2 text-sm font-medium text-white hover:bg-[#B91C1C] disabled:opacity-50"
+          >
+            {emitindo ? <Loader2 size={16} className="animate-spin" /> : <Send size={16} />}
+            Preparar Lote
+          </button>
+          <button
+            type="button"
+            onClick={handleDownloadXmlsLote}
+            disabled={downloadingZip}
+            className="rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300"
+          >
+            {downloadingZip ? 'Baixando...' : 'Baixar XMLs (ZIP)'}
+          </button>
+          <Link
+            href="/configuracoes/nfcom"
+            className="btn-neutral flex items-center gap-2 text-sm"
+          >
+            <Settings size={14} />
+            Ir para Configuracoes
+          </Link>
+        </div>
+      </div>
+
+      <div className="mb-6 grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-5">
+        <div className="rounded-lg border border-gray-200 bg-white p-4 dark:border-gray-800 dark:bg-[#111111]">
+          <span className="text-sm text-gray-500">Total</span>
+          <p className="mt-1 text-2xl font-bold">{stats.total}</p>
+        </div>
+        <div className="rounded-lg border border-gray-200 bg-white p-4 dark:border-gray-800 dark:bg-[#111111]">
+          <span className="text-sm text-gray-500">Autorizadas</span>
+          <p className="mt-1 text-2xl font-bold text-green-500">{stats.autorizadas}</p>
+        </div>
+        <div className="rounded-lg border border-gray-200 bg-white p-4 dark:border-gray-800 dark:bg-[#111111]">
+          <span className="text-sm text-gray-500">Rejeitadas</span>
+          <p className="mt-1 text-2xl font-bold text-red-500">{stats.rejeitadas}</p>
+        </div>
+        <div className="rounded-lg border border-gray-200 bg-white p-4 dark:border-gray-800 dark:bg-[#111111]">
+          <span className="text-sm text-gray-500">Pendentes</span>
+          <p className="mt-1 text-2xl font-bold text-amber-500">{stats.pendentes}</p>
+        </div>
+        <div className="rounded-lg border border-orange-200 bg-orange-50 p-4 dark:border-orange-900/50 dark:bg-orange-950/20">
+          <span className="text-sm text-orange-700 dark:text-orange-400">Aguardando Aprovacao</span>
+          <p className="mt-1 text-2xl font-bold text-orange-600 dark:text-orange-400">
+            {stats.aguardandoAprovacao}
+          </p>
+        </div>
+      </div>
+
+      <div className="mb-6 overflow-hidden rounded-lg border border-orange-200 bg-white dark:border-orange-900/40 dark:bg-[#111111]">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-orange-200 bg-orange-50 px-4 py-3 dark:border-orange-900/40 dark:bg-orange-950/20">
+          <div className="flex items-center gap-2">
+            <h2 className="font-semibold text-gray-900 dark:text-gray-100">Aguardando Aprovacao</h2>
+            <span className="inline-flex items-center rounded-full bg-orange-100 px-2.5 py-0.5 text-xs font-medium text-orange-800 dark:bg-orange-900/40 dark:text-orange-300">
+              {pendentesAprovacao.length}
+            </span>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => handleAprovarLote(true)}
+              disabled={selecionados.length === 0 || aprovandoLoteAtivo || aprovando}
+              className="flex items-center gap-1.5 rounded-md border border-orange-300 bg-white px-3 py-1.5 text-sm font-medium text-orange-800 hover:bg-orange-50 disabled:opacity-50 dark:border-orange-800 dark:bg-orange-950/30 dark:text-orange-300"
+            >
+              {aprovandoLoteAtivo ? (
+                <Loader2 size={14} className="animate-spin" />
+              ) : (
+                <CheckCircle2 size={14} />
+              )}
+              Aprovar Selecionadas
+            </button>
+            <button
+              type="button"
+              onClick={() => handleAprovarLote(false)}
+              disabled={pendentesAprovacao.length === 0 || aprovandoLoteAtivo || aprovando}
+              className="flex items-center gap-1.5 rounded-md bg-[#DC2626] px-3 py-1.5 text-sm font-medium text-white hover:bg-[#B91C1C] disabled:opacity-50"
+            >
+              {aprovandoLoteAtivo ? (
+                <Loader2 size={14} className="animate-spin" />
+              ) : (
+                <CheckCircle2 size={14} />
+              )}
+              Aprovar Todas
+            </button>
+          </div>
+        </div>
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="border-b border-gray-200 bg-gray-50 dark:border-gray-800 dark:bg-[#0a0a0a]">
+              <th className="w-10 p-3">
+                <input
+                  type="checkbox"
+                  checked={
+                    pendentesAprovacao.length > 0 &&
+                    selecionados.length === pendentesAprovacao.length
+                  }
+                  onChange={toggleSelecionarTodos}
+                  disabled={pendentesAprovacao.length === 0 || aprovandoLoteAtivo}
+                  className="rounded border-gray-300"
+                />
+              </th>
+              <th className="p-3 text-left font-medium text-gray-500">Cliente</th>
+              <th className="p-3 text-left font-medium text-gray-500">CPF/CNPJ</th>
+              <th className="p-3 text-left font-medium text-gray-500">Competencia</th>
+              <th className="p-3 text-right font-medium text-gray-500">Valor</th>
+              <th className="p-3 text-left font-medium text-gray-500">Chave</th>
+              <th className="p-3 text-left font-medium text-gray-500">Acoes</th>
+            </tr>
+          </thead>
+          <tbody>
+            {carregandoPendentes ? (
+              <tr>
+                <td colSpan={7} className="p-4">
+                  <div className="h-4 animate-pulse rounded bg-gray-100 dark:bg-gray-800" />
+                </td>
+              </tr>
+            ) : pendentesAprovacao.length === 0 ? (
+              <tr>
+                <td colSpan={7} className="p-6 text-center text-gray-500">
+                  Nenhuma NFCom aguardando aprovacao.
+                </td>
+              </tr>
+            ) : (
+              pendentesAprovacao.map((row) => (
+                <tr
+                  key={row.id}
+                  className="border-b border-gray-100 last:border-0 hover:bg-gray-50 dark:border-gray-800 dark:hover:bg-[#0a0a0a]"
+                >
+                  <td className="p-3">
+                    <input
+                      type="checkbox"
+                      checked={selecionados.includes(row.id)}
+                      onChange={() => toggleSelecionado(row.id)}
+                      disabled={aprovandoLoteAtivo || aprovando}
+                      className="rounded border-gray-300"
+                    />
+                  </td>
+                  <td className="p-3 font-medium">{row.client_name || '—'}</td>
+                  <td className="p-3 text-gray-500">{fmtDoc(row.cpf_cnpj)}</td>
+                  <td className="p-3">{fmtCompetencia(row.competencia)}</td>
+                  <td className="p-3 text-right font-medium">{fmtMoney(row.valor)}</td>
+                  <td className="p-3 font-mono text-xs text-gray-500" title={row.chave_acesso || ''}>
+                    {fmtChaveParcial(row.chave_acesso)}
+                  </td>
+                  <td className="p-3">
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => handleXml(row)}
+                        disabled={xmlLoading}
+                        className="rounded-md border border-gray-200 bg-gray-50 px-2 py-0.5 text-xs text-gray-700 hover:bg-gray-100 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300"
+                      >
+                        Ver XML
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleAprovar(row.id)}
+                        disabled={aprovando || aprovandoLoteAtivo}
+                        className="rounded-md border border-[#DC2626]/30 bg-red-50 px-2 py-0.5 text-xs text-[#DC2626] hover:bg-red-100 dark:border-red-900 dark:bg-red-950/30"
+                      >
+                        {aprovando ? '...' : 'Aprovar'}
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      <div className="mb-4 rounded-xl border border-gray-200 bg-white p-4 dark:border-gray-800 dark:bg-[#111111]">
+        <div className="flex flex-wrap items-end gap-3">
+          <div className="min-w-[160px] flex-1">
+            <label className="mb-1 block text-sm font-medium text-gray-600 dark:text-gray-400">Competencia</label>
+            <input
+              type="month"
+              value={filtroCompetencia}
+              onChange={(e) => setFiltroCompetencia(e.target.value)}
+              className={inp}
+            />
+          </div>
+          <div className="min-w-[160px] flex-1">
+            <label className="mb-1 block text-sm font-medium text-gray-600 dark:text-gray-400">Status</label>
+            <select
+              value={filtroStatus}
+              onChange={(e) => setFiltroStatus(e.target.value)}
+              className={inp}
+            >
+              <option value="">Todos</option>
+              <option value="pendente">Pendente</option>
+              <option value="pendente_aprovacao">Aguardando Aprovacao</option>
+              <option value="autorizada">Autorizada</option>
+              <option value="rejeitada">Rejeitada</option>
+              <option value="cancelada">Cancelada</option>
+            </select>
+          </div>
+          <button
+            type="button"
+            onClick={fetchList}
+            disabled={loading}
+            className="flex items-center gap-2 rounded-md bg-[#DC2626] px-4 py-2 text-sm font-medium text-white hover:bg-[#B91C1C] disabled:opacity-50"
+          >
+            {loading && <Loader2 size={14} className="animate-spin" />}
+            Buscar
+          </button>
+        </div>
+      </div>
+
+      <div className="overflow-hidden rounded-lg border border-gray-200 bg-white dark:border-gray-800 dark:bg-[#111111]">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="border-b border-gray-200 bg-gray-50 dark:border-gray-800 dark:bg-[#0a0a0a]">
+              <th className="p-3 text-left font-medium text-gray-500">Cliente</th>
+              <th className="p-3 text-left font-medium text-gray-500">CPF/CNPJ</th>
+              <th className="p-3 text-left font-medium text-gray-500">Competencia</th>
+              <th className="p-3 text-left font-medium text-gray-500">Numero/Serie</th>
+              <th className="p-3 text-right font-medium text-gray-500">Valor</th>
+              <th className="p-3 text-left font-medium text-gray-500">Status</th>
+              <th className="p-3 text-left font-medium text-gray-500">Tipo</th>
+              <th className="p-3 text-left font-medium text-gray-500">Emitida em</th>
+              <th className="p-3 text-left font-medium text-gray-500">Acoes</th>
+            </tr>
+          </thead>
+          <tbody>
+            {loading ? (
+              <tr>
+                <td colSpan={9} className="p-4">
+                  <div className="h-4 animate-pulse rounded bg-gray-100 dark:bg-gray-800" />
+                </td>
+              </tr>
+            ) : nfcoms.length === 0 ? (
+              <tr>
+                <td colSpan={9} className="p-8 text-center text-gray-500">
+                  <FileText size={40} className="mx-auto mb-2 opacity-50" />
+                  Nenhuma NFCom encontrada. Clique em Buscar para carregar a competencia selecionada.
+                </td>
+              </tr>
+            ) : (
+              nfcoms.map((row) => (
+                <tr
+                  key={row.id}
+                  className="border-b border-gray-100 last:border-0 hover:bg-gray-50 dark:border-gray-800 dark:hover:bg-[#0a0a0a]"
+                >
+                  <td className="p-3 font-medium">{row.client_name || '—'}</td>
+                  <td className="p-3 text-gray-500">{fmtDoc(row.cpf_cnpj)}</td>
+                  <td className="p-3">{fmtCompetencia(row.competencia)}</td>
+                  <td className="p-3">
+                    {row.numero}/{row.serie}
+                  </td>
+                  <td className="p-3 text-right font-medium">{fmtMoney(row.valor)}</td>
+                  <td className="p-3">
+                    <NfcomStatusBadge status={row.status} />
+                  </td>
+                  <td className="p-3 text-gray-500">{fmtTipo(row.tipo)}</td>
+                  <td className="p-3 text-gray-500">{fmtDateTime(row.emitida_at)}</td>
+                  <td className="p-3">
+                    <div className="flex flex-wrap gap-1.5">
+                      {(row.status === 'autorizada' || row.status === 'cancelada') && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleDownloadDanfe(row)}
+                            disabled={downloadingDanfeId === row.id}
+                            className="rounded-md border border-[#DC2626]/30 bg-red-50 px-2 py-0.5 text-xs text-[#DC2626] hover:bg-red-100 dark:border-red-900 dark:bg-red-950/30"
+                          >
+                            {downloadingDanfeId === row.id ? '...' : 'DANFE'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDownloadXml(row)}
+                            disabled={downloadingId === row.id}
+                            className="rounded-md border border-gray-200 bg-gray-50 px-2 py-0.5 text-xs text-gray-700 hover:bg-gray-100 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300"
+                          >
+                            {downloadingId === row.id ? '...' : 'Baixar XML'}
+                          </button>
+                        </>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleXml(row)}
+                        disabled={xmlLoading}
+                        className="rounded-md border border-gray-200 bg-gray-50 px-2 py-0.5 text-xs text-gray-700 hover:bg-gray-100 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300"
+                      >
+                        Ver XML
+                      </button>
+                      {row.status === 'autorizada' && (
+                        <button
+                          type="button"
+                          onClick={() => handleCancelar(row)}
+                          disabled={cancelandoId === row.id}
+                          className="rounded-md border border-red-200 bg-red-50 px-2 py-0.5 text-xs text-[#DC2626] hover:bg-red-100 dark:border-red-900 dark:bg-red-950/30"
+                        >
+                          {cancelandoId === row.id ? '...' : 'Cancelar'}
+                        </button>
+                      )}
+                      {(row.status === 'rejeitada' || row.status === 'pendente') && (
+                        <button
+                          type="button"
+                          onClick={() => handleReemitir(row)}
+                          disabled={reemitindoId === row.id}
+                          className="text-xs text-[#DC2626] hover:underline disabled:opacity-50"
+                        >
+                          {reemitindoId === row.id ? 'Emitindo...' : 'Re-emitir'}
+                        </button>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      {xmlModal.open && (
+        <div
+          className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/60 p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setXmlModal({ open: false, xml: '' });
+          }}
+        >
+          <div className="flex max-h-[90vh] w-full max-w-3xl flex-col rounded-xl border border-gray-200 bg-white dark:border-gray-800 dark:bg-[#111111]">
+            <div className="flex items-center justify-between border-b border-gray-200 px-4 py-3 dark:border-gray-800">
+              <h3 className="font-semibold">XML da NFCom</h3>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard.writeText(xmlModal.xml);
+                    alert('XML copiado!');
+                  }}
+                  className="rounded-lg border border-gray-200 px-3 py-1.5 text-xs dark:border-gray-700"
+                >
+                  Copiar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setXmlModal({ open: false, xml: '' })}
+                  className="rounded-lg bg-[#DC2626] px-3 py-1.5 text-xs font-medium text-white"
+                >
+                  Fechar
+                </button>
+              </div>
+            </div>
+            <pre className="overflow-auto p-4 text-xs text-gray-800 dark:text-gray-200 whitespace-pre-wrap break-all">
+              {xmlModal.xml}
+            </pre>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

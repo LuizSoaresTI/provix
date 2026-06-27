@@ -2,7 +2,8 @@
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { Loader2 } from 'lucide-react';
-import api from '@/lib/api';
+import api, { getNfcomGruposFiscais, vincularGrupoFiscalPlano } from '@/lib/api';
+import { buildMikrotikRateLimitPreview } from '@/lib/mikrotik-rate-limit';
 
 interface Props {
   mode: 'create' | 'edit';
@@ -12,13 +13,22 @@ interface Props {
 export default function ServicePlanForm({ mode, planId }: Props) {
   const router = useRouter();
   const [loading, setLoading] = useState(false);
+  const [gruposFiscais, setGruposFiscais] = useState<{ id: number; nome: string }[]>([]);
+  const [nfcomGrupoFiscalId, setNfcomGrupoFiscalId] = useState<string>('');
   const [form, setForm] = useState({ name: '', description: '', downloadMbps: 100, uploadMbps: 50, price: 0, mikrotikProfile: '', promoEnabled: false, promoPrice: 0, promoMonths: 3, earlyPaymentDiscount: 0 });
+
+  useEffect(() => {
+    getNfcomGruposFiscais()
+      .then((r) => setGruposFiscais(Array.isArray(r.data) ? r.data : []))
+      .catch(() => setGruposFiscais([]));
+  }, []);
 
   useEffect(() => {
     if (mode === 'edit' && planId) {
       api.get(`/isp/service-plans/${planId}`).then(r => {
         const p = r.data;
         setForm({ name: p.name, description: p.description || '', downloadMbps: p.download_mbps, uploadMbps: p.upload_mbps, price: +p.price, mikrotikProfile: p.mikrotik_profile || '', promoEnabled: !!p.promo_enabled, promoPrice: +p.promo_price || 0, promoMonths: p.promo_months || 3, earlyPaymentDiscount: +p.early_payment_discount || 0 });
+        setNfcomGrupoFiscalId(p.nfcom_grupo_fiscal_id ? String(p.nfcom_grupo_fiscal_id) : '');
       }).catch(() => {});
     }
   }, [mode, planId]);
@@ -27,7 +37,11 @@ export default function ServicePlanForm({ mode, planId }: Props) {
     e.preventDefault(); setLoading(true);
     try {
       if (mode === 'create') await api.post('/isp/service-plans', form);
-      else await api.patch(`/isp/service-plans/${planId}`, form);
+      else {
+        await api.patch(`/isp/service-plans/${planId}`, form);
+        const grupoId = nfcomGrupoFiscalId ? Number(nfcomGrupoFiscalId) : null;
+        await vincularGrupoFiscalPlano(Number(planId), grupoId);
+      }
       router.push('/configuracoes/planos');
     } catch (err: any) { alert(err.response?.data?.message || 'Erro'); setLoading(false); }
   };
@@ -41,8 +55,19 @@ export default function ServicePlanForm({ mode, planId }: Props) {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div className="md:col-span-2"><label className="block text-sm font-medium mb-1">Nome do plano *</label><input required value={form.name} onChange={e => setForm({...form, name: e.target.value})} className={inp} /></div>
           <div className="md:col-span-2"><label className="block text-sm font-medium mb-1">Descrição</label><input value={form.description} onChange={e => setForm({...form, description: e.target.value})} className={inp} /></div>
-          <div><label className="block text-sm font-medium mb-1">Download (Mbps) *</label><input type="number" min="0" required value={form.downloadMbps} onChange={e => setForm({...form, downloadMbps: +e.target.value})} className={inp} /></div>
           <div><label className="block text-sm font-medium mb-1">Upload (Mbps) *</label><input type="number" min="0" required value={form.uploadMbps} onChange={e => setForm({...form, uploadMbps: +e.target.value})} className={inp} /></div>
+          <div><label className="block text-sm font-medium mb-1">Download (Mbps) *</label><input type="number" min="0" required value={form.downloadMbps} onChange={e => setForm({...form, downloadMbps: +e.target.value})} className={inp} /></div>
+          <div className="md:col-span-2 rounded-lg border border-orange-200 dark:border-orange-800/60 bg-orange-50 dark:bg-orange-950/20 px-3 py-2.5 text-sm">
+            <p className="text-gray-800 dark:text-gray-200">
+              <span className="font-medium">Mikrotik (apos sincronizar):</span>{' '}
+              <code className="font-mono text-[#DC2626] dark:text-orange-400">
+                rate-limit=&quot;{buildMikrotikRateLimitPreview(form.downloadMbps, form.uploadMbps)}&quot;
+              </code>
+            </p>
+            <p className="text-xs text-gray-600 dark:text-gray-400 mt-1">
+              Ordem no Mikrotik: upload ({form.uploadMbps}M) / download ({form.downloadMbps}M) — mesmo padrao do profile PPPoE (ex.: 300M/550M).
+            </p>
+          </div>
           <div><label className="block text-sm font-medium mb-1">Valor mensal (R$) *</label><input type="number" step="0.01" min="0" required value={form.price} onChange={e => setForm({...form, price: +e.target.value})} className={inp} /></div>
           <div>
             <label className="block text-sm font-medium mb-1">Desconto ate o vencimento (R$)</label>
@@ -86,6 +111,30 @@ export default function ServicePlanForm({ mode, planId }: Props) {
           </div>
         )}
       </section>
+
+      {mode === 'edit' && (
+        <section>
+          <h2 className="text-sm font-semibold text-primary mb-3">NFCom</h2>
+          <div>
+            <label className="block text-sm font-medium mb-1">Grupo Fiscal NFCom</label>
+            <select
+              value={nfcomGrupoFiscalId}
+              onChange={(e) => setNfcomGrupoFiscalId(e.target.value)}
+              className={inp}
+            >
+              <option value="">Nenhum (usa configuracao global)</option>
+              {gruposFiscais.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.nome}
+                </option>
+              ))}
+            </select>
+            <p className="text-xs text-gray-500 mt-1">
+              Grupo fiscal padrao para contratos deste plano. Salvo junto com o plano.
+            </p>
+          </div>
+        </section>
+      )}
 
       <div className="flex gap-3 pt-4 border-t border-gray-200 dark:border-gray-700">
         <button type="button" onClick={() => router.push('/configuracoes/planos')} className="px-4 py-2 border border-gray-200 dark:border-gray-700 rounded-lg text-sm hover:bg-gray-50 dark:hover:bg-gray-800">Cancelar</button>
