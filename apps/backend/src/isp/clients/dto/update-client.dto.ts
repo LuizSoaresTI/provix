@@ -3,6 +3,7 @@ import { IsString, IsEmail, IsOptional, IsEnum, IsDateString, MinLength } from '
 export class UpdateClientDto {
   @IsOptional() @IsString() @MinLength(3) name?: string;
   @IsOptional() @IsString() cpfCnpj?: string;
+  @IsOptional() @IsEnum(['pf', 'pj', 'uso_proprio']) personType?: string;
   @IsOptional() @IsEmail() email?: string;
   @IsOptional() @IsString() phone?: string;
   @IsOptional() @IsString() whatsapp?: string;
@@ -14,6 +15,8 @@ export class UpdateClientDto {
   @IsOptional() @IsString() addressNeighborhood?: string;
   @IsOptional() @IsString() addressCity?: string;
   @IsOptional() @IsString() addressState?: string;
+  @IsOptional() @IsString() addressIbgeCode?: string;
+  @IsOptional() @IsEnum(['urbana', 'rural']) addressZone?: string;
   @IsOptional() @IsString() addressZip?: string;
   @IsOptional() @IsString() notes?: string;
 }

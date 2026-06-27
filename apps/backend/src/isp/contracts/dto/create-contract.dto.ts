@@ -1,21 +1,30 @@
 import { IsString, IsEnum, IsOptional, IsInt, IsNumber, Min, Max, IsDateString, IsObject, IsBoolean } from 'class-validator';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
+
+const emptyToUndefined = ({ value }: { value: unknown }) =>
+  value === '' || value === null ? undefined : value;
+
+const emptyToNumber = ({ value }: { value: unknown }) => {
+  if (value === '' || value === null || value === undefined) return undefined;
+  const n = Number(value);
+  return Number.isNaN(n) ? undefined : n;
+};
 
 export class CreateContractDto {
   @IsEnum(['residencial', 'residencial_comodato', 'empresarial']) type: string;
-  @IsOptional() @IsInt() @Type(() => Number) popId?: number;
-  @IsOptional() @IsInt() @Type(() => Number) nasId?: number;
-  @IsInt() @Type(() => Number) clientId: number;
-  @IsInt() @Type(() => Number) servicePlanId: number;
+  @IsOptional() @Transform(emptyToNumber) @IsInt() popId?: number;
+  @IsOptional() @Transform(emptyToNumber) @IsInt() nasId?: number;
+  @Transform(emptyToNumber) @IsInt() clientId: number;
+  @Transform(emptyToNumber) @IsInt() servicePlanId: number;
   @IsOptional() @IsString() pppoeUsername?: string;
   @IsOptional() @IsString() pppoePassword?: string;
   @IsOptional() @IsString() macAddress?: string;
-  @IsNumber() @Min(0) @Type(() => Number) price: number;
-  @IsOptional() @IsEnum(['efi', 'asaas', 'internal']) gateway?: string;
+  @IsNumber() @Min(0) @Transform(emptyToNumber) price: number;
+  @IsOptional() @Transform(emptyToUndefined) @IsEnum(['efi', 'asaas', 'internal', 'sicoob']) gateway?: string;
   @IsOptional() @IsString() portador?: string;
   @IsEnum(['boleto', 'carne']) paymentMethod: string;
   @IsOptional() @IsEnum(['boleto', 'carne']) paymentType?: string;
-  @IsNumber() @Min(1) @Max(31) @Type(() => Number) dueDay: number;
+  @IsNumber() @Min(1) @Max(31) @Transform(emptyToNumber) dueDay: number;
   @IsDateString() startDate: string;
   @IsOptional() @IsDateString() endDate?: string;
   @IsOptional() @IsString() billingAddress?: string;
@@ -27,4 +36,6 @@ export class CreateContractDto {
   @IsOptional() @IsObject() comodato?: { equipmentType: string; brand?: string; model?: string; serialNumber?: string; macAddress?: string; deliveredAt?: string; };
   @IsOptional() @IsString() notes?: string;
   @IsOptional() @IsBoolean() generateInstallationOccurrence?: boolean;
+  @IsOptional() @Transform(emptyToUndefined) @IsString() accessMedium?: string;
+  @IsOptional() @Transform(emptyToUndefined) @IsString() accessTechnology?: string;
 }

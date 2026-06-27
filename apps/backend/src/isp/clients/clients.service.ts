@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, ConflictException } from '@nestjs/common';
+import { Injectable, NotFoundException, ConflictException, BadRequestException } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { CreateClientDto } from './dto/create-client.dto';
@@ -7,6 +7,18 @@ import { UpdateClientDto } from './dto/update-client.dto';
 @Injectable()
 export class ClientsService {
   constructor(@InjectDataSource() private dataSource: DataSource) {}
+
+  private inferPersonType(cpfCnpj?: string): string | null {
+    const digits = (cpfCnpj || '').replace(/\D/g, '');
+    if (digits.length === 11) return 'pf';
+    if (digits.length === 14) return 'pj';
+    return null;
+  }
+
+  private resolvePersonType(dto: { personType?: string; cpfCnpj?: string }): string | null {
+    if (dto.personType) return dto.personType;
+    return this.inferPersonType(dto.cpfCnpj);
+  }
 
   async findAll(providerSlug: string, filters?: { search?: string; status?: string; page?: number; limit?: number }) {
     const schema = `provix_isp_${providerSlug}`;
@@ -18,6 +30,7 @@ export class ClientsService {
     const params: any[] = [];
 
     if (filters?.status) { where += ' AND c.status = ?'; params.push(filters.status); }
+    else { where += " AND c.status != 'cancelled'"; }
     if (filters?.search) { where += ' AND (c.name LIKE ? OR c.email LIKE ? OR c.cpf_cnpj LIKE ?)'; params.push(`%${filters.search}%`, `%${filters.search}%`, `%${filters.search}%`); }
 
     const [countResult] = await this.dataSource.query(`SELECT COUNT(*) as total FROM \`${schema}\`.\`clients\` c ${where}`, params);
@@ -40,8 +53,28 @@ export class ClientsService {
     const schema = `provix_isp_${providerSlug}`;
     try {
       const result = await this.dataSource.query(
-        `INSERT INTO \`${schema}\`.\`clients\` (name, cpf_cnpj, email, phone, whatsapp, birth_date, status, address_street, address_number, address_complement, address_neighborhood, address_city, address_state, address_zip, notes, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [dto.name, dto.cpfCnpj || null, dto.email || null, dto.phone || null, dto.whatsapp || null, dto.birthDate || null, dto.status || 'active', dto.addressStreet || null, dto.addressNumber || null, dto.addressComplement || null, dto.addressNeighborhood || null, dto.addressCity || null, dto.addressState || null, dto.addressZip || null, dto.notes || null, createdBy]
+        `INSERT INTO \`${schema}\`.\`clients\` (name, cpf_cnpj, person_type, email, phone, whatsapp, birth_date, status, address_street, address_number, address_complement, address_neighborhood, address_city, address_state, address_ibge_code, address_zone, address_zip, notes, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          dto.name,
+          dto.cpfCnpj || null,
+          this.resolvePersonType(dto),
+          dto.email || null,
+          dto.phone || null,
+          dto.whatsapp || null,
+          dto.birthDate || null,
+          dto.status || 'active',
+          dto.addressStreet || null,
+          dto.addressNumber || null,
+          dto.addressComplement || null,
+          dto.addressNeighborhood || null,
+          dto.addressCity || null,
+          dto.addressState || null,
+          dto.addressIbgeCode || null,
+          dto.addressZone || null,
+          dto.addressZip || null,
+          dto.notes || null,
+          createdBy,
+        ],
       );
       return this.findOne(providerSlug, result.insertId);
     } catch (error: any) {
@@ -57,6 +90,13 @@ export class ClientsService {
     const values: any[] = [];
     if (dto.name) { fields.push('name = ?'); values.push(dto.name); }
     if (dto.cpfCnpj !== undefined) { fields.push('cpf_cnpj = ?'); values.push(dto.cpfCnpj); }
+    if (dto.personType !== undefined) {
+      fields.push('person_type = ?');
+      values.push(dto.personType || this.inferPersonType(dto.cpfCnpj) || null);
+    } else if (dto.cpfCnpj !== undefined) {
+      fields.push('person_type = ?');
+      values.push(this.inferPersonType(dto.cpfCnpj));
+    }
     if (dto.email !== undefined) { fields.push('email = ?'); values.push(dto.email); }
     if (dto.phone !== undefined) { fields.push('phone = ?'); values.push(dto.phone); }
     if (dto.whatsapp !== undefined) { fields.push('whatsapp = ?'); values.push(dto.whatsapp); }
@@ -68,6 +108,8 @@ export class ClientsService {
     if (dto.addressNeighborhood !== undefined) { fields.push('address_neighborhood = ?'); values.push(dto.addressNeighborhood); }
     if (dto.addressCity !== undefined) { fields.push('address_city = ?'); values.push(dto.addressCity); }
     if (dto.addressState !== undefined) { fields.push('address_state = ?'); values.push(dto.addressState); }
+    if (dto.addressIbgeCode !== undefined) { fields.push('address_ibge_code = ?'); values.push(dto.addressIbgeCode || null); }
+    if (dto.addressZone !== undefined) { fields.push('address_zone = ?'); values.push(dto.addressZone || null); }
     if (dto.addressZip !== undefined) { fields.push('address_zip = ?'); values.push(dto.addressZip); }
     if (dto.notes !== undefined) { fields.push('notes = ?'); values.push(dto.notes); }
     if (fields.length > 0) {
@@ -77,11 +119,79 @@ export class ClientsService {
     return this.findOne(providerSlug, id);
   }
 
+  async canDelete(providerSlug: string, id: number) {
+    const schema = `provix_isp_${providerSlug}`;
+    await this.findOne(providerSlug, id);
+
+    const contracts = await this.dataSource.query(
+      `SELECT id, status, pppoe_username FROM \`${schema}\`.\`contracts\` WHERE client_id = ? AND status = 'active' LIMIT 1`,
+      [id],
+    );
+
+    if (contracts.length > 0) {
+      return {
+        can_delete: false,
+        reason: 'Cliente possui contrato ativo',
+        contract_id: contracts[0].id,
+        pppoe_username: contracts[0].pppoe_username,
+      };
+    }
+
+    return { can_delete: true };
+  }
+
+  async checkCpf(providerSlug: string, cpf: string) {
+    const cpfClean = (cpf || '').replace(/\D/g, '');
+    if (!cpfClean || cpfClean.length < 11) return { exists: false };
+
+    const schema = `provix_isp_${providerSlug}`;
+    const [existing] = await this.dataSource.query(
+      `
+      SELECT
+        cl.id, cl.name, cl.cpf_cnpj,
+        ct.id AS contract_id, ct.status AS contract_status
+      FROM \`${schema}\`.\`clients\` cl
+      LEFT JOIN \`${schema}\`.\`contracts\` ct ON ct.client_id = cl.id
+      WHERE REPLACE(REPLACE(REPLACE(cl.cpf_cnpj, '.', ''), '-', ''), '/', '') = ?
+        AND cl.status != 'cancelled'
+      ORDER BY ct.id DESC
+      LIMIT 1
+    `,
+      [cpfClean],
+    );
+
+    if (!existing) return { exists: false };
+
+    return {
+      exists: true,
+      client_id: existing.id,
+      client_name: existing.name,
+      cpf_cnpj: existing.cpf_cnpj,
+      contract_id: existing.contract_id,
+      contract_status: existing.contract_status,
+    };
+  }
+
   async remove(providerSlug: string, id: number) {
     const schema = `provix_isp_${providerSlug}`;
     await this.findOne(providerSlug, id);
-    await this.dataSource.query(`UPDATE \`${schema}\`.\`clients\` SET status = 'cancelled' WHERE id = ?`, [id]);
-    return { message: 'Cliente cancelado com sucesso' };
+
+    const [activeContract] = await this.dataSource.query(
+      `SELECT id FROM \`${schema}\`.\`contracts\` WHERE client_id = ? AND status = 'active' LIMIT 1`,
+      [id],
+    );
+
+    if (activeContract) {
+      throw new BadRequestException(
+        `Cliente possui contrato ativo (#${activeContract.id}). Cancele o contrato antes de excluir.`,
+      );
+    }
+
+    await this.dataSource.query(
+      `UPDATE \`${schema}\`.\`clients\` SET status = 'cancelled', updated_at = NOW() WHERE id = ?`,
+      [id],
+    );
+    return { message: 'Cliente excluido com sucesso' };
   }
 
   async getStats(providerSlug: string) {

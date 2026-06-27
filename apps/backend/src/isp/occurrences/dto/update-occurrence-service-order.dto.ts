@@ -1,4 +1,5 @@
-import { IsEnum, IsOptional, IsString } from 'class-validator';
+import { IsEnum, IsNumber, IsOptional, IsString } from 'class-validator';
+import { Type } from 'class-transformer';
 
 export class UpdateOccurrenceServiceOrderDto {
   @IsOptional() @IsString() reason?: string;
@@ -14,4 +15,6 @@ export class UpdateOccurrenceServiceOrderDto {
   @IsOptional() servicesDone?: Record<string, boolean>;
   @IsOptional() equipment?: any[];
   @IsOptional() @IsEnum(['open', 'in_progress', 'closed']) status?: string;
+  @IsOptional() @IsNumber() @Type(() => Number) completionLatitude?: number;
+  @IsOptional() @IsNumber() @Type(() => Number) completionLongitude?: number;
 }

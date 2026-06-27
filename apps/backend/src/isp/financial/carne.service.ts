@@ -2,6 +2,9 @@ import { Injectable, BadRequestException } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { InternalBillingService } from '../gateways/internal/internal-billing.service';
+import { SicoobService } from '../gateways/sicoob/sicoob.service';
+import { EfiService } from '../gateways/efi/efi.service';
+import { AsaasService } from '../gateways/asaas/asaas.service';
 import { IspCompanyService } from '../company/isp-company.service';
 
 export type CarneParcela = {
@@ -16,6 +19,9 @@ export class CarneService {
   constructor(
     @InjectDataSource() private dataSource: DataSource,
     private internalBillingService: InternalBillingService,
+    private sicoobService: SicoobService,
+    private efiService: EfiService,
+    private asaasService: AsaasService,
     private ispCompanyService: IspCompanyService,
   ) {}
 
@@ -80,7 +86,7 @@ export class CarneService {
     const [contract] = await this.dataSource.query(
       `
       SELECT
-        ct.id, ct.client_id, ct.due_day, ct.pppoe_username,
+        ct.id, ct.client_id, ct.due_day, ct.gateway, ct.pppoe_username,
         sp.price AS monthly_amount, sp.name AS plan_name,
         cl.name AS client_name, cl.cpf_cnpj AS client_document,
         cl.address_street AS client_address,
@@ -131,18 +137,50 @@ export class CarneService {
     return parcelas;
   }
 
+  private resolveContractGateway(contract: { gateway?: string | null }): string {
+    const gw = String(contract.gateway || '').trim();
+    if (['sicoob', 'efi', 'asaas', 'internal'].includes(gw)) return gw;
+    return 'internal';
+  }
+
+  private async generateCarneCharge(
+    slug: string,
+    invoiceId: number,
+    gateway: string,
+    amount: number,
+  ): Promise<void> {
+    const id = String(invoiceId);
+    if (gateway === 'sicoob') {
+      await this.sicoobService.generateBoleto(slug, id);
+      return;
+    }
+    if (gateway === 'efi') {
+      await this.efiService.generateBoleto(slug, id);
+      return;
+    }
+    if (gateway === 'asaas') {
+      await this.asaasService.generateBoleto(slug, id);
+      return;
+    }
+    await this.internalBillingService.generatePix(slug, id, amount);
+  }
+
   async previewCarne(
     slug: string,
     contractId: number,
     months: number,
     activationDate?: Date,
   ) {
-    const config = await this.internalBillingService.getConfig(slug);
-    if (!config) {
-      throw new BadRequestException('Cobranca Interna nao configurada para este provedor');
+    const contract = await this.getContractData(slug, contractId);
+    const contractGateway = this.resolveContractGateway(contract);
+
+    if (contractGateway === 'internal') {
+      const config = await this.internalBillingService.getConfig(slug);
+      if (!config) {
+        throw new BadRequestException('Cobranca Interna nao configurada para este provedor');
+      }
     }
 
-    const contract = await this.getContractData(slug, contractId);
     const today = activationDate || new Date();
     const dueDay = contract.due_day || 10;
     const monthlyAmount = parseFloat(contract.monthly_amount);
@@ -212,6 +250,8 @@ export class CarneService {
   ) {
     const preview = await this.previewCarne(slug, contractId, months, activationDate);
     const contract = await this.getContractData(slug, contractId);
+    const contractGateway = this.resolveContractGateway(contract);
+    const paymentMethod = contractGateway === 'internal' ? 'pix' : 'boleto';
     const invoiceIds: number[] = [];
 
     for (const parcela of preview.parcelas) {
@@ -223,7 +263,7 @@ export class CarneService {
         INSERT INTO \`provix_isp_${slug}\`.invoices
           (contract_id, client_id, reference_month, amount, discount, fine, interest,
            total, status, due_date, gateway, payment_method)
-        VALUES (?, ?, ?, ?, 0, 0, 0, ?, 'pending', ?, 'internal', 'pix')
+        VALUES (?, ?, ?, ?, 0, 0, 0, ?, 'pending', ?, ?, ?)
       `,
         [
           contractId,
@@ -232,6 +272,8 @@ export class CarneService {
           parcela.amount,
           parcela.amount,
           parcela.due_date,
+          contractGateway,
+          paymentMethod,
         ],
       );
 
@@ -239,9 +281,9 @@ export class CarneService {
       invoiceIds.push(invoiceId);
 
       try {
-        await this.internalBillingService.generatePix(slug, String(invoiceId), parcela.amount);
-      } catch (err: any) {
-        console.error(`Erro ao gerar PIX para fatura ${invoiceId}: ${err.message}`);
+        await this.generateCarneCharge(slug, invoiceId, contractGateway, parcela.amount);
+      } catch {
+        // Erro em uma parcela nao interrompe as demais
       }
     }
 
@@ -251,13 +293,16 @@ export class CarneService {
       invoice_id: number;
       pix_qrcode?: string;
       pix_qrcode_image?: string;
+      boleto_pdf?: string;
+      boleto_barcode?: string;
     }> = [];
 
     for (let i = 0; i < preview.parcelas.length; i++) {
       const parcela = preview.parcelas[i];
       const invoiceId = invoiceIds[i];
       const [inv] = await this.dataSource.query(
-        `SELECT pix_qrcode, pix_qrcode_image FROM \`provix_isp_${slug}\`.invoices WHERE id = ?`,
+        `SELECT pix_qrcode, pix_qrcode_image, boleto_pdf, boleto_barcode
+         FROM \`provix_isp_${slug}\`.invoices WHERE id = ?`,
         [invoiceId],
       );
       parcelasComPix.push({
@@ -265,6 +310,8 @@ export class CarneService {
         invoice_id: invoiceId,
         pix_qrcode: inv?.pix_qrcode,
         pix_qrcode_image: inv?.pix_qrcode_image,
+        boleto_pdf: inv?.boleto_pdf,
+        boleto_barcode: inv?.boleto_barcode,
       });
     }
 
@@ -293,13 +340,14 @@ export class CarneService {
 
     const invoices = await this.dataSource.query(
       `
-      SELECT id, total, amount, due_date, status, pix_qrcode, pix_qrcode_image
+      SELECT id, total, amount, due_date, status, pix_qrcode, pix_qrcode_image, boleto_pdf, boleto_barcode
       FROM \`provix_isp_${slug}\`.invoices
       WHERE contract_id = ?
         AND status IN ('pending', 'overdue')
-        AND payment_method = 'pix'
-        AND pix_qrcode IS NOT NULL
-        AND pix_qrcode != ''
+        AND (
+          (pix_qrcode IS NOT NULL AND pix_qrcode != '')
+          OR (boleto_pdf IS NOT NULL AND boleto_pdf != '')
+        )
       ORDER BY due_date ASC
     `,
       [contractId],
@@ -307,7 +355,7 @@ export class CarneService {
 
     if (!invoices.length) {
       throw new BadRequestException(
-        'Nenhuma fatura de carne com PIX encontrada para este contrato. Gere o carne primeiro.',
+        'Nenhuma fatura de carne com cobranca gerada para este contrato. Gere o carne primeiro.',
       );
     }
 

@@ -30,6 +30,6 @@ import { IspCompanyModule } from '../company/isp-company.module';
     ClientBillingController,
     SearchController,
   ],
-  exports: [ClientsService, ActivityLogsService],
+  exports: [ClientsService, ActivityLogsService, ClientBillingService],
 })
 export class ClientsModule {}

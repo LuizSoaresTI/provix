@@ -8,6 +8,7 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { EfiService } from '../gateways/efi/efi.service';
 import { AsaasService } from '../gateways/asaas/asaas.service';
+import { SicoobService } from '../gateways/sicoob/sicoob.service';
 import { InternalBillingService } from '../gateways/internal/internal-billing.service';
 import { HybridBoletoService } from '../gateways/internal/hybrid-boleto.service';
 import { IspCompanyService } from '../company/isp-company.service';
@@ -19,6 +20,7 @@ export class ClientBillingService {
     @InjectDataSource() private dataSource: DataSource,
     private efiService: EfiService,
     private asaasService: AsaasService,
+    private sicoobService: SicoobService,
     private internalBillingService: InternalBillingService,
     private hybridBoletoService: HybridBoletoService,
     private ispCompanyService: IspCompanyService,
@@ -61,7 +63,11 @@ export class ClientBillingService {
         i.boleto_link,
         i.boleto_pdf,
         i.gateway_paid_at,
+        i.cancelled_at,
+        i.cancelled_by,
+        i.cancellation_reason,
         sp.name AS plan_name,
+        ct.gateway AS contract_gateway,
         ct.pppoe_username,
         ct.status AS contract_status
       FROM \`provix_isp_${slug}\`.invoices i
@@ -74,20 +80,61 @@ export class ClientBillingService {
     );
   }
 
-  async generatePix(slug: string, invoiceId: string, gateway: 'efi' | 'asaas' | 'internal') {
-    if (gateway === 'internal') return this.internalBillingService.generatePix(slug, invoiceId);
-    if (gateway === 'asaas') return this.asaasService.generatePix(slug, invoiceId);
-    if (gateway === 'efi') return this.efiService.generatePix(slug, invoiceId);
+  private async resolveGatewayForInvoice(
+    slug: string,
+    invoiceId: string | number,
+    requested?: string,
+  ): Promise<'efi' | 'asaas' | 'internal' | 'sicoob'> {
+    const [row] = await this.dataSource.query(
+      `
+      SELECT ct.gateway AS contract_gateway
+      FROM \`provix_isp_${slug}\`.invoices i
+      JOIN \`provix_isp_${slug}\`.contracts ct ON ct.id = i.contract_id
+      WHERE i.id = ?
+      LIMIT 1
+    `,
+      [invoiceId],
+    );
+
+    if (!row) throw new NotFoundException('Titulo nao encontrado');
+
+    const contractGateway = String(row.contract_gateway || '').trim();
+    const allowed = ['efi', 'asaas', 'internal', 'sicoob'];
+    if (allowed.includes(contractGateway)) {
+      return contractGateway as 'efi' | 'asaas' | 'internal' | 'sicoob';
+    }
+
+    const req = String(requested || '').trim();
+    if (allowed.includes(req)) {
+      return req as 'efi' | 'asaas' | 'internal' | 'sicoob';
+    }
+
+    throw new BadRequestException('Gateway do contrato nao configurado');
+  }
+
+  async generatePix(slug: string, invoiceId: string, gateway: 'efi' | 'asaas' | 'internal' | 'sicoob') {
+    const resolved = await this.resolveGatewayForInvoice(slug, invoiceId, gateway);
+    if (resolved === 'internal') return this.internalBillingService.generatePix(slug, invoiceId);
+    if (resolved === 'asaas') return this.asaasService.generatePix(slug, invoiceId);
+    if (resolved === 'efi') return this.efiService.generatePix(slug, invoiceId);
+    if (resolved === 'sicoob') return this.sicoobService.generatePix(slug, invoiceId);
     throw new BadRequestException('Gateway invalido');
   }
 
-  async generateBoleto(slug: string, invoiceId: string, gateway: 'efi' | 'asaas' | 'internal', userRole?: string) {
+  async generateBoleto(
+    slug: string,
+    invoiceId: string,
+    gateway: 'efi' | 'asaas' | 'internal' | 'sicoob',
+    userRole?: string,
+  ) {
     this.assertFinancialRole(userRole);
-    if (gateway === 'internal') {
+    const resolved = await this.resolveGatewayForInvoice(slug, invoiceId, gateway);
+    if (resolved === 'internal') {
       throw new BadRequestException('Cobranca Interna suporta apenas PIX');
     }
-    if (gateway === 'asaas') return this.asaasService.generateBoleto(slug, invoiceId);
-    if (gateway === 'efi') return this.efiService.generateBoleto(slug, invoiceId);
+    if (resolved === 'asaas') return this.asaasService.generateBoleto(slug, invoiceId);
+    if (resolved === 'efi') return this.efiService.generateBoleto(slug, invoiceId);
+    if (resolved === 'sicoob') return this.sicoobService.generateBoleto(slug, invoiceId);
     throw new BadRequestException('Gateway invalido');
   }
 
@@ -230,5 +277,161 @@ export class ClientBillingService {
     );
 
     return { message: 'Vencimento atualizado', due_date: dueDate };
+  }
+
+  private async resolveUserName(slug: string, userId?: string): Promise<string> {
+    if (!userId) return 'Sistema';
+    const [user] = await this.dataSource.query(
+      `SELECT name FROM \`provix_isp_${slug}\`.isp_users WHERE id = ? LIMIT 1`,
+      [userId],
+    );
+    return user?.name || 'Sistema';
+  }
+
+  private hasCobrancaGerada(invoice: Record<string, any>): boolean {
+    return Boolean(
+      invoice.gateway_charge_id ||
+        invoice.pix_qrcode ||
+        invoice.boleto_barcode ||
+        invoice.boleto_pdf,
+    );
+  }
+
+  private async cancelGatewayCharge(
+    slug: string,
+    invoice: Record<string, any>,
+  ): Promise<string | null> {
+    if (!this.hasCobrancaGerada(invoice)) return null;
+
+    const gateway = invoice.gateway;
+    try {
+      if (gateway === 'sicoob') {
+        await this.sicoobService.cancelarTituloGateway(slug, invoice);
+        return null;
+      }
+      return `Portador ${gateway || 'desconhecido'}: cancelamento no gateway ainda nao integrado`;
+    } catch (err: any) {
+      return err?.message || 'Erro ao cancelar cobranca no gateway';
+    }
+  }
+
+  async cancelTitulo(
+    slug: string,
+    invoiceId: string | number,
+    reason: string,
+    userRole?: string,
+    userId?: string,
+    ipAddress?: string,
+  ) {
+    this.assertFinancialRole(userRole);
+
+    const trimmedReason = String(reason || '').trim();
+    if (!trimmedReason) {
+      throw new BadRequestException('Informe o motivo do cancelamento');
+    }
+
+    const [invoice] = await this.dataSource.query(
+      `
+      SELECT
+        i.id,
+        i.status,
+        i.contract_id,
+        i.gateway,
+        i.gateway_charge_id,
+        i.payment_method,
+        i.pix_qrcode,
+        i.boleto_barcode,
+        i.boleto_pdf,
+        i.total,
+        ct.client_id
+      FROM \`provix_isp_${slug}\`.invoices i
+      JOIN \`provix_isp_${slug}\`.contracts ct ON ct.id = i.contract_id
+      WHERE i.id = ?
+    `,
+      [invoiceId],
+    );
+
+    if (!invoice) throw new NotFoundException('Titulo nao encontrado');
+    if (invoice.status === 'paid') {
+      throw new BadRequestException('Titulos pagos nao podem ser cancelados');
+    }
+    if (invoice.status === 'cancelled') {
+      throw new BadRequestException('Titulo ja esta cancelado');
+    }
+
+    const userName = await this.resolveUserName(slug, userId);
+    const gatewayWarning = await this.cancelGatewayCharge(slug, invoice);
+
+    await this.dataSource.query(
+      `
+      UPDATE \`provix_isp_${slug}\`.invoices SET
+        status = 'cancelled',
+        cancelled_at = NOW(),
+        cancelled_by = ?,
+        cancelled_by_id = ?,
+        cancellation_reason = ?,
+        updated_at = NOW()
+      WHERE id = ?
+    `,
+      [userName, userId || null, trimmedReason.slice(0, 500), invoiceId],
+    );
+
+    const portador = invoice.gateway ? String(invoice.gateway).toUpperCase() : 'LOCAL';
+    const ref = invoice.gateway_charge_id ? ` — ref. ${invoice.gateway_charge_id}` : '';
+    const gatewayNote = gatewayWarning ? ` — Aviso gateway: ${gatewayWarning}` : '';
+
+    await this.activityLogsService.log(slug, {
+      clientId: invoice.client_id,
+      contractId: invoice.contract_id,
+      application: 'provix',
+      userId,
+      userName,
+      relatedObject: `Titulo #${String(invoiceId).slice(0, 8)}`,
+      action: `Titulo cancelado — Portador ${portador}${ref} — Motivo: ${trimmedReason}${gatewayNote}`,
+      ipAddress,
+    });
+
+    return {
+      message: 'Titulo cancelado com sucesso',
+      gateway_warning: gatewayWarning,
+    };
+  }
+
+  async deleteInvoice(slug: string, invoiceId: string | number, userRole?: string) {
+    this.assertFinancialRole(userRole);
+
+    const [invoice] = await this.dataSource.query(
+      `
+      SELECT
+        id,
+        status,
+        gateway_charge_id,
+        pix_qrcode,
+        boleto_barcode,
+        boleto_pdf
+      FROM \`provix_isp_${slug}\`.invoices
+      WHERE id = ?
+    `,
+      [invoiceId],
+    );
+
+    if (!invoice) throw new NotFoundException('Titulo nao encontrado');
+
+    if (invoice.status === 'paid') {
+      throw new BadRequestException('Titulos pagos nao podem ser excluidos');
+    }
+
+    if (this.hasCobrancaGerada(invoice)) {
+      throw new BadRequestException(
+        'Titulo com cobranca gerada deve ser cancelado (nao excluido). Use Cancelar Titulo.',
+      );
+    }
+
+    await this.dataSource.query(
+      `DELETE FROM \`provix_isp_${slug}\`.invoices WHERE id = ?`,
+      [invoiceId],
+    );
+
+    return { message: 'Titulo excluido com sucesso' };
   }
 }

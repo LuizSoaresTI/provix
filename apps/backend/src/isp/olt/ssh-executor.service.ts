@@ -1,8 +1,28 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Client } from 'ssh2';
+import {
+  buildDisplayServicePortCommand,
+  buildProvisionPhase1,
+  buildProvisionPhase2,
+  buildProvisionPhase2FromConfig,
+  buildRemovePhase2Script,
+  buildRemoveScript,
+  HuaweiProvisionData,
+  HuaweiRemoveData,
+  HUAWEI_TERMINAL_INIT_COMMANDS,
+  filterHuaweiScriptLines,
+  isDisplayAutofindComplete,
+  isDisplayServicePortEmpty,
+  isOntAddFailureOutput,
+  parseServicePortIndexes,
+} from './olt-huawei-scripts';
 
 export interface SshScriptOptions {
   enablePassword?: string;
+  /** undo interactive / undo smart / scroll antes de enable (padrao: true) */
+  terminalInit?: boolean;
+  /** Comando save ao concluir com sucesso */
+  saveOnComplete?: boolean;
   /** Entrar em enable antes do script (padrao: auto-detecta prompt >) */
   needEnable?: boolean;
   /** Entrar em config antes do script */
@@ -12,6 +32,8 @@ export interface SshScriptOptions {
   fallbackOntId?: number;
   /** Apos fase 1 (ont add), monta script da fase 2 na mesma sessao SSH */
   phase2Builder?: (output: string, ontId: number | null) => string | null;
+  /** Responder automaticamente a prompts y/n (undo service-port, ont delete) */
+  confirmYesNo?: boolean;
 }
 
 @Injectable()
@@ -39,25 +61,23 @@ export class SshExecutorService {
     const timeoutMs = options.timeoutMs ?? legacyTimeoutMs;
     const enablePass = options.enablePassword || password;
 
-    let scriptLines = script
-      .split('\n')
-      .map((l) => l.trim())
-      .filter((l) => l.length > 0)
-      .filter((l) => l.toLowerCase() !== 'enable' && l.toLowerCase() !== 'config');
+    const useTerminalInit = options.terminalInit !== false;
+    const saveOnComplete = options.saveOnComplete === true;
+
+    let scriptLines = filterHuaweiScriptLines(script);
 
     const needConfig =
-      options.needConfig ?? scriptLines.some((l) => l.toLowerCase().startsWith('display ont'));
+      options.needConfig ??
+      (scriptLines.some((l) => l.toLowerCase().startsWith('display ont')) ||
+        scriptLines.some((l) => /\bundo service-port\b/i.test(l)) ||
+        scriptLines.some((l) => /\bservice-port\b/i.test(l)) ||
+        scriptLines.some((l) => /\binterface gpon\b/i.test(l)));
 
     const phase1Count = options.phase2Builder ? scriptLines.length : 0;
     let phase2Injected = false;
-    let parsedOntId: number | null = options.fallbackOntId ?? null;
+    let parsedOntId: number | null = null;
 
-    const parseScriptLines = (scriptText: string) =>
-      scriptText
-        .split('\n')
-        .map((l) => l.trim())
-        .filter((l) => l.length > 0)
-        .filter((l) => l.toLowerCase() !== 'enable' && l.toLowerCase() !== 'config');
+    const parseScriptLines = (scriptText: string) => filterHuaweiScriptLines(scriptText);
 
     return new Promise((resolve) => {
       const conn = new Client();
@@ -71,11 +91,23 @@ export class SshExecutorService {
       let lastActionAt = 0;
       let lastDataAt = Date.now();
       let sentCrConfirm = false;
+      let servicePortCrSent = 0;
       let lastCommandSentAt = 0;
       let activeStream: NodeJS.ReadWriteStream | null = null;
       let awaitingResponse = false;
+      let terminalInitStep = 0;
+      let terminalInitDone = !useTerminalInit;
+      let sentSave = false;
 
-      type Phase = 'boot' | 'enable' | 'enable_pass' | 'config' | 'commands' | 'done';
+      type Phase =
+        | 'boot'
+        | 'terminal_init'
+        | 'enable'
+        | 'enable_pass'
+        | 'config'
+        | 'commands'
+        | 'saving'
+        | 'done';
       let phase: Phase = 'boot';
 
       const finish = (success: boolean, error?: string) => {
@@ -96,8 +128,34 @@ export class SshExecutorService {
         resolve({ success, output, error, ontId: parsedOntId ?? undefined });
       };
 
+      /** Encerra sessao; executa save antes se configurado */
+      const completeSession = (success: boolean, error?: string) => {
+        if (
+          !success ||
+          !saveOnComplete ||
+          sentSave ||
+          phase === 'saving' ||
+          !activeStream
+        ) {
+          finish(success, error);
+          return;
+        }
+        if (!hasPrivilegedPrompt() && !hasUserPrompt()) {
+          finish(success, error);
+          return;
+        }
+        sentSave = true;
+        phase = 'saving';
+        sendLine(activeStream, 'save');
+        setTimeout(() => finish(success, error), 5000);
+      };
+
       const timeout = setTimeout(() => {
         if (/\bdisplay version\b/i.test(script) && output.trim().length > 80) {
+          finish(true);
+          return;
+        }
+        if (isDisplayAutofindComplete(output, script)) {
           finish(true);
           return;
         }
@@ -119,14 +177,78 @@ export class SshExecutorService {
       const hasPasswordPrompt = () => /Password\s*:/i.test(tail);
       const hasMorePrompt = () => /----\s*More\s*----/i.test(tail);
       const hasCrConfirmationPrompt = () => {
-        if (sentCrConfirm && (isProvisionOutputComplete() || isDisplayOutputComplete())) {
+        const t = tail.replace(/\r/g, '');
+        if (
+          sentCrConfirm &&
+          (isProvisionOutputComplete() || isDisplayOutputComplete()) &&
+          !/\bbundle\s*<K>|rx-cttr\s*<K>|inbound\s*<K>/i.test(t)
+        ) {
           return false;
         }
-        const t = tail.replace(/\r/g, '');
         return (
           /\{\s*<cr>[^}\n]*\}\s*:/i.test(t) ||
-          /\{\s*<cr>\s*\|\|\s*<K>\s*\}\s*:/i.test(t) ||
-          (/\{\s*<cr>/i.test(t) && /ont-type\s*<K>/i.test(t))
+          /\{\s*<cr>\s*\|[^}]*\}\s*:/i.test(t) ||
+          /\{\s*<cr>\s*\|\s*bundle\s*<K>/i.test(t) ||
+          (/\{\s*<cr>/i.test(t) && /ont-type\s*<K>/i.test(t)) ||
+          (/\{\s*<cr>/i.test(t) && /priority\s*<K>/i.test(t))
+        );
+      };
+
+      const getLastPromptLine = () => {
+        const t = tail.replace(/\r/g, '');
+        const lines = t.split('\n').map((l) => l.trimEnd()).filter((l) => l.length > 0);
+        return lines[lines.length - 1] || t;
+      };
+
+      /** Prompt atual em (config)# — ignora historico config-if-gpon no buffer */
+      const isAtConfigRootPrompt = () => {
+        const lastLine = getLastPromptLine();
+        return /\(config\)#\s*$/.test(lastLine) && !/config-if-/i.test(lastLine);
+      };
+
+      const nextScriptLine = () => scriptLines[commandIndex] || '';
+
+      const isNativeVlanLine = (line: string) => /\bont port native-vlan\b/i.test(line);
+
+      const isNativeVlanAlreadyConfigured = () =>
+        isNativeVlanLine(lastScriptLine()) &&
+        /Make configuration repeatedly/i.test(tail);
+
+      const hasCommandError = () => {
+        if (/% Unknown command/i.test(tail)) return true;
+        // display sem service-port retorna Failure — segue para ont delete
+        if (isRemoveDisplayPhase() && !phase2Injected) return false;
+        // native-vlan ja aplicado em tentativa anterior
+        if (isNativeVlanAlreadyConfigured()) return false;
+        return (
+          /Failure\s*:/i.test(tail) && !/success\s*:\s*1/i.test(tail.slice(-400))
+        );
+      };
+
+      const lastScriptLine = () =>
+        scriptLines[Math.max(0, Math.min(commandIndex, scriptLines.length) - 1)] || '';
+
+      const isServicePortLine = (line: string) => /\bservice-port\b/i.test(line);
+
+      const isServicePortProvisionComplete = () => {
+        if (!/\bservice-port\b/i.test(scriptLines.join('\n'))) return true;
+        const idx = output.toLowerCase().lastIndexOf('service-port');
+        if (idx < 0) return false;
+        const tailOut = output.slice(idx, idx + 800);
+        if (/Failure\s*:/i.test(tailOut)) return true;
+        return (
+          /Success\s*:/i.test(tailOut) ||
+          (isAtConfigRootPrompt() && !hasCrConfirmationPrompt())
+        );
+      };
+      const hasYesNoPrompt = () => {
+        if (!options.confirmYesNo) return false;
+        const t = tail.replace(/\r/g, '');
+        return (
+          /\(\s*y\/n\s*\)/i.test(t) ||
+          /\[Y\/N\]/i.test(t) ||
+          /Are you sure/i.test(t) ||
+          /Continue\s*\?\s*$/i.test(t)
         );
       };
       const hasPrivilegedPrompt = () => {
@@ -152,57 +274,187 @@ export class SshExecutorService {
           /Patch\s+Version\s*:/i.test(output) ||
           (/MA\d+/i.test(output) && /Version/i.test(output)));
 
+      const isRemoveDisplayPhase = () =>
+        /\bdisplay service-port\b/i.test(script) && Boolean(options.phase2Builder);
+
+      const isDisplayServicePortReady = () => {
+        if (!/display service-port/i.test(script)) return false;
+        if (phase2Injected) return true;
+        const indexes = parseServicePortIndexes(output);
+        if (indexes.length > 0) return true;
+        if (isDisplayServicePortEmpty(output)) return true;
+        return (
+          /Switch-Oriented Flow List/i.test(output) &&
+          /\bup\b|\bdown\b/i.test(output) &&
+          Date.now() - lastDataAt > 600
+        );
+      };
+
       const isDisplayOutputComplete = () =>
         isDisplayVersionComplete() ||
-        /The number of GPON autofind ONT is/i.test(output) ||
-        /Failure:.*automatically found ONTs do not exist/i.test(output) ||
-        (/display ont autofind/i.test(script) && /Ont SN\s*:/i.test(output)) ||
+        isDisplayAutofindComplete(output, script) ||
         (/display ont optical-info/i.test(script) &&
-          /Rx optical power\(dBm\)\s*:\s*-?\d/i.test(output));
+          /Rx optical power\(dBm\)\s*:\s*-?\d/i.test(output)) ||
+        isDisplayServicePortReady();
+
+      /** Fase 2 injetada — ainda ha comandos na fila (provisionamento ou remocao) */
+      const isPhase2Pending = () =>
+        Boolean(options.phase2Builder) &&
+        phase2Injected &&
+        commandIndex < scriptLines.length;
+
+      /** Remove em andamento — display service-port + undo/ont delete */
+      const isRemovePhase2Pending = () => isRemoveDisplayPhase() && isPhase2Pending();
+
+      /** display service-port concluido — injeta fase 2 (undo INDEX) antes de encerrar */
+      const handleDisplayComplete = (): boolean => {
+        if (!isDisplayOutputComplete()) return false;
+        if (!options.phase2Builder || !isRemoveDisplayPhase()) return false;
+
+        if (phase2Injected) {
+          if (isRemovePhase2Pending()) {
+            if (activeStream && canSendNextCommand()) {
+              sendPendingCommands(activeStream);
+            }
+            return true;
+          }
+          return false;
+        }
+
+        if (commandIndex < phase1Count) return true;
+
+        const indexes = parseServicePortIndexes(output);
+        this.logger.debug(
+          `SSH OLT ${host} display service-port — INDEX encontrados: ${indexes.join(', ') || 'nenhum'}`,
+        );
+        if (tryInjectPhase2()) {
+          if (activeStream) sendPendingCommands(activeStream);
+        } else if (hasCrConfirmationPrompt()) {
+          return true;
+        } else {
+          this.logger.warn(
+            `SSH OLT ${host} display service-port — fase 2 nao injetada (cmd ${commandIndex}/${phase1Count})`,
+          );
+        }
+        return true;
+      };
+
+      const isProvisionScript = () =>
+        /\bont add\b/i.test(script) && Boolean(options.phase2Builder);
+
+      /** Fase 2 do provisionamento — so apos ONTID da OLT ou ont add falhou com fallback */
+      const canInjectProvisionPhase2 = () => {
+        if (!isProvisionScript()) return true;
+        if (isProvisionOutputComplete()) return true;
+        return isOntAddFailureOutput(output) && options.fallbackOntId != null;
+      };
+
+      const resolveProvisionOntId = (): number | null => {
+        const ontMatch = output.match(/ONTID\s*:\s*(\d+)/i);
+        if (ontMatch && /success\s*:\s*1/i.test(output)) {
+          return parseInt(ontMatch[1], 10);
+        }
+
+        if (isOntAddFailureOutput(output) && options.fallbackOntId != null) {
+          return options.fallbackOntId;
+        }
+        return null;
+      };
 
       const tryInjectPhase2 = (): boolean => {
         if (!options.phase2Builder || phase2Injected || commandIndex < phase1Count) return false;
         if (hasCrConfirmationPrompt()) return false;
 
-        const ontMatch = output.match(/ONTID\s*:\s*(\d+)/i);
-        if (ontMatch) parsedOntId = parseInt(ontMatch[1], 10);
+        const isServicePortDisplay = /\bdisplay service-port\b/i.test(script);
 
-        if (parsedOntId == null && options.fallbackOntId != null) {
-          parsedOntId = options.fallbackOntId;
+        if (isProvisionScript() && !isServicePortDisplay && !canInjectProvisionPhase2()) {
+          return false;
         }
 
-        const ontAddFailed =
-          /\bont add\b/i.test(output) &&
-          /Failure\s*:/i.test(output) &&
-          !/success\s*:\s*1/i.test(output);
-
-        if (parsedOntId == null && ontAddFailed) {
-          finish(
-            false,
-            'Falha no ont add — a ONU pode ja existir na OLT. Informe o ONT ID correto e tente novamente.',
-          );
-          return true;
+        if (isProvisionScript() && !isServicePortDisplay) {
+          const ontId = resolveProvisionOntId();
+          if (ontId == null) {
+            if (isOntAddFailureOutput(output) && options.fallbackOntId == null) {
+              finish(
+                false,
+                'Falha no ont add — a ONU ja existe na OLT. Informe o ONT ID correto e tente novamente.',
+              );
+              return true;
+            }
+            return false;
+          }
+          parsedOntId = ontId;
+        } else {
+          const ontMatch = output.match(/ONTID\s*:\s*(\d+)/i);
+          if (ontMatch) parsedOntId = parseInt(ontMatch[1], 10);
         }
 
-        if (parsedOntId == null) return false;
+        if (parsedOntId == null && !isServicePortDisplay) return false;
 
         const phase2Script = options.phase2Builder(output, parsedOntId);
         if (!phase2Script) return false;
 
         scriptLines.push(...parseScriptLines(phase2Script));
         phase2Injected = true;
-        this.logger.debug(
-          `SSH OLT ${host} fase 2 injetada (ONTID ${parsedOntId}, +${parseScriptLines(phase2Script).length} cmds)`,
-        );
+        if (isServicePortDisplay) {
+          this.logger.debug(
+            `SSH OLT ${host} remove fase 2: ${parseScriptLines(phase2Script).join(' | ')}`,
+          );
+        } else {
+          this.logger.debug(
+            `SSH OLT ${host} provision fase 2 (ONTID ${parsedOntId}): ${parseScriptLines(phase2Script).join(' | ')}`,
+          );
+        }
+        schedulePhase2Send();
         return true;
+      };
+
+      /** service-port so em (config)# — nunca dentro de config-if-gpon */
+      const canSendNextCommand = () => {
+        if (hasCrConfirmationPrompt()) return false;
+        const next = nextScriptLine();
+        if (/\bservice-port\b/i.test(next)) {
+          return isAtConfigRootPrompt();
+        }
+        if (canSendCommands()) return true;
+        if (!isPhase2Pending()) return false;
+        if (/\bquit\b/i.test(next) && /config-if-gpon/i.test(tail)) {
+          return Date.now() - lastDataAt > 500;
+        }
+        if (/\binterface gpon\b/i.test(next) || isNativeVlanLine(next)) {
+          return (
+            Date.now() - lastDataAt > 500 &&
+            (hasPrivilegedPrompt() || /config-if-gpon/i.test(tail))
+          );
+        }
+        return false;
+      };
+
+      const canSendNow = () => canSendNextCommand();
+
+      const schedulePhase2Send = () => {
+        const attempt = () => {
+          if (resolved || !activeStream) return;
+          if (!isPhase2Pending()) return;
+          if (hasCrConfirmationPrompt()) {
+            setTimeout(attempt, 250);
+            return;
+          }
+          sendPendingCommands(activeStream);
+          if (isPhase2Pending()) setTimeout(attempt, 350);
+        };
+        setTimeout(attempt, 350);
       };
 
       const sendPendingCommands = (stream: NodeJS.ReadWriteStream) => {
         if (phase !== 'commands' || awaitingResponse) return;
-        if (!canSendCommands() || hasCrConfirmationPrompt()) return;
+        if (hasCrConfirmationPrompt()) return;
         if (commandIndex >= phase1Count && options.phase2Builder && !phase2Injected) {
-          tryInjectPhase2();
+          if (canInjectProvisionPhase2()) {
+            tryInjectPhase2();
+          }
         }
+        if (!canSendNow()) return;
         if (commandIndex < scriptLines.length) {
           sendNextScriptLine(stream);
         }
@@ -212,7 +464,9 @@ export class SshExecutorService {
         if (phase !== 'commands') return;
 
         if (isDisplayOutputComplete()) {
-          finish(true);
+          if (handleDisplayComplete()) return;
+          if (isPhase2Pending()) return;
+          completeSession(true);
           return;
         }
 
@@ -230,52 +484,94 @@ export class SshExecutorService {
         }
 
         const isProvisionScript = /\bont add\b/i.test(script) || phase2Injected;
-        if (isProvisionScript) {
+        const isRemoveScript =
+          phase2Injected && /\bdisplay service-port\b/i.test(script);
+
+        if (isProvisionScript || isRemoveScript) {
+          if (hasYesNoPrompt()) return;
           if (hasCrConfirmationPrompt()) return;
           if (
             phase2Injected &&
             /Failure\s*:/i.test(output) &&
             Date.now() - lastDataAt > 1500
           ) {
-            finish(false, 'Falha ao configurar VLAN ou service-port na OLT');
+            if (isNativeVlanAlreadyConfigured() && activeStream) {
+              sendPendingCommands(activeStream);
+              return;
+            }
+            const oltOnt = output.match(/ONTID\s*:\s*(\d+)/i)?.[1];
+            const hint =
+              oltOnt && parsedOntId != null && String(parsedOntId) !== oltOnt
+                ? ` OLT retornou ONTID ${oltOnt}.`
+                : '';
+            finish(false, `Falha ao configurar VLAN ou service-port na OLT.${hint}`);
             return;
           }
-          if (!phase2Injected && options.phase2Builder) {
+          if (!phase2Injected && options.phase2Builder && canInjectProvisionPhase2()) {
             if (tryInjectPhase2() && activeStream) {
               sendPendingCommands(activeStream);
             }
             return;
           }
+          if (phase2Injected && commandIndex >= scriptLines.length) {
+            if (hasCrConfirmationPrompt() || hasYesNoPrompt()) return;
+            if (!isServicePortProvisionComplete()) return;
+          }
           if (phase2Injected && Date.now() - lastDataAt > 2000 && hasPrivilegedPrompt()) {
-            finish(true);
+            if (isRemoveScript) {
+              if (commandIndex < scriptLines.length) return;
+              if (hasCrConfirmationPrompt() || hasYesNoPrompt()) return;
+              completeSession(true);
+              return;
+            }
+            if (!isServicePortProvisionComplete()) return;
+            completeSession(true);
+            return;
+          }
+        }
+
+        if (/\bdisplay ont autofind\b/i.test(script) && commandIndex >= scriptLines.length) {
+          if (hasCrConfirmationPrompt()) return;
+          if (isDisplayAutofindComplete(output, script)) {
+            completeSession(true);
+            return;
+          }
+          const idleMs = Date.now() - lastDataAt;
+          if (idleMs > 4000 && (hasUserPrompt() || hasPrivilegedPrompt()) && output.length > 120) {
+            completeSession(true);
             return;
           }
         }
 
         if (/\bdisplay version\b/i.test(script) && commandIndex >= scriptLines.length) {
           if (isDisplayVersionComplete()) {
-            finish(true);
+            completeSession(true);
             return;
           }
           const idleMs = Date.now() - lastDataAt;
           if (idleMs > 3500 && (hasUserPrompt() || hasPrivilegedPrompt()) && output.length > 80) {
-            finish(true);
+            completeSession(true);
             return;
           }
         }
 
         if (Date.now() - lastDataAt > 2500 && (hasPrivilegedPrompt() || hasUserPrompt())) {
-          if (options.phase2Builder && !phase2Injected) {
+          if (isPhase2Pending()) {
+            if (activeStream) sendPendingCommands(activeStream);
+            return;
+          }
+          if (options.phase2Builder && !phase2Injected && canInjectProvisionPhase2()) {
             if (tryInjectPhase2() && activeStream) {
               sendPendingCommands(activeStream);
             }
             return;
           }
+          if (hasCrConfirmationPrompt() || !isServicePortProvisionComplete()) return;
           if (isDisplayVersionComplete()) {
-            finish(true);
+            completeSession(true);
             return;
           }
-          finish(true);
+          completeSession(true);
         }
       };
 
@@ -287,36 +583,71 @@ export class SshExecutorService {
       };
 
       const sendLine = (stream: NodeJS.WritableStream, line: string) => {
-        this.logger.debug(`SSH OLT ${host} >> ${line === enablePass ? '[senha]' : line}`);
-        stream.write(`${line}\n`);
+        const normalized = this.normalizeHuaweiCommandLine(line);
+        this.logger.debug(`SSH OLT ${host} >> ${normalized === enablePass ? '[senha]' : normalized}`);
+        stream.write(`${normalized}\r\n`);
+      };
+
+      /** Inicializacao com delays fixos (padrao SGP) — nao depende de prompt */
+      const scheduleTerminalInit = (stream: NodeJS.ReadWriteStream) => {
+        if (!useTerminalInit || terminalInitDone) {
+          setTimeout(() => processOutput(stream), 500);
+          return;
+        }
+
+        phase = 'terminal_init';
+        let step = 0;
+
+        const runStep = () => {
+          if (resolved) return;
+          if (step < HUAWEI_TERMINAL_INIT_COMMANDS.length) {
+            sendLine(stream, HUAWEI_TERMINAL_INIT_COMMANDS[step]);
+            step += 1;
+            terminalInitStep = step;
+            setTimeout(runStep, 1500);
+            return;
+          }
+          terminalInitDone = true;
+          phase = 'boot';
+          setTimeout(() => processOutput(stream), 800);
+        };
+
+        setTimeout(runStep, 2500);
       };
 
       const sendNextScriptLine = (stream: NodeJS.WritableStream) => {
         if (commandIndex >= scriptLines.length) {
-          if (isDisplayOutputComplete()) {
-            finish(true);
+          if (hasCrConfirmationPrompt() || !isServicePortProvisionComplete()) {
             return;
           }
+          if (isDisplayOutputComplete()) {
+            if (handleDisplayComplete()) return;
+            if (isPhase2Pending()) return;
+            completeSession(true);
+            return;
+          }
+          if (isPhase2Pending()) return;
           phase = 'done';
           setTimeout(() => {
             try {
               stream.end();
             } catch {
-              finish(true);
+              completeSession(true);
             }
-          }, 800);
+          }, 1500);
           return;
         }
         const cmd = scriptLines[commandIndex];
         commandIndex += 1;
         lastCommandSentAt = Date.now();
         sentCrConfirm = false;
+        servicePortCrSent = 0;
         awaitingResponse = true;
         sendLine(stream, cmd);
       };
 
       const processOutput = (stream: NodeJS.ReadWriteStream) => {
-        if (phase === 'done') return;
+        if (phase === 'done' || phase === 'saving' || phase === 'terminal_init') return;
 
         if (hasMorePrompt()) {
           throttle(() => {
@@ -326,12 +657,41 @@ export class SshExecutorService {
           return;
         }
 
+        if (hasYesNoPrompt() && phase === 'commands') {
+          throttle(() => {
+            awaitingResponse = true;
+            stream.write('y\n');
+            tail = '';
+          }, 150);
+          return;
+        }
+
         if (hasCrConfirmationPrompt() && phase === 'commands') {
           throttle(() => {
             sentCrConfirm = true;
             awaitingResponse = true;
             stream.write('\n');
             tail = '';
+
+            const prevCmd = lastScriptLine();
+            if (isNativeVlanLine(prevCmd)) {
+              setTimeout(() => {
+                if (!resolved && activeStream && phase === 'commands') {
+                  sendPendingCommands(activeStream);
+                }
+              }, 800);
+            }
+            if (isServicePortLine(prevCmd)) {
+              servicePortCrSent += 1;
+              if (servicePortCrSent < 2) {
+                setTimeout(() => {
+                  if (!resolved && activeStream) {
+                    sentCrConfirm = false;
+                    activeStream.write('\n');
+                  }
+                }, 1500);
+              }
+            }
           }, 150);
           return;
         }
@@ -416,11 +776,37 @@ export class SshExecutorService {
         }
 
         if (phase === 'commands') {
-          if (isDisplayOutputComplete()) {
-            finish(true);
+          if (hasCommandError() && Date.now() - lastDataAt > 800) {
+            const errTail = tail.replace(/\s+/g, ' ').slice(-200);
+            finish(false, `Comando rejeitado pela OLT: ${errTail}`);
             return;
           }
-          if (commandIndex < scriptLines.length && canSendCommands()) {
+          if (
+            /\bont add\b/i.test(script) &&
+            isProvisionOutputComplete() &&
+            options.phase2Builder &&
+            !phase2Injected &&
+            commandIndex >= phase1Count &&
+            canInjectProvisionPhase2()
+          ) {
+            if (tryInjectPhase2() && activeStream) {
+              sendPendingCommands(activeStream);
+            }
+          }
+          if (isPhase2Pending() && canSendNextCommand() && !hasCrConfirmationPrompt()) {
+            throttle(() => sendPendingCommands(stream), 200);
+            return;
+          }
+          if (isDisplayOutputComplete()) {
+            if (handleDisplayComplete()) return;
+            if (isPhase2Pending()) return;
+            completeSession(true);
+            return;
+          }
+          if (
+            commandIndex < scriptLines.length &&
+            (canSendCommands() || canSendNextCommand())
+          ) {
             throttle(() => sendPendingCommands(stream), 200);
           } else {
             tryFinishCommand();
@@ -459,10 +845,17 @@ export class SshExecutorService {
               );
               return;
             }
+            if (isPhase2Pending()) {
+              finish(
+                false,
+                'Conexao SSH encerrada antes de concluir os comandos da OLT (fase 2 pendente).',
+              );
+              return;
+            }
             finish(true);
           });
 
-          setTimeout(() => processOutput(stream), 1200);
+          scheduleTerminalInit(stream);
         });
       });
 
@@ -482,6 +875,8 @@ export class SshExecutorService {
         username,
         password,
         readyTimeout: timeoutMs,
+        keepaliveInterval: 10000,
+        keepaliveCountMax: 5,
         algorithms: {
           kex: [
             'diffie-hellman-group14-sha1',
@@ -493,5 +888,92 @@ export class SshExecutorService {
         },
       });
     });
+  }
+
+  /** Fase 2 isolada — ONU ja cadastrada (native-vlan + service-port) */
+  async executeProvisionPhase2Only(
+    host: string,
+    port: number,
+    username: string,
+    password: string,
+    data: HuaweiProvisionData,
+    ontId: number,
+    enablePassword?: string,
+  ): Promise<{ success: boolean; output: string; error?: string; ontId?: number }> {
+    const script = buildProvisionPhase2FromConfig(data, ontId);
+    const result = await this.executeScript(host, port, username, password, script, {
+      enablePassword,
+      needEnable: true,
+      needConfig: true,
+      timeoutMs: 180000,
+      saveOnComplete: true,
+    });
+    return { ...result, ontId };
+  }
+
+  /** Provisionamento Huawei MA5608T/MA5800 — fase 1 (ont add) + fase 2 (vlan + service-port) */
+  async executeProvision(
+    host: string,
+    port: number,
+    username: string,
+    password: string,
+    data: HuaweiProvisionData,
+    options?: Pick<SshScriptOptions, 'enablePassword' | 'fallbackOntId'>,
+  ): Promise<{ success: boolean; output: string; error?: string; ontId?: number }> {
+    const phase1 = buildProvisionPhase1(data);
+    return this.executeScript(host, port, username, password, phase1, {
+      enablePassword: options?.enablePassword,
+      needEnable: true,
+      needConfig: true,
+      timeoutMs: 180000,
+      saveOnComplete: true,
+      fallbackOntId: options?.fallbackOntId,
+      phase2Builder: (output, ontId) => {
+        if (ontId == null) return null;
+        return buildProvisionPhase2(data, ontId, output);
+      },
+    });
+  }
+
+  /** Remocao Huawei — display service-port INDEX + undo + ont delete */
+  async executeRemove(
+    host: string,
+    port: number,
+    username: string,
+    password: string,
+    data: HuaweiRemoveData,
+    enablePassword?: string,
+  ): Promise<{ success: boolean; output: string; error?: string }> {
+    const phase1 = buildDisplayServicePortCommand(data);
+    const result = await this.executeScript(host, port, username, password, phase1, {
+      enablePassword,
+      needEnable: true,
+      needConfig: true,
+      timeoutMs: 120000,
+      saveOnComplete: true,
+      confirmYesNo: true,
+      phase2Builder: (output) => buildRemovePhase2Script(data, output),
+    });
+
+    return result;
+  }
+
+  /** Corrige linhas undo service-port mal formatadas e adiciona keyword port no fallback */
+  private normalizeHuaweiCommandLine(line: string): string {
+    let cmd = line.trim();
+    if (!/\bundo service-port\b/i.test(cmd)) return cmd;
+
+    cmd = cmd.replace(
+      /\bundo service-port\s+(0\/\d+\/\d+)ont(\d+)\b/i,
+      'undo service-port port $1 ont $2',
+    );
+    cmd = cmd.replace(
+      /\bundo service-port\s+(0\/\d+\/\d+)\s+ont(\d+)\b/i,
+      'undo service-port port $1 ont $2',
+    );
+    if (/^undo service-port\s+0\/\d+\/\d+\s+ont\s+\d+$/i.test(cmd)) {
+      cmd = cmd.replace(/^undo service-port\s+/i, 'undo service-port port ');
+    }
+    return cmd.replace(/\s+/g, ' ').trim();
   }
 }

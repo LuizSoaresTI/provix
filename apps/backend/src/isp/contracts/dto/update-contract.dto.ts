@@ -1,12 +1,15 @@
 import { IsString, IsNumber, IsOptional, IsInt, IsEnum, Min, Max, IsDateString } from 'class-validator';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
+
+const emptyToUndefined = ({ value }: { value: unknown }) =>
+  value === '' || value === null ? undefined : value;
 
 export class UpdateContractDto {
   @IsOptional() @IsInt() @Type(() => Number) clientId?: number;
   @IsOptional() @IsInt() @Type(() => Number) servicePlanId?: number;
   @IsOptional() @IsInt() @Type(() => Number) popId?: number;
   @IsOptional() @IsInt() @Type(() => Number) nasId?: number;
-  @IsOptional() @IsEnum(['efi', 'asaas', 'internal']) gateway?: string;
+  @IsOptional() @IsEnum(['efi', 'asaas', 'internal', 'sicoob']) gateway?: string;
   @IsOptional() @IsEnum(['boleto', 'carne']) paymentType?: string;
   @IsOptional() @IsNumber() @Min(0) @Type(() => Number) price?: number;
   @IsOptional() @IsNumber() @Min(1) @Max(31) @Type(() => Number) dueDay?: number;
@@ -22,4 +25,6 @@ export class UpdateContractDto {
   deviceType?: string;
   @IsOptional() @IsInt() @Min(1) @Max(65535) @Type(() => Number) deviceAccessPort?: number;
   @IsOptional() @IsEnum(['inactive', 'active', 'suspended', 'cancelled']) status?: string;
+  @IsOptional() @Transform(emptyToUndefined) @IsString() accessMedium?: string;
+  @IsOptional() @Transform(emptyToUndefined) @IsString() accessTechnology?: string;
 }

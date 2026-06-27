@@ -8,4 +8,7 @@ export class CreateOltDto {
   @IsString() @IsNotEmpty() @MaxLength(100) username: string;
   @IsString() @IsNotEmpty() @MaxLength(255) password: string;
   @IsOptional() @IsString() @MaxLength(255) enable_password?: string;
+  @IsOptional() @IsInt() @Min(1) default_vlan?: number;
+  @IsOptional() @IsString() @MaxLength(50) default_lineprofile?: string;
+  @IsOptional() @IsString() @MaxLength(50) default_srvprofile?: string;
 }

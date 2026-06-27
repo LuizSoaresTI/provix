@@ -14,4 +14,10 @@ export class CreateOccurrenceServiceOrderDto {
   @IsOptional() @IsString() scheduledAt?: string;
   @IsOptional() @IsString() vehicle?: string;
   @IsOptional() @IsString() vehicleKm?: string;
+  @IsOptional() equipment?: Array<{
+    product_name: string;
+    tombamento_code: string;
+    serial_number: string | null;
+    stock_item_id: number;
+  }>;
 }

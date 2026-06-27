@@ -6,6 +6,7 @@ export class CreateClientDto {
   name: string;
 
   @IsOptional() @IsString() cpfCnpj?: string;
+  @IsOptional() @IsEnum(['pf', 'pj', 'uso_proprio']) personType?: string;
   @IsOptional() @IsString() rg?: string;
   @IsOptional() @IsEmail() email?: string;
   @IsOptional() @IsString() phone?: string;
@@ -18,6 +19,8 @@ export class CreateClientDto {
   @IsOptional() @IsString() addressNeighborhood?: string;
   @IsOptional() @IsString() addressCity?: string;
   @IsOptional() @IsString() addressState?: string;
+  @IsOptional() @IsString() addressIbgeCode?: string;
+  @IsOptional() @IsEnum(['urbana', 'rural']) addressZone?: string;
   @IsOptional() @IsString() addressZip?: string;
   @IsOptional() @IsString() notes?: string;
 }

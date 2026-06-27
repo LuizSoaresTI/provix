@@ -9,4 +9,7 @@ export class UpdateOltDto {
   @IsOptional() @IsString() @MaxLength(255) password?: string;
   @IsOptional() @IsString() @MaxLength(255) enable_password?: string;
   @IsOptional() @IsBoolean() active?: boolean;
+  @IsOptional() @IsInt() @Min(1) default_vlan?: number;
+  @IsOptional() @IsString() @MaxLength(50) default_lineprofile?: string;
+  @IsOptional() @IsString() @MaxLength(50) default_srvprofile?: string;
 }

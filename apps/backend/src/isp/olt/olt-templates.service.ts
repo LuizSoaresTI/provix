@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
+import { buildProvisionScriptPreview } from './olt-huawei-scripts';
 
 @Injectable()
 export class OltTemplatesService {
@@ -120,11 +121,30 @@ export class OltTemplatesService {
       [contractId],
     );
 
-    const filled = this.fillTemplate(template.script_provision, onuData, contract);
+    const ontId = Number(onuData.ont_id ?? 0);
+    const lineprofile = String(onuData.lineprofile || '').trim();
+    const srvprofile = String(onuData.srvprofile || '').trim();
+    const vlan = onuData.vlan != null ? Number(onuData.vlan) : NaN;
+
+    const scriptPreview =
+      ontId > 0 && lineprofile && srvprofile && !Number.isNaN(vlan)
+        ? buildProvisionScriptPreview(
+            {
+              slot: Number(onuData.slot ?? 0),
+              port: Number(onuData.port ?? 0),
+              serial_number: String(onuData.serial_number || ''),
+              lineprofile,
+              srvprofile,
+              vlan,
+              pppoe_login: String(contract?.pppoe_username || ''),
+            },
+            ontId,
+          )
+        : this.fillTemplate(template.script_provision, onuData, contract);
 
     return {
       template_name: template.name,
-      script_preview: filled,
+      script_preview: scriptPreview,
       variables_used: onuData,
     };
   }

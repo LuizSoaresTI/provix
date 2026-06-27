@@ -1,0 +1,275 @@
+/** Comandos obrigatorios antes de enable/config — evita modo interativo caractere a caractere */
+export const HUAWEI_TERMINAL_INIT_COMMANDS = [
+  'undo interactive',
+  'undo smart',
+  'scroll',
+] as const;
+
+export function isHuaweiBootstrapCommand(line: string): boolean {
+  const cmd = line.trim().toLowerCase();
+  return (
+    cmd === 'enable' ||
+    cmd === 'config' ||
+    cmd === 'save' ||
+    HUAWEI_TERMINAL_INIT_COMMANDS.some((c) => c === cmd)
+  );
+}
+
+export function isDisplayAutofindComplete(output: string, script: string): boolean {
+  if (!/\bdisplay ont autofind\b/i.test(script)) return false;
+  if (/The number of GPON autofind ONT is/i.test(output)) return true;
+  if (/automatically found ONTs do not exist/i.test(output)) return true;
+  if (/Ont SN\s*:/i.test(output)) return true;
+  if (/F\/S\/P\s*:/i.test(output) && /Number\s*:\s*\d+/i.test(output)) return true;
+  return false;
+}
+
+export function filterHuaweiScriptLines(scriptText: string): string[] {
+  return scriptText
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0 && !isHuaweiBootstrapCommand(l));
+}
+
+export interface HuaweiProvisionData {
+  slot: number;
+  port: number;
+  ont_id?: number;
+  serial_number: string;
+  lineprofile: string;
+  srvprofile: string;
+  vlan: number;
+  pppoe_login: string;
+}
+
+export interface HuaweiRemoveData {
+  slot: number;
+  port: number;
+  ont_id: number;
+}
+
+/** Fase 1 — interface gpon + ont add (sem quit; Huawei faz native-vlan na mesma sessao) */
+export function buildProvisionPhase1(data: HuaweiProvisionData): string {
+  const login = String(data.pppoe_login || '').replace(/"/g, '');
+  return [
+    `interface gpon 0/${data.slot}`,
+    `ont add ${data.port} sn-auth ${data.serial_number} omci ont-lineprofile-id ${data.lineprofile} ont-srvprofile-id ${data.srvprofile} desc "${login}"`,
+  ].join('\n');
+}
+
+/** Fase 2 apos ont add OK — ainda dentro de config-if-gpon (sem re-entrar interface) */
+export function buildProvisionPhase2InGponSession(
+  data: HuaweiProvisionData,
+  ontId: number,
+): string {
+  return [
+    `ont port native-vlan ${data.port} ${ontId} eth 1 vlan ${data.vlan}`,
+    'quit',
+    `service-port vlan ${data.vlan} gpon 0/${data.slot}/${data.port} ont ${ontId} gemport 1 multi-service user-vlan ${data.vlan} tag-transform translate`,
+  ].join('\n');
+}
+
+/** Fase 2 quando ont add falhou (ONU ja na OLT) — entra interface gpon de novo */
+export function buildProvisionPhase2FromConfig(
+  data: HuaweiProvisionData,
+  ontId: number,
+): string {
+  return [
+    `interface gpon 0/${data.slot}`,
+    `ont port native-vlan ${data.port} ${ontId} eth 1 vlan ${data.vlan}`,
+    'quit',
+    `service-port vlan ${data.vlan} gpon 0/${data.slot}/${data.port} ont ${ontId} gemport 1 multi-service user-vlan ${data.vlan} tag-transform translate`,
+  ].join('\n');
+}
+
+/** Fase 2 — apos ont add OK ja estamos em config-if-gpon; senao entra interface de novo */
+export function buildProvisionPhase2(
+  data: HuaweiProvisionData,
+  ontId: number,
+  output = '',
+): string {
+  if (/success\s*:\s*1/i.test(output) && /ONTID\s*:\s*\d+/i.test(output)) {
+    return buildProvisionPhase2InGponSession(data, ontId);
+  }
+  return buildProvisionPhase2FromConfig(data, ontId);
+}
+
+/** ont add falhou — ONU ja cadastrada na OLT */
+export function isOntAddFailureOutput(output: string): boolean {
+  if (!/\bont add\b/i.test(output)) return false;
+  if (/success\s*:\s*1/i.test(output) && /ONTID\s*:\s*\d+/i.test(output)) return false;
+  return (
+    /Failure\s*:/i.test(output) ||
+    /success\s*:\s*0/i.test(output) ||
+    /already exist/i.test(output) ||
+    /has been used/i.test(output) ||
+    /serial number.*exist/i.test(output) ||
+    /The ONT is being used/i.test(output)
+  );
+}
+
+/** ont delete executado sem Failure imediato */
+export function isOntDeleteOutputOk(output: string): boolean {
+  const idx = output.toLowerCase().lastIndexOf('ont delete');
+  if (idx < 0) return false;
+  const tail = output.slice(idx, idx + 500);
+  return /\bont delete\b/i.test(tail) && !/Failure\s*:/i.test(tail);
+}
+
+/** Remocao OK na OLT — ont delete ou undo service-port sem falha */
+export function isRemoveFromOltOk(output: string, success: boolean): boolean {
+  if (!success) return false;
+  if (isOntDeleteOutputOk(output)) return true;
+  const idx = output.toLowerCase().lastIndexOf('undo service-port');
+  if (idx < 0) return false;
+  const tail = output.slice(idx, idx + 400);
+  return /\bundo service-port\b/i.test(tail) && !/Failure\s*:/i.test(tail);
+}
+
+export function isDisplayServicePortEmpty(output: string): boolean {
+  return (
+    /No service virtual port/i.test(output) ||
+    /Failure:.*service virtual port/i.test(output) ||
+    /Total\s*:\s*0/i.test(output)
+  );
+}
+
+export function isServicePortCommandOk(output: string): boolean {
+  if (!/\bservice-port\b/i.test(output)) return false;
+  const regex = /\bservice-port\b/gi;
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(output)) !== null) {
+    const chunk = output.slice(match.index, match.index + 800);
+    if (/% Unknown command/i.test(chunk)) continue;
+    if (/Failure\s*:/i.test(chunk)) continue;
+    return true;
+  }
+  return false;
+}
+
+/** native-vlan executado — Failure: Make configuration repeatedly = ja configurado */
+export function isNativeVlanOutputOk(output: string): boolean {
+  const idx = output.toLowerCase().lastIndexOf('ont port native-vlan');
+  if (idx < 0) return true;
+  const tail = output.slice(idx, idx + 600);
+  if (/Make configuration repeatedly/i.test(tail)) return true;
+  return /\bont port native-vlan\b/i.test(tail) && !/Failure\s*:/i.test(tail);
+}
+
+/**
+ * Provisionamento OK na OLT pelo log SSH — independente de timeout da sessao.
+ * MA5800 nao retorna Success no service-port; basta voltar ao (config)# sem Failure.
+ */
+export function isProvisionFromOltOk(output: string): boolean {
+  if (!output?.trim()) return false;
+  if (!isServicePortCommandOk(output) || !isNativeVlanOutputOk(output)) return false;
+
+  const ontAdded =
+    /success\s*:\s*1/i.test(output) && /ONTID\s*:\s*\d+/i.test(output);
+  const ontAlreadyOnOlt = isOntAddFailureOutput(output);
+
+  const phase2Only =
+    /\bont port native-vlan\b/i.test(output) &&
+    /\bservice-port\b/i.test(output);
+
+  return ontAdded || ontAlreadyOnOlt || phase2Only;
+}
+
+export function buildDisplayServicePortCommand(data: HuaweiRemoveData): string {
+  const slot = Number(data.slot);
+  const port = Number(data.port);
+  const ontId = Number(data.ont_id);
+  return `display service-port port 0/${slot}/${port} ont ${ontId}`;
+}
+
+/** Fallback quando display nao retorna INDEX — keyword port obrigatoria na MA5800 */
+export function buildUndoServicePortCommand(data: HuaweiRemoveData): string {
+  const slot = Number(data.slot);
+  const port = Number(data.port);
+  const ontId = Number(data.ont_id);
+  return `undo service-port port 0/${slot}/${port} ont ${ontId}`;
+}
+
+export function buildUndoServicePortByIndex(index: number): string {
+  return `undo service-port ${index}`;
+}
+
+/** Extrai INDEX da saida de display service-port port ... ont ... */
+export function parseServicePortIndexes(output: string): number[] {
+  const indexes: number[] = [];
+  for (const line of output.split('\n')) {
+    const trimmed = line.trim();
+    if (!trimmed || /INDEX/i.test(line) || /^-+$/.test(trimmed)) continue;
+    const m = line.match(/^\s*(\d{1,6})\s+(\d{1,4})\s+(?:common|vlan|tag)/i);
+    if (m) {
+      const idx = parseInt(m[1], 10);
+      if (idx > 0 && idx < 100000) indexes.push(idx);
+    }
+  }
+  return [...new Set(indexes)];
+}
+
+export function buildRemovePhase2Script(
+  data: HuaweiRemoveData,
+  displayOutput: string,
+): string {
+  const indexes = parseServicePortIndexes(displayOutput);
+  const undoLines =
+    indexes.length > 0
+      ? indexes.map(buildUndoServicePortByIndex)
+      : [buildUndoServicePortCommand(data)];
+
+  return [
+    ...undoLines,
+    `interface gpon 0/${data.slot}`,
+    `ont delete ${data.port} ${data.ont_id}`,
+    'quit',
+  ].join('\n');
+}
+
+export function buildRemoveScript(data: HuaweiRemoveData): string {
+  return buildRemovePhase2Script(data, '');
+}
+
+/** Script completo para preview (ont_id informado ou retornado pela OLT) */
+export function buildProvisionScriptPreview(data: HuaweiProvisionData, ontId: number): string {
+  const login = String(data.pppoe_login || '').replace(/"/g, '');
+  return [
+    `interface gpon 0/${data.slot}`,
+    `ont add ${data.port} sn-auth ${data.serial_number} omci ont-lineprofile-id ${data.lineprofile} ont-srvprofile-id ${data.srvprofile} desc "${login}"`,
+    `ont port native-vlan ${data.port} ${ontId} eth 1 vlan ${data.vlan}`,
+    'quit',
+    `service-port vlan ${data.vlan} gpon 0/${data.slot}/${data.port} ont ${ontId} gemport 1 multi-service user-vlan ${data.vlan} tag-transform translate`,
+  ].join('\n');
+}
+
+export const DEFAULT_PROVISION_TEMPLATE = `interface gpon 0/{slot}
+ont add {port} sn-auth {serial_number} omci ont-lineprofile-id {lineprofile} ont-srvprofile-id {srvprofile} desc "{pppoe_login}"
+ont port native-vlan {port} {ont_id} eth 1 vlan {vlan}
+quit
+service-port vlan {vlan} gpon 0/{slot}/{port} ont {ont_id} gemport 1 multi-service user-vlan {vlan} tag-transform translate`;
+
+export const DEFAULT_REMOVE_TEMPLATE = `display service-port port 0/{slot}/{port} ont {ont_id}
+undo service-port {index}
+interface gpon 0/{slot}
+ont delete {port} {ont_id}
+quit`;
+
+/** Remove banner Huawei do log — guarda so comandos e respostas uteis */
+export function trimOltSessionLog(output: string, maxLen = 2000): string {
+  if (!output?.trim()) return '';
+  const markers = [
+    /(?:^|\n)OLT[^\n]*>\s*enable\s/m,
+    /(?:^|\n)[^\n]*\(config\)#\s*(?:interface gpon|display |ont |undo |service-port)/m,
+  ];
+  let start = 0;
+  for (const re of markers) {
+    const m = output.match(re);
+    if (m && m.index != null) {
+      start = m.index + (m[0].startsWith('\n') ? 1 : 0);
+      break;
+    }
+  }
+  const trimmed = output.slice(start).trimStart();
+  return trimmed.length > maxLen ? trimmed.slice(0, maxLen) : trimmed;
+}

@@ -1,0 +1,329 @@
+import {
+  Injectable,
+  NotFoundException,
+  BadRequestException,
+  ConflictException,
+} from '@nestjs/common';
+import { InjectDataSource } from '@nestjs/typeorm';
+import { DataSource } from 'typeorm';
+import { CreatePaymentPromiseDto } from './dto/create-payment-promise.dto';
+
+export interface PaymentPromiseUser {
+  id?: number | string;
+  name?: string;
+  email?: string;
+}
+
+export interface ProviderPromiseSettings {
+  promise_max_days: number;
+  promise_max_per_month: number;
+}
+
+@Injectable()
+export class PaymentPromisesService {
+  constructor(@InjectDataSource() private dataSource: DataSource) {}
+
+  private schema(slug: string) {
+    return `provix_isp_${slug}`;
+  }
+
+  private formatLocalDate(date: Date): string {
+    const y = date.getFullYear();
+    const m = String(date.getMonth() + 1).padStart(2, '0');
+    const d = String(date.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+
+  private async resolveUserName(slug: string, user?: PaymentPromiseUser): Promise<string | null> {
+    if (user?.name) return user.name;
+    if (!user?.id) return null;
+    try {
+      const [row] = await this.dataSource.query(
+        `SELECT name FROM \`${this.schema(slug)}\`.isp_users WHERE id = ? LIMIT 1`,
+        [user.id],
+      );
+      return row?.name || user.email || null;
+    } catch {
+      return user.email || null;
+    }
+  }
+
+  async getSettings(providerSlug: string): Promise<ProviderPromiseSettings> {
+    try {
+      const [row] = await this.dataSource.query(
+        `
+        SELECT id, promise_max_days, promise_max_per_month
+        FROM \`${this.schema(providerSlug)}\`.provider_settings
+        LIMIT 1
+      `,
+      );
+      if (!row) {
+        return { promise_max_days: 5, promise_max_per_month: 2 };
+      }
+      return {
+        promise_max_days: Number(row.promise_max_days) || 5,
+        promise_max_per_month: Number(row.promise_max_per_month) || 2,
+      };
+    } catch {
+      return { promise_max_days: 5, promise_max_per_month: 2 };
+    }
+  }
+
+  private async findOneById(providerSlug: string, id: number) {
+    const [row] = await this.dataSource.query(
+      `
+      SELECT
+        pp.id,
+        pp.contract_id,
+        pp.invoice_id,
+        pp.promised_date,
+        pp.status,
+        pp.created_by_id,
+        pp.created_by_name,
+        pp.created_at,
+        pp.fulfilled_at,
+        pp.expired_at,
+        pp.cancelled_at,
+        pp.cancelled_by_id,
+        pp.cancelled_by_name
+      FROM \`${this.schema(providerSlug)}\`.payment_promises pp
+      WHERE pp.id = ?
+      LIMIT 1
+    `,
+      [id],
+    );
+    if (!row) throw new NotFoundException('Promessa de pagamento nao encontrada');
+    return row;
+  }
+
+  async create(providerSlug: string, dto: CreatePaymentPromiseDto, user?: PaymentPromiseUser) {
+    try {
+      const schema = this.schema(providerSlug);
+      const settings = await this.getSettings(providerSlug);
+
+      const [invoice] = await this.dataSource.query(
+        `
+        SELECT id, contract_id, client_id, status
+        FROM \`${schema}\`.invoices
+        WHERE id = ?
+        LIMIT 1
+      `,
+        [dto.invoice_id],
+      );
+      if (!invoice) throw new NotFoundException('Fatura nao encontrada');
+      if (!['pending', 'overdue', 'open'].includes(invoice.status)) {
+        throw new BadRequestException('Fatura nao esta em aberto');
+      }
+
+      const [active] = await this.dataSource.query(
+        `
+        SELECT id
+        FROM \`${schema}\`.payment_promises
+        WHERE invoice_id = ? AND status = 'active'
+        LIMIT 1
+      `,
+        [dto.invoice_id],
+      );
+      if (active) {
+        throw new ConflictException('Ja existe promessa ativa para esta fatura');
+      }
+
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+      const maxDate = new Date(today);
+      maxDate.setDate(maxDate.getDate() + settings.promise_max_days);
+      const maxDateStr = this.formatLocalDate(maxDate);
+
+      if (dto.promised_date > maxDateStr) {
+        throw new BadRequestException(
+          `Data prometida nao pode ultrapassar ${settings.promise_max_days} dias a partir de hoje`,
+        );
+      }
+
+      const [countRow] = await this.dataSource.query(
+        `
+        SELECT COUNT(*) AS cnt
+        FROM \`${schema}\`.payment_promises
+        WHERE contract_id = ?
+          AND YEAR(created_at) = YEAR(CURDATE())
+          AND MONTH(created_at) = MONTH(CURDATE())
+      `,
+        [invoice.contract_id],
+      );
+      const monthCount = Number(countRow?.cnt || 0);
+      if (monthCount >= settings.promise_max_per_month) {
+        throw new BadRequestException(
+          `Limite de ${settings.promise_max_per_month} promessa(s) por mes atingido para este contrato`,
+        );
+      }
+
+      const createdByName = await this.resolveUserName(providerSlug, user);
+      const createdById = user?.id != null ? Number(user.id) || null : null;
+
+      const result = await this.dataSource.query(
+        `
+        INSERT INTO \`${schema}\`.payment_promises
+          (contract_id, invoice_id, client_id, promised_date, status, created_by_id, created_by_name, created_at)
+        VALUES (?, ?, ?, ?, 'active', ?, ?, NOW())
+      `,
+        [
+          invoice.contract_id,
+          dto.invoice_id,
+          invoice.client_id,
+          dto.promised_date,
+          createdById,
+          createdByName,
+        ],
+      );
+
+      return this.findOneById(providerSlug, result.insertId);
+    } catch (err) {
+      if (
+        err instanceof NotFoundException ||
+        err instanceof BadRequestException ||
+        err instanceof ConflictException
+      ) {
+        throw err;
+      }
+      throw new BadRequestException('Erro ao criar promessa de pagamento');
+    }
+  }
+
+  async findByContract(providerSlug: string, contractId: number | string) {
+    try {
+      return await this.dataSource.query(
+        `
+        SELECT
+          pp.id,
+          pp.contract_id,
+          pp.invoice_id,
+          pp.promised_date,
+          pp.status,
+          pp.created_by_id,
+          pp.created_by_name,
+          pp.created_at,
+          pp.fulfilled_at,
+          pp.expired_at,
+          pp.cancelled_at,
+          pp.cancelled_by_id,
+          pp.cancelled_by_name,
+          i.due_date AS invoice_due_date,
+          COALESCE(i.total, i.amount) AS invoice_amount,
+          i.status AS invoice_status
+        FROM \`${this.schema(providerSlug)}\`.payment_promises pp
+        JOIN \`${this.schema(providerSlug)}\`.invoices i ON i.id = pp.invoice_id
+        WHERE pp.contract_id = ?
+        ORDER BY pp.created_at DESC
+      `,
+        [contractId],
+      );
+    } catch {
+      throw new BadRequestException('Erro ao listar promessas do contrato');
+    }
+  }
+
+  async findActive(providerSlug: string) {
+    try {
+      return await this.dataSource.query(
+        `
+        SELECT
+          pp.id,
+          pp.contract_id,
+          pp.invoice_id,
+          pp.promised_date,
+          pp.status,
+          pp.created_by_id,
+          pp.created_by_name,
+          pp.created_at,
+          cl.name AS client_name,
+          cl.cpf_cnpj,
+          COALESCE(i.total, i.amount) AS invoice_amount,
+          i.due_date AS invoice_due_date
+        FROM \`${this.schema(providerSlug)}\`.payment_promises pp
+        JOIN \`${this.schema(providerSlug)}\`.clients cl ON cl.id = pp.client_id
+        JOIN \`${this.schema(providerSlug)}\`.invoices i ON i.id = pp.invoice_id
+        WHERE pp.status = 'active'
+        ORDER BY pp.promised_date ASC, pp.created_at DESC
+      `,
+      );
+    } catch {
+      throw new BadRequestException('Erro ao listar promessas ativas');
+    }
+  }
+
+  async cancel(providerSlug: string, id: number, user?: PaymentPromiseUser) {
+    try {
+      const promise = await this.findOneById(providerSlug, id);
+      if (promise.status !== 'active') {
+        throw new BadRequestException('Apenas promessas ativas podem ser canceladas');
+      }
+
+      const cancelledByName = await this.resolveUserName(providerSlug, user);
+      const cancelledById = user?.id != null ? Number(user.id) || null : null;
+
+      await this.dataSource.query(
+        `
+        UPDATE \`${this.schema(providerSlug)}\`.payment_promises
+        SET status = 'cancelled',
+            cancelled_at = NOW(),
+            cancelled_by_id = ?,
+            cancelled_by_name = ?
+        WHERE id = ?
+      `,
+        [cancelledById, cancelledByName, id],
+      );
+
+      return this.findOneById(providerSlug, id);
+    } catch (err) {
+      if (err instanceof NotFoundException || err instanceof BadRequestException) throw err;
+      throw new BadRequestException('Erro ao cancelar promessa de pagamento');
+    }
+  }
+
+  async fulfillByInvoice(providerSlug: string, invoiceId: number | string) {
+    try {
+      await this.dataSource.query(
+        `
+        UPDATE \`${this.schema(providerSlug)}\`.payment_promises
+        SET status = 'fulfilled', fulfilled_at = NOW()
+        WHERE invoice_id = ? AND status = 'active'
+      `,
+        [invoiceId],
+      );
+    } catch {
+      // Falha no encerramento da promessa nao deve propagar
+    }
+  }
+
+  async expireOverdue(providerSlug: string) {
+    try {
+      const result = await this.dataSource.query(
+        `
+        UPDATE \`${this.schema(providerSlug)}\`.payment_promises
+        SET status = 'expired', expired_at = NOW()
+        WHERE status = 'active' AND promised_date < CURDATE()
+      `,
+      );
+      return { expired: result.affectedRows ?? 0 };
+    } catch {
+      return { expired: 0 };
+    }
+  }
+
+  async hasActivePromise(providerSlug: string, contractId: number | string): Promise<boolean> {
+    try {
+      const [row] = await this.dataSource.query(
+        `
+        SELECT id
+        FROM \`${this.schema(providerSlug)}\`.payment_promises
+        WHERE contract_id = ? AND status = 'active'
+        LIMIT 1
+      `,
+        [contractId],
+      );
+      return !!row;
+    } catch {
+      return false;
+    }
+  }
+}

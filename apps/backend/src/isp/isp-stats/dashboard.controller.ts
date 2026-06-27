@@ -22,4 +22,9 @@ export class DashboardController {
   getRecentClients(@ProviderSlug() slug: string, @Query('limit') limit = '5') {
     return this.service.getRecentClients(slug, parseInt(limit, 10) || 5);
   }
+
+  @Get('nas-connections')
+  getNasConnections(@ProviderSlug() slug: string) {
+    return this.service.getNasConnections(slug);
+  }
 }

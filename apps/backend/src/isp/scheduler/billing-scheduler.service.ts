@@ -4,6 +4,8 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { ContractsService } from '../contracts/contracts.service';
 import { ActivityLogsService } from '../clients/activity-logs/activity-logs.service';
+import { PaymentPromisesService } from '../payment-promises/payment-promises.service';
+import { NfcomService } from '../nfcom/nfcom.service';
 
 @Injectable()
 export class BillingSchedulerService {
@@ -13,7 +15,33 @@ export class BillingSchedulerService {
     @InjectDataSource() private dataSource: DataSource,
     private contractsService: ContractsService,
     private activityLogsService: ActivityLogsService,
+    private paymentPromisesService: PaymentPromisesService,
+    private nfcomService: NfcomService,
   ) {}
+
+  @Cron('0 6 * * *')
+  async emitirNfcomAutomatico() {
+    this.logger.log('Scheduler NFCom emissao automatica iniciado');
+
+    const providers = await this.dataSource.query(
+      `SELECT slug FROM provix_core.providers WHERE status IN ('active','trial')`,
+    );
+
+    for (const provider of providers) {
+      try {
+        const schema = `provix_isp_${provider.slug}`;
+        const [settings] = await this.dataSource.query(
+          `SELECT nfcom_ativo FROM \`${schema}\`.provider_settings LIMIT 1`,
+        );
+        if (!settings?.nfcom_ativo) continue;
+        await this.nfcomService.emissaoAutomaticaMensal(provider.slug);
+      } catch (err: any) {
+        this.logger.error(`Erro emissao NFCom para ${provider.slug}: ${err.message}`);
+      }
+    }
+
+    this.logger.log('Scheduler NFCom emissao automatica concluido');
+  }
 
   @Cron('0 9 * * *')
   async runDailyBlockCheck() {
@@ -36,6 +64,15 @@ export class BillingSchedulerService {
 
   private async processProviderBlocking(slug: string) {
     const schema = `provix_isp_${slug}`;
+
+    try {
+      const expired = await this.paymentPromisesService.expireOverdue(slug);
+      if (expired.expired > 0) {
+        this.logger.log(`${slug}: ${expired.expired} promessa(s) de pagamento expirada(s)`);
+      }
+    } catch (err: any) {
+      this.logger.error(`${slug}: erro ao expirar promessas: ${err.message}`);
+    }
 
     const [gatewayConfig] = await this.dataSource.query(
       `SELECT block_days_after_due FROM \`${schema}\`.gateway_configs
@@ -71,6 +108,12 @@ export class BillingSchedulerService {
 
     for (const row of overdueContracts) {
       try {
+        const hasPromise = await this.paymentPromisesService.hasActivePromise(slug, row.contract_id);
+        if (hasPromise) {
+          this.logger.log(`${slug}: contrato ${row.contract_id} com promessa ativa — suspensao ignorada`);
+          continue;
+        }
+
         await this.dataSource.query(
           `
           UPDATE \`${schema}\`.invoices SET status = 'overdue', updated_at = NOW()

@@ -3,6 +3,7 @@ import {
   Get,
   Post,
   Patch,
+  Delete,
   Body,
   Param,
   Query,
@@ -32,7 +33,7 @@ export class ClientBillingController {
   generatePix(
     @ProviderSlug() slug: string,
     @Body('invoice_id') invoiceId: string | number,
-    @Body('gateway') gateway: 'efi' | 'asaas' | 'internal',
+    @Body('gateway') gateway: 'efi' | 'asaas' | 'internal' | 'sicoob',
   ) {
     return this.clientBillingService.generatePix(slug, String(invoiceId), gateway);
   }
@@ -41,7 +42,7 @@ export class ClientBillingController {
   generateBoleto(
     @ProviderSlug() slug: string,
     @Body('invoice_id') invoiceId: string,
-    @Body('gateway') gateway: 'efi' | 'asaas' | 'internal',
+    @Body('gateway') gateway: 'efi' | 'asaas' | 'internal' | 'sicoob',
     @Request() req: any,
   ) {
     return this.clientBillingService.generateBoleto(slug, invoiceId, gateway, req.user?.role);
@@ -88,5 +89,31 @@ export class ClientBillingController {
     @Request() req: any,
   ) {
     return this.clientBillingService.updateDueDate(slug, invoiceId, dueDate, req.user?.role);
+  }
+
+  @Patch(':invoiceId/cancel')
+  cancelTitulo(
+    @ProviderSlug() slug: string,
+    @Param('invoiceId') invoiceId: string,
+    @Body('reason') reason: string,
+    @Request() req: any,
+  ) {
+    return this.clientBillingService.cancelTitulo(
+      slug,
+      invoiceId,
+      reason,
+      req.user?.role,
+      req.user?.id,
+      getClientIp(req) || undefined,
+    );
+  }
+
+  @Delete(':invoiceId')
+  deleteInvoice(
+    @ProviderSlug() slug: string,
+    @Param('invoiceId') invoiceId: string,
+    @Request() req: any,
+  ) {
+    return this.clientBillingService.deleteInvoice(slug, invoiceId, req.user?.role);
   }
 }

@@ -2,7 +2,7 @@ import { Injectable, BadRequestException, NotFoundException } from '@nestjs/comm
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import * as crypto from 'crypto';
-import { MikrotikService } from '../../nas/mikrotik.service';
+import { MikrotikService, mikrotikVpnOptionsFromNas } from '../../nas/mikrotik.service';
 
 export const DEVICE_PORTS: Record<string, number> = {
   ont_huawei: 80,
@@ -152,6 +152,7 @@ export class RemoteAccessService {
           comment,
           durationMinutes: minutes,
         },
+        mikrotikVpnOptionsFromNas(nas),
       );
     } catch (err: any) {
       const detail = err?.message || String(err);
@@ -198,6 +199,7 @@ export class RemoteAccessService {
         nas.username,
         password,
         comment.trim(),
+        mikrotikVpnOptionsFromNas(nas),
       );
       return { message: 'Acesso remoto encerrado' };
     } catch {

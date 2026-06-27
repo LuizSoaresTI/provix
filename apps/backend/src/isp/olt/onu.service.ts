@@ -3,6 +3,14 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { ActivityLogsService } from '../clients/activity-logs/activity-logs.service';
 import { AuthorizedOnusService } from './authorized-onus.service';
+import {
+  buildProvisionScriptPreview,
+  HuaweiProvisionData,
+  isProvisionFromOltOk,
+  isRemoveFromOltOk,
+  isServicePortCommandOk,
+  trimOltSessionLog,
+} from './olt-huawei-scripts';
 import { OltTemplatesService } from './olt-templates.service';
 import { SaveOnuDto } from './dto/save-onu.dto';
 import { SshExecutorService, SshScriptOptions } from './ssh-executor.service';
@@ -129,6 +137,8 @@ export class OnuService {
     );
     if (!olt) throw new BadRequestException('OLT nao encontrada');
 
+    const resolvedOnuData = this.resolveOnuDataWithOltDefaults(onuData, olt);
+
     const [contract] = await this.dataSource.query(
       `
       SELECT ct.client_id, ct.pppoe_username, cl.name AS client_name
@@ -139,92 +149,145 @@ export class OnuService {
       [contractId],
     );
 
-    const script = this.oltTemplatesService.fillTemplate(
-      template.script_provision,
-      onuData,
-      contract,
-    );
-
-    const serial = String(onuData.serial_number || onuData.serial_display || '').trim();
+    const serial = String(resolvedOnuData.serial_number || resolvedOnuData.serial_display || '').trim();
     if (!serial || serial.length < 8) {
       throw new BadRequestException(
         'Serial da ONU invalido ou vazio. Selecione a ONU pelo Autofind antes de provisionar.',
       );
     }
 
-    const templateError = this.oltTemplatesService.validateFilledScript(script);
-    if (templateError) {
-      throw new BadRequestException(templateError);
+    const lineprofile = String(resolvedOnuData.lineprofile || '').trim();
+    const srvprofile = String(resolvedOnuData.srvprofile || '').trim();
+    const vlan = resolvedOnuData.vlan != null ? Number(resolvedOnuData.vlan) : null;
+
+    if (!lineprofile || !srvprofile || vlan == null || Number.isNaN(vlan)) {
+      throw new BadRequestException(
+        'VLAN, Line Profile e Srv Profile sao obrigatorios. Configure os valores padrao na OLT ou informe no formulario.',
+      );
     }
 
-    const { phase1, phase2 } = this.splitProvisionScript(script);
-    const fallbackOntId =
-      onuData.ont_id != null ? Number(onuData.ont_id) : undefined;
-
-    const sshResult = await this.sshExecutor.executeScript(
-      olt.ip_address,
-      olt.ssh_port,
-      olt.username,
-      olt.password,
-      phase1,
-      this.oltSshOptions(olt, script, 90000, {
-        fallbackOntId,
-        phase2Builder: phase2
-          ? (_output, ontId) => {
-              if (ontId == null) return null;
-              const filled = this.oltTemplatesService.fillTemplate(
-                template.script_provision,
-                { ...onuData, ont_id: ontId },
-                contract,
-              );
-              return this.splitProvisionScript(filled).phase2;
-            }
+    const provisionData: HuaweiProvisionData = {
+      slot: Number(resolvedOnuData.slot ?? 0),
+      port: Number(resolvedOnuData.port ?? 0),
+      ont_id:
+        resolvedOnuData.ont_id != null && Number(resolvedOnuData.ont_id) > 0
+          ? Number(resolvedOnuData.ont_id)
           : undefined,
-      }),
-    );
+      serial_number: serial,
+      lineprofile,
+      srvprofile,
+      vlan,
+      pppoe_login: String(contract?.pppoe_username || resolvedOnuData.descricao || ''),
+    };
+
+    const fallbackOntId = provisionData.ont_id;
+
+    const existingOnu = await this.findByContract(slug, contractId);
+    const knownOntId =
+      fallbackOntId ??
+      (existingOnu?.ont_id != null ? Number(existingOnu.ont_id) : undefined);
+
+    const sshOpts = {
+      enablePassword: (olt.enable_password as string) || undefined,
+      fallbackOntId: knownOntId,
+    };
+
+    const usePhase2Only =
+      knownOntId != null &&
+      knownOntId > 0 &&
+      existingOnu?.status === 'error';
+
+    let sshResult: {
+      success: boolean;
+      output: string;
+      error?: string;
+      ontId?: number;
+    };
+
+    if (usePhase2Only) {
+      sshResult = await this.sshExecutor.executeProvisionPhase2Only(
+        olt.ip_address,
+        olt.ssh_port,
+        olt.username,
+        olt.password,
+        provisionData,
+        knownOntId,
+        sshOpts.enablePassword,
+      );
+    } else {
+      sshResult = await this.sshExecutor.executeProvision(
+        olt.ip_address,
+        olt.ssh_port,
+        olt.username,
+        olt.password,
+        provisionData,
+        sshOpts,
+      );
+
+      const phase2Ran = isServicePortCommandOk(sshResult.output || '');
+      const ontIdMatch = (sshResult.output || '').match(/ONTID\s*:\s*(\d+)/i);
+      const ontIdForRetry =
+        ontIdMatch != null ? parseInt(ontIdMatch[1], 10) : knownOntId;
+      if (ontIdForRetry != null && ontIdForRetry > 0 && !phase2Ran) {
+        const phase2Result = await this.sshExecutor.executeProvisionPhase2Only(
+          olt.ip_address,
+          olt.ssh_port,
+          olt.username,
+          olt.password,
+          provisionData,
+          ontIdForRetry,
+          sshOpts.enablePassword,
+        );
+        sshResult = {
+          success: phase2Result.success,
+          output: `${sshResult.output || ''}\n\n--- fase 2 (ONU ja na OLT, ONTID ${ontIdForRetry}) ---\n${phase2Result.output || ''}`,
+          error: phase2Result.error,
+          ontId: ontIdForRetry,
+        };
+      }
+    }
 
     let fullOutput = sshResult.output || '';
-    let combinedSuccess = sshResult.success;
     let lastError: string | undefined = sshResult.error;
 
-    let workingOnuData = { ...onuData };
+    let workingOnuData = { ...resolvedOnuData };
     const ontIdFromOlt =
       sshResult.ontId != null
         ? String(sshResult.ontId)
         : fullOutput.match(/ONTID\s*:\s*(\d+)/i)?.[1];
     if (ontIdFromOlt) {
       workingOnuData.ont_id = parseInt(ontIdFromOlt, 10);
+    } else if (knownOntId != null) {
+      workingOnuData.ont_id = knownOntId;
     }
 
-    const result = { success: combinedSuccess, output: fullOutput, error: lastError };
+    const scriptPreview = buildProvisionScriptPreview(
+      provisionData,
+      workingOnuData.ont_id != null ? Number(workingOnuData.ont_id) : 0,
+    );
+
     const parsedOntId = ontIdFromOlt ? parseInt(ontIdFromOlt, 10) : workingOnuData.ont_id;
 
-    const phase2Succeeded =
-      !phase2 || (combinedSuccess && !/Failure\s*:/i.test(fullOutput));
-    const ontAddSucceeded =
-      !/\bont add\b/i.test(script) || /success\s*:\s*1/i.test(fullOutput);
-    const skipOntAddRecovery =
-      Boolean(phase2) &&
-      workingOnuData.ont_id != null &&
-      phase2Succeeded &&
-      !ontAddSucceeded;
-
     const provisionSucceeded =
-      combinedSuccess &&
-      phase2Succeeded &&
-      (ontAddSucceeded || skipOntAddRecovery);
+      parsedOntId != null && isProvisionFromOltOk(fullOutput);
+
+    const result = {
+      success: provisionSucceeded,
+      output: fullOutput,
+      error: provisionSucceeded ? undefined : lastError,
+    };
 
     await this.saveOnu(slug, contractId, {
       olt_id: olt.id,
       template_id: templateId,
-      serial_number: String(onuData.serial_number || ''),
-      slot: Number(onuData.slot ?? 0),
-      port: Number(onuData.port ?? 0),
+      serial_number: String(resolvedOnuData.serial_number || ''),
+      slot: Number(resolvedOnuData.slot ?? 0),
+      port: Number(resolvedOnuData.port ?? 0),
       ont_id: parsedOntId != null ? Number(parsedOntId) : undefined,
-      lineprofile: onuData.lineprofile ? String(onuData.lineprofile) : undefined,
-      srvprofile: onuData.srvprofile ? String(onuData.srvprofile) : undefined,
-      vlan: onuData.vlan != null ? Number(onuData.vlan) : undefined,
-      descricao: onuData.descricao ? String(onuData.descricao) : undefined,
+      lineprofile: resolvedOnuData.lineprofile ? String(resolvedOnuData.lineprofile) : undefined,
+      srvprofile: resolvedOnuData.srvprofile ? String(resolvedOnuData.srvprofile) : undefined,
+      vlan: resolvedOnuData.vlan != null ? Number(resolvedOnuData.vlan) : undefined,
+      descricao: resolvedOnuData.descricao ? String(resolvedOnuData.descricao) : undefined,
     });
 
     const newStatus = provisionSucceeded ? 'provisioned' : 'error';
@@ -234,7 +297,7 @@ export class OnuService {
         status = ?, provision_log = ?, updated_at = NOW()
       WHERE contract_id = ?
     `,
-      [newStatus, result.output?.substring(0, 2000) || null, contractId],
+      [newStatus, trimOltSessionLog(result.output || ''), contractId],
     );
 
     await this.activityLogsService.log(slug, {
@@ -242,11 +305,10 @@ export class OnuService {
       contractId,
       application: 'provix',
       userId,
-      relatedObject: `ONU ${onuData.serial_number}`,
-      action:
-        result.success && provisionSucceeded
-          ? `ONU ${onuData.serial_number} provisionada via template ${template.name}${ontIdFromOlt ? ` (ONTID ${ontIdFromOlt})` : ''}`
-          : `Erro ao provisionar ONU ${onuData.serial_number}: ${result.error || 'falha SSH'}`,
+      relatedObject: `ONU ${resolvedOnuData.serial_number}`,
+      action: provisionSucceeded
+          ? `ONU ${resolvedOnuData.serial_number} provisionada via template ${template.name}${ontIdFromOlt ? ` (ONTID ${ontIdFromOlt})` : ''}`
+          : `Erro ao provisionar ONU ${resolvedOnuData.serial_number}: ${lastError || 'comandos incompletos na OLT'}`,
       ipAddress,
     });
 
@@ -254,7 +316,7 @@ export class OnuService {
       await this.authorizedOnusService.register(slug, {
         olt_id: olt.id,
         contract_id: Number(contractId),
-        sn_onu: String(onuData.serial_number || ''),
+        sn_onu: String(resolvedOnuData.serial_number || ''),
         vlan: workingOnuData.vlan != null ? Number(workingOnuData.vlan) : undefined,
         slot: workingOnuData.slot != null ? Number(workingOnuData.slot) : undefined,
         port: workingOnuData.port != null ? Number(workingOnuData.port) : undefined,
@@ -269,36 +331,37 @@ export class OnuService {
     return {
       success: provisionSucceeded,
       status: newStatus,
+      message: provisionSucceeded
+        ? `ONU ${serial} liberada com sucesso na OLT (ONTID ${parsedOntId}, VLAN ${provisionData.vlan}).`
+        : `Falha ao liberar ONU ${serial} na OLT. ${lastError || 'Verifique o log da operacao.'}`,
       ont_id: parsedOntId != null ? Number(parsedOntId) : null,
       template_used: template.name,
-      script_executed: script,
+      script_executed: scriptPreview,
       output: result.output,
-      error: provisionSucceeded ? undefined : result.error,
+      error: provisionSucceeded ? undefined : lastError,
     };
   }
 
-  private splitProvisionScript(script: string): { phase1: string; phase2: string | null } {
-    const lines = script
-      .split('\n')
-      .map((l) => l.trim())
-      .filter((l) => l.length > 0);
+  private resolveOnuDataWithOltDefaults(
+    onuData: Record<string, unknown>,
+    olt: Record<string, unknown>,
+  ): Record<string, unknown> {
+    const hasVlan = onuData.vlan != null && onuData.vlan !== '';
+    const hasLineprofile =
+      onuData.lineprofile != null && String(onuData.lineprofile).trim() !== '';
+    const hasSrvprofile =
+      onuData.srvprofile != null && String(onuData.srvprofile).trim() !== '';
 
-    const addIdx = lines.findIndex((l) => /\bont add\b/i.test(l));
-    if (addIdx < 0) {
-      return { phase1: script, phase2: null };
-    }
-
-    let quitIdx = addIdx;
-    for (let i = addIdx + 1; i < lines.length; i++) {
-      if (lines[i].toLowerCase() === 'quit') {
-        quitIdx = i;
-        break;
-      }
-    }
-
-    const phase1 = lines.slice(0, quitIdx + 1).join('\n');
-    const rest = lines.slice(quitIdx + 1);
-    return { phase1, phase2: rest.length ? rest.join('\n') : null };
+    return {
+      ...onuData,
+      vlan: hasVlan ? onuData.vlan : olt.default_vlan ?? onuData.vlan,
+      lineprofile: hasLineprofile
+        ? onuData.lineprofile
+        : olt.default_lineprofile ?? onuData.lineprofile,
+      srvprofile: hasSrvprofile
+        ? onuData.srvprofile
+        : olt.default_srvprofile ?? onuData.srvprofile,
+    };
   }
 
   async remove(
@@ -310,20 +373,15 @@ export class OnuService {
     const onu = await this.findByContract(slug, contractId);
     if (!onu) throw new BadRequestException('ONU nao cadastrada para este contrato');
 
+    if (onu.ont_id == null) {
+      throw new BadRequestException('ONT ID nao informado — impossivel remover da OLT');
+    }
+
     const [olt] = await this.dataSource.query(
       `SELECT * FROM \`provix_isp_${slug}\`.olts WHERE id = ? AND active = 1 LIMIT 1`,
       [onu.olt_id],
     );
     if (!olt) throw new BadRequestException('OLT nao encontrada');
-
-    let removeScript: string | null = null;
-    if (onu.template_id) {
-      const template = await this.oltTemplatesService.findOne(slug, onu.template_id);
-      removeScript = template.script_remove;
-    }
-    if (!removeScript) {
-      throw new BadRequestException('Template de remocao nao encontrado para esta ONU');
-    }
 
     const [contract] = await this.dataSource.query(
       `
@@ -335,25 +393,29 @@ export class OnuService {
       [contractId],
     );
 
-    const script = this.oltTemplatesService.fillTemplate(removeScript, onu, contract);
-
-    const result = await this.sshExecutor.executeScript(
+    const result = await this.sshExecutor.executeRemove(
       olt.ip_address,
       olt.ssh_port,
       olt.username,
       olt.password,
-      script,
-      this.oltSshOptions(olt, script),
+      {
+        slot: Number(onu.slot ?? 0),
+        port: Number(onu.port ?? 0),
+        ont_id: Number(onu.ont_id),
+      },
+      (olt.enable_password as string) || undefined,
     );
 
-    const newStatus = result.success ? 'removed' : 'error';
+    const removedFromOlt = isRemoveFromOltOk(result.output || '', result.success);
+
+    const newStatus = removedFromOlt ? 'removed' : 'error';
     await this.dataSource.query(
       `
       UPDATE \`provix_isp_${slug}\`.contract_onus SET
         status = ?, provision_log = ?, updated_at = NOW()
       WHERE contract_id = ?
     `,
-      [newStatus, result.output?.substring(0, 2000) || null, contractId],
+      [newStatus, trimOltSessionLog(result.output || ''), contractId],
     );
 
     await this.activityLogsService.log(slug, {
@@ -362,13 +424,13 @@ export class OnuService {
       application: 'provix',
       userId,
       relatedObject: `ONU ${onu.serial_number}`,
-      action: result.success
+      action: removedFromOlt
         ? `ONU ${onu.serial_number} removida da OLT ${olt.name}`
         : `Erro ao remover ONU ${onu.serial_number}: ${result.error || 'falha SSH'}`,
       ipAddress,
     });
 
-    if (result.success) {
+    if (removedFromOlt) {
       const [authOnu] = await this.dataSource.query(
         `
         SELECT id FROM \`provix_isp_${slug}\`.authorized_onus
@@ -382,7 +444,16 @@ export class OnuService {
       }
     }
 
-    return { success: result.success, status: newStatus, output: result.output, error: result.error };
+    return {
+      success: removedFromOlt,
+      status: newStatus,
+      removed_from_olt: removedFromOlt,
+      message: removedFromOlt
+        ? `ONU ${onu.serial_number} removida com sucesso da OLT ${olt.name}.`
+        : `Falha ao remover ONU ${onu.serial_number} da OLT. ${result.error || 'Verifique o log.'}`,
+      output: result.output,
+      error: removedFromOlt ? undefined : result.error,
+    };
   }
 
   async checkStatus(slug: string, contractId: number | string) {

@@ -15,6 +15,7 @@ export class OltService {
   async findAll(slug: string) {
     return this.dataSource.query(`
       SELECT o.id, o.name, o.model, o.ip_address, o.ssh_port, o.username, o.active,
+             o.default_vlan, o.default_lineprofile, o.default_srvprofile,
              (SELECT COUNT(*) FROM \`provix_isp_${slug}\`.olt_templates t
               WHERE t.olt_id = o.id AND t.active = 1) AS template_count
       FROM \`provix_isp_${slug}\`.olts o
@@ -24,7 +25,8 @@ export class OltService {
 
   async findOne(slug: string, id: number) {
     const [olt] = await this.dataSource.query(
-      `SELECT id, name, model, ip_address, ssh_port, username, password, enable_password, active, created_at, updated_at
+      `SELECT id, name, model, ip_address, ssh_port, username, password, enable_password, active,
+              default_vlan, default_lineprofile, default_srvprofile, created_at, updated_at
        FROM \`provix_isp_${slug}\`.olts WHERE id = ?`,
       [id],
     );
@@ -36,8 +38,9 @@ export class OltService {
     const result = await this.dataSource.query(
       `
       INSERT INTO \`provix_isp_${slug}\`.olts
-        (name, model, ip_address, ssh_port, username, password, enable_password)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
+        (name, model, ip_address, ssh_port, username, password, enable_password,
+         default_vlan, default_lineprofile, default_srvprofile)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `,
       [
         dto.name,
@@ -47,6 +50,9 @@ export class OltService {
         dto.username,
         dto.password,
         dto.enable_password || null,
+        dto.default_vlan ?? null,
+        dto.default_lineprofile || null,
+        dto.default_srvprofile || null,
       ],
     );
     return { id: result.insertId, message: 'OLT cadastrada com sucesso' };
@@ -66,6 +72,9 @@ export class OltService {
       'password',
       'enable_password',
       'active',
+      'default_vlan',
+      'default_lineprofile',
+      'default_srvprofile',
     ];
 
     for (const field of fields) {
@@ -132,12 +141,15 @@ export class OltService {
         enablePassword: olt.enable_password || undefined,
         needEnable: true,
         needConfig: true,
-        timeoutMs: 45000,
+        timeoutMs: 90000,
       },
     );
 
     if (!result.success) {
-      throw new BadRequestException(`Erro ao buscar ONUs: ${result.error || 'falha SSH'}`);
+      const hint = result.output?.slice(-300).replace(/\s+/g, ' ').trim();
+      throw new BadRequestException(
+        `Erro ao buscar ONUs: ${result.error || 'falha SSH'}${hint ? ` — ${hint}` : ''}`,
+      );
     }
 
     const onus = this.parseAutofindOutput(result.output);

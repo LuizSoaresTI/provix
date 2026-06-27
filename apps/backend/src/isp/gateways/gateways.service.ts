@@ -3,9 +3,12 @@ import { DataSource } from 'typeorm';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { SaveEfiConfigDto } from './dto/save-efi-config.dto';
 import { SaveAsaasConfigDto } from './dto/save-asaas-config.dto';
+import { SaveSicoobConfigDto } from './dto/save-sicoob-config.dto';
 import { EfiService } from './efi/efi.service';
 import { AsaasService } from './asaas/asaas.service';
+import { SicoobService } from './sicoob/sicoob.service';
 import { InternalBillingService } from './internal/internal-billing.service';
+import { encrypt } from '../../common/utils/crypto.util';
 import * as fs from 'fs';
 import * as path from 'path';
 import { getCertsDir } from '../../common/paths';
@@ -16,10 +19,13 @@ export class GatewaysService {
     @InjectDataSource() private dataSource: DataSource,
     private efiService: EfiService,
     private asaasService: AsaasService,
+    private sicoobService: SicoobService,
     private internalBillingService: InternalBillingService,
   ) {}
 
-  private billingColumns(dto: SaveEfiConfigDto | SaveAsaasConfigDto): { sql: string[]; params: any[] } {
+  private billingColumns(
+    dto: SaveEfiConfigDto | SaveAsaasConfigDto | SaveSicoobConfigDto,
+  ): { sql: string[]; params: any[] } {
     const sql: string[] = [];
     const params: any[] = [];
     if (dto.auto_boleto !== undefined) {
@@ -46,7 +52,7 @@ export class GatewaysService {
     }
 
     const [existing] = await this.dataSource.query(
-      `SELECT id, pix_cert_path FROM \`provix_isp_${slug}\`.gateway_configs WHERE gateway = 'efi' LIMIT 1`
+      `SELECT id, pix_cert_path FROM \`provix_isp_${slug}\`.gateway_configs WHERE gateway = 'efi' LIMIT 1`,
     );
 
     const billing = this.billingColumns(dto);
@@ -54,13 +60,20 @@ export class GatewaysService {
     if (existing) {
       const updates: string[] = ['sandbox = ?', 'client_id = ?', 'client_secret = ?', 'updated_at = NOW()'];
       const params: any[] = [dto.sandbox ? 1 : 0, dto.client_id, dto.client_secret];
-      if (dto.pix_key) { updates.push('pix_key = ?'); params.push(dto.pix_key); }
-      if (certPath) { updates.push('pix_cert_path = ?'); params.push(certPath); }
+      if (dto.pix_key) {
+        updates.push('pix_key = ?');
+        params.push(dto.pix_key);
+      }
+      if (certPath) {
+        updates.push('pix_cert_path = ?');
+        params.push(certPath);
+      }
       updates.push(...billing.sql);
       params.push(...billing.params);
       params.push(existing.id);
       await this.dataSource.query(
-        `UPDATE \`provix_isp_${slug}\`.gateway_configs SET ${updates.join(', ')} WHERE id = ?`, params
+        `UPDATE \`provix_isp_${slug}\`.gateway_configs SET ${updates.join(', ')} WHERE id = ?`,
+        params,
       );
     } else {
       await this.dataSource.query(
@@ -81,14 +94,14 @@ export class GatewaysService {
       );
     }
 
-    return { message: 'Configuração Efí salva com sucesso' };
+    return { message: 'Configuracao Efi salva com sucesso' };
   }
 
   async getEfiConfig(slug: string) {
     const [config] = await this.dataSource.query(
       `SELECT id, sandbox, client_id, pix_key, pix_cert_path, active, updated_at,
               auto_boleto, auto_boleto_months, block_days_after_due
-       FROM \`provix_isp_${slug}\`.gateway_configs WHERE gateway = 'efi' LIMIT 1`
+       FROM \`provix_isp_${slug}\`.gateway_configs WHERE gateway = 'efi' LIMIT 1`,
     );
     return config || null;
   }
@@ -138,6 +151,139 @@ export class GatewaysService {
     return config || null;
   }
 
+  async saveSicoobConfig(slug: string, dto: SaveSicoobConfigDto, certFile?: Express.Multer.File) {
+    let certPath: string | null = null;
+    if (certFile) {
+      const certDir = getCertsDir(slug);
+      certPath = path.join(certDir, `sicoob_cert_${Date.now()}.pfx`);
+      fs.writeFileSync(certPath, certFile.buffer);
+    }
+
+    const [existing] = await this.dataSource.query(
+      `SELECT id, sicoob_cert_path, sicoob_cert_password FROM \`provix_isp_${slug}\`.gateway_configs WHERE gateway = 'sicoob' LIMIT 1`,
+    );
+
+    if (!existing && !certPath) {
+      throw new BadRequestException('Certificado Sicoob (.pfx) obrigatorio na primeira configuracao');
+    }
+    if (!existing?.sicoob_cert_password && !dto.cert_password) {
+      throw new BadRequestException('Senha do certificado Sicoob obrigatoria');
+    }
+
+    const billing = this.billingColumns(dto);
+    const extraSql: string[] = [];
+    const extraParams: any[] = [];
+
+    if (dto.fine_percent !== undefined) {
+      extraSql.push('fine_percent = ?');
+      extraParams.push(dto.fine_percent);
+    }
+    if (dto.daily_interest_percent !== undefined) {
+      extraSql.push('daily_interest_percent = ?');
+      extraParams.push(dto.daily_interest_percent);
+    }
+
+    const certPasswordEncrypted = dto.cert_password ? encrypt(dto.cert_password) : null;
+
+    if (existing) {
+      const updates = [
+        'sandbox = ?',
+        'client_id = ?',
+        'sicoob_numero_cooperativa = ?',
+        'sicoob_numero_conta = ?',
+        'sicoob_conta_cedente = ?',
+        'sicoob_numero_contrato_cobranca = ?',
+        'sicoob_pix_key = ?',
+        'updated_at = NOW()',
+        ...billing.sql,
+        ...extraSql,
+      ];
+      const params = [
+        dto.sandbox ? 1 : 0,
+        dto.client_id,
+        dto.numero_cooperativa,
+        dto.numero_conta,
+        dto.sicoob_conta_cedente,
+        dto.sicoob_numero_contrato_cobranca?.trim() || null,
+        dto.pix_key,
+        ...billing.params,
+        ...extraParams,
+      ];
+
+      if (certPath) {
+        updates.push('sicoob_cert_path = ?');
+        params.push(certPath);
+      }
+      if (certPasswordEncrypted) {
+        updates.push('sicoob_cert_password = ?');
+        params.push(certPasswordEncrypted);
+      }
+
+      params.push(existing.id);
+      await this.dataSource.query(
+        `UPDATE \`provix_isp_${slug}\`.gateway_configs SET ${updates.join(', ')} WHERE id = ?`,
+        params,
+      );
+    } else {
+      await this.dataSource.query(
+        `
+        INSERT INTO \`provix_isp_${slug}\`.gateway_configs
+          (gateway, sandbox, client_id, client_secret,
+           sicoob_cert_path, sicoob_cert_password,
+           sicoob_numero_cooperativa, sicoob_numero_conta, sicoob_conta_cedente,
+           sicoob_numero_contrato_cobranca, sicoob_pix_key,
+           auto_boleto, auto_boleto_months, block_days_after_due,
+           fine_percent, daily_interest_percent)
+        VALUES ('sicoob', ?, ?, 'sicoob', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `,
+        [
+          dto.sandbox ? 1 : 0,
+          dto.client_id,
+          certPath,
+          certPasswordEncrypted,
+          dto.numero_cooperativa,
+          dto.numero_conta,
+          dto.sicoob_conta_cedente,
+          dto.sicoob_numero_contrato_cobranca?.trim() || null,
+          dto.pix_key,
+          dto.auto_boleto ? 1 : 0,
+          dto.auto_boleto_months === 12 ? 12 : 6,
+          dto.block_days_after_due ?? 1,
+          dto.fine_percent ?? 2.0,
+          dto.daily_interest_percent ?? 0.033,
+        ],
+      );
+    }
+
+    return { message: 'Configuracao Sicoob salva com sucesso' };
+  }
+
+  async getSicoobConfig(slug: string) {
+    const [config] = await this.dataSource.query(
+      `
+      SELECT id, sandbox, client_id, active, updated_at,
+             sicoob_numero_cooperativa, sicoob_numero_conta, sicoob_conta_cedente,
+             sicoob_numero_contrato_cobranca, sicoob_pix_key,
+             sicoob_cert_path,
+             auto_boleto, auto_boleto_months, block_days_after_due,
+             fine_percent, daily_interest_percent,
+             (sicoob_cert_path IS NOT NULL AND sicoob_cert_path != '') AS cert_configured
+      FROM \`provix_isp_${slug}\`.gateway_configs WHERE gateway = 'sicoob' LIMIT 1
+    `,
+    );
+    return config || null;
+  }
+
+  async registerSicoobWebhook(slug: string) {
+    const result = await this.sicoobService.registrarWebhook(slug);
+    return { message: 'Webhook Sicoob registrado com sucesso', result };
+  }
+
+  async registerSicoobWebhookBoleto(slug: string) {
+    const result = await this.sicoobService.registrarWebhookBoleto(slug);
+    return { message: 'Webhook de boleto Sicoob registrado com sucesso', result };
+  }
+
   async getConfigured(slug: string) {
     const gateways: { value: string; label: string; sandbox?: number }[] = [];
     const schema = `provix_isp_${slug}`;
@@ -158,6 +304,14 @@ export class GatewaysService {
       gateways.push({ value: 'asaas', label: 'Asaas', sandbox: asaas.sandbox });
     }
 
+    const [sicoob] = await this.dataSource.query(
+      `SELECT id, gateway, sandbox FROM \`${schema}\`.gateway_configs
+       WHERE gateway = 'sicoob' AND active = 1 LIMIT 1`,
+    );
+    if (sicoob) {
+      gateways.push({ value: 'sicoob', label: 'Sicoob', sandbox: sicoob.sandbox });
+    }
+
     const [internal] = await this.dataSource.query(
       `SELECT id FROM \`${schema}\`.internal_billing_config WHERE active = 1 LIMIT 1`,
     );
@@ -172,7 +326,7 @@ export class GatewaysService {
     slug: string,
     invoiceId: string,
     method: 'pix' | 'boleto',
-    gateway: 'efi' | 'asaas' | 'internal',
+    gateway: 'efi' | 'asaas' | 'internal' | 'sicoob',
   ) {
     if (gateway === 'internal') {
       if (method !== 'pix') {
@@ -187,6 +341,10 @@ export class GatewaysService {
     if (gateway === 'asaas') {
       if (method === 'pix') return this.asaasService.generatePix(slug, invoiceId);
       if (method === 'boleto') return this.asaasService.generateBoleto(slug, invoiceId);
+    }
+    if (gateway === 'sicoob') {
+      if (method === 'pix') return this.sicoobService.generatePix(slug, invoiceId);
+      if (method === 'boleto') return this.sicoobService.generateBoleto(slug, invoiceId);
     }
     throw new BadRequestException('Gateway ou metodo invalido');
   }

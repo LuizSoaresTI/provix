@@ -20,6 +20,8 @@ export interface ProviderAdminAccess {
 export interface CreateProviderResult {
   provider: Provider;
   adminAccess: ProviderAdminAccess;
+  migrationsApplied: string[];
+  migrationsMessage: string;
 }
 
 @Injectable()
@@ -90,9 +92,18 @@ export class ProvidersService {
     });
 
     try {
-      await this.schemaService.createProviderSchema(dto.slug, adminPassword);
+      const schemaResult = await this.schemaService.createProviderSchema(
+        dto.slug,
+        adminPassword,
+      );
       const saved = await this.providersRepository.save(provider);
-      return { provider: saved, adminAccess };
+      const versions = schemaResult.migrationsApplied.join(', ');
+      return {
+        provider: saved,
+        adminAccess,
+        migrationsApplied: schemaResult.migrationsApplied,
+        migrationsMessage: `Schema inicializado com migrations: ${versions}`,
+      };
     } catch (error: any) {
       if (error.errno === 1062 || error.code === 'ER_DUP_ENTRY') {
         throw new ConflictException('Já existe um provedor com esses dados (CNPJ ou slug duplicado).');

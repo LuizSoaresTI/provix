@@ -96,6 +96,54 @@ export class IspStatsService {
     );
   }
 
+  async getNasConnections(providerSlug: string) {
+    const schema = `provix_isp_${providerSlug}`;
+    const rows = await this.dataSource.query(
+      `
+      SELECT
+        n.id AS nas_id,
+        n.name AS nas_name,
+        COUNT(DISTINCT ct.id) AS total_active,
+        COUNT(DISTINCT CASE WHEN ps_open.id IS NOT NULL THEN ct.id END) AS online
+      FROM \`${schema}\`.\`nas\` n
+      LEFT JOIN \`${schema}\`.\`contracts\` ct
+        ON ct.nas_id = n.id
+        AND ct.status = 'active'
+        AND ct.pppoe_username IS NOT NULL
+        AND TRIM(ct.pppoe_username) != ''
+      LEFT JOIN \`${schema}\`.\`pppoe_sessions\` ps_open
+        ON ps_open.contract_id = ct.id
+        AND ps_open.disconnected_at IS NULL
+      WHERE n.is_active = 1
+      GROUP BY n.id, n.name
+      ORDER BY n.name ASC
+    `,
+    );
+
+    const nas = rows.map((row: Record<string, unknown>) => {
+      const totalActive = Number(row.total_active) || 0;
+      const online = Number(row.online) || 0;
+      return {
+        nas_id: Number(row.nas_id),
+        nas_name: String(row.nas_name || ''),
+        total_active: totalActive,
+        online,
+        offline: Math.max(0, totalActive - online),
+      };
+    });
+
+    const totals = nas.reduce(
+      (acc, item) => ({
+        total_active: acc.total_active + item.total_active,
+        online: acc.online + item.online,
+        offline: acc.offline + item.offline,
+      }),
+      { total_active: 0, online: 0, offline: 0 },
+    );
+
+    return { nas, totals };
+  }
+
   async getRecentClients(providerSlug: string, limit = 5) {
     const schema = `provix_isp_${providerSlug}`;
     return this.dataSource.query(

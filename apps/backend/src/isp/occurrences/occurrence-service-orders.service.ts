@@ -16,6 +16,10 @@ export class OccurrenceServiceOrdersService {
     return `provix_isp_${slug}`;
   }
 
+  private isValidCompletionCoord(value: unknown): value is number {
+    return typeof value === 'number' && Number.isFinite(value);
+  }
+
   private parseJsonField(value: any) {
     if (!value) return null;
     if (typeof value === 'object') return value;
@@ -37,11 +41,11 @@ export class OccurrenceServiceOrdersService {
 
   private async nextOsNumber(slug: string): Promise<string> {
     const s = this.schema(slug);
-    const [last] = await this.dataSource.query(
-      `SELECT id FROM \`${s}\`.occurrence_service_orders ORDER BY id DESC LIMIT 1`,
+    const [row] = await this.dataSource.query(
+      `SELECT COALESCE(MAX(CAST(\`number\` AS UNSIGNED)), 100000) + 1 AS next_number
+       FROM \`${s}\`.\`occurrence_service_orders\``,
     );
-    const base = last ? Number(last.id) + 100000 : 100001;
-    return String(base);
+    return String(row.next_number);
   }
 
   async findByOccurrence(slug: string, occurrenceId: number) {
@@ -87,11 +91,14 @@ export class OccurrenceServiceOrdersService {
       [occurrenceId],
     );
 
+    const equipmentJson =
+      dto.equipment !== undefined ? JSON.stringify(dto.equipment) : null;
+
     const result = await this.dataSource.query(
       `INSERT INTO \`${s}\`.occurrence_service_orders
         (occurrence_id, contract_id, number, reason, complaint,
-         technician_id, scheduled_at, vehicle, vehicle_km, opened_by)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         technician_id, scheduled_at, vehicle, vehicle_km, equipment, opened_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         occurrenceId,
         dto.contractId,
@@ -102,6 +109,7 @@ export class OccurrenceServiceOrdersService {
         dto.scheduledAt || null,
         dto.vehicle || null,
         dto.vehicleKm || null,
+        equipmentJson,
         userId || null,
       ],
     );
@@ -163,6 +171,18 @@ export class OccurrenceServiceOrdersService {
     }
     if (dto.status === 'closed') {
       sets.push('closed_at = NOW()');
+      if (
+        this.isValidCompletionCoord(dto.completionLatitude) &&
+        this.isValidCompletionCoord(dto.completionLongitude) &&
+        dto.completionLatitude >= -90 &&
+        dto.completionLatitude <= 90 &&
+        dto.completionLongitude >= -180 &&
+        dto.completionLongitude <= 180
+      ) {
+        sets.push('completion_latitude = ?');
+        sets.push('completion_longitude = ?');
+        params.push(dto.completionLatitude, dto.completionLongitude);
+      }
     }
 
     params.push(id);

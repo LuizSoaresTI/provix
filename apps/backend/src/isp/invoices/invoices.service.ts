@@ -6,6 +6,8 @@ import { GenerateBatchDto } from './dto/generate-batch.dto';
 import { PayInvoiceDto } from './dto/pay-invoice.dto';
 import { ServicePlansService } from '../service-plans/service-plans.service';
 import { ActivityLogsService } from '../clients/activity-logs/activity-logs.service';
+import { ClientBillingService } from '../clients/client-billing.service';
+import { PaymentPromisesService } from '../payment-promises/payment-promises.service';
 
 interface LogContext {
   userId?: string;
@@ -19,6 +21,8 @@ export class InvoicesService {
     @InjectDataSource() private dataSource: DataSource,
     private servicePlansService: ServicePlansService,
     private activityLogsService: ActivityLogsService,
+    private clientBillingService: ClientBillingService,
+    private paymentPromisesService: PaymentPromisesService,
   ) {}
 
   private async getSettings(schema: string) {
@@ -173,15 +177,29 @@ export class InvoicesService {
       ipAddress: logContext?.ipAddress,
     });
 
+    try {
+      await this.paymentPromisesService.fulfillByInvoice(providerSlug, id);
+    } catch {
+      // Falha no encerramento da promessa nao bloqueia o pagamento
+    }
+
     return this.findOne(providerSlug, id);
   }
 
-  async cancelInvoice(providerSlug: string, id: number) {
-    const schema = `provix_isp_${providerSlug}`;
-    const inv = await this.findOne(providerSlug, id);
-    if (inv.status === 'paid') throw new BadRequestException('Fatura paga não pode ser cancelada');
-    await this.dataSource.query(`UPDATE \`${schema}\`.\`invoices\` SET status = 'cancelled' WHERE id = ?`, [id]);
-    return { message: 'Fatura cancelada' };
+  async cancelInvoice(
+    providerSlug: string,
+    id: number,
+    reason: string,
+    logContext?: LogContext & { userRole?: string },
+  ) {
+    return this.clientBillingService.cancelTitulo(
+      providerSlug,
+      id,
+      reason,
+      logContext?.userRole,
+      logContext?.userId,
+      logContext?.ipAddress,
+    );
   }
 
   async updateOverdueInvoices(providerSlug: string) {

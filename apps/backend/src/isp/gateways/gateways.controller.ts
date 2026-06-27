@@ -6,6 +6,7 @@ import { ProviderSlug } from '../../common/decorators/provider-slug.decorator';
 import { GatewaysService } from './gateways.service';
 import { SaveEfiConfigDto } from './dto/save-efi-config.dto';
 import { SaveAsaasConfigDto } from './dto/save-asaas-config.dto';
+import { SaveSicoobConfigDto } from './dto/save-sicoob-config.dto';
 import { GenerateChargeDto } from './dto/generate-charge.dto';
 import { SaveInternalConfigDto } from './dto/save-internal-config.dto';
 import { GenerateInternalPixDto } from './dto/generate-internal-pix.dto';
@@ -42,6 +43,31 @@ export class GatewaysController {
   @Post('asaas/config')
   saveAsaasConfig(@ProviderSlug() slug: string, @Body() dto: SaveAsaasConfigDto) {
     return this.gatewaysService.saveAsaasConfig(slug, dto);
+  }
+
+  @Get('sicoob/config')
+  getSicoobConfig(@ProviderSlug() slug: string) {
+    return this.gatewaysService.getSicoobConfig(slug);
+  }
+
+  @Post('sicoob/config')
+  @UseInterceptors(FileInterceptor('cert', { storage: memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } }))
+  saveSicoobConfig(
+    @ProviderSlug() slug: string,
+    @Body() dto: SaveSicoobConfigDto,
+    @UploadedFile() cert?: Express.Multer.File,
+  ) {
+    return this.gatewaysService.saveSicoobConfig(slug, dto, cert);
+  }
+
+  @Post('sicoob/register-webhook')
+  registerSicoobWebhook(@ProviderSlug() slug: string) {
+    return this.gatewaysService.registerSicoobWebhook(slug);
+  }
+
+  @Post('sicoob/register-webhook-boleto')
+  registerSicoobWebhookBoleto(@ProviderSlug() slug: string) {
+    return this.gatewaysService.registerSicoobWebhookBoleto(slug);
   }
 
   @Get('internal/config')

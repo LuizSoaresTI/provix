@@ -15,6 +15,11 @@ export class ClientsController {
     return this.clientsService.findAll(slug, { search, status, page: page ? +page : 1, limit: limit ? +limit : 15 });
   }
 
+  @Get('check-cpf')
+  checkCpf(@ProviderSlug() slug: string, @Query('cpf') cpf: string) {
+    return this.clientsService.checkCpf(slug, cpf);
+  }
+
   @Get('stats')
   getStats(@ProviderSlug() slug: string) {
     return this.clientsService.getStats(slug);
@@ -23,6 +28,11 @@ export class ClientsController {
   @Get('technicians')
   getTechnicians(@ProviderSlug() slug: string) {
     return this.clientsService.getTechnicians(slug);
+  }
+
+  @Get(':id/can-delete')
+  canDelete(@ProviderSlug() slug: string, @Param('id', ParseIntPipe) id: number) {
+    return this.clientsService.canDelete(slug, id);
   }
 
   @Get(':id')
