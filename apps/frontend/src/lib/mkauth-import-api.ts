@@ -18,6 +18,8 @@ export type MkauthPreviewCounts = {
   contracts_mapped: number;
   invoices_mapped: number;
   invoices_skipped: number;
+  invoices_without_gateway?: number;
+  sis_boleto_rows?: number;
 };
 
 export type MkauthPlanReview = {
@@ -29,6 +31,24 @@ export type MkauthClientWithoutNas = {
   login: string;
   name: string;
   reason: string;
+};
+
+export type MkauthProviderGateway = {
+  resolved: string | null;
+  source: string;
+  dominant_account_id: string | null;
+  accounts_ranked: Array<{ id: string; count: number }>;
+  gateway_votes: Record<string, number> | null;
+};
+
+export type MkauthSisBoletoSummary = {
+  id: number | string;
+  utilizar: string | null;
+  banco: string | null;
+  gateway_mk: string | null;
+  nome: string | null;
+  delconta: string | null;
+  provix_gateway: string | null;
 };
 
 export type MkauthPreviewResponse = {
@@ -47,6 +67,9 @@ export type MkauthPreviewResponse = {
   clients_without_nas: MkauthClientWithoutNas[];
   clients_without_plan_count: number;
   invoices_by_status: Record<string, number>;
+  invoices_by_gateway?: Record<string, number>;
+  provider_gateway?: MkauthProviderGateway | null;
+  sis_boleto_summary?: MkauthSisBoletoSummary[];
   parse_errors: string[];
   missing_tables?: string[];
   sql_files_found?: Record<string, string>;

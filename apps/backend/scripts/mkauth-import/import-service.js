@@ -54,7 +54,16 @@ async function runPreview({ dir, slug }) {
   );
 
   for (const tableKey of discovery.missing) {
-    const fileName = { nas: 'nas.sql', sis_plano: 'sis_plano.sql', sis_cliente: 'sis_cliente.sql', radcheck: 'radcheck.sql', radusergroup: 'radusergroup.sql', radacct: 'radacct.sql', sis_lanc: 'sis_lanc.sql' }[tableKey] || `${tableKey}.sql`;
+    const fileName = {
+      nas: 'nas.sql',
+      sis_plano: 'sis_plano.sql',
+      sis_cliente: 'sis_cliente.sql',
+      radcheck: 'radcheck.sql',
+      radusergroup: 'radusergroup.sql',
+      radacct: 'radacct.sql',
+      sis_lanc: 'sis_lanc.sql',
+      sis_boleto: 'sis_boleto.sql',
+    }[tableKey] || `${tableKey}.sql`;
     const msg = `Tabela ${tableKey}: arquivo ${fileName} nao encontrado na arvore extraida`;
     if (!preview.parse_errors.includes(msg)) {
       preview.parse_errors.push(msg);
@@ -225,8 +234,8 @@ async function runCommit({ dir, slug, previewFile, previewData, approvedPlans, f
       await conn.query(
         `INSERT INTO \`${schema}\`.\`invoices\`
           (contract_id, client_id, reference_month, amount, discount, fine, interest, total, status, due_date,
-           paid_at, payment_method, boleto_barcode, notes)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           paid_at, payment_method, gateway, gateway_charge_id, boleto_barcode, notes)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           contractId,
           clientId,
@@ -240,6 +249,8 @@ async function runCommit({ dir, slug, previewFile, previewData, approvedPlans, f
           inv.due_date,
           inv.paid_at,
           inv.payment_method,
+          inv.gateway ?? null,
+          inv.gateway_charge_id ?? null,
           inv.boleto_barcode,
           inv.notes,
         ],
@@ -326,6 +337,9 @@ function sanitizePreviewForApi(preview) {
     })),
     clients_without_plan_count: (preview.clients_without_plan || []).length,
     invoices_by_status: preview.invoices_by_status || {},
+    invoices_by_gateway: preview.invoices_by_gateway || {},
+    provider_gateway: preview.provider_gateway || null,
+    sis_boleto_summary: preview.sis_boleto_summary || [],
     parse_errors: preview.parse_errors || [],
     missing_tables: preview.missing_tables || [],
     sql_files_found: preview.sql_files_found || {},

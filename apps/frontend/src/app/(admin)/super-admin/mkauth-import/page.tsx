@@ -267,6 +267,35 @@ export default function MkauthImportPage() {
               ))}
             </div>
 
+            {preview.provider_gateway && (
+              <div className="border border-border rounded-lg p-3 text-sm space-y-1">
+                <h3 className="font-medium">Gateway de cobranca (sis_boleto)</h3>
+                <p>
+                  Resolvido:{' '}
+                  <strong>{preview.provider_gateway.resolved || 'nao identificado (faturas com gateway NULL)'}</strong>
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  Fonte: {preview.provider_gateway.source}
+                  {preview.provider_gateway.dominant_account_id
+                    ? ` — conta dominante #${preview.provider_gateway.dominant_account_id}`
+                    : ''}
+                </p>
+                {preview.invoices_by_gateway && Object.keys(preview.invoices_by_gateway).length > 0 && (
+                  <p className="text-xs">
+                    Faturas por gateway:{' '}
+                    {Object.entries(preview.invoices_by_gateway)
+                      .map(([gw, n]) => `${gw}=${n}`)
+                      .join(', ')}
+                  </p>
+                )}
+                {(preview.counts.invoices_without_gateway ?? 0) > 0 && (
+                  <p className="text-xs text-amber-600 dark:text-amber-400">
+                    {preview.counts.invoices_without_gateway} fatura(s) sem gateway identificado (serao gravadas com NULL)
+                  </p>
+                )}
+              </div>
+            )}
+
             {preview.plans_for_review.length > 0 && (
               <div>
                 <h3 className="text-sm font-medium mb-2">Planos para revisao ({preview.plans_for_review.length})</h3>

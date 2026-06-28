@@ -2,6 +2,14 @@
  * Mapeamento MK-Auth -> Provix (funcoes puras).
  */
 
+const {
+  resolveProviderGateway,
+  resolveInvoiceGateway,
+  resolveGatewayChargeId,
+  summarizeSisBoleto,
+  buildBoletoIndex,
+} = require('./gateway-resolver');
+
 const SUSPICIOUS_PLAN_PATTERNS = [/ALUGUEL/i, /CASA/i, /IPTU/i, /TAXA/i, /MULTA/i];
 const NOTES_PREFIX = 'Importado MK-Auth';
 
@@ -290,10 +298,15 @@ function mapInvoiceStatus(lanc) {
   return 'pending';
 }
 
-function mapInvoices(sisLancRows, loginIndex) {
+function mapInvoices(sisLancRows, loginIndex, gatewayContext = {}) {
   const invoices = [];
   const skipped = [];
   const byStatus = { pending: 0, overdue: 0, paid: 0, cancelled: 0 };
+  const byGateway = {};
+  let invoicesWithoutGateway = 0;
+
+  const boletoById = gatewayContext.boletoById || new Map();
+  const providerGateway = gatewayContext.providerGateway ?? null;
 
   for (const row of sisLancRows) {
     const login = String(row.login ?? '').trim();
@@ -323,6 +336,13 @@ function mapInvoices(sisLancRows, loginIndex) {
     const status = mapInvoiceStatus(row);
     byStatus[status] = (byStatus[status] || 0) + 1;
 
+    const gateway = resolveInvoiceGateway(row, boletoById, providerGateway);
+    if (gateway) {
+      byGateway[gateway] = (byGateway[gateway] || 0) + 1;
+    } else {
+      invoicesWithoutGateway++;
+    }
+
     const fine = parseDecimal(row.valormulta) ?? 0;
     const interest = parseDecimal(row.valormora) ?? 0;
     const discount = parseDecimal(row.valordesc) ?? 0;
@@ -341,20 +361,28 @@ function mapInvoices(sisLancRows, loginIndex) {
       due_date: dueDate,
       paid_at: status === 'paid' ? parseMkDate(row.datapag) : null,
       payment_method: 'boleto',
+      gateway,
+      gateway_charge_id: resolveGatewayChargeId(row),
       boleto_barcode: row.codigo_barras ? String(row.codigo_barras).replace(/\D/g, '') || null : null,
       boleto_linha: row.linhadig ? String(row.linhadig) : null,
       notes: `${NOTES_PREFIX} tipocob=${row.tipocob ?? ''}`,
     });
   }
 
-  return { invoices, skipped, byStatus };
+  return { invoices, skipped, byStatus, byGateway, invoicesWithoutGateway };
 }
 
 function buildPreviewModel(parsed) {
   const mappedNas = mapNasAndPops(parsed.nas);
   const mappedPlans = mapServicePlans(parsed.sis_plano);
   const mappedClients = mapClientsAndContracts(parsed, mappedNas, mappedPlans);
-  const mappedInvoices = mapInvoices(parsed.sis_lanc || [], mappedClients.loginIndex);
+
+  const providerGatewayInfo = resolveProviderGateway(parsed.sis_boleto || [], parsed.sis_lanc || []);
+  const boletoById = buildBoletoIndex(parsed.sis_boleto || []);
+  const mappedInvoices = mapInvoices(parsed.sis_lanc || [], mappedClients.loginIndex, {
+    boletoById,
+    providerGateway: providerGatewayInfo.gateway,
+  });
 
   return {
     generated_at: new Date().toISOString(),
@@ -369,11 +397,22 @@ function buildPreviewModel(parsed) {
       contracts_mapped: mappedClients.contracts.length,
       invoices_mapped: mappedInvoices.invoices.length,
       invoices_skipped: mappedInvoices.skipped.length,
+      invoices_without_gateway: mappedInvoices.invoicesWithoutGateway,
+      sis_boleto_rows: (parsed.sis_boleto || []).length,
     },
+    provider_gateway: {
+      resolved: providerGatewayInfo.gateway,
+      source: providerGatewayInfo.source,
+      dominant_account_id: providerGatewayInfo.dominant_account_id ?? null,
+      accounts_ranked: providerGatewayInfo.accounts_ranked ?? [],
+      gateway_votes: providerGatewayInfo.gateway_votes ?? null,
+    },
+    sis_boleto_summary: summarizeSisBoleto(parsed.sis_boleto || []),
     plans_for_review: mappedPlans.reviewPlans,
     clients_without_nas: mappedClients.clientsWithoutNas,
     clients_without_plan: mappedClients.clientsWithoutPlan,
     invoices_by_status: mappedInvoices.byStatus,
+    invoices_by_gateway: mappedInvoices.byGateway,
     parse_errors: parsed.parseErrors || [],
     data: {
       pops: mappedNas.pops,

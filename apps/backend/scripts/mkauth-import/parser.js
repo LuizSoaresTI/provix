@@ -11,6 +11,7 @@ const TABLE_FILES = {
   radusergroup: ['radusergroup.sql'],
   radacct: ['radacct.sql'],
   sis_lanc: ['sis_lanc.sql'],
+  sis_boleto: ['sis_boleto.sql'],
 };
 
 const EXPECTED_TABLE_KEYS = Object.keys(TABLE_FILES);
@@ -304,6 +305,7 @@ function parseAll(dir) {
   const radcheckRaw = parseTable(dir, 'radcheck');
   const radusergroup = parseTable(dir, 'radusergroup');
   const sisLanc = parseTable(dir, 'sis_lanc');
+  const sisBoleto = parseTable(dir, 'sis_boleto');
 
   parseErrors.push(
     ...nas.errors,
@@ -312,6 +314,7 @@ function parseAll(dir) {
     ...radcheckRaw.errors,
     ...radusergroup.errors,
     ...sisLanc.errors,
+    ...sisBoleto.errors,
   );
 
   const radcheck = parseRadcheck(radcheckRaw.rows);
@@ -328,6 +331,7 @@ function parseAll(dir) {
     sis_plano: sisPlano.rows,
     sis_cliente: sisCliente.rows,
     sis_lanc: sisLanc.rows,
+    sis_boleto: sisBoleto.rows,
     radcheck,
     radusergroup: userGroups,
     files: {
@@ -335,6 +339,7 @@ function parseAll(dir) {
       sis_plano: sisPlano.file,
       sis_cliente: sisCliente.file,
       sis_lanc: sisLanc.file,
+      sis_boleto: sisBoleto.file,
       radcheck: radcheckRaw.file,
       radusergroup: radusergroup.file,
     },
