@@ -308,6 +308,20 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
 
   const isBankGateway = (gw: string) => ['sicoob', 'efi', 'asaas'].includes(gw);
 
+  const isGatewayConfigured = (gw: string) => {
+    if (gw === 'efi') return gatewayFlags.efi;
+    if (gw === 'asaas') return gatewayFlags.asaas;
+    if (gw === 'sicoob') return gatewayFlags.sicoob;
+    if (gw === 'internal') return gatewayFlags.internal;
+    return false;
+  };
+
+  const canGenerateBankBoleto =
+    isBankGateway(selectedContractGateway) &&
+    isGatewayConfigured(selectedContractGateway) &&
+    selectedInvoice &&
+    !hasCobrancaGerada(selectedInvoice);
+
   useEffect(() => {
     if (!contracts.length) return;
     const gw = pickGatewayForContract(
@@ -611,7 +625,7 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
               Boleto PIX (Interno)
             </button>
           )}
-          {isBankGateway(selectedContractGateway) && (
+          {canGenerateBankBoleto && (
             <button
               type="button"
               onClick={() => handleGenerateBoleto()}
@@ -621,6 +635,12 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
               Gerar Boleto {selectedContractGateway === 'sicoob' ? 'Sicoob' : selectedContractGateway.toUpperCase()}
             </button>
           )}
+          {isBankGateway(selectedContractGateway) &&
+            !isGatewayConfigured(selectedContractGateway) && (
+              <span className="text-xs text-amber-600 dark:text-amber-400">
+                Portador {selectedContractGateway.toUpperCase()} nao configurado em Configuracoes → Gateway
+              </span>
+            )}
           {carneContractId && (
             <>
               <button
