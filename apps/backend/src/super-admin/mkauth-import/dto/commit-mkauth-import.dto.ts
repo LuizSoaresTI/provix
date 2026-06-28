@@ -12,4 +12,8 @@ export class CommitMkauthImportDto {
   @IsOptional()
   @IsBoolean()
   forcar?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  confirmarDadosManuais?: boolean;
 }

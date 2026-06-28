@@ -3,6 +3,16 @@ const fs = require('fs');
 const { parseAllAsync, discoverExpectedSqlFiles } = require('./parser');
 const { buildPreviewModel } = require('./mapper');
 const { getConnection } = require('../migrations/lib/connection');
+const {
+  ensureBatchTables,
+  purgeAllMkauthBatches,
+  assertForceReplaceAllowed,
+  createBatch,
+  trackEntity,
+  newBatchUuid,
+  batchNotesTag,
+  NOTES_PREFIX,
+} = require('./batch-tracker');
 
 async function assertProviderExists(conn, slug) {
   const [rows] = await conn.query(
@@ -35,7 +45,7 @@ async function assertEmptyOrForced(conn, slug, force) {
 
   if (hasData && !force) {
     throw new Error(
-      `Provedor "${slug}" ja possui dados (clients=${counts.clients}, contracts=${counts.contracts}, invoices=${counts.invoices}). Use --forcar para sobrescrever/duplicar.`,
+      `Provedor "${slug}" ja possui dados (clients=${counts.clients}, contracts=${counts.contracts}, invoices=${counts.invoices}). Use --forcar para substituir o lote MK-Auth anterior.`,
     );
   }
 
@@ -96,13 +106,44 @@ function rebuildLoginIndex(clients, contracts) {
   return loginIndex;
 }
 
-async function runCommit({ dir, slug, previewFile, previewData, approvedPlans, force }) {
+function applyBatchToNotes(notes, batchUuid) {
+  const tag = batchNotesTag(batchUuid);
+  if (!notes) return tag;
+  if (String(notes).includes('batch=')) return String(notes);
+  if (String(notes).startsWith(NOTES_PREFIX)) {
+    return String(notes).replace(NOTES_PREFIX, tag);
+  }
+  return `${tag} ${notes}`;
+}
+
+async function runCommit({
+  dir,
+  slug,
+  previewFile,
+  previewData,
+  approvedPlans,
+  force,
+  confirmManualData,
+}) {
   const conn = await getConnection();
   const schema = `provix_isp_${slug}`;
 
   try {
     await assertProviderExists(conn, slug);
+    await ensureBatchTables(conn, schema);
     const beforeCounts = await assertEmptyOrForced(conn, slug, force);
+
+    if (force && (beforeCounts.clients > 0 || beforeCounts.contracts > 0 || beforeCounts.invoices > 0)) {
+      await assertForceReplaceAllowed(conn, schema, { confirmManualData: Boolean(confirmManualData) });
+      await conn.beginTransaction();
+      try {
+        await purgeAllMkauthBatches(conn, schema);
+        await conn.commit();
+      } catch (err) {
+        await conn.rollback();
+        throw err;
+      }
+    }
 
     let preview;
     if (previewData) {
@@ -132,6 +173,9 @@ async function runCommit({ dir, slug, previewFile, previewData, approvedPlans, f
     const loginIndex = rebuildLoginIndex(clients, contracts);
     const invoices = preview.data.invoices.filter((inv) => loginIndex.has(inv.mk_login));
 
+    const batchUuid = newBatchUuid();
+    const mazImportId = preview.import_id || null;
+
     await conn.beginTransaction();
 
     const popIdByKey = new Map();
@@ -139,6 +183,14 @@ async function runCommit({ dir, slug, previewFile, previewData, approvedPlans, f
     const planIdByName = new Map();
     const clientIdByLogin = new Map();
     const contractIdByLogin = new Map();
+    let batchId = null;
+
+    batchId = await createBatch(conn, schema, {
+      batchUuid,
+      mazImportId,
+      slug,
+      insertedCounts: {},
+    });
 
     for (const pop of preview.data.pops) {
       const key = pop.name;
@@ -149,27 +201,37 @@ async function runCommit({ dir, slug, previewFile, previewData, approvedPlans, f
       );
       popIdByKey.set(key, result.insertId);
       popIdByKey.set(pop.name, result.insertId);
+      await trackEntity(conn, schema, batchId, 'pop', result.insertId);
     }
 
     for (const nas of preview.data.nas) {
       const popId = popIdByKey.get(nas.pop_key) || null;
+      const nasNotes = applyBatchToNotes(nas.notes, batchUuid);
       const [result] = await conn.query(
         `INSERT INTO \`${schema}\`.\`nas\` (pop_id, name, type, host, port, blocking_profile, blocking_pool, notes, is_active)
          VALUES (?, ?, ?, ?, 8728, 'bloqueio', '10.24.0.0/22', ?, 1)`,
-        [popId, nas.name, nas.type, nas.host, nas.notes],
+        [popId, nas.name, nas.type, nas.host, nasNotes],
       );
       nasIdByKey.set(nas.pop_key, result.insertId);
       nasIdByKey.set(nas.host, result.insertId);
+      await trackEntity(conn, schema, batchId, 'nas', result.insertId);
     }
 
     for (const plan of plansToImport) {
       const [result] = await conn.query(
         `INSERT INTO \`${schema}\`.\`service_plans\`
-          (name, download_mbps, upload_mbps, price, promo_enabled, is_active)
-         VALUES (?, ?, ?, ?, 0, 1)`,
-        [plan.name, plan.download_mbps, plan.upload_mbps, plan.price],
+          (name, download_mbps, upload_mbps, price, promo_enabled, is_active, description)
+         VALUES (?, ?, ?, ?, 0, 1, ?)`,
+        [
+          plan.name,
+          plan.download_mbps,
+          plan.upload_mbps,
+          plan.price,
+          applyBatchToNotes(null, batchUuid),
+        ],
       );
       planIdByName.set(plan.name.toLowerCase(), result.insertId);
+      await trackEntity(conn, schema, batchId, 'service_plan', result.insertId);
     }
 
     for (const client of clients) {
@@ -187,10 +249,11 @@ async function runCommit({ dir, slug, previewFile, previewData, approvedPlans, f
           client.address_neighborhood,
           client.address_city,
           client.address_zip,
-          client.notes,
+          applyBatchToNotes(client.notes, batchUuid),
         ],
       );
       clientIdByLogin.set(client.mk_login, result.insertId);
+      await trackEntity(conn, schema, batchId, 'client', result.insertId);
     }
 
     for (const contract of contracts) {
@@ -198,6 +261,10 @@ async function runCommit({ dir, slug, previewFile, previewData, approvedPlans, f
       const planId = planIdByName.get(String(contract.plan_name).toLowerCase());
       const popId = contract.pop_key ? popIdByKey.get(contract.pop_key) || null : null;
       const nasId = contract.nas_key ? nasIdByKey.get(contract.nas_key) || null : null;
+      const contractNotes = applyBatchToNotes(
+        contract.notes || `Importado MK-Auth login=${contract.mk_login}`,
+        batchUuid,
+      );
 
       const [result] = await conn.query(
         `INSERT INTO \`${schema}\`.\`contracts\`
@@ -219,10 +286,11 @@ async function runCommit({ dir, slug, previewFile, previewData, approvedPlans, f
           contract.due_day,
           contract.start_date,
           contract.status,
-          contract.notes || `Importado MK-Auth login=${contract.mk_login}`,
+          contractNotes,
         ],
       );
       contractIdByLogin.set(contract.mk_login, result.insertId);
+      await trackEntity(conn, schema, batchId, 'contract', result.insertId);
     }
 
     let invoicesInserted = 0;
@@ -231,7 +299,7 @@ async function runCommit({ dir, slug, previewFile, previewData, approvedPlans, f
       const contractId = contractIdByLogin.get(inv.mk_login);
       if (!clientId || !contractId) continue;
 
-      await conn.query(
+      const [result] = await conn.query(
         `INSERT INTO \`${schema}\`.\`invoices\`
           (contract_id, client_id, reference_month, amount, discount, fine, interest, total, status, due_date,
            paid_at, payment_method, gateway, gateway_charge_id, boleto_barcode, notes)
@@ -252,11 +320,26 @@ async function runCommit({ dir, slug, previewFile, previewData, approvedPlans, f
           inv.gateway ?? null,
           inv.gateway_charge_id ?? null,
           inv.boleto_barcode,
-          inv.notes,
+          applyBatchToNotes(inv.notes, batchUuid),
         ],
       );
+      await trackEntity(conn, schema, batchId, 'invoice', result.insertId);
       invoicesInserted++;
     }
+
+    const insertedCounts = {
+      pops: preview.data.pops.length,
+      nas: preview.data.nas.length,
+      service_plans: plansToImport.length,
+      clients: clients.length,
+      contracts: contracts.length,
+      invoices: invoicesInserted,
+    };
+
+    await conn.query(
+      `UPDATE \`${schema}\`.\`mkauth_import_batches\` SET inserted_counts = ? WHERE id = ?`,
+      [JSON.stringify(insertedCounts), batchId],
+    );
 
     await conn.commit();
 
@@ -264,15 +347,11 @@ async function runCommit({ dir, slug, previewFile, previewData, approvedPlans, f
 
     return {
       slug,
+      batch_uuid: batchUuid,
+      maz_import_id: mazImportId,
+      replaced_previous_batch: Boolean(force && (beforeCounts.invoices > 0 || beforeCounts.clients > 0)),
       before_counts: beforeCounts,
-      inserted: {
-        pops: preview.data.pops.length,
-        nas: preview.data.nas.length,
-        service_plans: plansToImport.length,
-        clients: clients.length,
-        contracts: contracts.length,
-        invoices: invoicesInserted,
-      },
+      inserted: insertedCounts,
       skipped: {
         plans_in_review: preview.data.plans.filter((p) => p.review && !approvedSet.has(p.name.toLowerCase())).length,
         clients_without_plan: preview.clients_without_plan?.length || 0,

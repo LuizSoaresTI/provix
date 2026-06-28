@@ -23,6 +23,7 @@ type MkauthImportScripts = {
     previewData?: Record<string, unknown>;
     approvedPlans?: string[];
     force?: boolean;
+    confirmManualData?: boolean;
   }) => Promise<Record<string, unknown>>;
   savePreviewToFile: (importDir: string, slug: string, preview: Record<string, unknown>) => string;
   loadPreviewFromFile: (importDir: string, slug: string) => Record<string, unknown>;
@@ -153,6 +154,7 @@ export class MkauthImportService {
       previewData,
       approvedPlans: dto.aprovarPlanos || [],
       force: Boolean(dto.forcar),
+      confirmManualData: Boolean(dto.confirmarDadosManuais),
     });
 
     return result;

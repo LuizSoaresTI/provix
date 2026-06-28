@@ -23,6 +23,8 @@ async function main() {
       await conn.query(`DELETE FROM \`${schema}\`.\`${table}\``);
       console.log(`  Limpou ${schema}.${table}`);
     }
+    await conn.query(`DELETE FROM \`${schema}\`.\`mkauth_import_entities\``).catch(() => {});
+    await conn.query(`DELETE FROM \`${schema}\`.\`mkauth_import_batches\``).catch(() => {});
     await conn.query('SET FOREIGN_KEY_CHECKS = 1');
 
     console.log(`Provedor "${slug}" resetado (dados removidos, schema mantido).`);

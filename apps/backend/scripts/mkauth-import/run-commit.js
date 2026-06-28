@@ -28,6 +28,7 @@ function parseArgs(argv) {
     }
     if (a.startsWith('--preview-file=')) args.previewFile = a.split('=').slice(1).join('=');
     if (a === '--forcar') args.force = true;
+    if (a === '--confirmar-dados-manuais') args.confirmManualData = true;
   }
   return args;
 }
@@ -55,6 +56,7 @@ async function main() {
     previewFile: args.previewFile,
     approvedPlans: args.approvedPlans,
     force: args.force,
+    confirmManualData: args.confirmManualData,
   });
 
   console.log('=== MK-Auth Import — COMMIT ===');

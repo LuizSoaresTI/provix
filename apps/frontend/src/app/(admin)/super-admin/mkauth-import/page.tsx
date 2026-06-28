@@ -360,7 +360,7 @@ export default function MkauthImportPage() {
                 checked={forcar}
                 onChange={(e) => setForcar(e.target.checked)}
               />
-              <label htmlFor="forcar">Forcar importacao mesmo se o provedor ja tiver dados</label>
+              <label htmlFor="forcar">Forcar importacao (substitui lote MK-Auth anterior, se houver)</label>
             </div>
 
             <button
