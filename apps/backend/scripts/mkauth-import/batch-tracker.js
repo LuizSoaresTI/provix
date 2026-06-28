@@ -58,7 +58,7 @@ async function ensureBatchTables(conn, schema) {
 async function countManualData(conn, schema) {
   const [[clients]] = await conn.query(
     `SELECT COUNT(*) AS c FROM \`${schema}\`.\`clients\`
-     WHERE notes IS NULL OR notes NOT LIKE 'Importado MK-Auth login=%'`,
+     WHERE notes IS NULL OR notes NOT LIKE 'Importado MK-Auth%'`,
   );
   const [[contracts]] = await conn.query(
     `SELECT COUNT(*) AS c FROM \`${schema}\`.\`contracts\`
