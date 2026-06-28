@@ -127,7 +127,7 @@ async function purgeLegacyMkauthByNotes(conn, schema) {
     `DELETE FROM \`${schema}\`.\`contracts\` WHERE notes LIKE 'Importado MK-Auth%'`,
   );
   await conn.query(
-    `DELETE FROM \`${schema}\`.\`clients\` WHERE notes LIKE 'Importado MK-Auth login=%'`,
+    `DELETE FROM \`${schema}\`.\`clients\` WHERE notes LIKE 'Importado MK-Auth%'`,
   );
   await conn.query(
     `DELETE FROM \`${schema}\`.\`nas\` WHERE notes LIKE 'Importado MK-Auth%'`,
