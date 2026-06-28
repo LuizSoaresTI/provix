@@ -19,4 +19,13 @@ Com schema aplicado, exemplo parseado:
 
 ## Validacao
 
-Arquivo real (importId 885df7b2): ver resultado apos deploy.
+Arquivo real (importId 885df7b2), commit `b00d908306c5d143e3155c09f6ca17163fb0c548`:
+
+| Metrica | Antes | Depois |
+|---------|-------|--------|
+| Sessoes radacct parseadas | 0 | 1214 |
+| IPs unicos no radacct | — | 10.200.0.1, 10.204.220.14 |
+| Clientes com NAS resolvido | 0 (100% sem) | **1202** / 1768 |
+| Clientes sem sessao radacct | 1768 | **566** (legitimo: sem conexao no dump) |
+
+Matching confirmado: `pedrohenrique.silva` -> nasip `10.200.0.1` -> nas.nasname `10.200.0.1`
