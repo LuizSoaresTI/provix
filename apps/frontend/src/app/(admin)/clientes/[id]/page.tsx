@@ -47,11 +47,22 @@ export default function ClienteDetailPage() {
   const [contracts, setContracts] = useState<any[]>([]);
   const [contractPromises, setContractPromises] = useState<Record<string, { promised_date: string }>>({});
   const [tab, setTab] = useState('dados');
+  const [loadState, setLoadState] = useState<'loading' | 'ok' | 'not-found' | 'error'>('loading');
 
   useEffect(() => {
     if (!id) return;
-    getClient(id as string).then(r => setClient(r.data)).catch(() => {});
-    api.get(`/isp/contracts/client/${id}`).then(r => setContracts(r.data)).catch(() => {});
+    setLoadState('loading');
+    setClient(null);
+    setContracts([]);
+    getClient(id as string)
+      .then((r) => {
+        setClient(r.data);
+        setLoadState('ok');
+      })
+      .catch((err) => {
+        setLoadState(err?.response?.status === 404 ? 'not-found' : 'error');
+      });
+    api.get(`/isp/contracts/client/${id}`).then((r) => setContracts(r.data)).catch(() => {});
   }, [id]);
 
   useEffect(() => {
@@ -66,10 +77,36 @@ export default function ClienteDetailPage() {
       .catch(() => setContractPromises({}));
   }, [contracts.length]);
 
-  if (!client) {
+  if (loadState === 'loading') {
     return (
       <div className="flex justify-center py-12">
         <div className="h-8 w-8 animate-spin rounded-full border-b-2 border-primary" />
+      </div>
+    );
+  }
+
+  if (loadState === 'not-found') {
+    return (
+      <div className="mx-auto max-w-lg py-16 text-center space-y-4">
+        <h1 className="text-xl font-semibold">Cliente nao encontrado</h1>
+        <p className="text-sm text-muted-foreground">
+          O cliente #{id} nao existe neste provedor. Isso pode ocorrer apos uma reimportacao MK-Auth
+          ou se o link estiver desatualizado.
+        </p>
+        <button type="button" onClick={() => router.push('/clientes')} className="btn-primary">
+          Voltar para lista de clientes
+        </button>
+      </div>
+    );
+  }
+
+  if (loadState === 'error' || !client) {
+    return (
+      <div className="mx-auto max-w-lg py-16 text-center space-y-4">
+        <h1 className="text-xl font-semibold">Erro ao carregar cliente</h1>
+        <button type="button" onClick={() => router.push('/clientes')} className="btn-primary">
+          Voltar para lista de clientes
+        </button>
       </div>
     );
   }
