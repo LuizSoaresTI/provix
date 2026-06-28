@@ -266,6 +266,13 @@ function parseDateTimeMs(value) {
   return Number.isNaN(ms) ? 0 : ms;
 }
 
+function isPasswordAttribute(attribute) {
+  const normalized = String(attribute ?? '')
+    .trim()
+    .toLowerCase();
+  return normalized.includes('password');
+}
+
 function parseRadcheck(rows) {
   const passwords = new Map();
   const macBindings = [];
@@ -278,7 +285,7 @@ function parseRadcheck(rows) {
 
     if (!username) continue;
 
-    if (attribute.toLowerCase() === 'password' || tipo === 'log') {
+    if (isPasswordAttribute(attribute)) {
       passwords.set(username, value != null ? String(value) : null);
     } else if (tipo === 'mac') {
       macBindings.push({ username, attribute, value });
@@ -348,6 +355,7 @@ module.exports = {
   parseAll,
   parseAllAsync,
   parseRadacctLatest,
+  parseRadcheck,
   readSqlFile,
   findSqlFile,
   listSqlFilesRecursive,
