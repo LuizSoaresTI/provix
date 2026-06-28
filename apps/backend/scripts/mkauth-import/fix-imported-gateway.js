@@ -80,6 +80,7 @@ async function main() {
     let unmatched = 0;
     let alreadyOk = 0;
     const gatewayCounts = {};
+    const pendingUpdates = [];
 
     for (const inv of invoices) {
       const login = String(inv.pppoe_username || '').trim();
@@ -107,15 +108,39 @@ async function main() {
         gatewayCounts[mapped.gateway] = (gatewayCounts[mapped.gateway] || 0) + 1;
       }
 
-      if (!dryRun) {
-        await conn.query(
-          `UPDATE \`${schema}\`.\`invoices\`
-           SET gateway = ?, gateway_charge_id = ?
-           WHERE id = ?`,
-          [mapped.gateway, mapped.gateway_charge_id, inv.id],
-        );
-      }
+      pendingUpdates.push({
+        id: inv.id,
+        gateway: mapped.gateway,
+        gateway_charge_id: mapped.gateway_charge_id,
+      });
       updated++;
+    }
+
+    if (!dryRun && pendingUpdates.length) {
+      const BATCH = 500;
+      await conn.beginTransaction();
+      try {
+        for (let i = 0; i < pendingUpdates.length; i += BATCH) {
+          const batch = pendingUpdates.slice(i, i + BATCH);
+          for (const row of batch) {
+            await conn.query(
+              `UPDATE \`${schema}\`.\`invoices\`
+               SET gateway = ?, gateway_charge_id = ?
+               WHERE id = ?`,
+              [row.gateway, row.gateway_charge_id, row.id],
+            );
+          }
+          if ((i + BATCH) % 5000 === 0 || i + BATCH >= pendingUpdates.length) {
+            await conn.commit();
+            if (i + BATCH < pendingUpdates.length) {
+              await conn.beginTransaction();
+            }
+          }
+        }
+      } catch (err) {
+        await conn.rollback();
+        throw err;
+      }
     }
 
     console.log(JSON.stringify({
