@@ -48,6 +48,8 @@ export type MkauthPreviewResponse = {
   clients_without_plan_count: number;
   invoices_by_status: Record<string, number>;
   parse_errors: string[];
+  missing_tables?: string[];
+  sql_files_found?: Record<string, string>;
 };
 
 export type MkauthCommitResponse = {

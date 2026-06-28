@@ -306,8 +306,21 @@ export default function MkauthImportPage() {
             )}
 
             {preview.parse_errors.length > 0 && (
-              <div className="text-xs text-amber-600 dark:text-amber-400">
-                Avisos de parsing: {preview.parse_errors.length} (processamento continuou)
+              <div className="text-sm">
+                <h3 className="font-medium mb-2">
+                  Avisos de parsing ({preview.parse_errors.length})
+                </h3>
+                <ul className="text-xs space-y-1 max-h-48 overflow-y-auto border border-amber-300 dark:border-amber-800 rounded-md p-2 text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/20">
+                  {preview.parse_errors.map((msg, idx) => (
+                    <li key={idx}>{msg}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {preview.missing_tables && preview.missing_tables.length > 0 && (
+              <div className="text-xs text-red-600 dark:text-red-400">
+                Tabelas nao encontradas no .maz: {preview.missing_tables.join(', ')}
               </div>
             )}
 

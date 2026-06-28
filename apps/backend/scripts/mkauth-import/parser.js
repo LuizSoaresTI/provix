@@ -1,7 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const readline = require('readline');
-const { extractInserts, normalizeTableName } = require('./sql-parse.util');
+const { extractInserts, normalizeTableName, extractCreateTableColumns } = require('./sql-parse.util');
 
 const TABLE_FILES = {
   nas: ['nas.sql'],
@@ -127,9 +127,21 @@ function parseTable(dir, tableKey) {
 
   const errors = [];
   let rows = [];
+  const sqlTable = tableKey === 'sis_plano' ? 'sis_plano' : tableKey;
   try {
     const content = readSqlFile(file);
-    rows = extractInserts(content, tableKey === 'sis_plano' ? 'sis_plano' : tableKey);
+    const schemaColumns = extractCreateTableColumns(content, sqlTable);
+    rows = extractInserts(content, sqlTable, schemaColumns);
+    if (schemaColumns && rows.some((r) => r.__values)) {
+      errors.push(
+        `${tableKey}: alguns INSERTs sem mapeamento de colunas (schema=${schemaColumns.length} colunas)`,
+      );
+    }
+    if (!schemaColumns && rows.some((r) => r.__values)) {
+      errors.push(
+        `${tableKey}: CREATE TABLE ausente no dump — INSERTs sem lista de colunas nao mapeados`,
+      );
+    }
     detectMalformedInserts(content, tableKey, errors);
   } catch (err) {
     errors.push(`${tableKey}: ${err.message}`);

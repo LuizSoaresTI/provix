@@ -105,6 +105,57 @@ function normalizeTableName(name) {
     .toLowerCase();
 }
 
+/**
+ * Extrai ordem das colunas do CREATE TABLE no dump mysqldump.
+ */
+function extractCreateTableColumns(sqlContent, tableName) {
+  const escaped = String(tableName).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re = new RegExp(
+    `CREATE\\s+TABLE\\s+[\`"']?${escaped}[\`"']?\\s*\\(([\\s\\S]*?)\\)\\s*ENGINE`,
+    'i',
+  );
+  const match = sqlContent.match(re);
+  if (!match) return null;
+
+  const columns = [];
+  for (const line of match[1].split('\n')) {
+    const trimmed = line.trim();
+    if (!trimmed || /^(PRIMARY|UNIQUE|KEY|CONSTRAINT|FOREIGN|INDEX)\s/i.test(trimmed)) {
+      continue;
+    }
+    const colMatch = trimmed.match(/^[`"']?(\w+)[`"']?\s+/);
+    if (colMatch) columns.push(colMatch[1]);
+  }
+
+  return columns.length ? columns : null;
+}
+
+function mapValuesToColumns(values, columns) {
+  const obj = {};
+  const len = Math.min(values.length, columns.length);
+  for (let i = 0; i < len; i++) {
+    obj[columns[i]] = values[i];
+  }
+  if (values.length !== columns.length) {
+    obj.__column_count_mismatch = { expected: columns.length, got: values.length };
+  }
+  return obj;
+}
+
+function rowFromInsert(values, insertColumns, schemaColumns) {
+  if (insertColumns && insertColumns.length === values.length) {
+    const obj = {};
+    insertColumns.forEach((col, idx) => {
+      obj[col] = values[idx];
+    });
+    return obj;
+  }
+  if (schemaColumns && schemaColumns.length === values.length) {
+    return mapValuesToColumns(values, schemaColumns);
+  }
+  return { __values: values, __columns: insertColumns };
+}
+
 function parseColumnList(colsRaw) {
   const inner = String(colsRaw || '')
     .replace(/^\(/, '')
@@ -118,7 +169,7 @@ function parseColumnList(colsRaw) {
 /**
  * Extrai INSERTs de um conteudo SQL para uma tabela (nome exato, case-insensitive).
  */
-function extractInserts(sqlContent, tableName) {
+function extractInserts(sqlContent, tableName, schemaColumns) {
   const target = normalizeTableName(tableName);
   const results = [];
   const re = /INSERT\s+INTO\s+[`"]?(\w+)[`"]?\s*(\([^)]+\))?\s*VALUES\s*/gi;
@@ -135,15 +186,7 @@ function extractInserts(sqlContent, tableName) {
 
     const rows = parseInsertValuesBlock(valuesBlock);
     for (const values of rows) {
-      if (columns && columns.length === values.length) {
-        const obj = {};
-        columns.forEach((col, idx) => {
-          obj[col] = values[idx];
-        });
-        results.push(obj);
-      } else {
-        results.push({ __values: values, __columns: columns });
-      }
+      results.push(rowFromInsert(values, columns, schemaColumns));
     }
 
     re.lastIndex = valuesStart + valuesBlock.length;
@@ -201,6 +244,8 @@ function extractValuesBlock(sql, startIndex) {
 module.exports = {
   parseInsertValuesBlock,
   extractInserts,
+  extractCreateTableColumns,
+  mapValuesToColumns,
   normalizeTableName,
   parseScalar,
 };
