@@ -1,6 +1,6 @@
 const path = require('path');
 const fs = require('fs');
-const { parseAllAsync } = require('./parser');
+const { parseAllAsync, discoverExpectedSqlFiles } = require('./parser');
 const { buildPreviewModel } = require('./mapper');
 const { getConnection } = require('../migrations/lib/connection');
 
@@ -43,10 +43,23 @@ async function assertEmptyOrForced(conn, slug, force) {
 }
 
 async function runPreview({ dir, slug }) {
+  const discovery = discoverExpectedSqlFiles(dir);
   const parsed = await parseAllAsync(dir);
   const preview = buildPreviewModel(parsed);
   preview.slug = slug;
   preview.source_dir = path.resolve(dir);
+  preview.missing_tables = discovery.missing;
+  preview.sql_files_found = Object.fromEntries(
+    Object.entries(discovery.found).map(([key, filePath]) => [key, path.relative(dir, filePath)]),
+  );
+
+  for (const tableKey of discovery.missing) {
+    const fileName = { nas: 'nas.sql', sis_plano: 'sis_plano.sql', sis_cliente: 'sis_cliente.sql', radcheck: 'radcheck.sql', radusergroup: 'radusergroup.sql', radacct: 'radacct.sql', sis_lanc: 'sis_lanc.sql' }[tableKey] || `${tableKey}.sql`;
+    const msg = `Tabela ${tableKey}: arquivo ${fileName} nao encontrado na arvore extraida`;
+    if (!preview.parse_errors.includes(msg)) {
+      preview.parse_errors.push(msg);
+    }
+  }
 
   if (slug) {
     const conn = await getConnection();
@@ -314,6 +327,8 @@ function sanitizePreviewForApi(preview) {
     clients_without_plan_count: (preview.clients_without_plan || []).length,
     invoices_by_status: preview.invoices_by_status || {},
     parse_errors: preview.parse_errors || [],
+    missing_tables: preview.missing_tables || [],
+    sql_files_found: preview.sql_files_found || {},
   };
 }
 

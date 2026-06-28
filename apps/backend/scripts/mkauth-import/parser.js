@@ -13,6 +13,78 @@ const TABLE_FILES = {
   sis_lanc: ['sis_lanc.sql'],
 };
 
+const EXPECTED_TABLE_KEYS = Object.keys(TABLE_FILES);
+
+function listSqlFilesRecursive(rootDir, acc = []) {
+  if (!rootDir || !fs.existsSync(rootDir)) return acc;
+  let entries;
+  try {
+    entries = fs.readdirSync(rootDir, { withFileTypes: true });
+  } catch {
+    return acc;
+  }
+
+  for (const entry of entries) {
+    const full = path.join(rootDir, entry.name);
+    if (entry.isDirectory()) {
+      listSqlFilesRecursive(full, acc);
+    } else if (entry.isFile() && entry.name.toLowerCase().endsWith('.sql')) {
+      acc.push(full);
+    }
+  }
+  return acc;
+}
+
+function findSqlFile(rootDir, candidates) {
+  const allSql = listSqlFilesRecursive(rootDir);
+  for (const name of candidates) {
+    const lower = name.toLowerCase();
+    const hit = allSql.find((f) => path.basename(f).toLowerCase() === lower);
+    if (hit) return hit;
+  }
+  for (const name of candidates) {
+    const base = name.replace('.sql', '').toLowerCase();
+    const hit = allSql.find((f) => path.basename(f).toLowerCase().includes(base));
+    if (hit) return hit;
+  }
+  return null;
+}
+
+/**
+ * Localiza arquivos esperados em qualquer subpasta da arvore extraida.
+ */
+function discoverExpectedSqlFiles(rootDir) {
+  const found = {};
+  const missing = [];
+
+  for (const tableKey of EXPECTED_TABLE_KEYS) {
+    const file = findSqlFile(rootDir, TABLE_FILES[tableKey]);
+    if (file) {
+      found[tableKey] = file;
+    } else {
+      missing.push(tableKey);
+    }
+  }
+
+  const allSqlFiles = listSqlFilesRecursive(rootDir).map((f) => path.relative(rootDir, f));
+
+  return { found, missing, allSqlFiles };
+}
+
+/**
+ * Raiz da extracao do .maz (nunca assume subpasta fixa com os .sql).
+ */
+function resolveExtractionRoot(importDir) {
+  const extracted = path.join(importDir, 'sql');
+  if (fs.existsSync(extracted)) return extracted;
+  return importDir;
+}
+
+/** @deprecated use resolveExtractionRoot */
+function resolveSqlRoot(importDir) {
+  return resolveExtractionRoot(importDir);
+}
+
 function readSqlFile(filePath) {
   const buf = fs.readFileSync(filePath);
   try {
@@ -20,20 +92,6 @@ function readSqlFile(filePath) {
   } catch {
     return buf.toString('utf8');
   }
-}
-
-function findSqlFile(dir, candidates) {
-  for (const name of candidates) {
-    const full = path.join(dir, name);
-    if (fs.existsSync(full)) return full;
-  }
-  const files = fs.readdirSync(dir);
-  for (const name of candidates) {
-    const base = name.replace('.sql', '');
-    const found = files.find((f) => f.toLowerCase() === name.toLowerCase() || f.toLowerCase().includes(base));
-    if (found) return path.join(dir, found);
-  }
-  return null;
 }
 
 function detectMalformedInserts(content, tableKey, errors) {
@@ -78,37 +136,6 @@ function parseTable(dir, tableKey) {
   }
 
   return { rows, errors, file };
-}
-
-/**
- * Localiza pasta com arquivos .sql (raiz ou um nivel abaixo).
- */
-function resolveSqlRoot(baseDir) {
-  const candidates = [baseDir, path.join(baseDir, 'sql')];
-  try {
-    const entries = fs.readdirSync(baseDir, { withFileTypes: true });
-    for (const entry of entries) {
-      if (entry.isDirectory()) {
-        candidates.push(path.join(baseDir, entry.name));
-      }
-    }
-  } catch {
-    /* ignore */
-  }
-
-  for (const dir of candidates) {
-    if (!fs.existsSync(dir)) continue;
-    try {
-      const files = fs.readdirSync(dir);
-      if (files.some((f) => f.toLowerCase().endsWith('.sql'))) {
-        return dir;
-      }
-    } catch {
-      /* ignore */
-    }
-  }
-
-  return path.join(baseDir, 'sql');
 }
 
 /**
@@ -275,5 +302,8 @@ module.exports = {
   parseRadacctLatest,
   readSqlFile,
   findSqlFile,
+  listSqlFilesRecursive,
+  discoverExpectedSqlFiles,
+  resolveExtractionRoot,
   resolveSqlRoot,
 };

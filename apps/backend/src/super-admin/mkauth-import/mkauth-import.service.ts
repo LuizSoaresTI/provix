@@ -27,7 +27,12 @@ type MkauthImportScripts = {
   savePreviewToFile: (importDir: string, slug: string, preview: Record<string, unknown>) => string;
   loadPreviewFromFile: (importDir: string, slug: string) => Record<string, unknown>;
   sanitizePreviewForApi: (preview: Record<string, unknown>) => Record<string, unknown>;
-  resolveSqlRoot: (baseDir: string) => string;
+  resolveExtractionRoot: (importDir: string) => string;
+  discoverExpectedSqlFiles: (rootDir: string) => {
+    found: Record<string, string>;
+    missing: string[];
+    allSqlFiles: string[];
+  };
 };
 
 @Injectable()
@@ -42,7 +47,8 @@ export class MkauthImportService {
     const parser = require(path.join(scriptsDir, 'parser.js'));
     this.scripts = {
       ...importService,
-      resolveSqlRoot: parser.resolveSqlRoot,
+      resolveExtractionRoot: parser.resolveExtractionRoot,
+      discoverExpectedSqlFiles: parser.discoverExpectedSqlFiles,
     };
   }
 
@@ -104,28 +110,33 @@ export class MkauthImportService {
       throw new BadRequestException(`Falha ao extrair .maz: ${msg}`);
     }
 
-    const sqlRoot = this.scripts.resolveSqlRoot(dir);
-    const sqlFiles = fs.existsSync(sqlRoot)
-      ? fs.readdirSync(sqlRoot).filter((f) => f.toLowerCase().endsWith('.sql'))
-      : [];
+    const extractionRoot = this.scripts.resolveExtractionRoot(dir);
+    const discovery = this.scripts.discoverExpectedSqlFiles(extractionRoot);
 
-    if (!sqlFiles.length) {
+    if (!discovery.allSqlFiles.length) {
       fs.rmSync(dir, { recursive: true, force: true });
-      throw new BadRequestException('Nenhum arquivo .sql encontrado dentro do .maz');
+      throw new BadRequestException('Nenhum arquivo .sql encontrado dentro do .maz (busca recursiva)');
     }
 
     return {
       importId,
-      sqlRoot,
-      sqlFilesCount: sqlFiles.length,
-      sqlFiles: sqlFiles.slice(0, 20),
+      extractionRoot,
+      sqlFilesCount: discovery.allSqlFiles.length,
+      sqlFiles: discovery.allSqlFiles.slice(0, 30),
+      sqlFilesFound: Object.fromEntries(
+        Object.entries(discovery.found).map(([key, filePath]) => [
+          key,
+          path.relative(extractionRoot, filePath),
+        ]),
+      ),
+      missingTables: discovery.missing,
     };
   }
 
   async preview(importId: string, slug: string) {
     const dir = this.assertImportExists(importId);
-    const sqlRoot = this.scripts.resolveSqlRoot(dir);
-    const preview = await this.scripts.runPreview({ dir: sqlRoot, slug });
+    const extractionRoot = this.scripts.resolveExtractionRoot(dir);
+    const preview = await this.scripts.runPreview({ dir: extractionRoot, slug });
     preview.import_id = importId;
     this.scripts.savePreviewToFile(dir, slug, preview);
     return this.scripts.sanitizePreviewForApi(preview);
@@ -133,11 +144,11 @@ export class MkauthImportService {
 
   async commit(importId: string, dto: CommitMkauthImportDto) {
     const dir = this.assertImportExists(importId);
-    const sqlRoot = this.scripts.resolveSqlRoot(dir);
+    const extractionRoot = this.scripts.resolveExtractionRoot(dir);
     const previewData = this.scripts.loadPreviewFromFile(dir, dto.slug);
 
     const result = await this.scripts.runCommit({
-      dir: sqlRoot,
+      dir: extractionRoot,
       slug: dto.slug,
       previewData,
       approvedPlans: dto.aprovarPlanos || [],
