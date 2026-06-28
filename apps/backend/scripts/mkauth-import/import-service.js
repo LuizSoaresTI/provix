@@ -74,7 +74,7 @@ function rebuildLoginIndex(clients, contracts) {
   return loginIndex;
 }
 
-async function runCommit({ dir, slug, previewFile, approvedPlans, force }) {
+async function runCommit({ dir, slug, previewFile, previewData, approvedPlans, force }) {
   const conn = await getConnection();
   const schema = `provix_isp_${slug}`;
 
@@ -83,7 +83,9 @@ async function runCommit({ dir, slug, previewFile, approvedPlans, force }) {
     const beforeCounts = await assertEmptyOrForced(conn, slug, force);
 
     let preview;
-    if (previewFile && fs.existsSync(previewFile)) {
+    if (previewData) {
+      preview = previewData;
+    } else if (previewFile && fs.existsSync(previewFile)) {
       preview = JSON.parse(fs.readFileSync(previewFile, 'utf8'));
     } else {
       preview = await runPreview({ dir, slug });
@@ -265,9 +267,63 @@ async function runCommit({ dir, slug, previewFile, approvedPlans, force }) {
   }
 }
 
+function previewStoragePath(importDir, slug) {
+  return path.join(importDir, `preview-${slug}.json`);
+}
+
+function savePreviewToFile(importDir, slug, preview) {
+  const filePath = previewStoragePath(importDir, slug);
+  fs.writeFileSync(filePath, JSON.stringify(preview, null, 2), 'utf8');
+  return filePath;
+}
+
+function loadPreviewFromFile(importDir, slug) {
+  const filePath = previewStoragePath(importDir, slug);
+  if (!fs.existsSync(filePath)) {
+    throw new Error(`Previa nao encontrada para importId/slug. Gere a previa antes do commit.`);
+  }
+  return JSON.parse(fs.readFileSync(filePath, 'utf8'));
+}
+
+function sanitizePreviewForApi(preview) {
+  const nameByLogin = new Map();
+  for (const client of preview.data?.clients || []) {
+    if (client.mk_login) nameByLogin.set(client.mk_login, client.name);
+  }
+
+  return {
+    generated_at: preview.generated_at,
+    slug: preview.slug,
+    import_id: preview.import_id || null,
+    provider: preview.provider
+      ? {
+          id: preview.provider.id,
+          slug: preview.provider.slug,
+          company_name: preview.provider.company_name,
+          status: preview.provider.status,
+        }
+      : null,
+    existing_counts: preview.existing_counts || null,
+    counts: preview.counts,
+    plans_for_review: preview.plans_for_review || [],
+    clients_without_nas: (preview.clients_without_nas || []).map((item) => ({
+      login: item.login,
+      name: nameByLogin.get(item.login) || item.login,
+      reason: item.reason,
+    })),
+    clients_without_plan_count: (preview.clients_without_plan || []).length,
+    invoices_by_status: preview.invoices_by_status || {},
+    parse_errors: preview.parse_errors || [],
+  };
+}
+
 module.exports = {
   runPreview,
   runCommit,
   getEntityCounts,
   assertEmptyOrForced,
+  previewStoragePath,
+  savePreviewToFile,
+  loadPreviewFromFile,
+  sanitizePreviewForApi,
 };

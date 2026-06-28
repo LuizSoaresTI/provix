@@ -26,6 +26,7 @@ import { OccurrencesModule } from './isp/occurrences/occurrences.module';
 import { SchedulerModule } from './isp/scheduler/scheduler.module';
 import { IspCompanyModule } from './isp/company/isp-company.module';
 import { MigrationsModule } from './super-admin/migrations/migrations.module';
+import { MkauthImportModule } from './super-admin/mkauth-import/mkauth-import.module';
 import { OltModule } from './isp/olt/olt.module';
 import { PortalModule } from './portal/portal.module';
 import { ReportsModule } from './isp/reports/reports.module';
@@ -86,6 +87,7 @@ import { HealthModule } from './health/health.module';
     SchedulerModule,
     IspCompanyModule,
     MigrationsModule,
+    MkauthImportModule,
     OltModule,
     PortalModule,
     ReportsModule,

@@ -81,6 +81,37 @@ function parseTable(dir, tableKey) {
 }
 
 /**
+ * Localiza pasta com arquivos .sql (raiz ou um nivel abaixo).
+ */
+function resolveSqlRoot(baseDir) {
+  const candidates = [baseDir, path.join(baseDir, 'sql')];
+  try {
+    const entries = fs.readdirSync(baseDir, { withFileTypes: true });
+    for (const entry of entries) {
+      if (entry.isDirectory()) {
+        candidates.push(path.join(baseDir, entry.name));
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+
+  for (const dir of candidates) {
+    if (!fs.existsSync(dir)) continue;
+    try {
+      const files = fs.readdirSync(dir);
+      if (files.some((f) => f.toLowerCase().endsWith('.sql'))) {
+        return dir;
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+
+  return path.join(baseDir, 'sql');
+}
+
+/**
  * radacct: mantem apenas a sessao mais recente por username (streaming).
  */
 async function parseRadacctLatest(dir) {
@@ -244,4 +275,5 @@ module.exports = {
   parseRadacctLatest,
   readSqlFile,
   findSqlFile,
+  resolveSqlRoot,
 };

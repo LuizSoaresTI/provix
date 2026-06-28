@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import ProviderForm from '@/components/providers/ProviderForm';
 import ProviderAdminCredentials from '@/components/providers/ProviderAdminCredentials';
 import { useToast } from '@/components/ui/Toast';
@@ -9,8 +9,19 @@ import { createProvider, CreateProviderResponse } from '@/lib/providers-api';
 
 export default function NovoProvedorPage() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const returnTo = searchParams.get('return');
   const toast = useToast();
   const [created, setCreated] = useState<CreateProviderResponse | null>(null);
+
+  const handleContinue = () => {
+    if (returnTo) {
+      const sep = returnTo.includes('?') ? '&' : '?';
+      router.push(`${returnTo}${sep}slug=${encodeURIComponent(created!.provider.slug)}`);
+      return;
+    }
+    router.push(`/provedores/${created!.provider.id}`);
+  };
 
   const handleSubmit = async (data: any) => {
     const res = await createProvider(data);
@@ -29,7 +40,7 @@ export default function NovoProvedorPage() {
         <ProviderAdminCredentials
           providerName={created.provider.company_name}
           adminAccess={created.adminAccess}
-          onContinue={() => router.push(`/provedores/${created.provider.id}`)}
+          onContinue={handleContinue}
         />
       </div>
     );
