@@ -17,3 +17,13 @@ A extracao do `.maz` (modulo 67) assumia que os `.sql` estariam na raiz da extra
 - `apps/backend/scripts/mkauth-import/parser.js`
 - `apps/backend/scripts/mkauth-import/import-service.js`
 - `apps/backend/src/super-admin/mkauth-import/mkauth-import.service.ts`
+
+## Validacao (VPS-APP, 28/06/2026)
+
+Commit: `1e135f96eda0987c0da4d727ddeb4b7c8a50a2fc`
+
+Fixture com estrutura `{uuid}/opt/mk-auth/bckp/*.sql` via endpoint real:
+- Upload: 7 SQLs encontrados recursivamente, `missingTables: []`
+- Preview `mkauth-import-test`: NAS=2, planos=3 (1 revisao ALUGUEL_CASA), clientes=3, contratos=3, faturas=3
+
+O `.maz` real do Luiz nao estava no servidor nesta sessao — reenviar pela tela para validar com dados reais.
