@@ -164,14 +164,32 @@ function parseTable(dir, tableKey) {
 /**
  * radacct: mantem apenas a sessao mais recente por username (streaming).
  */
+function readSchemaHeader(filePath, tableName, maxBytes = 256 * 1024) {
+  const fd = fs.openSync(filePath, 'r');
+  try {
+    const buf = Buffer.alloc(maxBytes);
+    const bytesRead = fs.readSync(fd, buf, 0, maxBytes, 0);
+    const head = buf.slice(0, bytesRead).toString('latin1');
+    return extractCreateTableColumns(head, tableName);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 async function parseRadacctLatest(dir) {
   const file = findSqlFile(dir, TABLE_FILES.radacct);
   if (!file) {
     return { sessions: new Map(), errors: ['radacct.sql nao encontrado'], file: null };
   }
 
+  const schemaColumns = readSchemaHeader(file, 'radacct');
   const sessions = new Map();
   const errors = [];
+  if (!schemaColumns) {
+    errors.push(
+      'radacct: CREATE TABLE nao encontrado no cabecalho — tentando colunas explicitas no INSERT',
+    );
+  }
   let lineNo = 0;
   let insertBuffer = null;
 
@@ -180,18 +198,19 @@ async function parseRadacctLatest(dir) {
 
   function processRadacctSql(sqlChunk, atLine) {
     try {
-      const rows = extractInserts(sqlChunk, 'radacct');
+      const rows = extractInserts(sqlChunk, 'radacct', schemaColumns || undefined);
       for (const row of rows) {
         const username = row.username ?? row.UserName;
         const nasip = row.nasipaddress ?? row.nasipAddress;
         const startRaw = row.acctstarttime ?? row.acctStartTime;
         if (!username) continue;
 
+        const loginKey = String(username).trim();
         const startMs = parseDateTimeMs(startRaw);
-        const prev = sessions.get(username);
+        const prev = sessions.get(loginKey);
         if (!prev || startMs >= prev.startMs) {
-          sessions.set(username, {
-            username,
+          sessions.set(loginKey, {
+            username: loginKey,
             nasipaddress: nasip ? String(nasip).trim() : null,
             acctstarttime: startRaw,
             startMs,
@@ -211,8 +230,11 @@ async function parseRadacctLatest(dir) {
     if (insertBuffer !== null) {
       insertBuffer += ` ${trimmed}`;
       if (trimmed.includes(';')) {
-        processRadacctSql(insertBuffer, lineNo);
-        insertBuffer = null;
+        const endIdx = findSqlStatementEnd(insertBuffer, 0);
+        if (insertBuffer[endIdx] === ';') {
+          processRadacctSql(insertBuffer.slice(0, endIdx + 1), lineNo);
+          insertBuffer = null;
+        }
       }
       continue;
     }
@@ -220,10 +242,13 @@ async function parseRadacctLatest(dir) {
     if (!/INSERT/i.test(trimmed) || !/radacct/i.test(trimmed)) continue;
 
     if (trimmed.includes(';')) {
-      processRadacctSql(trimmed, lineNo);
-    } else {
-      insertBuffer = trimmed;
+      const endIdx = findSqlStatementEnd(trimmed, 0);
+      if (trimmed[endIdx] === ';') {
+        processRadacctSql(trimmed, lineNo);
+        continue;
+      }
     }
+    insertBuffer = trimmed;
   }
 
   if (insertBuffer) {
