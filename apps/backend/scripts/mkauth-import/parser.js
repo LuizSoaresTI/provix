@@ -1,0 +1,247 @@
+const fs = require('fs');
+const path = require('path');
+const readline = require('readline');
+const { extractInserts, normalizeTableName } = require('./sql-parse.util');
+
+const TABLE_FILES = {
+  nas: ['nas.sql'],
+  sis_plano: ['sis_plano.sql'],
+  sis_cliente: ['sis_cliente.sql'],
+  radcheck: ['radcheck.sql'],
+  radusergroup: ['radusergroup.sql'],
+  radacct: ['radacct.sql'],
+  sis_lanc: ['sis_lanc.sql'],
+};
+
+function readSqlFile(filePath) {
+  const buf = fs.readFileSync(filePath);
+  try {
+    return buf.toString('latin1');
+  } catch {
+    return buf.toString('utf8');
+  }
+}
+
+function findSqlFile(dir, candidates) {
+  for (const name of candidates) {
+    const full = path.join(dir, name);
+    if (fs.existsSync(full)) return full;
+  }
+  const files = fs.readdirSync(dir);
+  for (const name of candidates) {
+    const base = name.replace('.sql', '');
+    const found = files.find((f) => f.toLowerCase() === name.toLowerCase() || f.toLowerCase().includes(base));
+    if (found) return path.join(dir, found);
+  }
+  return null;
+}
+
+function detectMalformedInserts(content, tableKey, errors) {
+  const target = tableKey === 'sis_plano' ? 'sis_plano' : tableKey;
+  const re = /INSERT\s+INTO\s+[`"]?(\w+)[`"]?/gi;
+  let match;
+  let blockNo = 0;
+
+  while ((match = re.exec(content)) !== null) {
+    if (normalizeTableName(match[1]) !== normalizeTableName(target)) continue;
+    blockNo++;
+    const start = match.index;
+    const slice = content.slice(start);
+    const endSemi = slice.indexOf(';');
+    const block = endSemi >= 0 ? slice.slice(0, endSemi + 1) : slice.slice(0, 2000);
+
+    try {
+      const rows = extractInserts(block, target);
+      if (rows.length === 0 && /VALUES/i.test(block)) {
+        errors.push(`${tableKey}: INSERT malformado ignorado (bloco ${blockNo})`);
+      }
+    } catch (err) {
+      errors.push(`${tableKey}: INSERT malformado bloco ${blockNo}: ${err.message}`);
+    }
+  }
+}
+
+function parseTable(dir, tableKey) {
+  const file = findSqlFile(dir, TABLE_FILES[tableKey]);
+  if (!file) {
+    return { rows: [], errors: [`Arquivo nao encontrado para tabela ${tableKey}`], file: null };
+  }
+
+  const errors = [];
+  let rows = [];
+  try {
+    const content = readSqlFile(file);
+    rows = extractInserts(content, tableKey === 'sis_plano' ? 'sis_plano' : tableKey);
+    detectMalformedInserts(content, tableKey, errors);
+  } catch (err) {
+    errors.push(`${tableKey}: ${err.message}`);
+  }
+
+  return { rows, errors, file };
+}
+
+/**
+ * radacct: mantem apenas a sessao mais recente por username (streaming).
+ */
+async function parseRadacctLatest(dir) {
+  const file = findSqlFile(dir, TABLE_FILES.radacct);
+  if (!file) {
+    return { sessions: new Map(), errors: ['radacct.sql nao encontrado'], file: null };
+  }
+
+  const sessions = new Map();
+  const errors = [];
+  let lineNo = 0;
+  let insertBuffer = null;
+
+  const stream = fs.createReadStream(file, { encoding: 'latin1' });
+  const rl = readline.createInterface({ input: stream, crlfDelay: Infinity });
+
+  function processRadacctSql(sqlChunk, atLine) {
+    try {
+      const rows = extractInserts(sqlChunk, 'radacct');
+      for (const row of rows) {
+        const username = row.username ?? row.UserName;
+        const nasip = row.nasipaddress ?? row.nasipAddress;
+        const startRaw = row.acctstarttime ?? row.acctStartTime;
+        if (!username) continue;
+
+        const startMs = parseDateTimeMs(startRaw);
+        const prev = sessions.get(username);
+        if (!prev || startMs >= prev.startMs) {
+          sessions.set(username, {
+            username,
+            nasipaddress: nasip ? String(nasip).trim() : null,
+            acctstarttime: startRaw,
+            startMs,
+          });
+        }
+      }
+    } catch (err) {
+      errors.push(`radacct linha ${atLine}: ${err.message}`);
+    }
+  }
+
+  for await (const line of rl) {
+    lineNo++;
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+
+    if (insertBuffer !== null) {
+      insertBuffer += ` ${trimmed}`;
+      if (trimmed.includes(';')) {
+        processRadacctSql(insertBuffer, lineNo);
+        insertBuffer = null;
+      }
+      continue;
+    }
+
+    if (!/INSERT/i.test(trimmed) || !/radacct/i.test(trimmed)) continue;
+
+    if (trimmed.includes(';')) {
+      processRadacctSql(trimmed, lineNo);
+    } else {
+      insertBuffer = trimmed;
+    }
+  }
+
+  if (insertBuffer) {
+    processRadacctSql(insertBuffer, lineNo);
+  }
+
+  return { sessions, errors, file };
+}
+
+function parseDateTimeMs(value) {
+  if (!value) return 0;
+  const s = String(value).trim();
+  const d = new Date(s.replace(' ', 'T'));
+  const ms = d.getTime();
+  return Number.isNaN(ms) ? 0 : ms;
+}
+
+function parseRadcheck(rows) {
+  const passwords = new Map();
+  const macBindings = [];
+
+  for (const row of rows) {
+    const username = row.username ?? row.UserName;
+    const attribute = String(row.attribute ?? row.Attribute ?? '').trim();
+    const value = row.value ?? row.Value;
+    const tipo = String(row.tipo ?? row.Tipo ?? '').trim().toLowerCase();
+
+    if (!username) continue;
+
+    if (attribute.toLowerCase() === 'password' || tipo === 'log') {
+      passwords.set(username, value != null ? String(value) : null);
+    } else if (tipo === 'mac') {
+      macBindings.push({ username, attribute, value });
+    }
+  }
+
+  return { passwords, macBindings };
+}
+
+function parseAll(dir) {
+  const parseErrors = [];
+
+  const nas = parseTable(dir, 'nas');
+  const sisPlano = parseTable(dir, 'sis_plano');
+  const sisCliente = parseTable(dir, 'sis_cliente');
+  const radcheckRaw = parseTable(dir, 'radcheck');
+  const radusergroup = parseTable(dir, 'radusergroup');
+  const sisLanc = parseTable(dir, 'sis_lanc');
+
+  parseErrors.push(
+    ...nas.errors,
+    ...sisPlano.errors,
+    ...sisCliente.errors,
+    ...radcheckRaw.errors,
+    ...radusergroup.errors,
+    ...sisLanc.errors,
+  );
+
+  const radcheck = parseRadcheck(radcheckRaw.rows);
+
+  const userGroups = new Map();
+  for (const row of radusergroup.rows) {
+    const username = row.username ?? row.UserName;
+    const groupname = row.groupname ?? row.groupName;
+    if (username) userGroups.set(username, groupname);
+  }
+
+  return {
+    nas: nas.rows,
+    sis_plano: sisPlano.rows,
+    sis_cliente: sisCliente.rows,
+    sis_lanc: sisLanc.rows,
+    radcheck,
+    radusergroup: userGroups,
+    files: {
+      nas: nas.file,
+      sis_plano: sisPlano.file,
+      sis_cliente: sisCliente.file,
+      sis_lanc: sisLanc.file,
+      radcheck: radcheckRaw.file,
+      radusergroup: radusergroup.file,
+    },
+    parseErrors,
+  };
+}
+
+async function parseAllAsync(dir) {
+  const base = parseAll(dir);
+  const radacct = await parseRadacctLatest(dir);
+  base.radacct = radacct.sessions;
+  base.parseErrors.push(...radacct.errors);
+  base.files.radacct = radacct.file;
+  return base;
+}
+
+module.exports = {
+  parseAll,
+  parseAllAsync,
+  parseRadacctLatest,
+  readSqlFile,
+  findSqlFile,
+};
