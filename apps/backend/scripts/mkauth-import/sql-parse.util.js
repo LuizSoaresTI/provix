@@ -7,6 +7,74 @@ function unescapeSqlString(raw) {
 }
 
 /**
+ * Encontra o indice do ; que encerra um statement SQL (fora de strings e com depth de parenteses).
+ */
+function findSqlStatementEnd(sql, startIndex) {
+  let depth = 0;
+  let inString = false;
+  let stringQuote = null;
+
+  for (let i = startIndex; i < sql.length; i++) {
+    const ch = sql[i];
+
+    if (inString) {
+      if (ch === '\\' && i + 1 < sql.length) {
+        i++;
+        continue;
+      }
+      if (ch === stringQuote) {
+        if (sql[i + 1] === stringQuote) {
+          i++;
+          continue;
+        }
+        inString = false;
+        stringQuote = null;
+      }
+      continue;
+    }
+
+    if (ch === "'" || ch === '"') {
+      inString = true;
+      stringQuote = ch;
+      continue;
+    }
+
+    if (ch === '(') {
+      depth++;
+    } else if (ch === ')') {
+      depth--;
+    } else if (ch === ';' && depth === 0) {
+      return i;
+    }
+  }
+
+  return sql.length - 1;
+}
+
+function walkSqlState(state, ch, nextCh) {
+  if (state.inString) {
+    if (ch === '\\') return { skip: 1 };
+    if (ch === state.stringQuote) {
+      if (nextCh === state.stringQuote) return { skip: 1 };
+      state.inString = false;
+      state.stringQuote = null;
+    }
+    return { skip: 0 };
+  }
+
+  if (ch === "'" || ch === '"') {
+    state.inString = true;
+    state.stringQuote = ch;
+    return { skip: 0 };
+  }
+
+  if (ch === '(') state.depth++;
+  else if (ch === ')') state.depth--;
+
+  return { skip: 0 };
+}
+
+/**
  * Parseia uma lista de valores SQL: (a,'b',NULL),(...)
  * Retorna array de arrays (cada linha = array de valores).
  */
@@ -196,45 +264,28 @@ function extractInserts(sqlContent, tableName, schemaColumns) {
 }
 
 function extractValuesBlock(sql, startIndex) {
-  let depth = 0;
-  let inString = false;
-  let stringQuote = null;
+  const state = { depth: 0, inString: false, stringQuote: null };
 
   for (let i = startIndex; i < sql.length; i++) {
     const ch = sql[i];
-
-    if (inString) {
-      if (ch === '\\' && i + 1 < sql.length) {
-        i++;
-        continue;
-      }
-      if (ch === stringQuote) {
-        if (sql[i + 1] === stringQuote) {
-          i++;
-          continue;
-        }
-        inString = false;
-        stringQuote = null;
-      }
+    const step = walkSqlState(state, ch, sql[i + 1]);
+    if (step.skip) {
+      i += step.skip;
       continue;
     }
 
-    if (ch === "'" || ch === '"') {
-      inString = true;
-      stringQuote = ch;
-      continue;
-    }
+    if (state.inString) continue;
 
     if (ch === '(') {
-      depth++;
+      state.depth++;
     } else if (ch === ')') {
-      depth--;
-    } else if (ch === ';' && depth === 0) {
+      state.depth--;
+    } else if (ch === ';' && state.depth === 0) {
       return sql.slice(startIndex, i);
     }
   }
 
-  if (depth === 0 && startIndex < sql.length) {
+  if (state.depth === 0 && startIndex < sql.length) {
     return sql.slice(startIndex);
   }
 
@@ -246,6 +297,7 @@ module.exports = {
   extractInserts,
   extractCreateTableColumns,
   mapValuesToColumns,
+  findSqlStatementEnd,
   normalizeTableName,
   parseScalar,
 };

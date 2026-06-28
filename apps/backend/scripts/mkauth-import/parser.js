@@ -1,7 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const readline = require('readline');
-const { extractInserts, normalizeTableName, extractCreateTableColumns } = require('./sql-parse.util');
+const { extractInserts, normalizeTableName, extractCreateTableColumns, findSqlStatementEnd } = require('./sql-parse.util');
 
 const TABLE_FILES = {
   nas: ['nas.sql'],
@@ -96,27 +96,33 @@ function readSqlFile(filePath) {
 
 function detectMalformedInserts(content, tableKey, errors) {
   const target = tableKey === 'sis_plano' ? 'sis_plano' : tableKey;
+  const schemaColumns = extractCreateTableColumns(content, target);
   const re = /INSERT\s+INTO\s+[`"]?(\w+)[`"]?/gi;
   let match;
   let blockNo = 0;
+  let totalParsedInBlocks = 0;
 
   while ((match = re.exec(content)) !== null) {
     if (normalizeTableName(match[1]) !== normalizeTableName(target)) continue;
     blockNo++;
     const start = match.index;
-    const slice = content.slice(start);
-    const endSemi = slice.indexOf(';');
-    const block = endSemi >= 0 ? slice.slice(0, endSemi + 1) : slice.slice(0, 2000);
+    const end = findSqlStatementEnd(content, start);
+    const block = content.slice(start, end + 1);
 
     try {
-      const rows = extractInserts(block, target);
+      const rows = extractInserts(block, target, schemaColumns);
+      totalParsedInBlocks += rows.length;
       if (rows.length === 0 && /VALUES/i.test(block)) {
-        errors.push(`${tableKey}: INSERT malformado ignorado (bloco ${blockNo})`);
+        errors.push(
+          `${tableKey}: INSERT malformado ignorado (bloco ${blockNo}) — VALUES presente mas nenhum registro extraido`,
+        );
       }
     } catch (err) {
       errors.push(`${tableKey}: INSERT malformado bloco ${blockNo}: ${err.message}`);
     }
   }
+
+  return { insertBlocks: blockNo, parsedInBlocks: totalParsedInBlocks };
 }
 
 function parseTable(dir, tableKey) {
@@ -142,7 +148,12 @@ function parseTable(dir, tableKey) {
         `${tableKey}: CREATE TABLE ausente no dump — INSERTs sem lista de colunas nao mapeados`,
       );
     }
-    detectMalformedInserts(content, tableKey, errors);
+    const audit = detectMalformedInserts(content, tableKey, errors);
+    if (audit.insertBlocks > 0 && audit.parsedInBlocks !== rows.length) {
+      errors.push(
+        `${tableKey}: auditoria INSERTs — ${audit.insertBlocks} blocos, ${audit.parsedInBlocks} registros nos blocos vs ${rows.length} no parse completo`,
+      );
+    }
   } catch (err) {
     errors.push(`${tableKey}: ${err.message}`);
   }
