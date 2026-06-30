@@ -10,3 +10,5 @@ export const cancelSaasInvoice = (id: string) => api.patch(`/saas/invoices/${id}
 export const getSaasBillingConfig = () => api.get('/saas/billing-config');
 export const saveSaasBillingConfig = (data: object) => api.post('/saas/billing-config', data);
 export const getSaasInvoicePix = (id: string) => api.get(`/saas/invoices/${id}/pix`);
+export const downloadSaasInvoicePdf = (id: string) =>
+  api.get(`/saas/invoices/${id}/boleto-pdf`, { responseType: 'blob' });

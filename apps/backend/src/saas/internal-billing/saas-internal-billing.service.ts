@@ -83,7 +83,7 @@ export class SaasInternalBillingService {
     return { message: 'Configuracao do Gateway Interno salva com sucesso' };
   }
 
-  async generatePix(invoiceId: string) {
+  async preparePixCharge(invoiceId: string) {
     const config = await this.getConfig();
     if (!config) {
       throw new BadRequestException(
@@ -123,9 +123,24 @@ export class SaasInternalBillingService {
     });
 
     return {
+      invoice,
+      amount,
       qrcode: payload,
       qrcode_image: qrDataUrl,
       tx_id: txId,
+      merchant_name: config.merchant_name,
+      merchant_city: config.merchant_city,
+      pix_key: config.pix_key,
+      pix_key_type: config.pix_key_type,
+    };
+  }
+
+  async generatePix(invoiceId: string) {
+    const charge = await this.preparePixCharge(invoiceId);
+    return {
+      qrcode: charge.qrcode,
+      qrcode_image: charge.qrcode_image,
+      tx_id: charge.tx_id,
     };
   }
 }

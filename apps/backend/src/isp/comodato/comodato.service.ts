@@ -6,7 +6,7 @@ import {
 } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
-import { PdfService } from '../contract-models/pdf.service';
+import { PdfService } from '../../shared/pdf/pdf.service';
 import { ComodatoContractType } from '../stock/comodato-template.entity';
 import {
   COMODATO_CONTRACT_TYPES,

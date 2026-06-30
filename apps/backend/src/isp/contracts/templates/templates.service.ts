@@ -1,7 +1,7 @@
 import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
-import { PdfService } from '../../contract-models/pdf.service';
+import { PdfService } from '../../../shared/pdf/pdf.service';
 
 @Injectable()
 export class TemplatesService {

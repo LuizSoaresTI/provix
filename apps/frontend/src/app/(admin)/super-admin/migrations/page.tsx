@@ -120,13 +120,15 @@ export default function MigrationsPage() {
 
   const fmt = (d?: string) => (d ? new Date(d).toLocaleString('pt-BR') : '—');
 
+  const testedProviders = providers.filter((p) => p.status === 'success');
+
   if (authLoading || !isSuperAdmin) return null;
 
   return (
     <div>
       <h1 className="text-2xl font-bold mb-2">Versoes do Sistema</h1>
       <p className="text-sm text-gray-500 mb-6">
-        Migrations versionadas. Toda versao deve ser testada no bflink antes de liberar para producao.
+        Migrations versionadas. Toda versao deve ser testada com sucesso em pelo menos um provedor antes de liberar para producao.
       </p>
 
       {loading ? (
@@ -289,9 +291,21 @@ export default function MigrationsPage() {
           <div className="bg-white dark:bg-[#111111] rounded-xl p-6 max-w-md w-full border border-gray-200 dark:border-gray-800">
             <h3 className="font-semibold mb-3">Confirmar liberacao da versao {selected.version}?</h3>
             <p className="text-sm text-gray-500 mb-4">
-              Esta versao foi testada no bflink e esta pronta para ser aplicada em producao.
-              Provedores que serao atualizados: {pendingCount(selected)} (bflink ja deve estar atualizado).
+              Esta versao foi testada com sucesso em pelo menos um provedor e esta pronta para ser aplicada em producao.
+              Provedores que serao atualizados: {pendingCount(selected)}.
             </p>
+            {testedProviders.length > 0 && (
+              <div className="text-sm mb-4">
+                <p className="font-medium text-gray-700 dark:text-gray-300 mb-1">Testada com sucesso em:</p>
+                <ul className="list-disc list-inside text-gray-600 dark:text-gray-400 space-y-0.5">
+                  {testedProviders.map((p) => (
+                    <li key={p.slug}>
+                      {p.company_name} <span className="font-mono text-xs">({p.slug})</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
             <div className="flex gap-2">
               <button type="button" onClick={() => setShowRelease(false)} className="flex-1 py-2 border rounded-lg text-sm">
                 Cancelar

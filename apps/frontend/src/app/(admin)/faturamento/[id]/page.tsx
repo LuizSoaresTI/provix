@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { Copy } from 'lucide-react';
-import { getSaasInvoice, paySaasInvoice, cancelSaasInvoice, getSaasInvoicePix } from '@/lib/saas-invoices-api';
+import { getSaasInvoice, paySaasInvoice, cancelSaasInvoice, getSaasInvoicePix, downloadSaasInvoicePdf } from '@/lib/saas-invoices-api';
 import InvoiceStatusBadge from '@/components/invoices/InvoiceStatusBadge';
 
 const fmt = (v: number) => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(v);
@@ -25,6 +25,7 @@ export default function SaasInvoiceDetailPage() {
   const [pixLoading, setPixLoading] = useState(false);
   const [copied, setCopied] = useState(false);
   const [payForm, setPayForm] = useState({ paidAt: new Date().toISOString().split('T')[0], paymentMethod: 'pix', notes: '' });
+  const [pdfLoading, setPdfLoading] = useState(false);
   const [loading, setLoading] = useState(false);
 
   const load = () => { if (id) getSaasInvoice(id as string).then(r => setInv(r.data)).catch(() => {}); };
@@ -61,6 +62,26 @@ export default function SaasInvoiceDetailPage() {
     setTimeout(() => setCopied(false), 2000);
   };
 
+  const handleDownloadPdf = async () => {
+    setPdfLoading(true);
+    try {
+      const { data } = await downloadSaasInvoicePdf(id as string);
+      const slug = inv?.provider?.slug || 'provedor';
+      const ref = inv?.reference_month || 'fatura';
+      const url = URL.createObjectURL(data);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `fatura-${ref}-${slug}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (e: any) {
+      alert(e.response?.data?.message || 'Erro ao gerar PDF');
+    }
+    setPdfLoading(false);
+  };
+
   if (!inv) return <div className="flex justify-center py-12"><div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div></div>;
 
   const canPay = inv.status === 'pending' || inv.status === 'overdue';
@@ -73,6 +94,15 @@ export default function SaasInvoiceDetailPage() {
           {canPay && (
             <button onClick={handleVerPix} className="px-3 py-2 bg-primary hover:bg-primary-hover text-white rounded-md text-sm">
               Ver PIX
+            </button>
+          )}
+          {canPay && (
+            <button
+              onClick={handleDownloadPdf}
+              disabled={pdfLoading}
+              className="px-3 py-2 border border-primary text-primary rounded-md text-sm hover:bg-primary/10 disabled:opacity-50"
+            >
+              {pdfLoading ? 'Gerando PDF...' : 'Baixar PDF'}
             </button>
           )}
           {canPay && <button onClick={() => setShowPay(true)} className="px-3 py-2 bg-green-600 hover:bg-green-700 text-white rounded-md text-sm">Registrar Pagamento</button>}

@@ -5,12 +5,12 @@ import { NfcomController } from './nfcom.controller';
 import { NfcomGruposFiscaisService } from './nfcom-grupos-fiscais.service';
 import { NfcomGruposFiscaisController } from './nfcom-grupos-fiscais.controller';
 import { NfcomDanfeService } from './nfcom-danfe.service';
-import { PdfService } from '../contract-models/pdf.service';
+import { SharedPdfModule } from '../../shared/pdf/shared-pdf.module';
 
 @Module({
-  imports: [HttpModule],
+  imports: [HttpModule, SharedPdfModule],
   controllers: [NfcomGruposFiscaisController, NfcomController],
-  providers: [NfcomService, NfcomGruposFiscaisService, NfcomDanfeService, PdfService],
+  providers: [NfcomService, NfcomGruposFiscaisService, NfcomDanfeService],
   exports: [NfcomService, NfcomGruposFiscaisService],
 })
 export class NfcomModule {}

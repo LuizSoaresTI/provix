@@ -3,7 +3,7 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { CreateContractModelDto } from './dto/create-contract-model.dto';
 import { UpdateContractModelDto } from './dto/update-contract-model.dto';
-import { PdfService } from './pdf.service';
+import { PdfService } from '../../shared/pdf/pdf.service';
 
 @Injectable()
 export class ContractModelsService {

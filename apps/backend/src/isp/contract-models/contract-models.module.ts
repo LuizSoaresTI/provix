@@ -1,11 +1,12 @@
 import { Module } from '@nestjs/common';
 import { ContractModelsService } from './contract-models.service';
 import { ContractModelsController } from './contract-models.controller';
-import { PdfService } from './pdf.service';
+import { SharedPdfModule } from '../../shared/pdf/shared-pdf.module';
 
 @Module({
-  providers: [ContractModelsService, PdfService],
+  imports: [SharedPdfModule],
+  providers: [ContractModelsService],
   controllers: [ContractModelsController],
-  exports: [ContractModelsService, PdfService],
+  exports: [ContractModelsService, SharedPdfModule],
 })
 export class ContractModelsModule {}

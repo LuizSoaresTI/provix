@@ -1,6 +1,6 @@
 import { Injectable, BadRequestException } from '@nestjs/common';
 import * as QRCode from 'qrcode';
-import { PdfService } from '../contract-models/pdf.service';
+import { PdfService } from '../../shared/pdf/pdf.service';
 
 export interface DanfeContext {
   xml: string;

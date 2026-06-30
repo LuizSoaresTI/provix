@@ -63,18 +63,18 @@ export class MigrationsService {
   }
 
   async releaseVersion(version: string, releasedBy: string) {
-    const [bflinkMigration] = await this.dataSource.query(
+    const [successfulMigration] = await this.dataSource.query(
       `
       SELECT id FROM provix_core.schema_migrations
-      WHERE slug = 'bflink' AND version = ? AND status = 'success'
+      WHERE version = ? AND status = 'success'
       LIMIT 1
     `,
       [version],
     );
 
-    if (!bflinkMigration) {
+    if (!successfulMigration) {
       throw new BadRequestException(
-        'Versao nao pode ser liberada — ainda nao foi testada no bflink',
+        'Versao nao pode ser liberada — ainda nao foi testada com sucesso em nenhum provedor',
       );
     }
 

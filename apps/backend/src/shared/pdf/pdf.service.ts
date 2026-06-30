@@ -6,7 +6,6 @@ export class PdfService {
 
   async htmlToPdf(html: string): Promise<Buffer> {
     try {
-      // Try to use puppeteer-core with @sparticuz/chromium
       const chromium = require('@sparticuz/chromium');
       const puppeteer = require('puppeteer-core');
 
@@ -29,7 +28,8 @@ export class PdfService {
       await browser.close();
       return Buffer.from(pdf);
     } catch (error) {
-      this.logger.error(`Erro ao gerar PDF: ${error.message}`);
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger.error(`Erro ao gerar PDF: ${message}`);
       throw error;
     }
   }
