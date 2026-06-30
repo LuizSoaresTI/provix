@@ -122,28 +122,30 @@ PROVIX SAAS
 | v003 | Modulo Relatorios | Liberado |
 | v004 | Colunas Junho/2026 + authorized_onus | Em teste |
 
-**Regra obrigatoria:** toda nova versao deve ser testada no bflink antes de ser liberada para os demais provedores via Super Admin → Migrations.
+**Regra obrigatoria:** toda nova versao deve ser testada em pelo menos um provedor (status \`success\` em \`schema_migrations\`) antes de ser liberada para os demais via Super Admin → Migrations. O bflink e o ambiente de teste padrao, mas nao e obrigatorio — qualquer provedor com \`success\` habilita a liberacao.
 
 ---
 
 ## 7. DEPLOY
 
 \`\`\`bash
-# Enviar arquivos do dev para o servidor
-scp /var/www/html/provix/apps/... root@45.169.83.155:/var/www/provix/apps/...
-
-# No servidor
-ssh root@45.169.83.155
+# No servidor de desenvolvimento (srv-dev) — edicao direta via SSH
 cd /var/www/provix
 ./deploy.sh all        # backend + frontend
 ./deploy.sh backend    # so backend
 ./deploy.sh frontend   # so frontend
+
+# Producao (VPS-APP) — somente apos validacao
+ssh root@187.77.237.188
+cd /var/www/provix
+git pull origin main
+./deploy.sh all
 \`\`\`
 
 **Regras criticas:**
 - Build SEMPRE no servidor, nunca local
 - Frontend: rm -rf .next antes do build
-- NEXT_PUBLIC_API_URL=http://45.169.83.155/api
+- NEXT_PUBLIC_API_URL=https://app.provixisp.com.br/api (nunca IP direto nem HTTP)
 - Apos deploy frontend: limpar cache (Ctrl+Shift+R)
 
 ---
@@ -162,7 +164,7 @@ JWT_SECRET=...
 
 **Frontend (apps/frontend/.env.local):**
 \`\`\`
-NEXT_PUBLIC_API_URL=http://45.169.83.155/api
+NEXT_PUBLIC_API_URL=https://app.provixisp.com.br/api
 NEXT_PUBLIC_APP_VERSION=1.0.0-beta
 \`\`\`
 
@@ -189,10 +191,10 @@ NEXT_PUBLIC_APP_VERSION=1.0.0-beta
 
 | Item | Valor |
 |------|-------|
-| Servidor | 45.169.83.155 |
-| SSH | root@45.169.83.155 |
-| Sistema | http://45.169.83.155 |
-| Banco | MariaDB local, porta 3306 |
+| Dev (srv-dev) | 170.233.123.26 |
+| Producao (VPS-APP) | 187.77.237.188 (vps-app-provix) |
+| Sistema | https://app.provixisp.com.br |
+| Banco producao | 187.77.238.94 (VPS-BANCO) |
 | PM2 | pm2 list / pm2 logs |
 
 ---

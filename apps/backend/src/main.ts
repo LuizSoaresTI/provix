@@ -11,8 +11,9 @@ async function bootstrap() {
   app.enableCors({
     origin: [
       'http://localhost:3000',
-      'http://45.169.83.155:3000',
-      'http://45.169.83.155',
+      'https://app.provixisp.com.br',
+      'http://170.233.123.26',
+      'http://170.233.123.26:3000',
     ],
     credentials: true,
   });

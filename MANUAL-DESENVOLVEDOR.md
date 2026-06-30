@@ -207,21 +207,23 @@ Detalhes: `modulos/modulo-migrations-versionadas.md`
 ## 7. DEPLOY
 
 ```bash
-# Enviar arquivos do dev para o servidor
-scp /var/www/html/provix/apps/... root@45.169.83.155:/var/www/provix/apps/...
-
-# No servidor
-ssh root@45.169.83.155
+# Servidor de desenvolvimento (srv-dev) — edicao direta via SSH
 cd /var/www/provix
 ./deploy.sh all        # backend + frontend
 ./deploy.sh backend    # so backend
 ./deploy.sh frontend   # so frontend
+
+# Producao (VPS-APP) — somente apos validacao
+ssh root@187.77.237.188
+cd /var/www/provix
+git pull origin main
+./deploy.sh all
 ```
 
 **Regras criticas:**
 - Build SEMPRE no servidor, nunca local
 - Frontend: `rm -rf .next` antes do build (o `deploy.sh` ja faz isso)
-- `NEXT_PUBLIC_API_URL=http://45.169.83.155/api` (via Apache, nunca porta 3001)
+- `NEXT_PUBLIC_API_URL=https://app.provixisp.com.br/api` (via Apache, nunca porta 3001)
 - Apos deploy frontend: limpar cache (Ctrl+Shift+R)
 - Arquivos `modulos/*.md` ficam apenas no ambiente dev
 
@@ -241,7 +243,7 @@ JWT_SECRET=...
 
 **Frontend (`apps/frontend/.env.local`):**
 ```env
-NEXT_PUBLIC_API_URL=http://45.169.83.155/api
+NEXT_PUBLIC_API_URL=https://app.provixisp.com.br/api
 NEXT_PUBLIC_APP_VERSION=1.0.0-beta
 ```
 
@@ -324,10 +326,10 @@ NEXT_PUBLIC_APP_VERSION=1.0.0-beta
 
 | Item | Valor |
 |------|-------|
-| Servidor | `45.169.83.155` |
-| SSH | `ssh root@45.169.83.155` |
-| Sistema | `http://45.169.83.155` |
-| Banco | MariaDB local, porta 3306 |
+| Dev (srv-dev) | `170.233.123.26` |
+| Producao (VPS-APP) | `187.77.237.188` (vps-app-provix) |
+| Sistema | `https://app.provixisp.com.br` |
+| Banco producao | `187.77.238.94` (VPS-BANCO) |
 | Schema central | `provix_core` |
 | PM2 | `pm2 list` / `pm2 logs provix-backend` / `pm2 logs provix-frontend` |
 

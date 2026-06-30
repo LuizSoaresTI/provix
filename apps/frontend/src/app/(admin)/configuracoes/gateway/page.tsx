@@ -54,7 +54,7 @@ export default function GatewayPage() {
   const [configGateway, setConfigGateway] = useState<GatewayId | null>(null);
 
   const providerSlug = getUser()?.provider?.slug || 'seu-slug';
-  const apiBase = process.env.NEXT_PUBLIC_API_URL || 'http://45.169.83.155/api';
+  const apiBase = process.env.NEXT_PUBLIC_API_URL || 'https://app.provixisp.com.br/api';
 
   const loadConfigs = useCallback(() => {
     setLoading(true);
