@@ -28,7 +28,7 @@ export class SaasInternalBillingService {
 
   async getConfig() {
     const [config] = await this.dataSource.query(
-      `SELECT id, pix_key, pix_key_type, merchant_name, merchant_city, created_at, updated_at
+      `SELECT id, pix_key, pix_key_type, merchant_name, merchant_city, merchant_address, created_at, updated_at
        FROM \`provix_core\`.\`saas_internal_billing_config\`
        ORDER BY id ASC
        LIMIT 1`,
@@ -41,6 +41,7 @@ export class SaasInternalBillingService {
     const pixKeyType = resolvePixKeyType(dto.pix_key, emvType);
     const merchantName = normalizeEmvText(dto.merchant_name, 25);
     const merchantCity = normalizeEmvText(dto.merchant_city, 15);
+    const merchantAddress = dto.merchant_address?.trim() || null;
 
     if (!merchantName || !merchantCity) {
       throw new BadRequestException(
@@ -56,26 +57,28 @@ export class SaasInternalBillingService {
       await this.dataSource.query(
         `UPDATE \`provix_core\`.\`saas_internal_billing_config\` SET
           pix_key = ?, pix_key_type = ?, merchant_name = ?, merchant_city = ?,
-          updated_at = NOW()
+          merchant_address = ?, updated_at = NOW()
          WHERE id = ?`,
         [
           dto.pix_key.trim(),
           dto.pix_key_type,
           merchantName,
           merchantCity,
+          merchantAddress,
           existing.id,
         ],
       );
     } else {
       await this.dataSource.query(
         `INSERT INTO \`provix_core\`.\`saas_internal_billing_config\`
-          (pix_key, pix_key_type, merchant_name, merchant_city)
-         VALUES (?, ?, ?, ?)`,
+          (pix_key, pix_key_type, merchant_name, merchant_city, merchant_address)
+         VALUES (?, ?, ?, ?, ?)`,
         [
           dto.pix_key.trim(),
           dto.pix_key_type,
           merchantName,
           merchantCity,
+          merchantAddress,
         ],
       );
     }
@@ -130,6 +133,7 @@ export class SaasInternalBillingService {
       tx_id: txId,
       merchant_name: config.merchant_name,
       merchant_city: config.merchant_city,
+      merchant_address: config.merchant_address || null,
       pix_key: config.pix_key,
       pix_key_type: config.pix_key_type,
     };

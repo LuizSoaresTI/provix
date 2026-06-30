@@ -24,6 +24,7 @@ export default function FaturamentoConfiguracoesPage() {
     pix_key_type: 'email' as PixKeyType,
     merchant_name: '',
     merchant_city: '',
+    merchant_address: '',
   });
 
   useEffect(() => {
@@ -35,6 +36,7 @@ export default function FaturamentoConfiguracoesPage() {
             pix_key_type: r.data.pix_key_type || 'email',
             merchant_name: r.data.merchant_name || '',
             merchant_city: r.data.merchant_city || '',
+            merchant_address: r.data.merchant_address || '',
           });
         }
       })
@@ -122,6 +124,20 @@ export default function FaturamentoConfiguracoesPage() {
             placeholder="Ex: PROVIX NOC"
           />
           <p className="text-xs text-muted-foreground mt-1">{form.merchant_name.length}/25</p>
+        </div>
+
+        <div>
+          <label className="block text-sm font-medium mb-1">
+            Endereco do NOC <span className="text-muted-foreground font-normal">(opcional)</span>
+          </label>
+          <input
+            type="text"
+            maxLength={255}
+            value={form.merchant_address}
+            onChange={(e) => setForm({ ...form, merchant_address: e.target.value })}
+            className="w-full px-3 py-2 rounded-md border border-border bg-background text-sm"
+            placeholder="Ex: Rua Exemplo, 100 — Centro — Natal/RN"
+          />
         </div>
 
         <div>

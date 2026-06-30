@@ -1,4 +1,4 @@
-import { IsEnum, IsNotEmpty, IsString, MaxLength } from 'class-validator';
+import { IsEnum, IsNotEmpty, IsOptional, IsString, MaxLength } from 'class-validator';
 
 export class SaveSaasBillingConfigDto {
   @IsString()
@@ -17,4 +17,9 @@ export class SaveSaasBillingConfigDto {
   @IsNotEmpty()
   @MaxLength(15)
   merchant_city: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(255)
+  merchant_address?: string;
 }

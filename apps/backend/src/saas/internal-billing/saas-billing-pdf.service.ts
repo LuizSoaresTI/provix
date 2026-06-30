@@ -48,6 +48,7 @@ export class SaasBillingPdfService {
       tx_id: string;
       merchant_name: string;
       merchant_city: string;
+      merchant_address?: string | null;
       pix_key: string;
       pix_key_type: string;
     },
@@ -60,6 +61,10 @@ export class SaasBillingPdfService {
       pix.pix_key_type === 'cnpj'
         ? `CNPJ: ${escHtml(pix.pix_key)}`
         : `Chave PIX: ${escHtml(pix.pix_key)}`;
+
+    const addressLine = pix.merchant_address?.trim()
+      ? `<p>${escHtml(pix.merchant_address.trim())}</p>`
+      : '';
 
     return `<!DOCTYPE html>
 <html lang="pt-BR">
@@ -90,6 +95,7 @@ export class SaasBillingPdfService {
   <div class="header">
     <span class="badge">COBRANCA PIX — NAO E BOLETO BANCARIO</span>
     <h1>${escHtml(pix.merchant_name)}</h1>
+    ${addressLine}
     <p>${escHtml(pix.merchant_city)}</p>
     <p>${nocDoc}</p>
     <p>Provix NOC — Gateway Interno de Cobranca SaaS</p>
@@ -154,6 +160,7 @@ export class SaasBillingPdfService {
           tx_id: charge.tx_id,
           merchant_name: charge.merchant_name,
           merchant_city: charge.merchant_city,
+          merchant_address: charge.merchant_address,
           pix_key: charge.pix_key,
           pix_key_type: charge.pix_key_type,
         },
