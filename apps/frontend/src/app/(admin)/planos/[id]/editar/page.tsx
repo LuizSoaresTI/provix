@@ -2,74 +2,68 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
-import { ArrowLeft, Loader2 } from 'lucide-react';
 import Link from 'next/link';
-import { getPlan, updatePlan } from '@/lib/providers-api';
+import { ArrowLeft, Loader2 } from 'lucide-react';
+import { getPricingTier, updatePricingTier } from '@/lib/saas-pricing-tiers-api';
 
-function toNumber(value: unknown): number {
-  if (value == null || value === '') return 0;
-  const n = typeof value === 'string' ? parseFloat(value) : Number(value);
-  return Number.isFinite(n) ? n : 0;
-}
-
-export default function EditarPlanoSaasPage() {
+export default function EditarFaixaPrecoPage() {
   const router = useRouter();
   const params = useParams();
-  const planId = params.id as string;
+  const tierId = Number(params.id);
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState({
-    name: '',
-    priceMonthly: 0,
-    priceYearly: 0,
-    maxClients: 100,
-    maxUsers: 3,
+    label: '',
+    minClients: 0,
+    maxClients: '' as string | number,
+    price: '' as string | number,
     isActive: true,
   });
 
-  const loadPlan = useCallback(async () => {
+  const loadTier = useCallback(async () => {
+    if (!Number.isFinite(tierId) || tierId <= 0) {
+      router.push('/planos');
+      return;
+    }
     setLoading(true);
     try {
-      const { data } = await getPlan(planId);
+      const { data } = await getPricingTier(tierId);
       setForm({
-        name: data.name || '',
-        priceMonthly: toNumber(data.price_monthly),
-        priceYearly: toNumber(data.price_yearly),
-        maxClients: data.max_clients ?? 100,
-        maxUsers: data.max_users ?? 3,
+        label: data.label,
+        minClients: data.min_clients,
+        maxClients: data.max_clients ?? '',
+        price: data.price !== null ? data.price : '',
         isActive: Boolean(data.is_active),
       });
     } catch {
-      alert('Plano nao encontrado');
+      alert('Faixa nao encontrada');
       router.push('/planos');
     } finally {
       setLoading(false);
     }
-  }, [planId, router]);
+  }, [tierId, router]);
 
   useEffect(() => {
-    loadPlan();
-  }, [loadPlan]);
+    loadTier();
+  }, [loadTier]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
     try {
-      await updatePlan(planId, {
-        name: form.name,
-        priceMonthly: form.priceMonthly,
-        priceYearly: form.priceYearly,
-        maxClients: form.maxClients,
-        maxUsers: form.maxUsers,
+      await updatePricingTier(tierId, {
+        label: form.label,
+        minClients: form.minClients,
+        maxClients: form.maxClients === '' ? null : Number(form.maxClients),
+        price: form.price === '' ? null : Number(form.price),
         isActive: form.isActive,
       });
-      alert('Plano atualizado com sucesso');
+      alert('Faixa atualizada com sucesso');
       router.push('/planos');
     } catch (err: unknown) {
       const error = err as { response?: { data?: { message?: string } } };
-      alert(error.response?.data?.message || 'Erro ao salvar plano');
-    } finally {
+      alert(error.response?.data?.message || 'Erro ao salvar faixa');
       setSaving(false);
     }
   };
@@ -89,65 +83,53 @@ export default function EditarPlanoSaasPage() {
         className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground mb-4"
       >
         <ArrowLeft size={16} />
-        Voltar para Planos SaaS
+        Voltar para faixas
       </Link>
 
-      <h1 className="text-2xl font-bold mb-6">Editar Plano</h1>
+      <h1 className="text-2xl font-bold mb-6">Editar faixa de preco</h1>
 
       <form onSubmit={handleSubmit} className="max-w-xl space-y-4">
         <div>
-          <label className="block text-sm font-medium mb-1">Nome do plano *</label>
+          <label className="block text-sm font-medium mb-1">Label *</label>
           <input
             type="text"
             required
-            value={form.name}
-            onChange={(e) => setForm({ ...form, name: e.target.value })}
-            className="w-full px-3 py-2 rounded-md border border-border bg-background text-sm focus:outline-none focus:ring-2 focus:ring-primary"
+            maxLength={20}
+            value={form.label}
+            onChange={(e) => setForm({ ...form, label: e.target.value })}
+            className="w-full px-3 py-2 rounded-md border border-border bg-background text-sm"
           />
         </div>
-
         <div className="grid grid-cols-2 gap-4">
           <div>
-            <label className="block text-sm font-medium mb-1">Preco mensal (R$) *</label>
+            <label className="block text-sm font-medium mb-1">Min clientes</label>
             <input
               type="number"
-              step="0.01"
-              min="0"
-              required
-              value={form.priceMonthly}
-              onChange={(e) => setForm({ ...form, priceMonthly: +e.target.value })}
-              className="w-full px-3 py-2 rounded-md border border-border bg-background text-sm focus:outline-none focus:ring-2 focus:ring-primary"
+              min={0}
+              value={form.minClients}
+              onChange={(e) => setForm({ ...form, minClients: +e.target.value })}
+              className="w-full px-3 py-2 rounded-md border border-border bg-background text-sm"
             />
           </div>
           <div>
-            <label className="block text-sm font-medium mb-1">Preco anual (R$)</label>
+            <label className="block text-sm font-medium mb-1">Max clientes (vazio = aberta)</label>
             <input
               type="number"
-              step="0.01"
-              min="0"
-              value={form.priceYearly}
-              onChange={(e) => setForm({ ...form, priceYearly: +e.target.value })}
-              className="w-full px-3 py-2 rounded-md border border-border bg-background text-sm focus:outline-none focus:ring-2 focus:ring-primary"
-            />
-          </div>
-          <div>
-            <label className="block text-sm font-medium mb-1">Maximo de clientes</label>
-            <input
-              type="number"
-              min="0"
+              min={0}
               value={form.maxClients}
-              onChange={(e) => setForm({ ...form, maxClients: +e.target.value })}
-              className="w-full px-3 py-2 rounded-md border border-border bg-background text-sm focus:outline-none focus:ring-2 focus:ring-primary"
+              onChange={(e) => setForm({ ...form, maxClients: e.target.value })}
+              className="w-full px-3 py-2 rounded-md border border-border bg-background text-sm"
             />
           </div>
           <div>
-            <label className="block text-sm font-medium mb-1">Maximo de usuarios</label>
+            <label className="block text-sm font-medium mb-1">Preco mensal (vazio = negociado)</label>
             <input
               type="number"
+              step="0.01"
               min="0"
-              value={form.maxUsers}
-              onChange={(e) => setForm({ ...form, maxUsers: +e.target.value })}
-              className="w-full px-3 py-2 rounded-md border border-border bg-background text-sm focus:outline-none focus:ring-2 focus:ring-primary"
+              value={form.price}
+              onChange={(e) => setForm({ ...form, price: e.target.value })}
+              className="w-full px-3 py-2 rounded-md border border-border bg-background text-sm"
             />
           </div>
         </div>
@@ -156,7 +138,7 @@ export default function EditarPlanoSaasPage() {
           <div>
             <p className="text-sm font-medium">Status</p>
             <p className="text-xs text-muted-foreground">
-              {form.isActive ? 'Plano ativo para novos provedores' : 'Plano inativo'}
+              {form.isActive ? 'Faixa ativa para calculo de cobranca' : 'Faixa inativa'}
             </p>
           </div>
           <button
@@ -175,6 +157,10 @@ export default function EditarPlanoSaasPage() {
             />
           </button>
         </div>
+
+        <p className="text-xs text-muted-foreground">
+          Alteracoes em min/max exigem faixas contiguas sem buracos ou sobreposicao.
+        </p>
 
         <div className="flex gap-3 pt-4">
           <button

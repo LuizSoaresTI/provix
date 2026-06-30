@@ -9,7 +9,7 @@ const menuItems = [
   { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { href: '/provedores', label: 'Provedores', icon: Building2 },
   { href: '/super-admin/mkauth-import', label: 'Importar MK-Auth', icon: FileArchive },
-  { href: '/planos', label: 'Planos SaaS', icon: CreditCard },
+  { href: '/planos', label: 'Faixas de Preco', icon: CreditCard },
   { href: '/faturamento', label: 'Faturamento', icon: Receipt },
   { href: '/super-admin/migrations', label: 'Migrations', icon: Database },
   { href: '/super-admin/configuracoes/manual', label: 'Manual Dev', icon: Book },
