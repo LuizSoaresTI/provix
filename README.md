@@ -97,16 +97,11 @@ npm run dev
 
 **Backend** (`apps/backend/.env`) — ver `apps/backend/.env.example`
 
-**Frontend** (`apps/frontend/.env.local`):
+**Frontend** (`apps/frontend/.env.local`) — copie de `apps/frontend/.env.example`:
 
 ```env
-NEXT_PUBLIC_API_URL=http://localhost:3001/api
-```
-
-Em producao, a URL da API deve passar pelo Apache:
-
-```env
-NEXT_PUBLIC_API_URL=http://SEU_SERVIDOR/api
+# CRITICO: sempre HTTPS com dominio oficial — nunca IP nem HTTP
+NEXT_PUBLIC_API_URL=https://app.provixisp.com.br/api
 ```
 
 > Nunca commitar arquivos `.env` ou `.env.local`.
