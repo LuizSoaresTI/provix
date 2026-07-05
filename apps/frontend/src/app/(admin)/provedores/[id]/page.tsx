@@ -2,10 +2,22 @@
 
 import { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
-import { Pencil, Upload } from 'lucide-react';
+import { Loader2, Pencil, Upload } from 'lucide-react';
 import { getProvider, uploadProviderLogo, updateProviderStatus } from '@/lib/providers-api';
+import {
+  getProviderBillingSuggestion,
+  BillingSuggestion,
+} from '@/lib/saas-pricing-tiers-api';
 import ProviderStatusBadge from '@/components/providers/ProviderStatusBadge';
 import { Provider } from '@/types';
+
+function formatTierPrice(price: number | null, negotiated: boolean): string {
+  if (negotiated || price === null) return 'Negociado';
+  return new Intl.NumberFormat('pt-BR', {
+    style: 'currency',
+    currency: 'BRL',
+  }).format(price);
+}
 
 export default function ProviderDetailPage() {
   const { id } = useParams();
@@ -13,9 +25,47 @@ export default function ProviderDetailPage() {
   const [provider, setProvider] = useState<Provider | null>(null);
   const [logoFile, setLogoFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [loadError, setLoadError] = useState('');
+  const [billingLoading, setBillingLoading] = useState(false);
+  const [billingError, setBillingError] = useState(false);
+  const [billingInfo, setBillingInfo] = useState<BillingSuggestion | null>(null);
+
+  const loadProvider = () => {
+    if (!id) return;
+    setLoadError('');
+    getProvider(id as string)
+      .then((r) => setProvider(r.data))
+      .catch((err: any) => {
+        setProvider(null);
+        const status = err.response?.status;
+        if (status === 503) {
+          setLoadError('Servico temporariamente indisponivel. O backend pode estar reiniciando — aguarde alguns segundos e tente novamente.');
+        } else {
+          setLoadError(err.response?.data?.message || 'Nao foi possivel carregar o provedor.');
+        }
+      });
+  };
 
   useEffect(() => {
-    if (id) getProvider(id as string).then((r) => setProvider(r.data)).catch(() => {});
+    loadProvider();
+  }, [id]);
+
+  useEffect(() => {
+    if (!id) return;
+
+    setBillingLoading(true);
+    setBillingError(false);
+    getProviderBillingSuggestion(id as string)
+      .then(({ data }) => {
+        setBillingInfo(data);
+      })
+      .catch(() => {
+        setBillingInfo(null);
+        setBillingError(true);
+      })
+      .finally(() => {
+        setBillingLoading(false);
+      });
   }, [id]);
 
   const handleLogoUpload = async () => {
@@ -38,7 +88,24 @@ export default function ProviderDetailPage() {
   };
 
   if (!provider) {
-    return <div className="flex justify-center py-12"><div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div></div>;
+    return (
+      <div className="flex flex-col items-center justify-center gap-3 py-12 text-center">
+        {loadError ? (
+          <>
+            <p className="max-w-md text-sm text-red-600">{loadError}</p>
+            <button
+              type="button"
+              onClick={loadProvider}
+              className="rounded-md bg-primary px-4 py-2 text-sm text-white hover:bg-primary-hover"
+            >
+              Tentar novamente
+            </button>
+          </>
+        ) : (
+          <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary" />
+        )}
+      </div>
+    );
   }
 
   return (
@@ -81,17 +148,32 @@ export default function ProviderDetailPage() {
 
         <div className="space-y-6">
           <div className="border border-border rounded-lg p-5 bg-card">
-            <h3 className="font-semibold mb-4">Plano SaaS</h3>
-            {provider.saasPlan ? (
+            <h3 className="font-semibold mb-4">Faixa de Preco Atual</h3>
+            {billingLoading ? (
+              <p className="flex items-center gap-2 text-sm text-muted-foreground">
+                <Loader2 size={14} className="animate-spin" />
+                Calculando...
+              </p>
+            ) : billingError ? (
+              <p className="text-sm text-muted-foreground">
+                Nao foi possivel calcular a faixa atual
+              </p>
+            ) : billingInfo ? (
               <dl className="space-y-2 text-sm">
-                <div className="flex justify-between"><dt className="text-muted-foreground">Plano</dt><dd>{provider.saasPlan.name}</dd></div>
-                <div className="flex justify-between"><dt className="text-muted-foreground">Preço mensal</dt><dd>R$ {provider.saasPlan.price_monthly}</dd></div>
-                <div className="flex justify-between"><dt className="text-muted-foreground">Max clientes</dt><dd>{provider.saasPlan.max_clients}</dd></div>
-                <div className="flex justify-between"><dt className="text-muted-foreground">Max usuários</dt><dd>{provider.saasPlan.max_users}</dd></div>
+                <div className="flex justify-between">
+                  <dt className="text-muted-foreground">Faixa</dt>
+                  <dd>{billingInfo.tierLabel}</dd>
+                </div>
+                <div className="flex justify-between">
+                  <dt className="text-muted-foreground">Clientes ativos</dt>
+                  <dd>{billingInfo.activeClients}</dd>
+                </div>
+                <div className="flex justify-between">
+                  <dt className="text-muted-foreground">Valor mensal</dt>
+                  <dd>{formatTierPrice(billingInfo.price, billingInfo.negotiated)}</dd>
+                </div>
               </dl>
-            ) : (
-              <p className="text-sm text-muted-foreground">Nenhum plano atribuído</p>
-            )}
+            ) : null}
           </div>
 
           <div className="border border-border rounded-lg p-5 bg-card">

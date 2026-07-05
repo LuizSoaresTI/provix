@@ -86,7 +86,6 @@ export default function ProvedoresPage() {
               <th className="text-left p-3 font-medium text-muted-foreground">Nome</th>
               <th className="text-left p-3 font-medium text-muted-foreground">CNPJ</th>
               <th className="text-left p-3 font-medium text-muted-foreground">Status</th>
-              <th className="text-left p-3 font-medium text-muted-foreground">Plano</th>
               <th className="text-left p-3 font-medium text-muted-foreground">Cadastro</th>
               <th className="text-left p-3 font-medium text-muted-foreground">Ações</th>
             </tr>
@@ -95,12 +94,12 @@ export default function ProvedoresPage() {
             {loading ? (
               Array.from({ length: 5 }).map((_, i) => (
                 <tr key={i} className="border-b border-border">
-                  <td colSpan={6} className="p-3"><div className="h-4 bg-muted rounded animate-pulse"></div></td>
+                  <td colSpan={5} className="p-3"><div className="h-4 bg-muted rounded animate-pulse"></div></td>
                 </tr>
               ))
             ) : providers.length === 0 ? (
               <tr>
-                <td colSpan={6} className="p-8 text-center text-muted-foreground">
+                <td colSpan={5} className="p-8 text-center text-muted-foreground">
                   <Building2 size={40} className="mx-auto mb-2 opacity-50" />
                   Nenhum provedor encontrado
                 </td>
@@ -115,7 +114,6 @@ export default function ProvedoresPage() {
                   </td>
                   <td className="p-3 text-muted-foreground">{p.cnpj || '-'}</td>
                   <td className="p-3"><ProviderStatusBadge status={p.status} /></td>
-                  <td className="p-3">{p.saasPlan?.name || '-'}</td>
                   <td className="p-3 text-muted-foreground">
                     {new Date(p.created_at).toLocaleDateString('pt-BR')}
                   </td>

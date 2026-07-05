@@ -36,19 +36,17 @@ export default function SuperAdminDashboard() {
             <tr className="border-b border-gray-200 dark:border-gray-800">
               <th className="text-left p-3 font-medium text-gray-500 dark:text-gray-400">Nome</th>
               <th className="text-left p-3 font-medium text-gray-500 dark:text-gray-400">Status</th>
-              <th className="text-left p-3 font-medium text-gray-500 dark:text-gray-400">Plano</th>
               <th className="text-left p-3 font-medium text-gray-500 dark:text-gray-400">Cadastro</th>
             </tr>
           </thead>
           <tbody>
             {providers.length === 0 ? (
-              <tr><td colSpan={4} className="p-4 text-center text-gray-500">Nenhum provedor cadastrado</td></tr>
+              <tr><td colSpan={3} className="p-4 text-center text-gray-500">Nenhum provedor cadastrado</td></tr>
             ) : (
               providers.map((p: any) => (
                 <tr key={p.id} className="border-b border-gray-100 dark:border-gray-800 last:border-0">
                   <td className="p-3 font-medium text-gray-900 dark:text-gray-100">{p.company_name}</td>
                   <td className="p-3"><StatusBadge status={p.status} /></td>
-                  <td className="p-3 text-gray-600 dark:text-gray-400">{p.saasPlan?.name || '-'}</td>
                   <td className="p-3 text-gray-500">{p.created_at ? new Date(p.created_at).toLocaleDateString('pt-BR') : '-'}</td>
                 </tr>
               ))
