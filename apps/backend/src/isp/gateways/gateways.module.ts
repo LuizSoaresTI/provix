@@ -1,6 +1,7 @@
 import { Module, forwardRef } from '@nestjs/common';
 import { GatewaysController } from './gateways.controller';
 import { GatewaysService } from './gateways.service';
+import { GatewayAccountsService } from './gateway-accounts.service';
 import { EfiService } from './efi/efi.service';
 import { EfiWebhookController } from './efi/efi-webhook.controller';
 import { AsaasService } from './asaas/asaas.service';
@@ -15,7 +16,7 @@ import { ClientsModule } from '../clients/clients.module';
 @Module({
   imports: [forwardRef(() => ClientsModule), IspCompanyModule],
   controllers: [GatewaysController, EfiWebhookController, AsaasWebhookController, SicoobWebhookController],
-  providers: [GatewaysService, EfiService, AsaasService, SicoobService, InternalBillingService, HybridBoletoService],
-  exports: [GatewaysService, EfiService, AsaasService, SicoobService, InternalBillingService, HybridBoletoService],
+  providers: [GatewaysService, GatewayAccountsService, EfiService, AsaasService, SicoobService, InternalBillingService, HybridBoletoService],
+  exports: [GatewaysService, GatewayAccountsService, EfiService, AsaasService, SicoobService, InternalBillingService, HybridBoletoService],
 })
 export class GatewaysModule {}

@@ -1,15 +1,18 @@
-import { Controller, Get, Post, Body, UseGuards, UseInterceptors, UploadedFile } from '@nestjs/common';
+import { Controller, Get, Post, Put, Body, UseGuards, UseInterceptors, UploadedFile, Param, Query, ParseIntPipe } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { memoryStorage } from 'multer';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { ProviderSlug } from '../../common/decorators/provider-slug.decorator';
 import { GatewaysService } from './gateways.service';
+import { GatewayAccountsService } from './gateway-accounts.service';
 import { SaveEfiConfigDto } from './dto/save-efi-config.dto';
 import { SaveAsaasConfigDto } from './dto/save-asaas-config.dto';
 import { SaveSicoobConfigDto } from './dto/save-sicoob-config.dto';
 import { GenerateChargeDto } from './dto/generate-charge.dto';
 import { SaveInternalConfigDto } from './dto/save-internal-config.dto';
 import { GenerateInternalPixDto } from './dto/generate-internal-pix.dto';
+import { CreateGatewayAccountDto } from './dto/create-gateway-account.dto';
+import { UpdateGatewayAccountDto } from './dto/update-gateway-account.dto';
 import { InternalBillingService } from './internal/internal-billing.service';
 
 @UseGuards(JwtAuthGuard)
@@ -17,6 +20,7 @@ import { InternalBillingService } from './internal/internal-billing.service';
 export class GatewaysController {
   constructor(
     private gatewaysService: GatewaysService,
+    private gatewayAccountsService: GatewayAccountsService,
     private internalBillingService: InternalBillingService,
   ) {}
 
@@ -76,8 +80,12 @@ export class GatewaysController {
   }
 
   @Get('configured')
-  getConfigured(@ProviderSlug() slug: string) {
-    return this.gatewaysService.getConfigured(slug);
+  async getConfigured(@ProviderSlug() slug: string) {
+    const [gateways, accounts_by_type] = await Promise.all([
+      this.gatewaysService.getConfigured(slug),
+      this.gatewaysService.getAccountsByType(slug),
+    ]);
+    return { gateways, accounts_by_type };
   }
 
   @Post('internal/config')
@@ -93,5 +101,46 @@ export class GatewaysController {
   @Post('charge')
   generateCharge(@ProviderSlug() slug: string, @Body() dto: GenerateChargeDto) {
     return this.gatewaysService.generateCharge(slug, dto.invoice_id, dto.payment_method, dto.gateway);
+  }
+
+  @Get('accounts')
+  listAccounts(@ProviderSlug() slug: string, @Query('type') type?: string) {
+    return this.gatewayAccountsService.listAccounts(slug, type);
+  }
+
+  @Get('accounts/:id')
+  getAccount(@ProviderSlug() slug: string, @Param('id', ParseIntPipe) id: number) {
+    return this.gatewayAccountsService.getAccount(slug, id);
+  }
+
+  @Post('accounts')
+  @UseInterceptors(FileInterceptor('cert', { storage: memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } }))
+  createAccount(
+    @ProviderSlug() slug: string,
+    @Body() dto: CreateGatewayAccountDto,
+    @UploadedFile() cert?: Express.Multer.File,
+  ) {
+    return this.gatewayAccountsService.createAccount(slug, dto, cert);
+  }
+
+  @Put('accounts/:id')
+  @UseInterceptors(FileInterceptor('cert', { storage: memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } }))
+  updateAccount(
+    @ProviderSlug() slug: string,
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: UpdateGatewayAccountDto,
+    @UploadedFile() cert?: Express.Multer.File,
+  ) {
+    return this.gatewayAccountsService.updateAccount(slug, id, dto, cert);
+  }
+
+  @Post('accounts/:id/set-default')
+  setDefaultAccount(@ProviderSlug() slug: string, @Param('id', ParseIntPipe) id: number) {
+    return this.gatewayAccountsService.setDefault(slug, id);
+  }
+
+  @Post('accounts/:id/toggle-active')
+  toggleActiveAccount(@ProviderSlug() slug: string, @Param('id', ParseIntPipe) id: number) {
+    return this.gatewayAccountsService.toggleActive(slug, id);
   }
 }

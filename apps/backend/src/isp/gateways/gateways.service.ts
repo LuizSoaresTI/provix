@@ -9,6 +9,7 @@ import { AsaasService } from './asaas/asaas.service';
 import { SicoobService } from './sicoob/sicoob.service';
 import { InternalBillingService } from './internal/internal-billing.service';
 import { encrypt } from '../../common/utils/crypto.util';
+import { verifyPfxPassword } from '../../common/utils/verify-pfx.util';
 import * as fs from 'fs';
 import * as path from 'path';
 import { getCertsDir } from '../../common/paths';
@@ -22,6 +23,10 @@ export class GatewaysService {
     private sicoobService: SicoobService,
     private internalBillingService: InternalBillingService,
   ) {}
+
+  private verifySicoobPfx(certPath: string, password: string): void {
+    verifyPfxPassword(certPath, password);
+  }
 
   private billingColumns(
     dto: SaveEfiConfigDto | SaveAsaasConfigDto | SaveSicoobConfigDto,
@@ -168,6 +173,14 @@ export class GatewaysService {
     }
     if (!existing?.sicoob_cert_password && !dto.cert_password) {
       throw new BadRequestException('Senha do certificado Sicoob obrigatoria');
+    }
+    if (certPath && !dto.cert_password) {
+      throw new BadRequestException('Informe a senha do certificado ao enviar um novo arquivo .pfx');
+    }
+    if (certPath && dto.cert_password) {
+      this.verifySicoobPfx(certPath, dto.cert_password);
+    } else if (!certPath && dto.cert_password && existing?.sicoob_cert_path) {
+      this.verifySicoobPfx(existing.sicoob_cert_path, dto.cert_password);
     }
 
     const billing = this.billingColumns(dto);
@@ -320,6 +333,37 @@ export class GatewaysService {
     }
 
     return gateways;
+  }
+
+  async getAccountsByType(slug: string) {
+    const schema = `provix_isp_${slug}`;
+    const accountRows = await this.dataSource.query(
+      `
+      SELECT id, gateway, apelido, is_default
+      FROM \`${schema}\`.gateway_configs
+      WHERE active = 1
+      ORDER BY gateway ASC, is_default DESC, id ASC
+    `,
+    );
+
+    const accountsByType: Record<
+      string,
+      { id: number; apelido: string | null; is_default: boolean }[]
+    > = {};
+
+    for (const row of accountRows) {
+      const key = row.gateway as string;
+      if (!accountsByType[key]) {
+        accountsByType[key] = [];
+      }
+      accountsByType[key].push({
+        id: row.id,
+        apelido: row.apelido,
+        is_default: !!row.is_default,
+      });
+    }
+
+    return accountsByType;
   }
 
   async generateCharge(

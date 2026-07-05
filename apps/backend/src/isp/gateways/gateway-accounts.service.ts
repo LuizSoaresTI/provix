@@ -1,0 +1,698 @@
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { InjectDataSource } from '@nestjs/typeorm';
+import { DataSource } from 'typeorm';
+import * as fs from 'fs';
+import * as path from 'path';
+import { getCertsDir } from '../../common/paths';
+import { encrypt } from '../../common/utils/crypto.util';
+import { verifyPfxPassword } from '../../common/utils/verify-pfx.util';
+import {
+  CreateGatewayAccountDto,
+  GatewayAccountType,
+} from './dto/create-gateway-account.dto';
+import { UpdateGatewayAccountDto } from './dto/update-gateway-account.dto';
+
+type GatewayAccountRow = {
+  id: number;
+  gateway: GatewayAccountType;
+  apelido: string | null;
+  sandbox: number;
+  active: number;
+  is_default: number;
+  client_id: string;
+  client_secret: string;
+  pix_key: string | null;
+  pix_cert_path: string | null;
+  sicoob_cert_path: string | null;
+  sicoob_cert_password: string | null;
+  sicoob_numero_cooperativa: string | null;
+  sicoob_numero_conta: string | null;
+  sicoob_conta_cedente: string | null;
+  sicoob_numero_contrato_cobranca: string | null;
+  sicoob_pix_key: string | null;
+  auto_boleto: number;
+  auto_boleto_months: number;
+  block_days_after_due: number;
+  fine_percent?: number;
+  daily_interest_percent?: number;
+  created_at: Date;
+  updated_at: Date;
+};
+
+@Injectable()
+export class GatewayAccountsService {
+  constructor(@InjectDataSource() private dataSource: DataSource) {}
+
+  private schema(slug: string): string {
+    return `provix_isp_${slug}`;
+  }
+
+  private async columnExists(slug: string, column: string): Promise<boolean> {
+    const schema = this.schema(slug);
+    const rows = await this.dataSource.query(
+      `
+      SELECT 1 FROM information_schema.COLUMNS
+      WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'gateway_configs' AND COLUMN_NAME = ?
+      LIMIT 1
+    `,
+      [schema, column],
+    );
+    return rows.length > 0;
+  }
+
+  private billingValues(
+    dto: CreateGatewayAccountDto | UpdateGatewayAccountDto,
+    defaults?: GatewayAccountRow,
+  ): { auto_boleto: number; auto_boleto_months: number; block_days_after_due: number } {
+    return {
+      auto_boleto:
+        dto.auto_boleto !== undefined
+          ? dto.auto_boleto
+            ? 1
+            : 0
+          : defaults?.auto_boleto ?? 0,
+      auto_boleto_months:
+        dto.auto_boleto_months !== undefined
+          ? dto.auto_boleto_months === 12
+            ? 12
+            : 6
+          : defaults?.auto_boleto_months ?? 6,
+      block_days_after_due:
+        dto.block_days_after_due !== undefined
+          ? dto.block_days_after_due
+          : defaults?.block_days_after_due ?? 1,
+    };
+  }
+
+  private validateCreateFields(dto: CreateGatewayAccountDto, hasCertFile: boolean): void {
+    switch (dto.gateway) {
+      case 'efi':
+        if (!dto.client_id?.trim()) {
+          throw new BadRequestException('client_id e obrigatorio para conta Efi');
+        }
+        if (!dto.client_secret?.trim()) {
+          throw new BadRequestException('client_secret e obrigatorio para conta Efi');
+        }
+        break;
+      case 'asaas':
+        if (!dto.api_key?.trim()) {
+          throw new BadRequestException('api_key e obrigatoria para conta Asaas');
+        }
+        break;
+      case 'sicoob':
+        if (!dto.client_id?.trim()) {
+          throw new BadRequestException('client_id e obrigatorio para conta Sicoob');
+        }
+        if (!dto.numero_cooperativa?.trim()) {
+          throw new BadRequestException('numero_cooperativa e obrigatorio para conta Sicoob');
+        }
+        if (!dto.numero_conta?.trim()) {
+          throw new BadRequestException('numero_conta e obrigatorio para conta Sicoob');
+        }
+        if (!dto.sicoob_conta_cedente?.trim()) {
+          throw new BadRequestException('sicoob_conta_cedente e obrigatorio para conta Sicoob');
+        }
+        if (!dto.pix_key?.trim()) {
+          throw new BadRequestException('pix_key e obrigatoria para conta Sicoob');
+        }
+        if (!hasCertFile) {
+          throw new BadRequestException('Certificado Sicoob (.pfx) obrigatorio na criacao da conta');
+        }
+        if (!dto.cert_password?.trim()) {
+          throw new BadRequestException('Senha do certificado Sicoob e obrigatoria na criacao da conta');
+        }
+        break;
+      case 'internal':
+        if (!dto.pix_key?.trim()) {
+          throw new BadRequestException('pix_key e obrigatoria para conta Internal');
+        }
+        break;
+      default:
+        throw new BadRequestException('Tipo de gateway invalido');
+    }
+  }
+
+  private mapListRow(row: {
+    id: number;
+    gateway: string;
+    apelido: string | null;
+    sandbox: number;
+    active: number;
+    is_default: number;
+    created_at: Date;
+    updated_at: Date;
+  }) {
+    return {
+      id: row.id,
+      gateway: row.gateway,
+      apelido: row.apelido,
+      sandbox: !!row.sandbox,
+      active: !!row.active,
+      is_default: !!row.is_default,
+      created_at: row.created_at,
+      updated_at: row.updated_at,
+    };
+  }
+
+  private mapDetailRow(row: GatewayAccountRow) {
+    const base = {
+      id: row.id,
+      gateway: row.gateway,
+      apelido: row.apelido,
+      sandbox: !!row.sandbox,
+      active: !!row.active,
+      is_default: !!row.is_default,
+      auto_boleto: !!row.auto_boleto,
+      auto_boleto_months: row.auto_boleto_months,
+      block_days_after_due: row.block_days_after_due,
+      created_at: row.created_at,
+      updated_at: row.updated_at,
+    };
+
+    if (row.gateway === 'efi') {
+      return {
+        ...base,
+        client_id: row.client_id,
+        pix_key: row.pix_key,
+        pix_cert_path: row.pix_cert_path,
+        cert_configured: !!(row.pix_cert_path && row.pix_cert_path !== ''),
+      };
+    }
+
+    if (row.gateway === 'asaas') {
+      return {
+        ...base,
+        api_key_preview:
+          row.client_secret && row.client_secret.length > 8
+            ? `${row.client_secret.substring(0, 8)}...`
+            : row.client_secret
+              ? '********'
+              : null,
+      };
+    }
+
+    if (row.gateway === 'sicoob') {
+      return {
+        ...base,
+        client_id: row.client_id,
+        sicoob_numero_cooperativa: row.sicoob_numero_cooperativa,
+        sicoob_numero_conta: row.sicoob_numero_conta,
+        sicoob_conta_cedente: row.sicoob_conta_cedente,
+        sicoob_numero_contrato_cobranca: row.sicoob_numero_contrato_cobranca,
+        sicoob_pix_key: row.sicoob_pix_key,
+        sicoob_cert_path: row.sicoob_cert_path,
+        cert_configured: !!(row.sicoob_cert_path && row.sicoob_cert_path !== ''),
+        fine_percent: row.fine_percent ?? null,
+        daily_interest_percent: row.daily_interest_percent ?? null,
+      };
+    }
+
+    return {
+      ...base,
+      pix_key: row.pix_key,
+      fine_percent: row.fine_percent ?? null,
+      daily_interest_percent: row.daily_interest_percent ?? null,
+    };
+  }
+
+  private async findAccountRow(slug: string, id: number): Promise<GatewayAccountRow> {
+    const schema = this.schema(slug);
+    const hasFine = await this.columnExists(slug, 'fine_percent');
+    const hasDaily = await this.columnExists(slug, 'daily_interest_percent');
+
+    const fineCols = hasFine ? ', fine_percent' : '';
+    const dailyCols = hasDaily ? ', daily_interest_percent' : '';
+
+    const [row] = await this.dataSource.query(
+      `
+      SELECT id, gateway, apelido, sandbox, active, is_default,
+             client_id, client_secret, pix_key, pix_cert_path,
+             sicoob_cert_path, sicoob_cert_password,
+             sicoob_numero_cooperativa, sicoob_numero_conta, sicoob_conta_cedente,
+             sicoob_numero_contrato_cobranca, sicoob_pix_key,
+             auto_boleto, auto_boleto_months, block_days_after_due,
+             created_at, updated_at
+             ${fineCols}${dailyCols}
+      FROM \`${schema}\`.gateway_configs
+      WHERE id = ?
+      LIMIT 1
+    `,
+      [id],
+    );
+
+    if (!row) {
+      throw new NotFoundException('Conta portadora nao encontrada');
+    }
+
+    return row;
+  }
+
+  async listAccounts(slug: string, type?: string) {
+    const schema = this.schema(slug);
+    const params: string[] = [];
+    let typeFilter = '';
+
+    if (type) {
+      if (!['efi', 'asaas', 'sicoob', 'internal'].includes(type)) {
+        throw new BadRequestException('Filtro type invalido');
+      }
+      typeFilter = ' AND gateway = ?';
+      params.push(type);
+    }
+
+    const rows = await this.dataSource.query(
+      `
+      SELECT id, gateway, apelido, sandbox, active, is_default, created_at, updated_at
+      FROM \`${schema}\`.gateway_configs
+      WHERE 1=1${typeFilter}
+      ORDER BY gateway ASC, is_default DESC, id ASC
+    `,
+      params,
+    );
+
+    return rows.map((row: GatewayAccountRow) => this.mapListRow(row));
+  }
+
+  async getAccount(slug: string, id: number) {
+    const row = await this.findAccountRow(slug, id);
+    return this.mapDetailRow(row);
+  }
+
+  async createAccount(
+    slug: string,
+    dto: CreateGatewayAccountDto,
+    certFile?: Express.Multer.File,
+  ) {
+    this.validateCreateFields(dto, !!certFile);
+
+    const schema = this.schema(slug);
+    const billing = this.billingValues(dto);
+    const active = dto.active === undefined ? 1 : dto.active ? 1 : 0;
+
+    const [countRow] = await this.dataSource.query(
+      `SELECT COUNT(*) AS total FROM \`${schema}\`.gateway_configs WHERE gateway = ?`,
+      [dto.gateway],
+    );
+    const isDefault = Number(countRow.total) === 0 ? 1 : 0;
+
+    let certPath: string | null = null;
+    if (certFile) {
+      const certDir = getCertsDir(slug);
+      const prefix = dto.gateway === 'sicoob' ? 'sicoob_cert' : 'efi_cert';
+      const ext = dto.gateway === 'sicoob' ? 'pfx' : 'p12';
+      certPath = path.join(certDir, `${prefix}_${Date.now()}.${ext}`);
+      fs.writeFileSync(certPath, certFile.buffer);
+    }
+
+    if (dto.gateway === 'sicoob' && certPath && dto.cert_password) {
+      verifyPfxPassword(certPath, dto.cert_password);
+    }
+
+    const hasFine = await this.columnExists(slug, 'fine_percent');
+    const hasDaily = await this.columnExists(slug, 'daily_interest_percent');
+
+    if (dto.gateway === 'efi') {
+      const cols = [
+        'gateway',
+        'apelido',
+        'sandbox',
+        'client_id',
+        'client_secret',
+        'pix_key',
+        'pix_cert_path',
+        'auto_boleto',
+        'auto_boleto_months',
+        'block_days_after_due',
+        'active',
+        'is_default',
+      ];
+      const vals = [
+        'efi',
+        dto.apelido.trim(),
+        dto.sandbox ? 1 : 0,
+        dto.client_id!.trim(),
+        dto.client_secret!.trim(),
+        dto.pix_key?.trim() || null,
+        certPath,
+        billing.auto_boleto,
+        billing.auto_boleto_months,
+        billing.block_days_after_due,
+        active,
+        isDefault,
+      ];
+      const result = await this.dataSource.query(
+        `INSERT INTO \`${schema}\`.gateway_configs (${cols.map((c) => `\`${c}\``).join(', ')})
+         VALUES (${cols.map(() => '?').join(', ')})`,
+        vals,
+      );
+      return this.getAccount(slug, result.insertId);
+    }
+
+    if (dto.gateway === 'asaas') {
+      const result = await this.dataSource.query(
+        `
+        INSERT INTO \`${schema}\`.gateway_configs
+          (gateway, apelido, sandbox, client_id, client_secret,
+           auto_boleto, auto_boleto_months, block_days_after_due, active, is_default)
+        VALUES ('asaas', ?, ?, 'asaas', ?, ?, ?, ?, ?, ?)
+      `,
+        [
+          dto.apelido.trim(),
+          dto.sandbox ? 1 : 0,
+          dto.api_key!.trim(),
+          billing.auto_boleto,
+          billing.auto_boleto_months,
+          billing.block_days_after_due,
+          active,
+          isDefault,
+        ],
+      );
+      return this.getAccount(slug, result.insertId);
+    }
+
+    if (dto.gateway === 'sicoob') {
+      const certPasswordEncrypted = encrypt(dto.cert_password!.trim());
+      const cols = [
+        'gateway',
+        'apelido',
+        'sandbox',
+        'client_id',
+        'client_secret',
+        'sicoob_cert_path',
+        'sicoob_cert_password',
+        'sicoob_numero_cooperativa',
+        'sicoob_numero_conta',
+        'sicoob_conta_cedente',
+        'sicoob_numero_contrato_cobranca',
+        'sicoob_pix_key',
+        'auto_boleto',
+        'auto_boleto_months',
+        'block_days_after_due',
+        'active',
+        'is_default',
+      ];
+      const vals = [
+        'sicoob',
+        dto.apelido.trim(),
+        dto.sandbox ? 1 : 0,
+        dto.client_id!.trim(),
+        'sicoob',
+        certPath,
+        certPasswordEncrypted,
+        dto.numero_cooperativa!.trim(),
+        dto.numero_conta!.trim(),
+        dto.sicoob_conta_cedente!.trim(),
+        dto.sicoob_numero_contrato_cobranca?.trim() || null,
+        dto.pix_key!.trim(),
+        billing.auto_boleto,
+        billing.auto_boleto_months,
+        billing.block_days_after_due,
+        active,
+        isDefault,
+      ];
+      if (hasFine) {
+        cols.push('fine_percent');
+        vals.push(dto.fine_percent ?? 2.0);
+      }
+      if (hasDaily) {
+        cols.push('daily_interest_percent');
+        vals.push(dto.daily_interest_percent ?? 0.033);
+      }
+      const result = await this.dataSource.query(
+        `INSERT INTO \`${schema}\`.gateway_configs (${cols.map((c) => `\`${c}\``).join(', ')})
+         VALUES (${cols.map(() => '?').join(', ')})`,
+        vals,
+      );
+      return this.getAccount(slug, result.insertId);
+    }
+
+    const cols = [
+      'gateway',
+      'apelido',
+      'sandbox',
+      'client_id',
+      'client_secret',
+      'pix_key',
+      'auto_boleto',
+      'auto_boleto_months',
+      'block_days_after_due',
+      'active',
+      'is_default',
+    ];
+    const vals = [
+      'internal',
+      dto.apelido.trim(),
+      dto.sandbox ? 1 : 0,
+      'internal',
+      'internal',
+      dto.pix_key!.trim(),
+      billing.auto_boleto,
+      billing.auto_boleto_months,
+      billing.block_days_after_due,
+      active,
+      isDefault,
+    ];
+    if (hasFine) {
+      cols.push('fine_percent');
+      vals.push(dto.fine_percent ?? 2.0);
+    }
+    if (hasDaily) {
+      cols.push('daily_interest_percent');
+      vals.push(dto.daily_interest_percent ?? 0.033);
+    }
+    const result = await this.dataSource.query(
+      `INSERT INTO \`${schema}\`.gateway_configs (${cols.map((c) => `\`${c}\``).join(', ')})
+       VALUES (${cols.map(() => '?').join(', ')})`,
+      vals,
+    );
+    return this.getAccount(slug, result.insertId);
+  }
+
+  async updateAccount(
+    slug: string,
+    id: number,
+    dto: UpdateGatewayAccountDto,
+    certFile?: Express.Multer.File,
+  ) {
+    const existing = await this.findAccountRow(slug, id);
+    const schema = this.schema(slug);
+    const billing = this.billingValues(dto, existing);
+
+    let certPath: string | null = null;
+    if (certFile) {
+      const certDir = getCertsDir(slug);
+      if (existing.gateway === 'sicoob') {
+        certPath = path.join(certDir, `sicoob_cert_${Date.now()}.pfx`);
+      } else if (existing.gateway === 'efi') {
+        certPath = path.join(certDir, `efi_cert_${Date.now()}.p12`);
+      } else {
+        throw new BadRequestException('Upload de certificado nao suportado para este tipo de conta');
+      }
+      fs.writeFileSync(certPath, certFile.buffer);
+    }
+
+    if (existing.gateway === 'sicoob') {
+      if (certPath && !dto.cert_password?.trim()) {
+        throw new BadRequestException('Informe a senha do certificado ao enviar um novo arquivo .pfx');
+      }
+      if (certPath && dto.cert_password) {
+        verifyPfxPassword(certPath, dto.cert_password);
+      } else if (!certPath && dto.cert_password?.trim() && existing.sicoob_cert_path) {
+        verifyPfxPassword(existing.sicoob_cert_path, dto.cert_password);
+      }
+    }
+
+    const updates: string[] = ['updated_at = NOW()'];
+    const params: unknown[] = [];
+
+    if (dto.apelido !== undefined) {
+      updates.push('apelido = ?');
+      params.push(dto.apelido.trim());
+    }
+    if (dto.sandbox !== undefined) {
+      updates.push('sandbox = ?');
+      params.push(dto.sandbox ? 1 : 0);
+    }
+    if (dto.active !== undefined) {
+      updates.push('active = ?');
+      params.push(dto.active ? 1 : 0);
+    }
+
+    updates.push('auto_boleto = ?', 'auto_boleto_months = ?', 'block_days_after_due = ?');
+    params.push(billing.auto_boleto, billing.auto_boleto_months, billing.block_days_after_due);
+
+    if (existing.gateway === 'efi') {
+      if (dto.client_id !== undefined) {
+        updates.push('client_id = ?');
+        params.push(dto.client_id.trim());
+      }
+      if (dto.client_secret?.trim()) {
+        updates.push('client_secret = ?');
+        params.push(dto.client_secret.trim());
+      }
+      if (dto.pix_key !== undefined) {
+        updates.push('pix_key = ?');
+        params.push(dto.pix_key?.trim() || null);
+      }
+      if (certPath) {
+        updates.push('pix_cert_path = ?');
+        params.push(certPath);
+      }
+    } else if (existing.gateway === 'asaas') {
+      if (dto.api_key?.trim()) {
+        updates.push('client_secret = ?');
+        params.push(dto.api_key.trim());
+      }
+    } else if (existing.gateway === 'sicoob') {
+      if (dto.client_id !== undefined) {
+        updates.push('client_id = ?');
+        params.push(dto.client_id.trim());
+      }
+      if (dto.numero_cooperativa !== undefined) {
+        updates.push('sicoob_numero_cooperativa = ?');
+        params.push(dto.numero_cooperativa.trim());
+      }
+      if (dto.numero_conta !== undefined) {
+        updates.push('sicoob_numero_conta = ?');
+        params.push(dto.numero_conta.trim());
+      }
+      if (dto.sicoob_conta_cedente !== undefined) {
+        updates.push('sicoob_conta_cedente = ?');
+        params.push(dto.sicoob_conta_cedente.trim());
+      }
+      if (dto.sicoob_numero_contrato_cobranca !== undefined) {
+        updates.push('sicoob_numero_contrato_cobranca = ?');
+        params.push(dto.sicoob_numero_contrato_cobranca?.trim() || null);
+      }
+      if (dto.pix_key !== undefined) {
+        updates.push('sicoob_pix_key = ?');
+        params.push(dto.pix_key.trim());
+      }
+      if (certPath) {
+        updates.push('sicoob_cert_path = ?');
+        params.push(certPath);
+      }
+      if (dto.cert_password?.trim()) {
+        updates.push('sicoob_cert_password = ?');
+        params.push(encrypt(dto.cert_password.trim()));
+      }
+      if (dto.fine_percent !== undefined && (await this.columnExists(slug, 'fine_percent'))) {
+        updates.push('fine_percent = ?');
+        params.push(dto.fine_percent);
+      }
+      if (
+        dto.daily_interest_percent !== undefined &&
+        (await this.columnExists(slug, 'daily_interest_percent'))
+      ) {
+        updates.push('daily_interest_percent = ?');
+        params.push(dto.daily_interest_percent);
+      }
+    } else if (existing.gateway === 'internal') {
+      if (dto.pix_key !== undefined) {
+        updates.push('pix_key = ?');
+        params.push(dto.pix_key.trim());
+      }
+      if (dto.fine_percent !== undefined && (await this.columnExists(slug, 'fine_percent'))) {
+        updates.push('fine_percent = ?');
+        params.push(dto.fine_percent);
+      }
+      if (
+        dto.daily_interest_percent !== undefined &&
+        (await this.columnExists(slug, 'daily_interest_percent'))
+      ) {
+        updates.push('daily_interest_percent = ?');
+        params.push(dto.daily_interest_percent);
+      }
+    }
+
+    params.push(id);
+    await this.dataSource.query(
+      `UPDATE \`${schema}\`.gateway_configs SET ${updates.join(', ')} WHERE id = ?`,
+      params,
+    );
+
+    return this.getAccount(slug, id);
+  }
+
+  async setDefault(slug: string, id: number) {
+    const account = await this.findAccountRow(slug, id);
+    if (!account.active) {
+      throw new BadRequestException('Nao e possivel definir como padrao uma conta inativa');
+    }
+
+    const schema = this.schema(slug);
+    const queryRunner = this.dataSource.createQueryRunner();
+    await queryRunner.connect();
+    await queryRunner.startTransaction();
+
+    try {
+      await queryRunner.query(
+        `
+        UPDATE \`${schema}\`.gateway_configs
+        SET is_default = 0, updated_at = NOW()
+        WHERE gateway = ? AND id != ?
+      `,
+        [account.gateway, id],
+      );
+      await queryRunner.query(
+        `
+        UPDATE \`${schema}\`.gateway_configs
+        SET is_default = 1, updated_at = NOW()
+        WHERE id = ?
+      `,
+        [id],
+      );
+      await queryRunner.commitTransaction();
+    } catch (err) {
+      await queryRunner.rollbackTransaction();
+      throw err;
+    } finally {
+      await queryRunner.release();
+    }
+
+    return this.getAccount(slug, id);
+  }
+
+  async toggleActive(slug: string, id: number) {
+    const account = await this.findAccountRow(slug, id);
+    const schema = this.schema(slug);
+    const newActive = account.active ? 0 : 1;
+
+    await this.dataSource.query(
+      `
+      UPDATE \`${schema}\`.gateway_configs
+      SET active = ?, updated_at = NOW()
+      WHERE id = ?
+    `,
+      [newActive, id],
+    );
+
+    let warning: string | null = null;
+    if (account.active && account.is_default) {
+      const [contractsResult, invoicesResult] = await Promise.all([
+        this.dataSource.query(
+          `SELECT COUNT(*) AS total FROM \`${schema}\`.contracts WHERE payment_account_id = ?`,
+          [id],
+        ),
+        this.dataSource.query(
+          `SELECT COUNT(*) AS total FROM \`${schema}\`.invoices WHERE payment_account_id = ?`,
+          [id],
+        ),
+      ]);
+      const contractsCount = Number(contractsResult[0]?.total ?? 0);
+      const invoicesCount = Number(invoicesResult[0]?.total ?? 0);
+      if (contractsCount > 0 || invoicesCount > 0) {
+        warning =
+          `Esta conta era padrao do tipo ${account.gateway} e possui ` +
+          `${contractsCount} contrato(s) e ${invoicesCount} fatura(s) com payment_account_id apontando para ela.`;
+      }
+    }
+
+    const updated = await this.getAccount(slug, id);
+    return warning ? { ...updated, warning } : updated;
+  }
+}
