@@ -224,6 +224,12 @@ export class InvoicesService {
     return { updated: pending.length };
   }
 
+  /**
+   * API Publica v1 — allow-list de colunas de fatura (lista e detalhe base).
+   * Revisao: 2026-07-05 — pix_qrcode_image/gateway_charge_id apenas em fluxo PIX interno.
+   * Expostos: id, contract_id, client_id, reference_month, amount, discount, fine,
+   * interest, total, status, due_date, paid_at, payment_method, gateway, created_at, pix_qrcode
+   */
   private invoicePublicSelect() {
     return `
       i.id, i.contract_id, i.client_id, i.reference_month, i.amount, i.discount,

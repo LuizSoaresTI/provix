@@ -57,6 +57,61 @@ export class ClientsService {
     return { data, total, page, limit, totalPages };
   }
 
+  /**
+   * API Publica v1 — allow-list de colunas (lista).
+   * Revisao: 2026-07-05 — ao adicionar coluna em clients, avaliar se entra aqui.
+   * Expostos: id, name, cpf_cnpj, person_type?, email, phone, whatsapp, status,
+   * address_city, address_state, address_zip, created_at
+   */
+  private clientPublicListColumns(hasPersonType: boolean): string {
+    return hasPersonType
+      ? `
+      c.id, c.name, c.cpf_cnpj, c.person_type, c.email, c.phone, c.whatsapp,
+      c.status, c.address_city, c.address_state, c.address_zip, c.created_at
+    `
+      : `
+      c.id, c.name, c.cpf_cnpj, c.email, c.phone, c.whatsapp,
+      c.status, c.address_city, c.address_state, c.address_zip, c.created_at
+    `;
+  }
+
+  /**
+   * API Publica v1 — allow-list de colunas (detalhe / POST / PATCH response).
+   * Revisao: 2026-07-05 — nunca SELECT *; campos internos ficam fora da query.
+   * Expostos: id, name, cpf_cnpj, person_type?, email, phone, whatsapp, birth_date,
+   * status, endereco completo (sem lat/lng/ibge), address_zone?, notes, created_at
+   * Omitidos: asaas_customer_id, created_by, ie_indicador, nfcom_automatica,
+   * address_lat, address_lng, address_ibge_code, updated_at
+   */
+  private async clientPublicDetailColumns(schema: string): Promise<string> {
+    const hasPersonType = await this.clientColumnExists(schema, 'person_type');
+    const hasAddressZone = await this.clientColumnExists(schema, 'address_zone');
+
+    const parts = [
+      'c.id',
+      'c.name',
+      'c.cpf_cnpj',
+      ...(hasPersonType ? ['c.person_type'] : []),
+      'c.email',
+      'c.phone',
+      'c.whatsapp',
+      'c.birth_date',
+      'c.status',
+      'c.address_street',
+      'c.address_number',
+      'c.address_complement',
+      'c.address_neighborhood',
+      'c.address_city',
+      'c.address_state',
+      ...(hasAddressZone ? ['c.address_zone'] : []),
+      'c.address_zip',
+      'c.notes',
+      'c.created_at',
+    ];
+
+    return parts.join(', ');
+  }
+
   async findAllPublic(
     providerSlug: string,
     filters?: {
@@ -73,15 +128,7 @@ export class ClientsService {
     const offset = (page - 1) * limit;
     const hasPersonType = await this.clientColumnExists(schema, 'person_type');
 
-    const listColumns = hasPersonType
-      ? `
-      c.id, c.name, c.cpf_cnpj, c.person_type, c.email, c.phone, c.whatsapp,
-      c.status, c.address_city, c.address_state, c.address_zip, c.created_at
-    `
-      : `
-      c.id, c.name, c.cpf_cnpj, c.email, c.phone, c.whatsapp,
-      c.status, c.address_city, c.address_state, c.address_zip, c.created_at
-    `;
+    const listColumns = this.clientPublicListColumns(hasPersonType);
 
     let join = '';
     let where = 'WHERE 1=1';
@@ -129,6 +176,22 @@ export class ClientsService {
     const totalPages = Math.ceil(total / limit);
 
     return { data, total, page, limit, totalPages };
+  }
+
+  async findOnePublic(providerSlug: string, id: number | string) {
+    const schema = `provix_isp_${providerSlug}`;
+    const detailColumns = await this.clientPublicDetailColumns(schema);
+    const [client] = await this.dataSource.query(
+      `
+      SELECT ${detailColumns}
+      FROM \`${schema}\`.\`clients\` c
+      WHERE c.id = ?
+      LIMIT 1
+    `,
+      [id],
+    );
+    if (!client) throw new NotFoundException('Cliente não encontrado');
+    return client;
   }
 
   async findOne(providerSlug: string, id: number | string) {

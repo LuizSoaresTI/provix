@@ -84,7 +84,7 @@ export class PublicClientsController {
     @Param('id') id: string,
   ) {
     try {
-      const client = await this.clientsService.findOne(providerSlug, id);
+      const client = await this.clientsService.findOnePublic(providerSlug, id);
       return sanitizeClientDetail(client);
     } catch (error) {
       throw error;
@@ -99,11 +99,12 @@ export class PublicClientsController {
   ) {
     try {
       const createdBy = `api:${apiKey.keyId}`;
-      const client = await this.clientsService.create(
+      const created = await this.clientsService.create(
         providerSlug,
         toCreateClientDto(dto),
         createdBy,
       );
+      const client = await this.clientsService.findOnePublic(providerSlug, created.id);
       return sanitizeClientDetail(client);
     } catch (error) {
       throw error;
@@ -117,11 +118,12 @@ export class PublicClientsController {
     @Body() dto: PublicUpdateClientDto,
   ) {
     try {
-      const client = await this.clientsService.update(
+      await this.clientsService.update(
         providerSlug,
         id as unknown as number,
         toUpdateClientDto(dto),
       );
+      const client = await this.clientsService.findOnePublic(providerSlug, id);
       return sanitizeClientDetail(client);
     } catch (error) {
       throw error;

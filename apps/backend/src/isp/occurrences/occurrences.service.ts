@@ -205,6 +205,7 @@ export class OccurrencesService {
     const limit = filters?.limit || 20;
     const offset = (page - 1) * limit;
 
+    /** API Publica v1 — allow-list (lista). Revisao: 2026-07-05 */
     const columns = `
       o.id, o.number, o.contract_id, o.type, o.title, o.description,
       o.status, o.opened_by, o.opened_at, o.closed_at, o.resolution
@@ -246,6 +247,7 @@ export class OccurrencesService {
 
   async findOnePublic(slug: string, id: number | string) {
     const s = this.schema(slug);
+    // API Publica v1 — allow-list (detalhe). Revisao: 2026-07-05
     const [occ] = await this.dataSource.query(
       `
       SELECT

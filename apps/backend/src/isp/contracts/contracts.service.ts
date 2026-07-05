@@ -340,6 +340,12 @@ export class ContractsService {
     );
   }
 
+  /**
+   * API Publica v1 — allow-list de colunas de contrato.
+   * Revisao: 2026-07-05 — omitidos: pppoe_password, portal_password_hash, mikrotik_sync_error, etc.
+   * Expostos: id, type, status, start_date, end_date, price, due_day, pppoe_username,
+   * ip_address, service_plan_id, pop_id, mikrotik_synced, created_at, notes
+   */
   private contractPublicSelect(schema: string) {
     return `
       co.id, co.type, co.status, co.start_date, co.end_date, co.price, co.due_day,
