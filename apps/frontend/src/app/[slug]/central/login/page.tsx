@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { Loader2 } from 'lucide-react';
 import { getPortalProviderInfo, portalLogin } from '@/lib/portal-api';
-import { assetUrl, formatCpfCnpj, setPortalSession } from '@/lib/portal-utils';
+import { assetUrl, formatCpfCnpj, formatPortalContactPhone, portalContactTelHref, setPortalSession } from '@/lib/portal-utils';
 
 export default function PortalLoginPage() {
   const { slug } = useParams<{ slug: string }>();
@@ -37,7 +37,9 @@ export default function PortalLoginPage() {
     }
   };
 
-  const contact = provider?.whatsapp || provider?.phone;
+  const contactRaw = provider?.whatsapp || provider?.phone;
+  const contact = formatPortalContactPhone(contactRaw);
+  const contactTel = portalContactTelHref(contactRaw);
 
   return (
     <div className="mx-auto flex min-h-screen w-full max-w-[400px] flex-col justify-center px-4 py-8">
@@ -47,10 +49,10 @@ export default function PortalLoginPage() {
             <img
               src={assetUrl(provider.logo_url) || ''}
               alt={provider.trade_name}
-              className="mx-auto mb-3 h-14 w-14 rounded-xl object-contain"
+              className="mx-auto mb-4 h-24 w-auto max-w-[220px] rounded-xl object-contain"
             />
           ) : (
-            <div className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-xl bg-[#DC2626] text-xl font-bold text-white">
+            <div className="mx-auto mb-4 flex h-24 w-24 items-center justify-center rounded-xl bg-[#DC2626] text-3xl font-bold text-white">
               {(provider?.trade_name || slug || 'P').slice(0, 1).toUpperCase()}
             </div>
           )}
@@ -109,7 +111,14 @@ export default function PortalLoginPage() {
           <p className="mt-6 text-center text-xs text-gray-500">
             Problemas para acessar?
             <br />
-            Entre em contato: {contact}
+            Entre em contato:{' '}
+            {contactTel ? (
+              <a href={contactTel} className="text-[#DC2626] hover:underline">
+                {contact}
+              </a>
+            ) : (
+              contact
+            )}
           </p>
         )}
       </div>

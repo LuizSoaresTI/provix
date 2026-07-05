@@ -45,7 +45,7 @@ export default function PortalHeader() {
         {providerLogo ? (
           <img
             src={providerLogo}
-            style={{ height: '32px', width: 'auto' }}
+            style={{ height: '44px', width: 'auto', maxWidth: '160px', objectFit: 'contain' }}
             alt={providerName}
           />
         ) : (

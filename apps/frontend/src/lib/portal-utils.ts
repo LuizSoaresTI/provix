@@ -22,6 +22,24 @@ export function clearPortalSession(slug: string) {
   document.cookie = `provix_portal_${slug}=; path=/${slug}/central; max-age=0`;
 }
 
+export function formatPortalContactPhone(value?: string | null): string {
+  if (!value?.trim()) return '';
+  const digits = value.replace(/\D/g, '');
+  if (digits.length === 11) {
+    return `(${digits.slice(0, 2)}) ${digits.slice(2, 7)}-${digits.slice(7)}`;
+  }
+  if (digits.length === 10) {
+    return `(${digits.slice(0, 2)}) ${digits.slice(2, 6)}-${digits.slice(6)}`;
+  }
+  return value.trim();
+}
+
+export function portalContactTelHref(value?: string | null): string | null {
+  if (!value?.trim()) return null;
+  const digits = value.replace(/\D/g, '');
+  return digits ? `tel:+55${digits}` : null;
+}
+
 export function formatCpfCnpj(value: string) {
   const digits = value.replace(/\D/g, '').slice(0, 14);
   if (digits.length <= 11) {
@@ -79,6 +97,31 @@ export function invoiceStatusLabel(status: string) {
     cancelled: 'Cancelada',
   };
   return map[status] || status;
+}
+
+export function invoiceStatusStyle(status: string): {
+  background: string;
+  color: string;
+  border: string;
+} {
+  if (status === 'paid') {
+    return { background: '#dcfce7', color: '#16a34a', border: '0.5px solid #86efac' };
+  }
+  if (status === 'overdue') {
+    return { background: '#fef2f2', color: '#DC2626', border: '0.5px solid #fca5a5' };
+  }
+  if (status === 'cancelled') {
+    return { background: '#f3f4f6', color: '#6b7280', border: '0.5px solid #d1d5db' };
+  }
+  return { background: '#fefce8', color: '#ca8a04', border: '0.5px solid #fde047' };
+}
+
+export function isPayableInvoiceStatus(status: string) {
+  return status === 'pending' || status === 'overdue';
+}
+
+export function isVisiblePortalInvoice(status: string) {
+  return isPayableInvoiceStatus(status) || status === 'paid';
 }
 
 export function connectionLabel(status: string) {

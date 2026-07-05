@@ -6,7 +6,7 @@ import PortalPixModal from '@/components/portal/PortalPixModal';
 import PortalBoletoModal from '@/components/portal/PortalBoletoModal';
 import PortalReceiptModal from '@/components/portal/PortalReceiptModal';
 import { usePortal } from '@/components/portal/PortalContext';
-import { fmtDate, fmtMoneyPlain, fmtMonthYear } from '@/lib/portal-utils';
+import { fmtDate, fmtMoneyPlain, fmtMonthYear, invoiceStatusLabel, invoiceStatusStyle, isPayableInvoiceStatus, isVisiblePortalInvoice } from '@/lib/portal-utils';
 
 function openPayModal(
   invoice: any,
@@ -20,22 +20,6 @@ function openPayModal(
   }
 }
 
-function invoiceStatusStyle(status: string): React.CSSProperties {
-  if (status === 'paid') {
-    return { background: '#dcfce7', color: '#16a34a', border: '0.5px solid #86efac' };
-  }
-  if (status === 'overdue') {
-    return { background: '#fef2f2', color: '#DC2626', border: '0.5px solid #fca5a5' };
-  }
-  return { background: '#fefce8', color: '#ca8a04', border: '0.5px solid #fde047' };
-}
-
-function invoiceStatusText(status: string) {
-  if (status === 'paid') return 'Pago';
-  if (status === 'overdue') return 'Vencida';
-  return 'Pendente';
-}
-
 export default function PortalInvoicesContent() {
   const searchParams = useSearchParams();
   const { data } = usePortal();
@@ -43,7 +27,9 @@ export default function PortalInvoicesContent() {
   const [boletoInvoice, setBoletoInvoice] = useState<any>(null);
   const [receiptId, setReceiptId] = useState<number | null>(null);
 
-  const invoices = data?.all_invoices || data?.invoices || [];
+  const invoices = (data?.all_invoices || data?.invoices || []).filter((inv: any) =>
+    isVisiblePortalInvoice(String(inv?.status || '')),
+  );
 
   useEffect(() => {
     const id = searchParams.get('receipt');
@@ -124,29 +110,45 @@ export default function PortalInvoicesContent() {
                         ...invoiceStatusStyle(inv.status),
                       }}
                     >
-                      {invoiceStatusText(inv.status)}
+                      {invoiceStatusLabel(inv.status)}
                     </span>
                   </td>
                   <td style={{ padding: '10px' }}>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        inv.status === 'paid'
-                          ? setReceiptId(inv.id)
-                          : openPayModal(inv, setPixInvoice, setBoletoInvoice)
-                      }
-                      style={{
-                        background: '#f8f9fa',
-                        border: '0.5px solid #e5e7eb',
-                        color: '#374151',
-                        padding: '4px 10px',
-                        borderRadius: '6px',
-                        fontSize: '11px',
-                        cursor: 'pointer',
-                      }}
-                    >
-                      {inv.status === 'paid' ? 'Comprovante' : 'Pagar'}
-                    </button>
+                    {inv.status === 'paid' ? (
+                      <button
+                        type="button"
+                        onClick={() => setReceiptId(inv.id)}
+                        style={{
+                          background: '#f8f9fa',
+                          border: '0.5px solid #e5e7eb',
+                          color: '#374151',
+                          padding: '4px 10px',
+                          borderRadius: '6px',
+                          fontSize: '11px',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        Comprovante
+                      </button>
+                    ) : isPayableInvoiceStatus(inv.status) ? (
+                      <button
+                        type="button"
+                        onClick={() => openPayModal(inv, setPixInvoice, setBoletoInvoice)}
+                        style={{
+                          background: '#f8f9fa',
+                          border: '0.5px solid #e5e7eb',
+                          color: '#374151',
+                          padding: '4px 10px',
+                          borderRadius: '6px',
+                          fontSize: '11px',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        Pagar
+                      </button>
+                    ) : (
+                      <span style={{ color: '#9ca3af', fontSize: '11px' }}>—</span>
+                    )}
                   </td>
                 </tr>
               ))}
