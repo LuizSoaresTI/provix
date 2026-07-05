@@ -65,6 +65,7 @@ const configItems: Array<{
   { href: '/configuracoes/planos', label: 'Planos de Servico' },
   { href: '/configuracoes/gateway', label: 'Gateway de Pagamento' },
   { href: '/configuracoes/portadores', label: 'Contas Portadoras' },
+  { href: '/configuracoes/api-keys', label: 'Chaves de API' },
   {
     href: '/configuracoes/nfcom',
     label: 'Fiscal NFCom',
