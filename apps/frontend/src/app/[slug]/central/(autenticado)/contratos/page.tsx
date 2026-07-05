@@ -41,7 +41,6 @@ export default function ContratosPage() {
   const { slug } = useParams<{ slug: string }>();
   const [contracts, setContracts] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
-  const [showPassword, setShowPassword] = useState<Record<number, boolean>>({});
 
   useEffect(() => {
     if (!slug) return;
@@ -49,10 +48,6 @@ export default function ContratosPage() {
       .then(({ data }) => setContracts(data))
       .finally(() => setLoading(false));
   }, [slug]);
-
-  const togglePassword = (contractId: number) => {
-    setShowPassword((prev) => ({ ...prev, [contractId]: !prev[contractId] }));
-  };
 
   if (loading) {
     return (
@@ -244,51 +239,6 @@ export default function ContratosPage() {
                       >
                         {ct.pppoe_username || '—'}
                       </span>
-                    </div>
-
-                    <div
-                      style={{
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        alignItems: 'center',
-                      }}
-                    >
-                      <span style={{ color: '#6b7280', fontSize: '12px' }}>Senha</span>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                        <span
-                          style={{
-                            fontFamily: 'monospace',
-                            fontSize: '13px',
-                            color: '#111',
-                            fontWeight: 500,
-                            background: '#fff',
-                            padding: '3px 10px',
-                            borderRadius: '6px',
-                            border: '0.5px solid #e5e7eb',
-                            minWidth: '80px',
-                            textAlign: 'center',
-                          }}
-                        >
-                          {showPassword[ct.id] ? ct.pppoe_password : '••••••••'}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => togglePassword(ct.id)}
-                          style={{
-                            background: 'none',
-                            border: 'none',
-                            cursor: 'pointer',
-                            color: '#9ca3af',
-                            padding: '4px',
-                          }}
-                        >
-                          <i
-                            className={`ti ${showPassword[ct.id] ? 'ti-eye-off' : 'ti-eye'}`}
-                            style={{ fontSize: '14px' }}
-                            aria-hidden="true"
-                          />
-                        </button>
-                      </div>
                     </div>
                   </div>
                 </div>

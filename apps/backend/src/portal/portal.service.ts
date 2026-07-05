@@ -84,7 +84,6 @@ export class PortalService {
         ct.id               AS contract_id,
         ct.status           AS contract_status,
         ct.pppoe_username,
-        ct.pppoe_password,
         ct.due_day,
         sp.name             AS plan_name,
         sp.download_mbps    AS download_speed,
@@ -137,7 +136,7 @@ export class PortalService {
         pix_qrcode, pix_qrcode_image,
         boleto_barcode, boleto_link, boleto_pdf
       FROM \`${s}\`.invoices
-      WHERE contract_id = ?
+      WHERE contract_id = ? AND status IN ('pending', 'overdue', 'paid')
       ORDER BY due_date DESC
       LIMIT 12
     `,
@@ -155,7 +154,7 @@ export class PortalService {
       FROM \`${s}\`.invoices i
       JOIN \`${s}\`.contracts ct ON ct.id = i.contract_id
       JOIN \`${s}\`.service_plans sp ON sp.id = ct.service_plan_id
-      WHERE ct.client_id = ?
+      WHERE ct.client_id = ? AND i.status IN ('pending', 'overdue', 'paid')
       ORDER BY i.due_date DESC
       LIMIT 24
     `,
@@ -219,7 +218,6 @@ export class PortalService {
         ct.status,
         ct.type,
         ct.pppoe_username,
-        ct.pppoe_password,
         ct.due_day,
         ct.start_date,
         ct.gateway,
