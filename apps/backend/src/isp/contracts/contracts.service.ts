@@ -19,6 +19,7 @@ import { EfiService } from '../gateways/efi/efi.service';
 import { AsaasService } from '../gateways/asaas/asaas.service';
 import { GatewaysService } from '../gateways/gateways.service';
 import {
+  assertActivePaymentAccountForContract,
   assertPaymentAccountActive,
   assertSingleActiveAccountOrThrow,
   resolvePaymentAccount,
@@ -382,7 +383,17 @@ export class ContractsService {
     this.validateDiciAccessFields(dto.accessMedium, dto.accessTechnology);
 
     let gateway = dto.gateway || null;
-    if (!gateway) {
+    let paymentAccountId: number | null = null;
+
+    if (dto.paymentAccountId != null) {
+      const resolved = await assertActivePaymentAccountForContract(
+        this.dataSource,
+        providerSlug,
+        dto.paymentAccountId,
+      );
+      gateway = resolved.gateway;
+      paymentAccountId = resolved.accountId;
+    } else if (!gateway) {
       const configured = await this.gatewaysService.getConfigured(providerSlug);
       if (configured.length === 1) {
         gateway = configured[0].value;
@@ -391,7 +402,7 @@ export class ContractsService {
 
     try {
       const result = await this.dataSource.query(
-        `INSERT INTO \`${schema}\`.\`contracts\` (type, client_id, service_plan_id, pop_id, nas_id, pppoe_username, pppoe_password, mac_address, price, portador, gateway, payment_method, payment_type, due_day, start_date, end_date, installation_address, billing_address, notes, access_medium, access_technology, status, status_changed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'inactive', NOW())`,
+        `INSERT INTO \`${schema}\`.\`contracts\` (type, client_id, service_plan_id, pop_id, nas_id, pppoe_username, pppoe_password, mac_address, price, portador, gateway, payment_account_id, payment_method, payment_type, due_day, start_date, end_date, installation_address, billing_address, notes, access_medium, access_technology, status, status_changed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'inactive', NOW())`,
         [
           dto.type,
           dto.clientId,
@@ -404,6 +415,7 @@ export class ContractsService {
           dto.price,
           dto.portador || null,
           gateway,
+          paymentAccountId,
           dto.paymentMethod,
           dto.paymentType || dto.paymentMethod,
           dto.dueDay,
@@ -519,7 +531,18 @@ export class ContractsService {
     if (dto.deviceAccessPort !== undefined) { fields.push('device_access_port = ?'); values.push(dto.deviceAccessPort); }
     if (dto.popId !== undefined) { fields.push('pop_id = ?'); values.push(dto.popId || null); }
     if (dto.nasId !== undefined) { fields.push('nas_id = ?'); values.push(dto.nasId || null); }
-    if (dto.gateway !== undefined) { fields.push('gateway = ?'); values.push(dto.gateway || null); }
+    if (dto.paymentAccountId !== undefined) {
+      const resolved = await assertActivePaymentAccountForContract(
+        this.dataSource,
+        providerSlug,
+        dto.paymentAccountId,
+      );
+      fields.push('payment_account_id = ?', 'gateway = ?');
+      values.push(resolved.accountId, resolved.gateway);
+    } else if (dto.gateway !== undefined) {
+      fields.push('gateway = ?');
+      values.push(dto.gateway || null);
+    }
     if (dto.paymentType !== undefined) {
       fields.push('payment_type = ?');
       values.push(dto.paymentType || null);

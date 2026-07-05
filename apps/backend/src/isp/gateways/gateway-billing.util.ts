@@ -122,3 +122,23 @@ export async function assertPaymentAccountActive(
     );
   }
 }
+
+/** Valida conta para vinculo em contrato (existe, schema do provider, active=1) e retorna gateway coerente. */
+export async function assertActivePaymentAccountForContract(
+  dataSource: DataSource,
+  slug: string,
+  accountId: number,
+): Promise<ResolvedPaymentAccount> {
+  const account = await loadGatewayAccountById(dataSource, slug, accountId);
+  if (!account.active) {
+    throw new BadRequestException(
+      'A conta portadora selecionada esta inativa. Escolha uma conta ativa ou reative a conta em Portadores.',
+    );
+  }
+  const gateway = account.gateway as GatewayChargeType;
+  const allowed: GatewayChargeType[] = ['efi', 'asaas', 'sicoob', 'internal'];
+  if (!allowed.includes(gateway)) {
+    throw new BadRequestException('Tipo de gateway invalido na conta portadora');
+  }
+  return { accountId: account.id, gateway };
+}

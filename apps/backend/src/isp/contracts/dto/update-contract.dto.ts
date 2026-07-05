@@ -10,6 +10,7 @@ export class UpdateContractDto {
   @IsOptional() @IsInt() @Type(() => Number) popId?: number;
   @IsOptional() @IsInt() @Type(() => Number) nasId?: number;
   @IsOptional() @IsEnum(['efi', 'asaas', 'internal', 'sicoob']) gateway?: string;
+  @IsOptional() @IsInt() @Type(() => Number) paymentAccountId?: number;
   @IsOptional() @IsEnum(['boleto', 'carne']) paymentType?: string;
   @IsOptional() @IsNumber() @Min(0) @Type(() => Number) price?: number;
   @IsOptional() @IsNumber() @Min(1) @Max(31) @Type(() => Number) dueDay?: number;

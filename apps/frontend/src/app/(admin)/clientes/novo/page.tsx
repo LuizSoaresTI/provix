@@ -13,9 +13,9 @@ import {
   type PersonType,
 } from '@/lib/client-dici';
 import { getServicePlans, getPops } from '@/lib/isp-api';
-import { getConfiguredGateways } from '@/lib/api';
 import api from '@/lib/api';
 import ContractDiciFields from '@/components/contracts/ContractDiciFields';
+import PaymentAccountSelect, { usePaymentAccountSelection } from '@/components/contracts/PaymentAccountSelect';
 import type { AccessMedium } from '@/lib/contract-dici';
 
 export default function NovoClientePage() {
@@ -24,7 +24,12 @@ export default function NovoClientePage() {
   const [plans, setPlans] = useState<any[]>([]);
   const [pops, setPops] = useState<any[]>([]);
   const [nasList, setNasList] = useState<any[]>([]);
-  const [gateways, setGateways] = useState<any[]>([]);
+
+  const {
+    value: paymentAccountId,
+    setValue: setPaymentAccountId,
+    loading: paymentAccountsLoading,
+  } = usePaymentAccountSelection(null, null);
 
   // Client fields
   const [client, setClient] = useState({
@@ -58,7 +63,6 @@ export default function NovoClientePage() {
     pppoePassword: '',
     macAddress: '',
     price: 0,
-    gateway: '',
     paymentMethod: 'boleto',
     dueDay: 10,
     startDate: new Date().toISOString().split('T')[0],
@@ -83,13 +87,6 @@ export default function NovoClientePage() {
   useEffect(() => {
     getServicePlans().then(r => setPlans(r.data)).catch(() => {});
     api.get('/isp/pops').then(r => setPops(r.data)).catch(() => {});
-    getConfiguredGateways().then(r => {
-      const list = r.data || [];
-      setGateways(list);
-      if (list.length === 1) {
-        setContract(c => (c.gateway ? c : { ...c, gateway: list[0].value }));
-      }
-    }).catch(() => {});
   }, []);
 
   const handlePopChange = async (popId: string) => {
@@ -170,6 +167,9 @@ export default function NovoClientePage() {
       if (contract.accessMedium && contract.accessTechnology) {
         contractData.accessMedium = contract.accessMedium;
         contractData.accessTechnology = contract.accessTechnology;
+      }
+      if (paymentAccountId) {
+        contractData.paymentAccountId = Number(paymentAccountId);
       }
 
       await api.post('/isp/contracts', contractData);
@@ -286,7 +286,21 @@ export default function NovoClientePage() {
             <div><label className="block text-sm font-medium mb-1">Senha PPPoE *</label><input required value={contract.pppoePassword} onChange={e => setContract({...contract, pppoePassword: e.target.value})} className={inp} /></div>
             <div><label className="block text-sm font-medium mb-1">MAC Address</label><input value={contract.macAddress} onChange={e => setContract({...contract, macAddress: e.target.value})} placeholder="AA:BB:CC:DD:EE:FF" className={inp} /></div>
             <div><label className="block text-sm font-medium mb-1">Valor (R$)</label><input type="number" step="0.01" min="0" value={contract.price || ''} placeholder="0,00" onChange={e => setContract({...contract, price: +e.target.value})} className={inp} /></div>
-            <div><label className="block text-sm font-medium mb-1">Portador</label><select value={contract.gateway} onChange={e => setContract({...contract, gateway: e.target.value})} className={inp}><option value="">Selecionar gateway</option>{gateways.map(g => <option key={g.value} value={g.value}>{g.label}</option>)}</select></div>
+            <div>
+              <label className="block text-sm font-medium mb-1">Portador</label>
+              {paymentAccountsLoading ? (
+                <div className="flex items-center gap-2 py-2 text-sm text-gray-500">
+                  <Loader2 size={14} className="animate-spin" />
+                  Carregando contas...
+                </div>
+              ) : (
+                <PaymentAccountSelect
+                  value={paymentAccountId}
+                  onChange={setPaymentAccountId}
+                  className={inp}
+                />
+              )}
+            </div>
             <div><label className="block text-sm font-medium mb-1">Pagamento</label>
               <div className="flex gap-2 mt-1">{['boleto', 'carne'].map(m => <button key={m} type="button" onClick={() => setContract({...contract, paymentMethod: m})} className={`px-3 py-1.5 rounded text-xs font-medium ${contract.paymentMethod === m ? 'bg-[#DC2626] text-white' : 'border border-gray-200 dark:border-gray-700'}`}>{m === 'boleto' ? 'Boleto' : 'Carnê'}</button>)}</div>
             </div>

@@ -336,6 +336,7 @@ export default function ContractDetailPage() {
               <ContractGatewayFields
                 contractId={contractId as string}
                 gateway={contract.gateway}
+                paymentAccountId={contract.payment_account_id}
                 onSaved={load}
               />
             </div>
