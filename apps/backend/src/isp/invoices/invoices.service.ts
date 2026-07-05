@@ -164,18 +164,22 @@ export class InvoicesService {
 
     const isAutomatic = logContext?.isAutomatic;
     const userLabel = logContext?.userName || 'Sistema';
-    await this.activityLogsService.log(providerSlug, {
-      clientId: inv.client_id,
-      contractId: inv.contract_id,
-      application: 'provix',
-      userId: logContext?.userId,
-      userName: userLabel,
-      relatedObject: `Fatura #${String(id).slice(0, 8)}`,
-      action: isAutomatic
-        ? `Fatura baixada — Baixa automatica via gateway`
-        : `Fatura baixada — Baixa manual por ${userLabel}`,
-      ipAddress: logContext?.ipAddress,
-    });
+    try {
+      await this.activityLogsService.log(providerSlug, {
+        clientId: inv.client_id,
+        contractId: inv.contract_id,
+        application: 'provix',
+        userId: logContext?.userId,
+        userName: userLabel,
+        relatedObject: `Fatura #${String(id).slice(0, 8)}`,
+        action: isAutomatic
+          ? `Fatura baixada — Baixa automatica via gateway`
+          : `Fatura baixada — Baixa manual por ${userLabel}`,
+        ipAddress: logContext?.ipAddress,
+      });
+    } catch (logError: any) {
+      console.error('[ActivityLog] Falha ao registrar log de auditoria:', logError?.message);
+    }
 
     try {
       await this.paymentPromisesService.fulfillByInvoice(providerSlug, id);
@@ -218,5 +222,78 @@ export class InvoicesService {
       await this.dataSource.query(`UPDATE \`${schema}\`.\`invoices\` SET status = 'overdue', fine = ?, interest = ?, total = ? WHERE id = ?`, [+fine.toFixed(2), +interest.toFixed(2), +total.toFixed(2), inv.id]);
     }
     return { updated: pending.length };
+  }
+
+  private invoicePublicSelect() {
+    return `
+      i.id, i.contract_id, i.client_id, i.reference_month, i.amount, i.discount,
+      i.fine, i.interest, i.total, i.status, i.due_date, i.paid_at,
+      i.payment_method, i.gateway, i.created_at, i.pix_qrcode
+    `;
+  }
+
+  async findAllPublicByClient(
+    providerSlug: string,
+    clientId: string,
+    filters?: { status?: string; page?: number; limit?: number },
+  ) {
+    const schema = `provix_isp_${providerSlug}`;
+    const page = filters?.page || 1;
+    const limit = filters?.limit || 20;
+    const offset = (page - 1) * limit;
+
+    let where = 'WHERE i.client_id = ?';
+    const params: any[] = [clientId];
+
+    if (filters?.status) {
+      where += ' AND i.status = ?';
+      params.push(filters.status);
+    }
+
+    const data = await this.dataSource.query(
+      `
+      SELECT ${this.invoicePublicSelect()}
+      FROM \`${schema}\`.\`invoices\` i
+      ${where}
+      ORDER BY i.due_date DESC
+      LIMIT ? OFFSET ?
+    `,
+      [...params, limit, offset],
+    );
+
+    return data;
+  }
+
+  async findOnePublic(providerSlug: string, id: number | string) {
+    const schema = `provix_isp_${providerSlug}`;
+    const [inv] = await this.dataSource.query(
+      `
+      SELECT ${this.invoicePublicSelect()}
+      FROM \`${schema}\`.\`invoices\` i
+      WHERE i.id = ?
+      LIMIT 1
+    `,
+      [id],
+    );
+    if (!inv) throw new NotFoundException('Fatura não encontrada');
+    return inv;
+  }
+
+  async findOnePublicWithPixImage(providerSlug: string, id: number | string) {
+    const schema = `provix_isp_${providerSlug}`;
+    const [inv] = await this.dataSource.query(
+      `
+      SELECT
+        ${this.invoicePublicSelect()},
+        i.pix_qrcode_image,
+        i.gateway_charge_id
+      FROM \`${schema}\`.\`invoices\` i
+      WHERE i.id = ?
+      LIMIT 1
+    `,
+      [id],
+    );
+    if (!inv) throw new NotFoundException('Fatura não encontrada');
+    return inv;
   }
 }

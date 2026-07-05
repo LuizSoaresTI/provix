@@ -71,6 +71,14 @@ export const saveInternalConfig = (data: {
   daily_interest_percent?: number;
 }) => api.post('/isp/gateways/internal/config', data);
 
+export const getApiKeys = () => api.get('/isp/api-keys');
+
+export const generateApiKey = (name: string) =>
+  api.post('/isp/api-keys', { name });
+
+export const revokeApiKey = (id: number) =>
+  api.delete(`/isp/api-keys/${id}`);
+
 export const getCompanySettings = () => api.get('/isp/company/settings');
 
 export const saveCompanySettings = (data: Record<string, unknown>) =>
@@ -89,6 +97,9 @@ export const generateHybridBoleto = (clientId: string, invoiceId: string | numbe
 
 export const getClientBilling = (clientId: string, contractId?: string) =>
   api.get(`/isp/clients/${clientId}/billing${contractId ? `?contract_id=${contractId}` : ''}`);
+
+export const getClientBillingInvoice = (clientId: string, invoiceId: string | number) =>
+  api.get(`/isp/clients/${clientId}/billing/${invoiceId}`);
 
 export const generateClientPix = (
   clientId: string,

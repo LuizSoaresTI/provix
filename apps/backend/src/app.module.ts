@@ -41,6 +41,8 @@ import { AnatelModule } from './isp/anatel/anatel.module';
 import { StockModule } from './isp/stock/stock.module';
 import { ComodatoModule } from './isp/comodato/comodato.module';
 import { HealthModule } from './health/health.module';
+import { PublicApiModule } from './public-api/public-api.module';
+import { IspApiKeysModule } from './isp/api-keys/isp-api-keys.module';
 
 @Module({
   imports: [
@@ -103,6 +105,8 @@ import { HealthModule } from './health/health.module';
     StockModule,
     ComodatoModule,
     HealthModule,
+    PublicApiModule,
+    IspApiKeysModule,
   ],
 })
 export class AppModule {}

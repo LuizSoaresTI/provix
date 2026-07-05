@@ -20,6 +20,21 @@ export class ClientsService {
     return this.inferPersonType(dto.cpfCnpj);
   }
 
+  private async clientColumnExists(schema: string, column: string): Promise<boolean> {
+    const [row] = await this.dataSource.query(
+      `
+      SELECT 1 AS found
+      FROM information_schema.COLUMNS
+      WHERE TABLE_SCHEMA = ?
+        AND TABLE_NAME = 'clients'
+        AND COLUMN_NAME = ?
+      LIMIT 1
+    `,
+      [schema, column],
+    );
+    return !!row;
+  }
+
   async findAll(providerSlug: string, filters?: { search?: string; status?: string; page?: number; limit?: number }) {
     const schema = `provix_isp_${providerSlug}`;
     const page = filters?.page || 1;
@@ -37,6 +52,80 @@ export class ClientsService {
     const total = countResult.total;
 
     const data = await this.dataSource.query(`SELECT * FROM \`${schema}\`.\`clients\` c ${where} ORDER BY c.created_at DESC LIMIT ? OFFSET ?`, [...params, limit, offset]);
+    const totalPages = Math.ceil(total / limit);
+
+    return { data, total, page, limit, totalPages };
+  }
+
+  async findAllPublic(
+    providerSlug: string,
+    filters?: {
+      search?: string;
+      status?: string;
+      personType?: string;
+      page?: number;
+      limit?: number;
+    },
+  ) {
+    const schema = `provix_isp_${providerSlug}`;
+    const page = filters?.page || 1;
+    const limit = filters?.limit || 20;
+    const offset = (page - 1) * limit;
+    const hasPersonType = await this.clientColumnExists(schema, 'person_type');
+
+    const listColumns = hasPersonType
+      ? `
+      c.id, c.name, c.cpf_cnpj, c.person_type, c.email, c.phone, c.whatsapp,
+      c.status, c.address_city, c.address_state, c.address_zip, c.created_at
+    `
+      : `
+      c.id, c.name, c.cpf_cnpj, c.email, c.phone, c.whatsapp,
+      c.status, c.address_city, c.address_state, c.address_zip, c.created_at
+    `;
+
+    let join = '';
+    let where = 'WHERE 1=1';
+    const params: any[] = [];
+
+    if (filters?.status) {
+      where += ' AND c.status = ?';
+      params.push(filters.status);
+    } else {
+      where += " AND c.status != 'cancelled'";
+    }
+
+    if (filters?.personType) {
+      if (!hasPersonType) {
+        throw new BadRequestException('Filtro person_type indisponivel neste provedor');
+      }
+      where += ' AND c.person_type = ?';
+      params.push(filters.personType);
+    }
+
+    if (filters?.search) {
+      join = `LEFT JOIN \`${schema}\`.\`contracts\` ct ON ct.client_id = c.id`;
+      where += ' AND (c.name LIKE ? OR c.email LIKE ? OR c.cpf_cnpj LIKE ? OR ct.pppoe_username LIKE ?)';
+      const like = `%${filters.search}%`;
+      params.push(like, like, like, like);
+    }
+
+    const fromClause = `\`${schema}\`.\`clients\` c ${join}`;
+
+    const countSql = filters?.search
+      ? `SELECT COUNT(DISTINCT c.id) AS total FROM ${fromClause} ${where}`
+      : `SELECT COUNT(*) AS total FROM ${fromClause} ${where}`;
+
+    const [countResult] = await this.dataSource.query(countSql, params);
+    const total = Number(countResult.total);
+
+    const dataSql = `
+      SELECT DISTINCT ${listColumns}
+      FROM ${fromClause}
+      ${where}
+      ORDER BY c.created_at DESC
+      LIMIT ? OFFSET ?
+    `;
+    const data = await this.dataSource.query(dataSql, [...params, limit, offset]);
     const totalPages = Math.ceil(total / limit);
 
     return { data, total, page, limit, totalPages };

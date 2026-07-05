@@ -189,4 +189,75 @@ export class OccurrencesService {
 
     return { message: 'Ocorrência atualizada' };
   }
+
+  async findAllPublic(
+    slug: string,
+    filters?: {
+      contractId?: string;
+      clientId?: string;
+      status?: string;
+      page?: number;
+      limit?: number;
+    },
+  ) {
+    const s = this.schema(slug);
+    const page = filters?.page || 1;
+    const limit = filters?.limit || 20;
+    const offset = (page - 1) * limit;
+
+    const columns = `
+      o.id, o.number, o.contract_id, o.type, o.title, o.description,
+      o.status, o.opened_by, o.opened_at, o.closed_at, o.resolution
+    `;
+
+    let join = '';
+    let where = 'WHERE 1=1';
+    const params: any[] = [];
+
+    if (filters?.clientId) {
+      join = `INNER JOIN \`${s}\`.\`contracts\` ct ON ct.id = o.contract_id`;
+      where += ' AND ct.client_id = ?';
+      params.push(filters.clientId);
+    }
+
+    if (filters?.contractId) {
+      where += ' AND o.contract_id = ?';
+      params.push(filters.contractId);
+    }
+
+    if (filters?.status) {
+      where += ' AND o.status = ?';
+      params.push(filters.status);
+    }
+
+    const fromClause = `\`${s}\`.\`occurrences\` o ${join}`;
+
+    return this.dataSource.query(
+      `
+      SELECT ${columns}
+      FROM ${fromClause}
+      ${where}
+      ORDER BY o.opened_at DESC
+      LIMIT ? OFFSET ?
+    `,
+      [...params, limit, offset],
+    );
+  }
+
+  async findOnePublic(slug: string, id: number | string) {
+    const s = this.schema(slug);
+    const [occ] = await this.dataSource.query(
+      `
+      SELECT
+        o.id, o.number, o.contract_id, o.type, o.title, o.description,
+        o.status, o.opened_by, o.opened_at, o.closed_at, o.resolution
+      FROM \`${s}\`.\`occurrences\` o
+      WHERE o.id = ?
+      LIMIT 1
+    `,
+      [id],
+    );
+    if (!occ) throw new NotFoundException('Ocorrência não encontrada');
+    return occ;
+  }
 }
