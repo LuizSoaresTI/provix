@@ -6,6 +6,12 @@ import { SicoobService } from '../gateways/sicoob/sicoob.service';
 import { EfiService } from '../gateways/efi/efi.service';
 import { AsaasService } from '../gateways/asaas/asaas.service';
 import { IspCompanyService } from '../company/isp-company.service';
+import {
+  assertPaymentAccountActive,
+  assertSingleActiveAccountOrThrow,
+  resolvePaymentAccount,
+  ResolvedPaymentAccount,
+} from '../gateways/gateway-billing.util';
 
 export type CarneParcela = {
   numero: number;
@@ -86,7 +92,7 @@ export class CarneService {
     const [contract] = await this.dataSource.query(
       `
       SELECT
-        ct.id, ct.client_id, ct.due_day, ct.gateway, ct.pppoe_username,
+        ct.id, ct.client_id, ct.due_day, ct.gateway, ct.payment_account_id, ct.pppoe_username,
         sp.price AS monthly_amount, sp.name AS plan_name,
         cl.name AS client_name, cl.cpf_cnpj AS client_document,
         cl.address_street AS client_address,
@@ -137,32 +143,42 @@ export class CarneService {
     return parcelas;
   }
 
-  private resolveContractGateway(contract: { gateway?: string | null }): string {
-    const gw = String(contract.gateway || '').trim();
-    if (['sicoob', 'efi', 'asaas', 'internal'].includes(gw)) return gw;
-    return 'internal';
+  private async resolveContractAccount(
+    slug: string,
+    contract: { payment_account_id?: number | null; gateway?: string | null },
+  ): Promise<ResolvedPaymentAccount> {
+    const resolved = await resolvePaymentAccount(
+      this.dataSource,
+      slug,
+      contract.payment_account_id,
+      contract.gateway,
+    );
+    await assertSingleActiveAccountOrThrow(this.dataSource, slug, resolved.gateway);
+    await assertPaymentAccountActive(this.dataSource, slug, resolved.accountId);
+    return resolved;
   }
 
   private async generateCarneCharge(
     slug: string,
     invoiceId: number,
-    gateway: string,
+    account: ResolvedPaymentAccount,
     amount: number,
   ): Promise<void> {
     const id = String(invoiceId);
-    if (gateway === 'sicoob') {
-      await this.sicoobService.generateBoleto(slug, id);
+    const accountId = account.accountId;
+    if (account.gateway === 'sicoob') {
+      await this.sicoobService.generateBoleto(slug, id, accountId);
       return;
     }
-    if (gateway === 'efi') {
-      await this.efiService.generateBoleto(slug, id);
+    if (account.gateway === 'efi') {
+      await this.efiService.generateBoleto(slug, id, accountId);
       return;
     }
-    if (gateway === 'asaas') {
-      await this.asaasService.generateBoleto(slug, id);
+    if (account.gateway === 'asaas') {
+      await this.asaasService.generateBoleto(slug, id, accountId);
       return;
     }
-    await this.internalBillingService.generatePix(slug, id, amount);
+    await this.internalBillingService.generatePix(slug, id, amount, accountId);
   }
 
   async previewCarne(
@@ -172,12 +188,22 @@ export class CarneService {
     activationDate?: Date,
   ) {
     const contract = await this.getContractData(slug, contractId);
-    const contractGateway = this.resolveContractGateway(contract);
+    const resolved = await resolvePaymentAccount(
+      this.dataSource,
+      slug,
+      contract.payment_account_id,
+      contract.gateway,
+    );
 
-    if (contractGateway === 'internal') {
-      const config = await this.internalBillingService.getConfig(slug);
+    if (resolved.gateway === 'internal') {
+      const config = await this.internalBillingService.getConfigById(slug, resolved.accountId).catch(
+        () => null,
+      );
       if (!config) {
-        throw new BadRequestException('Cobranca Interna nao configurada para este provedor');
+        const legacy = await this.internalBillingService.getConfig(slug);
+        if (!legacy) {
+          throw new BadRequestException('Cobranca Interna nao configurada para este provedor');
+        }
       }
     }
 
@@ -250,8 +276,8 @@ export class CarneService {
   ) {
     const preview = await this.previewCarne(slug, contractId, months, activationDate);
     const contract = await this.getContractData(slug, contractId);
-    const contractGateway = this.resolveContractGateway(contract);
-    const paymentMethod = contractGateway === 'internal' ? 'pix' : 'boleto';
+    const account = await this.resolveContractAccount(slug, contract);
+    const paymentMethod = account.gateway === 'internal' ? 'pix' : 'boleto';
     const invoiceIds: number[] = [];
 
     for (const parcela of preview.parcelas) {
@@ -262,8 +288,8 @@ export class CarneService {
         `
         INSERT INTO \`provix_isp_${slug}\`.invoices
           (contract_id, client_id, reference_month, amount, discount, fine, interest,
-           total, status, due_date, gateway, payment_method)
-        VALUES (?, ?, ?, ?, 0, 0, 0, ?, 'pending', ?, ?, ?)
+           total, status, due_date, gateway, payment_account_id, payment_method)
+        VALUES (?, ?, ?, ?, 0, 0, 0, ?, 'pending', ?, ?, ?, ?)
       `,
         [
           contractId,
@@ -272,7 +298,8 @@ export class CarneService {
           parcela.amount,
           parcela.amount,
           parcela.due_date,
-          contractGateway,
+          account.gateway,
+          account.accountId,
           paymentMethod,
         ],
       );
@@ -281,7 +308,7 @@ export class CarneService {
       invoiceIds.push(invoiceId);
 
       try {
-        await this.generateCarneCharge(slug, invoiceId, contractGateway, parcela.amount);
+        await this.generateCarneCharge(slug, invoiceId, account, parcela.amount);
       } catch {
         // Erro em uma parcela nao interrompe as demais
       }

@@ -18,6 +18,32 @@ export class EfiService {
     return config;
   }
 
+  async getConfigById(slug: string, accountId: number) {
+    const [config] = await this.dataSource.query(
+      `
+      SELECT id, gateway, sandbox, client_id, client_secret, pix_key, pix_cert_path, active
+      FROM \`provix_isp_${slug}\`.gateway_configs
+      WHERE id = ?
+      LIMIT 1
+    `,
+      [accountId],
+    );
+    if (!config) {
+      throw new BadRequestException('Conta portadora Efi nao encontrada para este provedor');
+    }
+    if (config.gateway !== 'efi') {
+      throw new BadRequestException('Conta portadora informada nao e do tipo Efi');
+    }
+    return config;
+  }
+
+  private async resolveConfig(slug: string, accountId?: number) {
+    if (accountId != null) {
+      return this.getConfigById(slug, accountId);
+    }
+    return this.getConfig(slug);
+  }
+
   private getEfiInstance(config: any) {
     try {
       const EfiPay = require('sdk-typescript-apis-efi');
@@ -58,8 +84,8 @@ export class EfiService {
     return invoice;
   }
 
-  async generatePix(slug: string, invoiceId: string): Promise<any> {
-    const config = await this.getConfig(slug);
+  async generatePix(slug: string, invoiceId: string, accountId?: number): Promise<any> {
+    const config = await this.resolveConfig(slug, accountId);
     const invoice = await this.getInvoiceData(slug, invoiceId);
     const efi = this.getEfiInstance(config);
 
@@ -85,13 +111,14 @@ export class EfiService {
     await this.dataSource.query(`
       UPDATE \`provix_isp_${slug}\`.invoices SET
         gateway = 'efi',
+        payment_account_id = ?,
         gateway_charge_id = ?,
         payment_method = 'pix',
         pix_qrcode = ?,
         pix_qrcode_image = ?,
         updated_at = NOW()
       WHERE id = ?
-    `, [pixResponse.txid, qrCodeResponse.qrcode, qrCodeResponse.imagemQrcode, invoiceId]);
+    `, [config.id, pixResponse.txid, qrCodeResponse.qrcode, qrCodeResponse.imagemQrcode, invoiceId]);
 
     return {
       txid: pixResponse.txid,
@@ -101,8 +128,8 @@ export class EfiService {
     };
   }
 
-  async generateBoleto(slug: string, invoiceId: string): Promise<any> {
-    const config = await this.getConfig(slug);
+  async generateBoleto(slug: string, invoiceId: string, accountId?: number): Promise<any> {
+    const config = await this.resolveConfig(slug, accountId);
     const invoice = await this.getInvoiceData(slug, invoiceId);
     const efi = this.getEfiInstance(config);
 
@@ -152,6 +179,7 @@ export class EfiService {
     await this.dataSource.query(`
       UPDATE \`provix_isp_${slug}\`.invoices SET
         gateway = 'efi',
+        payment_account_id = ?,
         gateway_charge_id = ?,
         payment_method = 'boleto',
         boleto_barcode = ?,
@@ -162,6 +190,7 @@ export class EfiService {
         updated_at = NOW()
       WHERE id = ?
     `, [
+      config.id,
       String(boletoResponse.data.charge_id),
       boletoResponse.data.barcode,
       boletoResponse.data.link,

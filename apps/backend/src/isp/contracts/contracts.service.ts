@@ -18,6 +18,11 @@ import { ActivityLogsService } from '../clients/activity-logs/activity-logs.serv
 import { EfiService } from '../gateways/efi/efi.service';
 import { AsaasService } from '../gateways/asaas/asaas.service';
 import { GatewaysService } from '../gateways/gateways.service';
+import {
+  assertPaymentAccountActive,
+  assertSingleActiveAccountOrThrow,
+  resolvePaymentAccount,
+} from '../gateways/gateway-billing.util';
 import { OnuService } from '../olt/onu.service';
 import { OccurrencesService } from '../occurrences/occurrences.service';
 import { OccurrenceServiceOrdersService } from '../occurrences/occurrence-service-orders.service';
@@ -265,9 +270,13 @@ export class ContractsService {
 
     let resolved: string | null = invoice?.gateway || null;
     if (!resolved) {
-      const configured = await this.gatewaysService.getConfigured(providerSlug);
-      if (configured.length === 1) {
-        resolved = configured[0].value;
+      try {
+        const configured = await this.gatewaysService.getConfigured(providerSlug);
+        if (configured.length === 1) {
+          resolved = configured[0].value;
+        }
+      } catch {
+        resolved = null;
       }
     }
 
@@ -314,7 +323,11 @@ export class ContractsService {
     );
     if (!contract) throw new NotFoundException('Contrato não encontrado');
     const enriched = await this.enrichGateway(providerSlug, contract);
-    enriched.dici_fiber_link = await this.hasDiciFiberLink(schema, id);
+    try {
+      enriched.dici_fiber_link = await this.hasDiciFiberLink(schema, id);
+    } catch {
+      enriched.dici_fiber_link = false;
+    }
     return enriched;
   }
 
@@ -324,6 +337,42 @@ export class ContractsService {
     return this.dataSource.query(
       `SELECT co.*, sp.name as plan_name, p.name as pop_name, ${nasName} AS nas_name FROM \`${schema}\`.\`contracts\` co LEFT JOIN \`${schema}\`.\`service_plans\` sp ON co.service_plan_id = sp.id LEFT JOIN \`${schema}\`.\`pops\` p ON co.pop_id = p.id LEFT JOIN \`${schema}\`.\`nas\` n ON co.nas_id = n.id WHERE co.client_id = ? ORDER BY co.created_at DESC`, [clientId]
     );
+  }
+
+  private contractPublicSelect(schema: string) {
+    return `
+      co.id, co.type, co.status, co.start_date, co.end_date, co.price, co.due_day,
+      co.pppoe_username, co.ip_address, co.service_plan_id, co.pop_id, co.mikrotik_synced,
+      co.created_at, co.notes
+    `;
+  }
+
+  async findByClientPublic(providerSlug: string, clientId: number | string) {
+    const schema = `provix_isp_${providerSlug}`;
+    return this.dataSource.query(
+      `
+      SELECT ${this.contractPublicSelect(schema)}
+      FROM \`${schema}\`.\`contracts\` co
+      WHERE co.client_id = ?
+      ORDER BY co.created_at DESC
+    `,
+      [clientId],
+    );
+  }
+
+  async findOnePublic(providerSlug: string, id: number | string) {
+    const schema = `provix_isp_${providerSlug}`;
+    const [contract] = await this.dataSource.query(
+      `
+      SELECT ${this.contractPublicSelect(schema)}
+      FROM \`${schema}\`.\`contracts\` co
+      WHERE co.id = ?
+      LIMIT 1
+    `,
+      [id],
+    );
+    if (!contract) throw new NotFoundException('Contrato não encontrado');
+    return contract;
   }
 
   async create(providerSlug: string, dto: CreateContractDto, userId?: string) {
@@ -566,16 +615,20 @@ export class ContractsService {
       await this.dataSource.query(`UPDATE \`${schema}\`.\`contracts\` SET mikrotik_sync_error = ? WHERE id = ?`, [e.message, contractId]);
     }
 
-    await this.activityLogsService.log(providerSlug, {
-      clientId: contract.client_id,
-      contractId,
-      application: 'provix',
-      userId: logContext?.userId,
-      userName: logContext?.userName,
-      relatedObject: `Contrato #${String(contractId).slice(0, 8)}`,
-      action: 'Contrato suspenso — profile PPPoE alterado para suspenso no Mikrotik',
-      ipAddress: logContext?.ipAddress,
-    });
+    try {
+      await this.activityLogsService.log(providerSlug, {
+        clientId: contract.client_id,
+        contractId,
+        application: 'provix',
+        userId: logContext?.userId,
+        userName: logContext?.userName,
+        relatedObject: `Contrato #${String(contractId).slice(0, 8)}`,
+        action: 'Contrato suspenso — profile PPPoE alterado para suspenso no Mikrotik',
+        ipAddress: logContext?.ipAddress,
+      });
+    } catch (logError: any) {
+      console.error('[ActivityLog] Falha ao registrar log de auditoria:', logError?.message);
+    }
 
     const updated = await this.findOne(providerSlug, contractId);
     return {
@@ -631,16 +684,20 @@ export class ContractsService {
       await this.dataSource.query(`UPDATE \`${schema}\`.\`contracts\` SET mikrotik_sync_error = ? WHERE id = ?`, [e.message, contractId]);
     }
 
-    await this.activityLogsService.log(providerSlug, {
-      clientId: contract.client_id,
-      contractId,
-      application: 'provix',
-      userId: logContext?.userId,
-      userName: logContext?.userName,
-      relatedObject: `Contrato #${String(contractId).slice(0, 8)}`,
-      action: 'Contrato reativado',
-      ipAddress: logContext?.ipAddress,
-    });
+    try {
+      await this.activityLogsService.log(providerSlug, {
+        clientId: contract.client_id,
+        contractId,
+        application: 'provix',
+        userId: logContext?.userId,
+        userName: logContext?.userName,
+        relatedObject: `Contrato #${String(contractId).slice(0, 8)}`,
+        action: 'Contrato reativado',
+        ipAddress: logContext?.ipAddress,
+      });
+    } catch (logError: any) {
+      console.error('[ActivityLog] Falha ao registrar log de auditoria:', logError?.message);
+    }
 
     const updated = await this.findOne(providerSlug, contractId);
     return {
@@ -660,17 +717,6 @@ export class ContractsService {
   ) {
     const schema = `provix_isp_${providerSlug}`;
 
-    const [gatewayConfig] = await this.dataSource.query(
-      `
-      SELECT gateway, auto_boleto, auto_boleto_months
-      FROM \`${schema}\`.gateway_configs
-      WHERE active = 1 AND auto_boleto = 1
-      LIMIT 1
-    `,
-    );
-
-    if (!gatewayConfig) return;
-
     if (userId) {
       const [user] = await this.dataSource.query(
         `SELECT role FROM \`${schema}\`.isp_users WHERE id = ? AND is_active = 1`,
@@ -681,7 +727,8 @@ export class ContractsService {
 
     const [contract] = await this.dataSource.query(
       `
-      SELECT ct.*, sp.price AS amount, sp.name AS plan_name
+      SELECT ct.id, ct.client_id, ct.due_day, ct.gateway, ct.payment_account_id,
+             sp.price AS amount, sp.name AS plan_name
       FROM \`${schema}\`.contracts ct
       JOIN \`${schema}\`.service_plans sp ON sp.id = ct.service_plan_id
       WHERE ct.id = ?
@@ -690,6 +737,37 @@ export class ContractsService {
     );
 
     if (!contract) return;
+
+    let resolved;
+    try {
+      resolved = await resolvePaymentAccount(
+        this.dataSource,
+        providerSlug,
+        contract.payment_account_id,
+        contract.gateway,
+      );
+    } catch {
+      return;
+    }
+
+    const [gatewayConfig] = await this.dataSource.query(
+      `
+      SELECT id, gateway, auto_boleto, auto_boleto_months, active
+      FROM \`${schema}\`.gateway_configs
+      WHERE id = ?
+      LIMIT 1
+    `,
+      [resolved.accountId],
+    );
+
+    if (!gatewayConfig?.auto_boleto) return;
+
+    try {
+      await assertSingleActiveAccountOrThrow(this.dataSource, providerSlug, resolved.gateway);
+      await assertPaymentAccountActive(this.dataSource, providerSlug, resolved.accountId);
+    } catch {
+      return;
+    }
 
     const months = gatewayConfig.auto_boleto_months === 12 ? 12 : 6;
     const amount = parseFloat(contract.amount || contract.price || 0);
@@ -709,20 +787,29 @@ export class ContractsService {
           `
           INSERT INTO \`${schema}\`.invoices
             (contract_id, client_id, reference_month, amount, discount, fine, interest,
-             total, status, due_date)
-          VALUES (?, ?, ?, ?, 0, 0, 0, ?, 'pending', ?)
+             total, status, due_date, gateway, payment_account_id)
+          VALUES (?, ?, ?, ?, 0, 0, 0, ?, 'pending', ?, ?, ?)
         `,
-          [contractId, contract.client_id, refMonth, amount, amount, dueDateStr],
+          [
+            contractId,
+            contract.client_id,
+            refMonth,
+            amount,
+            amount,
+            dueDateStr,
+            resolved.gateway,
+            resolved.accountId,
+          ],
         );
         const invoiceId = result.insertId;
 
-        if (gatewayConfig.gateway === 'asaas') {
-          await this.asaasService.generateBoleto(providerSlug, invoiceId);
-        } else if (gatewayConfig.gateway === 'efi') {
-          await this.efiService.generateBoleto(providerSlug, invoiceId);
+        if (resolved.gateway === 'asaas') {
+          await this.asaasService.generateBoleto(providerSlug, invoiceId, resolved.accountId);
+        } else if (resolved.gateway === 'efi') {
+          await this.efiService.generateBoleto(providerSlug, invoiceId, resolved.accountId);
         }
-      } catch (err: any) {
-        console.error(`Erro ao gerar boleto automatico fatura: ${err.message}`);
+      } catch {
+        // Erro em uma fatura nao interrompe as demais
       }
     }
   }

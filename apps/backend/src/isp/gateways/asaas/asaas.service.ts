@@ -30,6 +30,32 @@ export class AsaasService {
     return config;
   }
 
+  async getConfigById(slug: string, accountId: number) {
+    const [config] = await this.dataSource.query(
+      `
+      SELECT id, gateway, sandbox, client_id, client_secret, active
+      FROM \`provix_isp_${slug}\`.gateway_configs
+      WHERE id = ?
+      LIMIT 1
+    `,
+      [accountId],
+    );
+    if (!config) {
+      throw new BadRequestException('Conta portadora Asaas nao encontrada para este provedor');
+    }
+    if (config.gateway !== 'asaas') {
+      throw new BadRequestException('Conta portadora informada nao e do tipo Asaas');
+    }
+    return config;
+  }
+
+  private async resolveConfig(slug: string, accountId?: number) {
+    if (accountId != null) {
+      return this.getConfigById(slug, accountId);
+    }
+    return this.getConfig(slug);
+  }
+
   async getInvoiceData(slug: string, invoiceId: string) {
     const [invoice] = await this.dataSource.query(
       `
@@ -125,8 +151,8 @@ export class AsaasService {
     return customerData.id;
   }
 
-  async generatePix(slug: string, invoiceId: string): Promise<any> {
-    const config = await this.getConfig(slug);
+  async generatePix(slug: string, invoiceId: string, accountId?: number): Promise<any> {
+    const config = await this.resolveConfig(slug, accountId);
     const invoice = await this.getInvoiceData(slug, invoiceId);
     const customerId = await this.ensureAsaasCustomer(slug, invoice, config);
 
@@ -164,6 +190,7 @@ export class AsaasService {
       `
       UPDATE \`provix_isp_${slug}\`.invoices SET
         gateway = 'asaas',
+        payment_account_id = ?,
         gateway_charge_id = ?,
         payment_method = 'pix',
         pix_qrcode = ?,
@@ -172,6 +199,7 @@ export class AsaasService {
       WHERE id = ?
     `,
       [
+        config.id,
         payData.id,
         qrData.payload || null,
         qrData.encodedImage ? `data:image/png;base64,${qrData.encodedImage}` : null,
@@ -190,8 +218,8 @@ export class AsaasService {
     };
   }
 
-  async generateBoleto(slug: string, invoiceId: string): Promise<any> {
-    const config = await this.getConfig(slug);
+  async generateBoleto(slug: string, invoiceId: string, accountId?: number): Promise<any> {
+    const config = await this.resolveConfig(slug, accountId);
     const invoice = await this.getInvoiceData(slug, invoiceId);
     const customerId = await this.ensureAsaasCustomer(slug, invoice, config);
 
@@ -235,6 +263,7 @@ export class AsaasService {
       `
       UPDATE \`provix_isp_${slug}\`.invoices SET
         gateway = 'asaas',
+        payment_account_id = ?,
         gateway_charge_id = ?,
         payment_method = 'boleto',
         boleto_barcode = ?,
@@ -244,6 +273,7 @@ export class AsaasService {
       WHERE id = ?
     `,
       [
+        config.id,
         payData.id,
         barcodeData.identificationField || null,
         payData.invoiceUrl || null,

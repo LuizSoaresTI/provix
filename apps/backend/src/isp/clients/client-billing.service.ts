@@ -13,6 +13,12 @@ import { InternalBillingService } from '../gateways/internal/internal-billing.se
 import { HybridBoletoService } from '../gateways/internal/hybrid-boleto.service';
 import { IspCompanyService } from '../company/isp-company.service';
 import { ActivityLogsService } from './activity-logs/activity-logs.service';
+import {
+  assertPaymentAccountActive,
+  assertSingleActiveAccountOrThrow,
+  resolvePaymentAccount,
+  ResolvedPaymentAccount,
+} from '../gateways/gateway-billing.util';
 
 @Injectable()
 export class ClientBillingService {
@@ -61,7 +67,6 @@ export class ClientBillingService {
         i.pix_qrcode_image,
         i.boleto_barcode,
         i.boleto_link,
-        i.boleto_pdf,
         i.gateway_paid_at,
         i.cancelled_at,
         i.cancelled_by,
@@ -80,14 +85,48 @@ export class ClientBillingService {
     );
   }
 
-  private async resolveGatewayForInvoice(
+  async findOne(slug: string, clientId: string, invoiceId: string) {
+    const [invoice] = await this.dataSource.query(
+      `
+      SELECT
+        i.id,
+        i.contract_id,
+        i.reference_month,
+        i.amount,
+        i.discount,
+        i.fine,
+        i.interest,
+        i.total,
+        i.due_date,
+        i.status,
+        i.gateway,
+        i.payment_method,
+        i.gateway_charge_id,
+        i.boleto_barcode,
+        i.boleto_link,
+        i.boleto_pdf,
+        sp.name AS plan_name,
+        ct.gateway AS contract_gateway
+      FROM \`provix_isp_${slug}\`.invoices i
+      JOIN \`provix_isp_${slug}\`.contracts ct ON ct.id = i.contract_id
+      JOIN \`provix_isp_${slug}\`.service_plans sp ON sp.id = ct.service_plan_id
+      WHERE ct.client_id = ? AND i.id = ?
+      LIMIT 1
+    `,
+      [clientId, invoiceId],
+    );
+    if (!invoice) throw new NotFoundException('Titulo nao encontrado');
+    return invoice;
+  }
+
+  private async resolveAccountForInvoice(
     slug: string,
     invoiceId: string | number,
     requested?: string,
-  ): Promise<'efi' | 'asaas' | 'internal' | 'sicoob'> {
+  ): Promise<ResolvedPaymentAccount> {
     const [row] = await this.dataSource.query(
       `
-      SELECT ct.gateway AS contract_gateway
+      SELECT ct.payment_account_id, ct.gateway AS contract_gateway
       FROM \`provix_isp_${slug}\`.invoices i
       JOIN \`provix_isp_${slug}\`.contracts ct ON ct.id = i.contract_id
       WHERE i.id = ?
@@ -98,27 +137,60 @@ export class ClientBillingService {
 
     if (!row) throw new NotFoundException('Titulo nao encontrado');
 
-    const contractGateway = String(row.contract_gateway || '').trim();
-    const allowed = ['efi', 'asaas', 'internal', 'sicoob'];
-    if (allowed.includes(contractGateway)) {
-      return contractGateway as 'efi' | 'asaas' | 'internal' | 'sicoob';
-    }
-
+    let gatewayType = String(row.contract_gateway || '').trim() || undefined;
     const req = String(requested || '').trim();
-    if (allowed.includes(req)) {
-      return req as 'efi' | 'asaas' | 'internal' | 'sicoob';
+    const allowed = ['efi', 'asaas', 'internal', 'sicoob'];
+    if (!gatewayType && allowed.includes(req)) {
+      gatewayType = req;
     }
 
-    throw new BadRequestException('Gateway do contrato nao configurado');
+    const resolved = await resolvePaymentAccount(
+      this.dataSource,
+      slug,
+      row.payment_account_id,
+      gatewayType,
+    );
+
+    await assertSingleActiveAccountOrThrow(this.dataSource, slug, resolved.gateway);
+    await assertPaymentAccountActive(this.dataSource, slug, resolved.accountId);
+
+    return resolved;
+  }
+
+  private async dispatchChargeGeneration(
+    slug: string,
+    invoiceId: string,
+    resolved: ResolvedPaymentAccount,
+    method: 'pix' | 'boleto',
+  ) {
+    const accountId = resolved.accountId;
+    if (resolved.gateway === 'internal') {
+      if (method !== 'pix') {
+        throw new BadRequestException('Cobranca Interna suporta apenas PIX');
+      }
+      return this.internalBillingService.generatePix(slug, invoiceId, undefined, accountId);
+    }
+    if (resolved.gateway === 'asaas') {
+      return method === 'pix'
+        ? this.asaasService.generatePix(slug, invoiceId, accountId)
+        : this.asaasService.generateBoleto(slug, invoiceId, accountId);
+    }
+    if (resolved.gateway === 'efi') {
+      return method === 'pix'
+        ? this.efiService.generatePix(slug, invoiceId, accountId)
+        : this.efiService.generateBoleto(slug, invoiceId, accountId);
+    }
+    if (resolved.gateway === 'sicoob') {
+      return method === 'pix'
+        ? this.sicoobService.generatePix(slug, invoiceId, accountId)
+        : this.sicoobService.generateBoleto(slug, invoiceId, accountId);
+    }
+    throw new BadRequestException('Gateway invalido');
   }
 
   async generatePix(slug: string, invoiceId: string, gateway: 'efi' | 'asaas' | 'internal' | 'sicoob') {
-    const resolved = await this.resolveGatewayForInvoice(slug, invoiceId, gateway);
-    if (resolved === 'internal') return this.internalBillingService.generatePix(slug, invoiceId);
-    if (resolved === 'asaas') return this.asaasService.generatePix(slug, invoiceId);
-    if (resolved === 'efi') return this.efiService.generatePix(slug, invoiceId);
-    if (resolved === 'sicoob') return this.sicoobService.generatePix(slug, invoiceId);
-    throw new BadRequestException('Gateway invalido');
+    const resolved = await this.resolveAccountForInvoice(slug, invoiceId, gateway);
+    return this.dispatchChargeGeneration(slug, invoiceId, resolved, 'pix');
   }
 
   async generateBoleto(
@@ -128,14 +200,8 @@ export class ClientBillingService {
     userRole?: string,
   ) {
     this.assertFinancialRole(userRole);
-    const resolved = await this.resolveGatewayForInvoice(slug, invoiceId, gateway);
-    if (resolved === 'internal') {
-      throw new BadRequestException('Cobranca Interna suporta apenas PIX');
-    }
-    if (resolved === 'asaas') return this.asaasService.generateBoleto(slug, invoiceId);
-    if (resolved === 'efi') return this.efiService.generateBoleto(slug, invoiceId);
-    if (resolved === 'sicoob') return this.sicoobService.generateBoleto(slug, invoiceId);
-    throw new BadRequestException('Gateway invalido');
+    const resolved = await this.resolveAccountForInvoice(slug, invoiceId, gateway);
+    return this.dispatchChargeGeneration(slug, invoiceId, resolved, 'boleto');
   }
 
   async manualPay(

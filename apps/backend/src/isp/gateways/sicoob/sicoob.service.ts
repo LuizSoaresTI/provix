@@ -8,6 +8,7 @@ import { decrypt } from '../../../common/utils/crypto.util';
 import { ActivityLogsService } from '../../clients/activity-logs/activity-logs.service';
 
 interface SicoobConfig {
+  id?: number;
   client_id: string;
   sandbox: number;
   sicoob_cert_path: string;
@@ -72,8 +73,20 @@ export class SicoobService {
     try {
       return decrypt(config.sicoob_cert_password);
     } catch {
-      throw new BadRequestException('Nao foi possivel descriptografar a senha do certificado Sicoob');
+      throw new BadRequestException(
+        'Senha do certificado Sicoob invalida ou corrompida. Reenvie o arquivo .pfx com a senha correta em Configuracoes > Gateway > Sicoob.',
+      );
     }
+  }
+
+  private static mapTlsError(err: Error): BadRequestException {
+    const msg = err.message || '';
+    if (/mac verify|invalid password|pkcs12|bad decrypt|unsupported/i.test(msg)) {
+      return new BadRequestException(
+        'Senha do certificado Sicoob incorreta ou arquivo .pfx invalido. Reenvie o certificado com a senha correta em Configuracoes > Gateway > Sicoob.',
+      );
+    }
+    return new BadRequestException(`Erro de conexao com Sicoob: ${msg}`);
   }
 
   private httpsRequest(
@@ -94,11 +107,16 @@ export class SicoobService {
           return;
         }
         const pfx = fs.readFileSync(certPath);
-        agent = new https.Agent({
-          pfx,
-          passphrase: certPassword || '',
-          rejectUnauthorized: true,
-        });
+        try {
+          agent = new https.Agent({
+            pfx,
+            passphrase: certPassword || '',
+            rejectUnauthorized: true,
+          });
+        } catch (err) {
+          reject(SicoobService.mapTlsError(err as Error));
+          return;
+        }
       }
 
       const reqHeaders: Record<string, string | number> = { ...headers };
@@ -106,7 +124,9 @@ export class SicoobService {
         reqHeaders['Content-Length'] = Buffer.byteLength(body);
       }
 
-      const req = https.request(
+      let req: ReturnType<typeof https.request>;
+      try {
+        req = https.request(
         {
           hostname: parsed.hostname,
           port: parsed.port || 443,
@@ -138,9 +158,13 @@ export class SicoobService {
           });
         },
       );
+      } catch (err) {
+        reject(SicoobService.mapTlsError(err as Error));
+        return;
+      }
 
       req.on('error', (err) => {
-        reject(new BadRequestException(`Erro de conexao com Sicoob: ${err.message}`));
+        reject(SicoobService.mapTlsError(err));
       });
 
       if (body) req.write(body);
@@ -215,7 +239,7 @@ export class SicoobService {
 
   async getConfig(slug: string): Promise<SicoobConfig> {
     const [config] = await this.dataSource.query(
-      `SELECT client_id, sandbox, sicoob_cert_path, sicoob_cert_password,
+      `SELECT id, client_id, sandbox, sicoob_cert_path, sicoob_cert_password,
               sicoob_numero_cooperativa, sicoob_numero_conta, sicoob_conta_cedente,
               sicoob_numero_contrato_cobranca, sicoob_pix_key, fine_percent, daily_interest_percent
        FROM \`provix_isp_${slug}\`.gateway_configs
@@ -230,8 +254,47 @@ export class SicoobService {
     return config;
   }
 
-  async getAccessToken(slug: string, config?: SicoobConfig): Promise<string> {
-    const cached = this.tokenCache.get(slug);
+  async getConfigById(slug: string, accountId: number): Promise<SicoobConfig> {
+    const [config] = await this.dataSource.query(
+      `
+      SELECT id, gateway, client_id, sandbox, sicoob_cert_path, sicoob_cert_password,
+             sicoob_numero_cooperativa, sicoob_numero_conta, sicoob_conta_cedente,
+             sicoob_numero_contrato_cobranca, sicoob_pix_key, fine_percent, daily_interest_percent
+      FROM \`provix_isp_${slug}\`.gateway_configs
+      WHERE id = ?
+      LIMIT 1
+    `,
+      [accountId],
+    );
+    if (!config) {
+      throw new BadRequestException('Conta portadora Sicoob nao encontrada para este provedor');
+    }
+    if (config.gateway !== 'sicoob') {
+      throw new BadRequestException('Conta portadora informada nao e do tipo Sicoob');
+    }
+    if (!config.sicoob_cert_path && config.sandbox !== 1) {
+      throw new BadRequestException('Certificado Sicoob nao configurado');
+    }
+    return config;
+  }
+
+  private async resolveConfig(slug: string, accountId?: number): Promise<SicoobConfig> {
+    if (accountId != null) {
+      return this.getConfigById(slug, accountId);
+    }
+    return this.getConfig(slug);
+  }
+
+  private tokenCacheKey(slug: string, accountId?: number): string {
+    if (accountId != null) {
+      return `account:${accountId}`;
+    }
+    return `${slug}:sicoob`;
+  }
+
+  async getAccessToken(slug: string, config?: SicoobConfig, accountId?: number): Promise<string> {
+    const cacheKey = this.tokenCacheKey(slug, accountId ?? config?.id);
+    const cached = this.tokenCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) {
       return cached.token;
     }
@@ -258,7 +321,7 @@ export class SicoobService {
     }
 
     const expiresIn = Number(tokenData.expires_in || 300);
-    this.tokenCache.set(slug, {
+    this.tokenCache.set(cacheKey, {
       token: tokenData.access_token,
       expiresAt: Date.now() + Math.max(expiresIn - 30, 60) * 1000,
     });
@@ -270,6 +333,7 @@ export class SicoobService {
   private async resolveSandboxAuth(
     slug: string,
     config: SicoobConfig,
+    accountId?: number,
   ): Promise<{ token: string; certPath: string | null; certPassword: string | null }> {
     if (config.sandbox === 1) {
       return {
@@ -279,7 +343,7 @@ export class SicoobService {
       };
     }
     return {
-      token: await this.getAccessToken(slug, config),
+      token: await this.getAccessToken(slug, config, accountId ?? config.id),
       certPath: config.sicoob_cert_path,
       certPassword: this.getCertPassword(config),
     };
@@ -484,10 +548,14 @@ export class SicoobService {
     return resultado;
   }
 
-  async generatePix(slug: string, invoiceId: string): Promise<SicoobPixResult> {
-    const config = await this.getConfig(slug);
+  async generatePix(slug: string, invoiceId: string, accountId?: number): Promise<SicoobPixResult> {
+    const config = await this.resolveConfig(slug, accountId);
     const invoice = await this.getInvoiceData(slug, invoiceId);
-    const { token, certPath, certPassword } = await this.resolveSandboxAuth(slug, config);
+    const { token, certPath, certPassword } = await this.resolveSandboxAuth(
+      slug,
+      config,
+      accountId ?? config.id,
+    );
     const urls = this.getUrls(config.sandbox === 1);
 
     const docClean = invoice.client_document?.replace(/\D/g, '') || '';
@@ -545,6 +613,7 @@ export class SicoobService {
       `
       UPDATE \`provix_isp_${slug}\`.invoices SET
         gateway = 'sicoob',
+        payment_account_id = ?,
         gateway_charge_id = ?,
         payment_method = 'pix',
         pix_qrcode = ?,
@@ -552,7 +621,7 @@ export class SicoobService {
         updated_at = NOW()
       WHERE id = ?
     `,
-      [txid, qrcode, qrcodeImage, invoiceId],
+      [config.id, txid, qrcode, qrcodeImage, invoiceId],
     );
 
     return {
@@ -563,10 +632,10 @@ export class SicoobService {
     };
   }
 
-  async generateBoleto(slug: string, invoiceId: string): Promise<SicoobBoletoResult> {
-    const config = await this.getConfig(slug);
+  async generateBoleto(slug: string, invoiceId: string, accountId?: number): Promise<SicoobBoletoResult> {
+    const config = await this.resolveConfig(slug, accountId);
     const invoice = await this.getInvoiceData(slug, invoiceId);
-    const auth = await this.resolveSandboxAuth(slug, config);
+    const auth = await this.resolveSandboxAuth(slug, config, accountId ?? config.id);
     const urls = this.getUrls(config.sandbox === 1);
 
     if (!config.sicoob_conta_cedente) {
@@ -611,6 +680,7 @@ export class SicoobService {
       `
       UPDATE \`provix_isp_${slug}\`.invoices SET
         gateway = 'sicoob',
+        payment_account_id = ?,
         gateway_charge_id = ?,
         payment_method = 'boleto',
         boleto_barcode = ?,
@@ -621,6 +691,7 @@ export class SicoobService {
       WHERE id = ?
     `,
       [
+        config.id,
         nossoNumero || String(invoice.id),
         linhaDigitavel || codigoBarras,
         null,
@@ -967,23 +1038,28 @@ export class SicoobService {
   }
 
   async registrarWebhook(slug: string): Promise<any> {
-    const config = await this.getConfig(slug);
-    const token = await this.getAccessToken(slug, config);
-    const certPassword = this.getCertPassword(config);
-    const urls = this.getUrls(config.sandbox === 1);
-    const webhookUrl = this.getWebhookUrl(slug);
+    try {
+      const config = await this.getConfig(slug);
+      const { token, certPath, certPassword } = await this.resolveSandboxAuth(slug, config);
+      const urls = this.getUrls(config.sandbox === 1);
+      const webhookUrl = this.getWebhookUrl(slug);
 
-    return this.makeRequest(
-      `${urls.pix}/webhook/${encodeURIComponent(config.sicoob_pix_key)}`,
-      'PUT',
-      config.sicoob_cert_path,
-      certPassword,
-      {
-        token,
-        clientId: config.client_id,
-        body: { webhookUrl },
-      },
-    );
+      return await this.makeRequest(
+        `${urls.pix}/webhook/${encodeURIComponent(config.sicoob_pix_key)}`,
+        'PUT',
+        certPath,
+        certPassword,
+        {
+          token,
+          clientId: config.client_id,
+          body: { webhookUrl },
+        },
+      );
+    } catch (err: any) {
+      throw new BadRequestException(
+        err?.message || 'Erro ao registrar webhook PIX no Sicoob',
+      );
+    }
   }
 
   async registrarWebhookBoleto(slug: string): Promise<any> {

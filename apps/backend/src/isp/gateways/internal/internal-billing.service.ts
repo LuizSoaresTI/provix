@@ -27,6 +27,41 @@ export class InternalBillingService {
     return config || null;
   }
 
+  async getConfigById(slug: string, accountId: number) {
+    const [config] = await this.dataSource.query(
+      `
+      SELECT gc.id, gc.gateway, gc.pix_key, gc.apelido, gc.active,
+             p.city AS provider_city
+      FROM \`provix_isp_${slug}\`.gateway_configs gc
+      JOIN provix_core.providers p ON p.slug = ?
+      WHERE gc.id = ?
+      LIMIT 1
+    `,
+      [slug, accountId],
+    );
+    if (!config) {
+      throw new BadRequestException('Conta portadora Internal nao encontrada para este provedor');
+    }
+    if (config.gateway !== 'internal') {
+      throw new BadRequestException('Conta portadora informada nao e do tipo Internal');
+    }
+    return {
+      id: config.id,
+      pix_key: config.pix_key,
+      pix_key_type: null,
+      merchant_name: config.apelido || 'PROVIX ISP',
+      merchant_city: normalizeEmvText(config.provider_city || 'BRASIL', 15) || 'BRASIL',
+      active: config.active,
+    };
+  }
+
+  private async resolveConfig(slug: string, accountId?: number) {
+    if (accountId != null) {
+      return this.getConfigById(slug, accountId);
+    }
+    return this.getConfig(slug);
+  }
+
   async saveConfig(slug: string, dto: SaveInternalConfigDto) {
     const pixKeyType = resolvePixKeyType(dto.pix_key, dto.pix_key_type);
     const merchantName = normalizeEmvText(dto.merchant_name, 25);
@@ -80,8 +115,8 @@ export class InternalBillingService {
     return invoice;
   }
 
-  async generatePix(slug: string, invoiceId: string, chargeAmount?: number) {
-    const config = await this.getConfig(slug);
+  async generatePix(slug: string, invoiceId: string, chargeAmount?: number, accountId?: number) {
+    const config = await this.resolveConfig(slug, accountId);
     if (!config) {
       throw new BadRequestException('Cobranca Interna nao configurada para este provedor');
     }
@@ -113,6 +148,7 @@ export class InternalBillingService {
       `
       UPDATE \`provix_isp_${slug}\`.invoices SET
         gateway = 'internal',
+        payment_account_id = ?,
         gateway_charge_id = ?,
         payment_method = 'pix',
         pix_qrcode = ?,
@@ -120,7 +156,7 @@ export class InternalBillingService {
         updated_at = NOW()
       WHERE id = ?
     `,
-      [txId, payload, qrDataUrl, invoiceId],
+      [config.id || accountId || null, txId, payload, qrDataUrl, invoiceId],
     );
 
     return {
