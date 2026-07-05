@@ -10,9 +10,7 @@ import { SicoobService } from './sicoob/sicoob.service';
 import { InternalBillingService } from './internal/internal-billing.service';
 import { encrypt } from '../../common/utils/crypto.util';
 import { verifyPfxPassword } from '../../common/utils/verify-pfx.util';
-import * as fs from 'fs';
-import * as path from 'path';
-import { getCertsDir } from '../../common/paths';
+import { saveGatewayCertFile } from '../../common/utils/cert-storage.util';
 
 @Injectable()
 export class GatewaysService {
@@ -49,13 +47,6 @@ export class GatewaysService {
   }
 
   async saveEfiConfig(slug: string, dto: SaveEfiConfigDto, certFile?: Express.Multer.File) {
-    let certPath: string | null = null;
-    if (certFile) {
-      const certDir = getCertsDir(slug);
-      certPath = path.join(certDir, `efi_cert_${Date.now()}.p12`);
-      fs.writeFileSync(certPath, certFile.buffer);
-    }
-
     const [existing] = await this.dataSource.query(
       `SELECT id, pix_cert_path FROM \`provix_isp_${slug}\`.gateway_configs WHERE gateway = 'efi' LIMIT 1`,
     );
@@ -63,6 +54,10 @@ export class GatewaysService {
     const billing = this.billingColumns(dto);
 
     if (existing) {
+      let certPath: string | null = null;
+      if (certFile) {
+        certPath = saveGatewayCertFile(slug, existing.id, 'efi', certFile.buffer);
+      }
       const updates: string[] = ['sandbox = ?', 'client_id = ?', 'client_secret = ?', 'updated_at = NOW()'];
       const params: any[] = [dto.sandbox ? 1 : 0, dto.client_id, dto.client_secret];
       if (dto.pix_key) {
@@ -81,7 +76,7 @@ export class GatewaysService {
         params,
       );
     } else {
-      await this.dataSource.query(
+      const result = await this.dataSource.query(
         `INSERT INTO \`provix_isp_${slug}\`.gateway_configs
           (gateway, sandbox, client_id, client_secret, pix_key, pix_cert_path,
            auto_boleto, auto_boleto_months, block_days_after_due)
@@ -91,12 +86,20 @@ export class GatewaysService {
           dto.client_id,
           dto.client_secret,
           dto.pix_key || null,
-          certPath,
+          null,
           dto.auto_boleto ? 1 : 0,
           dto.auto_boleto_months === 12 ? 12 : 6,
           dto.block_days_after_due ?? 1,
         ],
       );
+      const accountId = result.insertId as number;
+      if (certFile) {
+        const certPath = saveGatewayCertFile(slug, accountId, 'efi', certFile.buffer);
+        await this.dataSource.query(
+          `UPDATE \`provix_isp_${slug}\`.gateway_configs SET pix_cert_path = ?, updated_at = NOW() WHERE id = ?`,
+          [certPath, accountId],
+        );
+      }
     }
 
     return { message: 'Configuracao Efi salva com sucesso' };
@@ -157,22 +160,20 @@ export class GatewaysService {
   }
 
   async saveSicoobConfig(slug: string, dto: SaveSicoobConfigDto, certFile?: Express.Multer.File) {
-    let certPath: string | null = null;
-    if (certFile) {
-      const certDir = getCertsDir(slug);
-      certPath = path.join(certDir, `sicoob_cert_${Date.now()}.pfx`);
-      fs.writeFileSync(certPath, certFile.buffer);
-    }
-
     const [existing] = await this.dataSource.query(
       `SELECT id, sicoob_cert_path, sicoob_cert_password FROM \`provix_isp_${slug}\`.gateway_configs WHERE gateway = 'sicoob' LIMIT 1`,
     );
 
-    if (!existing && !certPath) {
+    if (!existing && !certFile) {
       throw new BadRequestException('Certificado Sicoob (.pfx) obrigatorio na primeira configuracao');
     }
     if (!existing?.sicoob_cert_password && !dto.cert_password) {
       throw new BadRequestException('Senha do certificado Sicoob obrigatoria');
+    }
+
+    let certPath: string | null = null;
+    if (certFile && existing) {
+      certPath = saveGatewayCertFile(slug, existing.id, 'sicoob', certFile.buffer);
     }
     if (certPath && !dto.cert_password) {
       throw new BadRequestException('Informe a senha do certificado ao enviar um novo arquivo .pfx');
@@ -238,7 +239,7 @@ export class GatewaysService {
         params,
       );
     } else {
-      await this.dataSource.query(
+      const result = await this.dataSource.query(
         `
         INSERT INTO \`provix_isp_${slug}\`.gateway_configs
           (gateway, sandbox, client_id, client_secret,
@@ -252,7 +253,7 @@ export class GatewaysService {
         [
           dto.sandbox ? 1 : 0,
           dto.client_id,
-          certPath,
+          null,
           certPasswordEncrypted,
           dto.numero_cooperativa,
           dto.numero_conta,
@@ -266,6 +267,18 @@ export class GatewaysService {
           dto.daily_interest_percent ?? 0.033,
         ],
       );
+      const accountId = result.insertId as number;
+      if (certFile) {
+        certPath = saveGatewayCertFile(slug, accountId, 'sicoob', certFile.buffer);
+        if (!dto.cert_password) {
+          throw new BadRequestException('Informe a senha do certificado ao enviar um novo arquivo .pfx');
+        }
+        this.verifySicoobPfx(certPath, dto.cert_password);
+        await this.dataSource.query(
+          `UPDATE \`provix_isp_${slug}\`.gateway_configs SET sicoob_cert_path = ?, updated_at = NOW() WHERE id = ?`,
+          [certPath, accountId],
+        );
+      }
     }
 
     return { message: 'Configuracao Sicoob salva com sucesso' };

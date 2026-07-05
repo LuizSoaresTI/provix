@@ -5,9 +5,7 @@ import {
 } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
-import * as fs from 'fs';
-import * as path from 'path';
-import { getCertsDir } from '../../common/paths';
+import { saveGatewayCertFile } from '../../common/utils/cert-storage.util';
 import { encrypt } from '../../common/utils/crypto.util';
 import { verifyPfxPassword } from '../../common/utils/verify-pfx.util';
 import {
@@ -308,19 +306,6 @@ export class GatewayAccountsService {
     );
     const isDefault = Number(countRow.total) === 0 ? 1 : 0;
 
-    let certPath: string | null = null;
-    if (certFile) {
-      const certDir = getCertsDir(slug);
-      const prefix = dto.gateway === 'sicoob' ? 'sicoob_cert' : 'efi_cert';
-      const ext = dto.gateway === 'sicoob' ? 'pfx' : 'p12';
-      certPath = path.join(certDir, `${prefix}_${Date.now()}.${ext}`);
-      fs.writeFileSync(certPath, certFile.buffer);
-    }
-
-    if (dto.gateway === 'sicoob' && certPath && dto.cert_password) {
-      verifyPfxPassword(certPath, dto.cert_password);
-    }
-
     const hasFine = await this.columnExists(slug, 'fine_percent');
     const hasDaily = await this.columnExists(slug, 'daily_interest_percent');
 
@@ -346,7 +331,7 @@ export class GatewayAccountsService {
         dto.client_id!.trim(),
         dto.client_secret!.trim(),
         dto.pix_key?.trim() || null,
-        certPath,
+        null,
         billing.auto_boleto,
         billing.auto_boleto_months,
         billing.block_days_after_due,
@@ -358,7 +343,15 @@ export class GatewayAccountsService {
          VALUES (${cols.map(() => '?').join(', ')})`,
         vals,
       );
-      return this.getAccount(slug, result.insertId);
+      const accountId = result.insertId as number;
+      if (certFile) {
+        const certPath = saveGatewayCertFile(slug, accountId, 'efi', certFile.buffer);
+        await this.dataSource.query(
+          `UPDATE \`${schema}\`.gateway_configs SET pix_cert_path = ?, updated_at = NOW() WHERE id = ?`,
+          [certPath, accountId],
+        );
+      }
+      return this.getAccount(slug, accountId);
     }
 
     if (dto.gateway === 'asaas') {
@@ -410,7 +403,7 @@ export class GatewayAccountsService {
         dto.sandbox ? 1 : 0,
         dto.client_id!.trim(),
         'sicoob',
-        certPath,
+        null,
         certPasswordEncrypted,
         dto.numero_cooperativa!.trim(),
         dto.numero_conta!.trim(),
@@ -436,7 +429,16 @@ export class GatewayAccountsService {
          VALUES (${cols.map(() => '?').join(', ')})`,
         vals,
       );
-      return this.getAccount(slug, result.insertId);
+      const accountId = result.insertId as number;
+      if (certFile) {
+        const certPath = saveGatewayCertFile(slug, accountId, 'sicoob', certFile.buffer);
+        verifyPfxPassword(certPath, dto.cert_password!);
+        await this.dataSource.query(
+          `UPDATE \`${schema}\`.gateway_configs SET sicoob_cert_path = ?, updated_at = NOW() WHERE id = ?`,
+          [certPath, accountId],
+        );
+      }
+      return this.getAccount(slug, accountId);
     }
 
     const cols = [
@@ -493,15 +495,13 @@ export class GatewayAccountsService {
 
     let certPath: string | null = null;
     if (certFile) {
-      const certDir = getCertsDir(slug);
       if (existing.gateway === 'sicoob') {
-        certPath = path.join(certDir, `sicoob_cert_${Date.now()}.pfx`);
+        certPath = saveGatewayCertFile(slug, id, 'sicoob', certFile.buffer);
       } else if (existing.gateway === 'efi') {
-        certPath = path.join(certDir, `efi_cert_${Date.now()}.p12`);
+        certPath = saveGatewayCertFile(slug, id, 'efi', certFile.buffer);
       } else {
         throw new BadRequestException('Upload de certificado nao suportado para este tipo de conta');
       }
-      fs.writeFileSync(certPath, certFile.buffer);
     }
 
     if (existing.gateway === 'sicoob') {

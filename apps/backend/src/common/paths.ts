@@ -36,6 +36,10 @@ export function getUploadsDir(...segments: string[]): string {
   return ensureDir('uploads', ...segments);
 }
 
-export function getCertsDir(slug: string): string {
+/** Diretorio de certificados: certs/{slug}/ ou certs/{slug}/{accountId}/ quando informado. */
+export function getCertsDir(slug: string, accountId?: number | string): string {
+  if (accountId != null && String(accountId).trim() !== '') {
+    return ensureDir('certs', slug, String(accountId));
+  }
   return ensureDir('certs', slug);
 }
