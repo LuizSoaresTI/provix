@@ -6,6 +6,11 @@ import * as https from 'https';
 import { URL } from 'url';
 import { decrypt } from '../../../common/utils/crypto.util';
 import { ActivityLogsService } from '../../clients/activity-logs/activity-logs.service';
+import {
+  buildAccountWebhookUrls,
+  getApiBaseUrl,
+  validateWebhookAccount,
+} from '../gateway-webhook.util';
 
 interface SicoobConfig {
   id?: number;
@@ -816,13 +821,15 @@ export class SicoobService {
   }
 
   private getWebhookUrl(slug: string): string {
-    const base = (process.env.API_BASE_URL || 'https://app.provixisp.com.br/api').replace(/\/$/, '');
-    return `${base}/webhooks/sicoob/pix/${slug}`;
+    return `${getApiBaseUrl()}/webhooks/sicoob/pix/${slug}`;
   }
 
   private getBoletoWebhookUrl(slug: string): string {
-    const base = (process.env.API_BASE_URL || 'https://app.provixisp.com.br/api').replace(/\/$/, '');
-    return `${base}/webhooks/sicoob/boleto/${slug}`;
+    return `${getApiBaseUrl()}/webhooks/sicoob/boleto/${slug}`;
+  }
+
+  getAccountWebhookUrls(slug: string, accountId: number) {
+    return buildAccountWebhookUrls('sicoob', slug, accountId);
   }
 
   private extractBoletoNotifications(payload: any): any[] {
@@ -857,6 +864,7 @@ export class SicoobService {
     slug: string,
     chargeId: string,
     item?: Record<string, any>,
+    accountId?: number,
   ): Promise<{ id: number } | null> {
     const schema = `provix_isp_${slug}`;
     const variants = new Set<string>([chargeId, chargeId.replace(/^0+/, '') || chargeId]);
@@ -865,13 +873,20 @@ export class SicoobService {
     }
 
     for (const id of variants) {
+      const params: unknown[] = [id];
+      let accountFilter = '';
+      if (accountId != null) {
+        accountFilter = ' AND payment_account_id = ?';
+        params.push(accountId);
+      }
+
       const [invoice] = await this.dataSource.query(
         `
         SELECT id FROM \`${schema}\`.\`invoices\`
-        WHERE gateway_charge_id = ? AND gateway = 'sicoob' AND status != 'paid'
+        WHERE gateway_charge_id = ? AND gateway = 'sicoob' AND status != 'paid'${accountFilter}
         LIMIT 1
       `,
-        [id],
+        params,
       );
       if (invoice) return invoice;
     }
@@ -879,13 +894,20 @@ export class SicoobService {
     const seuNumero =
       item?.seuNumero ?? item?.resultado?.seuNumero ?? item?.dados?.seuNumero ?? null;
     if (seuNumero) {
+      const params: unknown[] = [seuNumero];
+      let accountFilter = '';
+      if (accountId != null) {
+        accountFilter = ' AND payment_account_id = ?';
+        params.push(accountId);
+      }
+
       const [invoice] = await this.dataSource.query(
         `
         SELECT id FROM \`${schema}\`.\`invoices\`
-        WHERE id = ? AND gateway = 'sicoob' AND status != 'paid'
+        WHERE id = ? AND gateway = 'sicoob' AND status != 'paid'${accountFilter}
         LIMIT 1
       `,
-        [seuNumero],
+        params,
       );
       if (invoice) return invoice;
     }
@@ -1002,7 +1024,11 @@ export class SicoobService {
     return Number.isNaN(paidAt.getTime()) ? new Date() : paidAt;
   }
 
-  async processPixWebhook(slug: string, payload: any): Promise<void> {
+  async processPixWebhook(slug: string, payload: any, accountId?: number): Promise<void> {
+    if (accountId != null) {
+      await validateWebhookAccount(this.dataSource, slug, accountId, 'sicoob');
+    }
+
     if (!payload?.pix || !Array.isArray(payload.pix)) return;
 
     for (const pix of payload.pix) {
@@ -1012,17 +1038,24 @@ export class SicoobService {
 
         let invoice: { id: number } | null = null;
 
+        const params: unknown[] = [txid];
+        let accountFilter = '';
+        if (accountId != null) {
+          accountFilter = ' AND payment_account_id = ?';
+          params.push(accountId);
+        }
+
         const [byTxid] = await this.dataSource.query(
           `
           SELECT id FROM \`provix_isp_${slug}\`.invoices
-          WHERE gateway_charge_id = ? AND gateway = 'sicoob' AND status != 'paid'
+          WHERE gateway_charge_id = ? AND gateway = 'sicoob' AND status != 'paid'${accountFilter}
           LIMIT 1
         `,
-          [txid],
+          params,
         );
         invoice = byTxid || null;
 
-        if (!invoice) {
+        if (!invoice && accountId == null) {
           invoice = await this.findSicoobBoletoByPixFallback(slug, pix);
         }
 
@@ -1091,7 +1124,11 @@ export class SicoobService {
     }
   }
 
-  async processBoletoPagamento(slug: string, payload: any): Promise<void> {
+  async processBoletoPagamento(slug: string, payload: any, accountId?: number): Promise<void> {
+    if (accountId != null) {
+      await validateWebhookAccount(this.dataSource, slug, accountId, 'sicoob');
+    }
+
     const items = this.extractBoletoNotifications(payload);
 
     for (const item of items) {
@@ -1099,7 +1136,7 @@ export class SicoobService {
         const nossoNumero = this.extractNossoNumero(item);
         if (!nossoNumero) continue;
 
-        const invoice = await this.findSicoobInvoiceByChargeId(slug, nossoNumero, item);
+        const invoice = await this.findSicoobInvoiceByChargeId(slug, nossoNumero, item, accountId);
         if (!invoice) continue;
 
         const paidAt = this.extractBoletoPaidAt(item);

@@ -15,6 +15,7 @@ import {
   GatewayAccountType,
 } from './dto/create-gateway-account.dto';
 import { UpdateGatewayAccountDto } from './dto/update-gateway-account.dto';
+import { buildAccountWebhookUrls } from './gateway-webhook.util';
 
 type GatewayAccountRow = {
   id: number;
@@ -279,7 +280,15 @@ export class GatewayAccountsService {
 
   async getAccount(slug: string, id: number) {
     const row = await this.findAccountRow(slug, id);
-    return this.mapDetailRow(row);
+    const detail = this.mapDetailRow(row);
+    const webhookUrls = buildAccountWebhookUrls(row.gateway, slug, row.id);
+    if (!Object.keys(webhookUrls).length) {
+      return detail;
+    }
+    return {
+      ...detail,
+      webhook_urls: webhookUrls,
+    };
   }
 
   async createAccount(

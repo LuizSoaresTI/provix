@@ -1,4 +1,4 @@
-import { Controller, Post, Get, Body, Param, HttpCode, Logger } from '@nestjs/common';
+import { Controller, Post, Get, Body, Param, HttpCode, Logger, ParseIntPipe } from '@nestjs/common';
 import { SicoobService } from './sicoob.service';
 
 @Controller('webhooks/sicoob')
@@ -18,6 +18,24 @@ export class SicoobWebhookController {
   async receivePixWebhook(@Param('slug') slug: string, @Body() payload: any) {
     this.logger.log(`Webhook PIX Sicoob recebido: slug=${slug}`);
     await this.sicoobService.processPixWebhook(slug, payload);
+    return { ok: true };
+  }
+
+  @Get('pix/:slug/:accountId')
+  @HttpCode(200)
+  validateWebhookByAccount() {
+    return { ok: true };
+  }
+
+  @Post('pix/:slug/:accountId')
+  @HttpCode(200)
+  async receivePixWebhookByAccount(
+    @Param('slug') slug: string,
+    @Param('accountId', ParseIntPipe) accountId: number,
+    @Body() payload: any,
+  ) {
+    this.logger.log(`Webhook PIX Sicoob recebido: slug=${slug}, accountId=${accountId}`);
+    await this.sicoobService.processPixWebhook(slug, payload, accountId);
     return { ok: true };
   }
 
@@ -48,6 +66,28 @@ export class SicoobWebhookController {
     this.logger.log(`Webhook Boleto Sicoob recebido: slug=${slug}`);
     try {
       await this.sicoobService.processBoletoPagamento(slug, payload);
+    } catch {
+      // erro interno nao pode retornar 500 para o Sicoob
+    }
+    return { ok: true };
+  }
+
+  @Get('boleto/:slug/:accountId')
+  @HttpCode(200)
+  validateBoletoWebhookByAccount() {
+    return { ok: true };
+  }
+
+  @Post('boleto/:slug/:accountId')
+  @HttpCode(200)
+  async receiveBoletoWebhookByAccount(
+    @Param('slug') slug: string,
+    @Param('accountId', ParseIntPipe) accountId: number,
+    @Body() payload: any,
+  ) {
+    this.logger.log(`Webhook Boleto Sicoob recebido: slug=${slug}, accountId=${accountId}`);
+    try {
+      await this.sicoobService.processBoletoPagamento(slug, payload, accountId);
     } catch {
       // erro interno nao pode retornar 500 para o Sicoob
     }

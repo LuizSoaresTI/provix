@@ -1,6 +1,7 @@
 import { Injectable, BadRequestException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { InjectDataSource } from '@nestjs/typeorm';
+import { validateWebhookAccount, buildAccountWebhookUrls } from '../gateway-webhook.util';
 
 @Injectable()
 export class AsaasService {
@@ -291,20 +292,31 @@ export class AsaasService {
     };
   }
 
-  async processWebhook(slug: string, body: any): Promise<void> {
+  async processWebhook(slug: string, body: any, accountId?: number): Promise<void> {
+    if (accountId != null) {
+      await validateWebhookAccount(this.dataSource, slug, accountId, 'asaas');
+    }
+
     const event: string = body?.event;
     const payment = body?.payment;
 
     if (!['PAYMENT_RECEIVED', 'PAYMENT_CONFIRMED'].includes(event)) return;
     if (!payment?.id) return;
 
+    const params: unknown[] = [payment.id];
+    let accountFilter = '';
+    if (accountId != null) {
+      accountFilter = ' AND payment_account_id = ?';
+      params.push(accountId);
+    }
+
     const [invoice] = await this.dataSource.query(
       `
       SELECT id FROM \`provix_isp_${slug}\`.invoices
-      WHERE gateway_charge_id = ? AND gateway = 'asaas' AND status != 'paid'
+      WHERE gateway_charge_id = ? AND gateway = 'asaas' AND status != 'paid'${accountFilter}
       LIMIT 1
     `,
-      [payment.id],
+      params,
     );
 
     if (!invoice) return;
@@ -320,5 +332,9 @@ export class AsaasService {
     `,
       [invoice.id],
     );
+  }
+
+  getAccountWebhookUrls(slug: string, accountId: number) {
+    return buildAccountWebhookUrls('asaas', slug, accountId);
   }
 }

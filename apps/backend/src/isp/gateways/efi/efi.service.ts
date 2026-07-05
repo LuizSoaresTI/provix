@@ -2,6 +2,7 @@ import { Injectable, BadRequestException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { ActivityLogsService } from '../../clients/activity-logs/activity-logs.service';
+import { validateWebhookAccount, buildAccountWebhookUrls } from '../gateway-webhook.util';
 
 @Injectable()
 export class EfiService {
@@ -221,19 +222,31 @@ export class EfiService {
       contractId: inv.contract_id,
       application: 'provix',
       userName: 'Sistema',
-      relatedObject: `Fatura #${invoiceId.slice(0, 8)}`,
+      relatedObject: `Fatura #${String(invoiceId).slice(0, 8)}`,
       action: `Fatura baixada — Baixa automatica via gateway`,
     });
   }
 
-  async processPixWebhook(slug: string, body: any): Promise<void> {
+  async processPixWebhook(slug: string, body: any, accountId?: number): Promise<void> {
+    if (accountId != null) {
+      await validateWebhookAccount(this.dataSource, slug, accountId, 'efi');
+    }
+
     const pixList: any[] = body?.pix || [];
     for (const pix of pixList) {
       const txid = pix.txid;
       if (!txid) continue;
+
+      const params: unknown[] = [txid];
+      let accountFilter = '';
+      if (accountId != null) {
+        accountFilter = ' AND payment_account_id = ?';
+        params.push(accountId);
+      }
+
       const [invoice] = await this.dataSource.query(
-        `SELECT id FROM \`provix_isp_${slug}\`.invoices WHERE gateway_charge_id = ? AND gateway = 'efi' AND status != 'paid' LIMIT 1`,
-        [txid]
+        `SELECT id FROM \`provix_isp_${slug}\`.invoices WHERE gateway_charge_id = ? AND gateway = 'efi' AND status != 'paid'${accountFilter} LIMIT 1`,
+        params,
       );
       if (!invoice) continue;
       await this.dataSource.query(
@@ -244,17 +257,36 @@ export class EfiService {
     }
   }
 
-  async processChargeNotification(slug: string, token: string): Promise<void> {
-    const config = await this.getConfig(slug);
+  getAccountWebhookUrls(slug: string, accountId: number) {
+    return buildAccountWebhookUrls('efi', slug, accountId);
+  }
+
+  async processChargeNotification(slug: string, token: string, accountId?: number): Promise<void> {
+    if (accountId != null) {
+      await validateWebhookAccount(this.dataSource, slug, accountId, 'efi');
+    }
+
+    const config =
+      accountId != null
+        ? await this.getConfigById(slug, accountId)
+        : await this.getConfig(slug);
     const efi = this.getEfiInstance(config);
     const notification = await efi.getNotification({ token }, {});
     const charges: any[] = notification?.data || [];
     for (const charge of charges) {
       if (charge.status !== 'paid') continue;
       const chargeId = String(charge.charge_id || charge.id);
+
+      const params: unknown[] = [chargeId];
+      let accountFilter = '';
+      if (accountId != null) {
+        accountFilter = ' AND payment_account_id = ?';
+        params.push(accountId);
+      }
+
       const [invoice] = await this.dataSource.query(
-        `SELECT id FROM \`provix_isp_${slug}\`.invoices WHERE gateway_charge_id = ? AND gateway = 'efi' AND status != 'paid' LIMIT 1`,
-        [chargeId]
+        `SELECT id FROM \`provix_isp_${slug}\`.invoices WHERE gateway_charge_id = ? AND gateway = 'efi' AND status != 'paid'${accountFilter} LIMIT 1`,
+        params,
       );
       if (!invoice) continue;
       await this.dataSource.query(

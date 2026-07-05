@@ -1,0 +1,91 @@
+import { BadRequestException } from '@nestjs/common';
+import { DataSource } from 'typeorm';
+
+export function getApiBaseUrl(): string {
+  return (process.env.API_BASE_URL || 'https://app.provixisp.com.br/api').replace(/\/$/, '');
+}
+
+export async function validateWebhookAccount(
+  dataSource: DataSource,
+  slug: string,
+  accountId: number,
+  expectedGateway: string,
+): Promise<void> {
+  const [row] = await dataSource.query(
+    `
+    SELECT id, gateway
+    FROM \`provix_isp_${slug}\`.gateway_configs
+    WHERE id = ?
+    LIMIT 1
+  `,
+    [accountId],
+  );
+
+  if (!row) {
+    throw new BadRequestException(
+      `Conta portadora ${accountId} nao encontrada para o provedor ${slug}`,
+    );
+  }
+
+  if (row.gateway !== expectedGateway) {
+    throw new BadRequestException(
+      `Conta ${accountId} nao pertence ao gateway ${expectedGateway} (tipo atual: ${row.gateway})`,
+    );
+  }
+}
+
+export function buildAccountWebhookUrls(
+  gateway: string,
+  slug: string,
+  accountId: number,
+): Record<string, string> {
+  const base = getApiBaseUrl();
+
+  if (gateway === 'efi') {
+    return {
+      pix: `${base}/webhooks/efi/pix/${slug}/${accountId}`,
+      boleto: `${base}/webhooks/efi/boleto/${slug}/${accountId}`,
+    };
+  }
+
+  if (gateway === 'asaas') {
+    return {
+      payment: `${base}/webhooks/asaas/${slug}/${accountId}`,
+    };
+  }
+
+  if (gateway === 'sicoob') {
+    return {
+      pix: `${base}/webhooks/sicoob/pix/${slug}/${accountId}`,
+      boleto: `${base}/webhooks/sicoob/boleto/${slug}/${accountId}`,
+    };
+  }
+
+  return {};
+}
+
+export function buildLegacyWebhookUrls(gateway: string, slug: string): Record<string, string> {
+  const base = getApiBaseUrl();
+
+  if (gateway === 'efi') {
+    return {
+      pix: `${base}/webhooks/efi/pix/${slug}`,
+      boleto: `${base}/webhooks/efi/boleto/${slug}`,
+    };
+  }
+
+  if (gateway === 'asaas') {
+    return {
+      payment: `${base}/webhooks/asaas/${slug}`,
+    };
+  }
+
+  if (gateway === 'sicoob') {
+    return {
+      pix: `${base}/webhooks/sicoob/pix/${slug}`,
+      boleto: `${base}/webhooks/sicoob/boleto/${slug}`,
+    };
+  }
+
+  return {};
+}
