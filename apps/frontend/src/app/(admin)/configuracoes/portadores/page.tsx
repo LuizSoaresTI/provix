@@ -178,7 +178,7 @@ export default function PortadoresPage() {
               {group.items.length === 0 ? (
                 <p className="text-sm text-gray-500">Nenhuma conta deste tipo.</p>
               ) : (
-                <div className="provix-table-wrap">
+                <div className="provix-table-wrap overflow-visible">
                   <table className="provix-table">
                     <thead>
                       <tr>
@@ -191,8 +191,10 @@ export default function PortadoresPage() {
                       </tr>
                     </thead>
                     <tbody>
-                      {group.items.map((account) => (
-                        <tr key={account.id}>
+                      {group.items.map((account) => {
+                        const accountKey = Number(account.id);
+                        return (
+                        <tr key={accountKey}>
                           <td className="font-medium">
                             {account.apelido || `Conta #${account.id}`}
                             <span className="ml-2 text-xs text-gray-400">id {account.id}</span>
@@ -235,17 +237,17 @@ export default function PortadoresPage() {
                               timeStyle: 'short',
                             }).format(new Date(account.updated_at))}
                           </td>
-                          <td>
+                          <td className="relative overflow-visible">
                             <div className="relative inline-block">
                               <button
                                 type="button"
-                                onClick={() => setMenuOpen(menuOpen === account.id ? null : account.id)}
+                                onClick={() => setMenuOpen(menuOpen === accountKey ? null : accountKey)}
                                 className="rounded-lg p-2 hover:bg-gray-100 dark:hover:bg-gray-800"
                               >
                                 <MoreVertical size={16} />
                               </button>
-                              {menuOpen === account.id && (
-                                <div className="absolute right-0 top-full z-10 mt-1 w-48 rounded-lg border border-gray-200 bg-white py-1 text-sm shadow-lg dark:border-gray-700 dark:bg-[#1a1a1a]">
+                              {menuOpen === accountKey && (
+                                <div className="absolute right-0 top-full z-50 mt-1 w-48 rounded-lg border border-gray-200 bg-white py-1 text-sm shadow-lg dark:border-gray-700 dark:bg-[#1a1a1a]">
                                   <button
                                     type="button"
                                     className="w-full px-3 py-2 text-left hover:bg-gray-50 dark:hover:bg-gray-800"
@@ -280,7 +282,8 @@ export default function PortadoresPage() {
                             </div>
                           </td>
                         </tr>
-                      ))}
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
