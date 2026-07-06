@@ -62,12 +62,29 @@ export class MikrotikService {
     }
   }
 
+  private formatMikrotikError(error: any): string {
+    const errno = String(error?.errno || '').toUpperCase();
+    const message = String(error?.message || '').trim();
+    if (errno === 'UNKNOWNREPLY' || message.toLowerCase().includes('unknownreply')) {
+      return 'Resposta inesperada do Mikrotik (UNKNOWNREPLY). Verifique conectividade VPN, versao do RouterOS e credenciais da API.';
+    }
+    return message || 'Erro ao comunicar com o Mikrotik';
+  }
+
+  private async safeApiWrite(api: RouterOSAPI, path: string, args?: string[]): Promise<void> {
+    try {
+      await api.write(path, args);
+    } catch (error: any) {
+      throw new BadRequestException(`Erro Mikrotik ${path}: ${this.formatMikrotikError(error)}`);
+    }
+  }
+
   private async writeAll(api: RouterOSAPI, path: string): Promise<MikrotikRow[]> {
     try {
       const rows = await api.write(path);
       return Array.isArray(rows) ? rows : [];
     } catch (error: any) {
-      throw new BadRequestException(`Erro Mikrotik ${path}: ${error.message}`);
+      throw new BadRequestException(`Erro Mikrotik ${path}: ${this.formatMikrotikError(error)}`);
     }
   }
 
@@ -450,14 +467,14 @@ export class MikrotikService {
     vpnOptions?: MikrotikVpnOptions,
     remoteAddress?: string,
   ): Promise<void> {
-    await this.ensureSuspensionSetup(host, port, username, password, vpnOptions);
-    const profile = profileName?.trim() || 'default';
-    await this.ensurePlanProfile(host, port, username, password, profile, rateLimit, vpnOptions);
-    const remoteProvided = remoteAddress !== undefined;
-    const remote = remoteAddress?.trim() ?? '';
-
     let api: RouterOSAPI | undefined;
     try {
+      await this.ensureSuspensionSetup(host, port, username, password, vpnOptions);
+      const profile = profileName?.trim() || 'default';
+      await this.ensurePlanProfile(host, port, username, password, profile, rateLimit, vpnOptions);
+      const remoteProvided = remoteAddress !== undefined;
+      const remote = remoteAddress?.trim() ?? '';
+
       api = await this.connect(host, port, username, password, vpnOptions);
       const secret = await this.findPppoeSecret(api, pppoeLogin);
       if (!secret) {
@@ -471,7 +488,7 @@ export class MikrotikService {
         if (remoteProvided && remote) {
           addArgs.push(`=remote-address=${remote}`);
         }
-        await api.write('/ppp/secret/add', addArgs);
+        await this.safeApiWrite(api, '/ppp/secret/add', addArgs);
         this.logger.log(
           `Secret PPPoE '${pppoeLogin}' criado em ${host} (profile=${profile}${remote ? `, remote-address=${remote}` : ''})`,
         );
@@ -485,8 +502,8 @@ export class MikrotikService {
         `=disabled=${enable ? 'no' : 'yes'}`,
       ];
       if (remoteProvided && !remote) {
-        await api.write('/ppp/secret/set', setArgs);
-        await api.write('/ppp/secret/unset', [
+        await this.safeApiWrite(api, '/ppp/secret/set', setArgs);
+        await this.safeApiWrite(api, '/ppp/secret/unset', [
           `=numbers=${secret['.id']}`,
           '=value-name=remote-address',
         ]);
@@ -498,12 +515,17 @@ export class MikrotikService {
       if (remoteProvided && remote) {
         setArgs.push(`=remote-address=${remote}`);
       }
-      await api.write('/ppp/secret/set', setArgs);
+      await this.safeApiWrite(api, '/ppp/secret/set', setArgs);
       this.logger.log(
         `Secret PPPoE '${pppoeLogin}' atualizado em ${host} (profile=${profile}${
           remoteProvided ? `, remote-address=${remote || '(limpo)'}` : ''
         })`,
       );
+    } catch (error: any) {
+      if (error instanceof BadRequestException) {
+        throw error;
+      }
+      throw new BadRequestException(this.formatMikrotikError(error));
     } finally {
       await this.closeApi(api);
     }

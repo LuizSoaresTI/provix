@@ -844,30 +844,37 @@ export class ContractsService {
   }
 
   async syncMikrotik(providerSlug: string, id: number) {
-    const contract = await this.findOne(providerSlug, id);
-    const schema = `provix_isp_${providerSlug}`;
+    try {
+      const contract = await this.findOne(providerSlug, id);
+      const schema = `provix_isp_${providerSlug}`;
 
-    if (!contract.pppoe_username?.trim() || !contract.pppoe_password) {
-      throw new BadRequestException('Contrato sem login ou senha PPPoE configurados');
-    }
+      if (!contract.pppoe_username?.trim() || !contract.pppoe_password) {
+        throw new BadRequestException('Contrato sem login ou senha PPPoE configurados');
+      }
 
-    const result = await this.syncPppoeSecretForContract(providerSlug, contract, {
-      enable: contract.status === 'active',
-    });
+      const result = await this.syncPppoeSecretForContract(providerSlug, contract, {
+        enable: contract.status === 'active',
+      });
 
-    if (!result.applied) {
+      if (!result.applied) {
+        await this.dataSource.query(
+          `UPDATE \`${schema}\`.\`contracts\` SET mikrotik_sync_error = ? WHERE id = ?`,
+          [result.warning, id],
+        );
+        return { message: result.warning, synced: false };
+      }
+
       await this.dataSource.query(
-        `UPDATE \`${schema}\`.\`contracts\` SET mikrotik_sync_error = ? WHERE id = ?`,
-        [result.warning, id],
+        `UPDATE \`${schema}\`.\`contracts\` SET mikrotik_synced = 1, mikrotik_sync_error = NULL WHERE id = ?`,
+        [id],
       );
-      return { message: result.warning, synced: false };
+      return { message: 'Mikrotik sincronizado com sucesso', synced: true };
+    } catch (e: any) {
+      if (e instanceof BadRequestException) {
+        throw e;
+      }
+      throw new BadRequestException(e?.message || 'Erro ao sincronizar Mikrotik');
     }
-
-    await this.dataSource.query(
-      `UPDATE \`${schema}\`.\`contracts\` SET mikrotik_synced = 1, mikrotik_sync_error = NULL WHERE id = ?`,
-      [id],
-    );
-    return { message: 'Mikrotik sincronizado com sucesso', synced: true };
   }
 
   /** inactive → active: cria/habilita secret PPPoE no Mikrotik. */

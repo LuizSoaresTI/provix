@@ -288,6 +288,8 @@ export default function UserFormModal({ open, user, onClose, onSaved }: Props) {
                 <div className="relative">
                   <input
                     type={showPass ? 'text' : 'password'}
+                    name="user-password"
+                    autoComplete="new-password"
                     required={!isEdit}
                     minLength={6}
                     value={form.password}
