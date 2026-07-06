@@ -44,6 +44,18 @@ export function HybridBoletoModal({ data, onClose }: Props) {
   const handlePrint = useReactToPrint({
     contentRef: printRef,
     documentTitle: `Boleto-PIX-${String(data.invoice_id).slice(0, 8)}`,
+    pageStyle: `
+      @page {
+        size: A4 portrait;
+        margin: 12mm;
+      }
+      @media print {
+        body {
+          -webkit-print-color-adjust: exact;
+          print-color-adjust: exact;
+        }
+      }
+    `,
   });
 
   const formatDate = (d: string) =>
