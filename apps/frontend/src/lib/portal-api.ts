@@ -45,6 +45,19 @@ export async function portalLogin(slug: string, cpf_cnpj: string, password: stri
   return data;
 }
 
+export async function exchangePortalSupportToken(slug: string, token: string) {
+  const { data } = await axios.post(
+    `${process.env.NEXT_PUBLIC_API_URL}/portal/${slug}/auth/exchange-support-token`,
+    { token },
+  );
+  return data as {
+    access_token: string;
+    client_name: string;
+    contract_status: string;
+    impersonated: boolean;
+  };
+}
+
 export function setContractPortalPassword(contractId: number | string, password: string) {
   return api.post(`/isp/contracts/${contractId}/portal-password`, { password });
 }

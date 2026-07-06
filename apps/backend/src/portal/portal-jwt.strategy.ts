@@ -22,6 +22,8 @@ export class PortalJwtStrategy extends PassportStrategy(Strategy, 'portal-jwt') 
       contract_id: payload.contract_id,
       slug: payload.slug,
       type: payload.type,
+      impersonated: payload.impersonated === true,
+      nocUserName: payload.nocUserName || undefined,
     };
   }
 }

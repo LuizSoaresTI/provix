@@ -28,6 +28,7 @@ import { SchedulerModule } from './isp/scheduler/scheduler.module';
 import { IspCompanyModule } from './isp/company/isp-company.module';
 import { MigrationsModule } from './super-admin/migrations/migrations.module';
 import { MkauthImportModule } from './super-admin/mkauth-import/mkauth-import.module';
+import { NocSupportModule } from './super-admin/noc-support/noc-support.module';
 import { OltModule } from './isp/olt/olt.module';
 import { PortalModule } from './portal/portal.module';
 import { ReportsModule } from './isp/reports/reports.module';
@@ -92,6 +93,7 @@ import { IspApiKeysModule } from './isp/api-keys/isp-api-keys.module';
     IspCompanyModule,
     MigrationsModule,
     MkauthImportModule,
+    NocSupportModule,
     OltModule,
     PortalModule,
     ReportsModule,

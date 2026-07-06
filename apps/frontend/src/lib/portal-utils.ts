@@ -11,6 +11,29 @@ export function setPortalSession(slug: string, token: string, clientName: string
   document.cookie = `provix_portal_${slug}=${token}; path=/${slug}/central`;
 }
 
+export function setPortalSupportSession(slug: string, startedAt?: string) {
+  localStorage.setItem(`${storageKey(slug)}_support_session`, 'true');
+  localStorage.setItem(
+    `${storageKey(slug)}_support_started`,
+    startedAt || new Date().toISOString(),
+  );
+}
+
+export function isPortalSupportSession(slug: string): boolean {
+  if (typeof window === 'undefined') return false;
+  return localStorage.getItem(`${storageKey(slug)}_support_session`) === 'true';
+}
+
+export function getPortalSupportStartedAt(slug: string): string | null {
+  if (typeof window === 'undefined') return null;
+  return localStorage.getItem(`${storageKey(slug)}_support_started`);
+}
+
+export function clearPortalSupportSession(slug: string) {
+  localStorage.removeItem(`${storageKey(slug)}_support_session`);
+  localStorage.removeItem(`${storageKey(slug)}_support_started`);
+}
+
 export function getPortalClientName(slug: string): string | null {
   if (typeof window === 'undefined') return null;
   return localStorage.getItem(`${storageKey(slug)}_name`);
@@ -19,6 +42,7 @@ export function getPortalClientName(slug: string): string | null {
 export function clearPortalSession(slug: string) {
   localStorage.removeItem(`${storageKey(slug)}_token`);
   localStorage.removeItem(`${storageKey(slug)}_name`);
+  clearPortalSupportSession(slug);
   document.cookie = `provix_portal_${slug}=; path=/${slug}/central; max-age=0`;
 }
 

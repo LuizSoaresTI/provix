@@ -4,6 +4,23 @@ import { DataSource } from 'typeorm';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcrypt';
 
+interface SupportSessionRow {
+  id: number;
+  noc_user_name: string;
+  client_id: number;
+  contract_id: number;
+  provider_slug: string;
+  exchanged_at: Date | string | null;
+}
+
+interface ExchangeTokenPayload {
+  type?: string;
+  jti?: string;
+  sub?: number;
+  contract_id?: number;
+  slug?: string;
+}
+
 @Injectable()
 export class PortalAuthService {
   constructor(
@@ -99,6 +116,118 @@ export class PortalAuthService {
       access_token: token,
       client_name: client.client_name,
       contract_status: client.contract_status,
+    };
+  }
+
+  async exchangeSupportToken(slug: string, exchangeToken: string) {
+    await this.getProviderInfo(slug);
+
+    let payload: ExchangeTokenPayload;
+    try {
+      payload = this.jwtService.verify<ExchangeTokenPayload>(exchangeToken);
+    } catch (err: any) {
+      if (err?.name === 'TokenExpiredError') {
+        throw new UnauthorizedException('Link de acesso expirado, gere um novo');
+      }
+      throw new UnauthorizedException('Acesso nao autorizado');
+    }
+
+    if (payload?.type !== 'portal-impersonation-exchange' || !payload.jti) {
+      throw new UnauthorizedException('Acesso nao autorizado');
+    }
+
+    if (payload.slug !== slug) {
+      throw new UnauthorizedException('Acesso nao autorizado');
+    }
+
+    const [session] = await this.dataSource.query<SupportSessionRow[]>(
+      `
+      SELECT
+        id,
+        noc_user_name,
+        client_id,
+        contract_id,
+        provider_slug,
+        exchanged_at
+      FROM \`provix_core\`.\`noc_support_sessions\`
+      WHERE exchange_token_jti = ?
+      LIMIT 1
+    `,
+      [payload.jti],
+    );
+
+    if (!session) {
+      throw new UnauthorizedException('Acesso nao autorizado');
+    }
+
+    if (session.exchanged_at != null) {
+      throw new UnauthorizedException('Este link de acesso ja foi utilizado');
+    }
+
+    if (
+      session.provider_slug !== slug ||
+      Number(session.client_id) !== Number(payload.sub) ||
+      Number(session.contract_id) !== Number(payload.contract_id)
+    ) {
+      throw new UnauthorizedException('Acesso nao autorizado');
+    }
+
+    const updateResult = await this.dataSource.query(
+      `
+      UPDATE \`provix_core\`.\`noc_support_sessions\`
+      SET
+        exchanged_at = NOW(),
+        session_expires_at = NOW() + INTERVAL 2 HOUR
+      WHERE exchange_token_jti = ?
+        AND exchanged_at IS NULL
+    `,
+      [payload.jti],
+    );
+
+    const affected =
+      typeof updateResult?.affectedRows === 'number'
+        ? updateResult.affectedRows
+        : updateResult?.[0]?.affectedRows;
+
+    if (!affected) {
+      throw new UnauthorizedException('Este link de acesso ja foi utilizado');
+    }
+
+    const schema = `provix_isp_${slug}`;
+    const [client] = await this.dataSource.query(
+      `
+      SELECT
+        cl.name         AS client_name,
+        ct.status       AS contract_status
+      FROM \`${schema}\`.\`clients\` cl
+      INNER JOIN \`${schema}\`.\`contracts\` ct ON ct.id = ?
+      WHERE cl.id = ?
+      LIMIT 1
+    `,
+      [session.contract_id, session.client_id],
+    );
+
+    if (!client) {
+      throw new UnauthorizedException('Acesso nao autorizado');
+    }
+
+    const accessToken = this.jwtService.sign(
+      {
+        sub: session.client_id,
+        contract_id: session.contract_id,
+        slug,
+        type: 'portal',
+        impersonated: true,
+        nocUserName: session.noc_user_name,
+      },
+      { expiresIn: '2h' },
+    );
+
+    return {
+      access_token: accessToken,
+      client_name: client.client_name,
+      contract_status: client.contract_status,
+      impersonated: true,
     };
   }
 }

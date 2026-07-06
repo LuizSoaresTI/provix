@@ -3,11 +3,12 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useAuth } from '@/hooks/useAuth';
-import { LayoutDashboard, Building2, CreditCard, Receipt, LogOut, Database, Book, FileArchive } from 'lucide-react';
+import { LayoutDashboard, Building2, CreditCard, Receipt, LogOut, Database, Book, FileArchive, Headphones } from 'lucide-react';
 
 const menuItems = [
   { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { href: '/provedores', label: 'Provedores', icon: Building2 },
+  { href: '/suporte', label: 'Suporte ao Cliente', icon: Headphones },
   { href: '/super-admin/mkauth-import', label: 'Importar MK-Auth', icon: FileArchive },
   { href: '/planos', label: 'Faixas de Preco', icon: CreditCard },
   { href: '/faturamento', label: 'Faturamento', icon: Receipt },
