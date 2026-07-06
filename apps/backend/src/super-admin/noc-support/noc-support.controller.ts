@@ -12,8 +12,8 @@ export class NocSupportController {
   constructor(private readonly nocSupportService: NocSupportService) {}
 
   @Get('clients/search')
-  searchClients(@Query('q') q?: string) {
-    return this.nocSupportService.searchClients(q || '');
+  search(@Query('q') q?: string) {
+    return this.nocSupportService.search(q || '');
   }
 
   @Post('impersonation/generate')

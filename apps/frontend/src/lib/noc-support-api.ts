@@ -1,5 +1,10 @@
 import api from './api';
 
+export interface NocSupportProviderSearchResult {
+  providerSlug: string;
+  providerName: string;
+}
+
 export interface NocSupportSearchResult {
   providerSlug: string;
   providerName: string;
@@ -10,13 +15,18 @@ export interface NocSupportSearchResult {
   contractStatus: string;
 }
 
+export interface NocSupportSearchResponse {
+  providers: NocSupportProviderSearchResult[];
+  clients: NocSupportSearchResult[];
+}
+
 export interface GenerateNocSupportAccessResponse {
   exchangeToken: string;
   exchangeUrl: string;
 }
 
-export const searchNocSupportClients = (q: string) =>
-  api.get<NocSupportSearchResult[]>('/super-admin/support/clients/search', {
+export const searchNocSupport = (q: string) =>
+  api.get<NocSupportSearchResponse>('/super-admin/support/clients/search', {
     params: { q },
   });
 

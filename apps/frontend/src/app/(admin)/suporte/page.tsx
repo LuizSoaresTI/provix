@@ -2,12 +2,13 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Copy, Headphones, Loader2, Search } from 'lucide-react';
+import { Building2, Copy, ExternalLink, Headphones, Loader2, Search, User } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import {
   generateNocSupportAccess,
+  NocSupportProviderSearchResult,
   NocSupportSearchResult,
-  searchNocSupportClients,
+  searchNocSupport,
 } from '@/lib/noc-support-api';
 
 const CONTRACT_STATUS: Record<string, string> = {
@@ -17,11 +18,19 @@ const CONTRACT_STATUS: Record<string, string> = {
   cancelled: 'Cancelado',
 };
 
+function providerPortalUrl(slug: string): string {
+  if (typeof window !== 'undefined') {
+    return `${window.location.origin}/${slug}/central/login`;
+  }
+  return `/${slug}/central/login`;
+}
+
 export default function SuportePage() {
   const { isSuperAdmin, loading: authLoading } = useAuth();
   const router = useRouter();
   const [query, setQuery] = useState('');
-  const [results, setResults] = useState<NocSupportSearchResult[]>([]);
+  const [providers, setProviders] = useState<NocSupportProviderSearchResult[]>([]);
+  const [clients, setClients] = useState<NocSupportSearchResult[]>([]);
   const [searching, setSearching] = useState(false);
   const [selected, setSelected] = useState<NocSupportSearchResult | null>(null);
   const [reason, setReason] = useState('');
@@ -41,24 +50,29 @@ export default function SuportePage() {
   useEffect(() => {
     const q = query.trim();
     if (q.length < 3) {
-      setResults([]);
+      setProviders([]);
+      setClients([]);
       return;
     }
 
     const timer = setTimeout(() => {
       setSearching(true);
       setSearchError('');
-      searchNocSupportClients(q)
-        .then((res) => setResults(res.data || []))
+      searchNocSupport(q)
+        .then((res) => {
+          setProviders(res.data?.providers || []);
+          setClients(res.data?.clients || []);
+        })
         .catch((err: any) => {
-          setResults([]);
+          setProviders([]);
+          setClients([]);
           const status = err.response?.status;
           if (status === 403) {
             setSearchError('Acesso restrito ao Super Admin. Faca login como Super Admin para usar esta tela.');
           } else if (status === 401) {
             setSearchError('Sessao expirada. Faca login novamente.');
           } else {
-            setSearchError('Nao foi possivel buscar clientes. Tente novamente.');
+            setSearchError('Nao foi possivel realizar a busca. Tente novamente.');
           }
         })
         .finally(() => setSearching(false));
@@ -79,6 +93,10 @@ export default function SuportePage() {
   const closeModal = () => {
     if (generating) return;
     setSelected(null);
+  };
+
+  const openProviderPortal = (provider: NocSupportProviderSearchResult) => {
+    window.open(providerPortalUrl(provider.providerSlug), '_blank', 'noopener,noreferrer');
   };
 
   const handleGenerate = async () => {
@@ -121,6 +139,9 @@ export default function SuportePage() {
 
   if (authLoading || !isSuperAdmin) return null;
 
+  const hasResults = providers.length > 0 || clients.length > 0;
+  const qLen = query.trim().length;
+
   return (
     <div className="p-6 max-w-3xl">
       <div className="mb-6 flex items-center gap-3">
@@ -128,7 +149,7 @@ export default function SuportePage() {
         <div>
           <h1 className="text-xl font-semibold">Suporte ao Cliente</h1>
           <p className="text-sm text-gray-500 dark:text-gray-400">
-            Busque clientes em qualquer provedor e gere acesso auditado ao portal
+            Abra o portal do provedor ou busque um cliente para acesso auditado
           </p>
         </div>
       </div>
@@ -142,7 +163,7 @@ export default function SuportePage() {
           type="text"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Nome do cliente, CPF/CNPJ, telefone ou slug do provedor (ex: bflink)"
+          placeholder="Slug ou nome do provedor, ou nome/CPF/telefone do cliente"
           className="w-full rounded-lg border border-gray-200 bg-white py-2.5 pl-10 pr-3 text-sm dark:border-gray-700 dark:bg-[#1a1a1a]"
         />
         {searching && (
@@ -153,7 +174,7 @@ export default function SuportePage() {
         )}
       </div>
 
-      {query.trim().length > 0 && query.trim().length < 3 && (
+      {qLen > 0 && qLen < 3 && (
         <p className="text-xs text-gray-500">Digite pelo menos 3 caracteres para buscar.</p>
       )}
 
@@ -163,33 +184,77 @@ export default function SuportePage() {
         </p>
       )}
 
-      <ul className="divide-y divide-gray-100 rounded-lg border border-gray-200 dark:divide-gray-800 dark:border-gray-700">
-        {results.length === 0 && query.trim().length >= 3 && !searching && !searchError && (
-          <li className="px-4 py-6 text-center text-sm text-gray-500">
-            Nenhum cliente encontrado. Busque por nome, CPF/CNPJ, telefone ou slug do provedor.
-          </li>
-        )}
-        {results.map((item) => (
-          <li key={`${item.providerSlug}-${item.clientId}`}>
-            <button
-              type="button"
-              onClick={() => openModal(item)}
-              className="flex w-full flex-col gap-1 px-4 py-3 text-left hover:bg-gray-50 dark:hover:bg-gray-900/50 sm:flex-row sm:items-center sm:justify-between"
-            >
-              <div>
-                <span className="font-medium text-sm">{item.clientName}</span>
-                <span className="mt-0.5 block text-xs text-gray-500">
-                  {item.providerName} ({item.providerSlug})
-                  {item.cpfCnpj ? ` — ${item.cpfCnpj}` : ''}
-                </span>
-              </div>
-              <span className="mt-1 inline-flex w-fit rounded-full bg-gray-100 px-2 py-0.5 text-xs text-gray-700 dark:bg-gray-800 dark:text-gray-300 sm:mt-0">
-                Contrato: {CONTRACT_STATUS[item.contractStatus] || item.contractStatus}
-              </span>
-            </button>
-          </li>
-        ))}
-      </ul>
+      {!hasResults && qLen >= 3 && !searching && !searchError && (
+        <p className="rounded-lg border border-gray-200 px-4 py-6 text-center text-sm text-gray-500 dark:border-gray-700">
+          Nenhum resultado. Use o slug do provedor (ex: bflink) ou dados do cliente.
+        </p>
+      )}
+
+      {providers.length > 0 && (
+        <section className="mb-4">
+          <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-500">
+            Portais do provedor
+          </h2>
+          <ul className="divide-y divide-gray-100 rounded-lg border border-gray-200 dark:divide-gray-800 dark:border-gray-700">
+            {providers.map((provider) => (
+              <li key={provider.providerSlug}>
+                <button
+                  type="button"
+                  onClick={() => openProviderPortal(provider)}
+                  className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left hover:bg-gray-50 dark:hover:bg-gray-900/50"
+                >
+                  <div className="flex min-w-0 items-start gap-3">
+                    <Building2 size={18} className="mt-0.5 flex-shrink-0 text-[#DC2626]" />
+                    <div className="min-w-0">
+                      <span className="block font-medium text-sm">{provider.providerName}</span>
+                      <span className="text-xs text-gray-500">
+                        Portal: /{provider.providerSlug}/central
+                      </span>
+                    </div>
+                  </div>
+                  <span className="inline-flex flex-shrink-0 items-center gap-1 text-xs font-medium text-[#DC2626]">
+                    Abrir portal
+                    <ExternalLink size={14} />
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {clients.length > 0 && (
+        <section>
+          <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-500">
+            Clientes — acesso auditado ao portal
+          </h2>
+          <ul className="divide-y divide-gray-100 rounded-lg border border-gray-200 dark:divide-gray-800 dark:border-gray-700">
+            {clients.map((item) => (
+              <li key={`${item.providerSlug}-${item.clientId}`}>
+                <button
+                  type="button"
+                  onClick={() => openModal(item)}
+                  className="flex w-full flex-col gap-1 px-4 py-3 text-left hover:bg-gray-50 dark:hover:bg-gray-900/50 sm:flex-row sm:items-center sm:justify-between"
+                >
+                  <div className="flex min-w-0 items-start gap-3">
+                    <User size={18} className="mt-0.5 flex-shrink-0 text-gray-400" />
+                    <div className="min-w-0">
+                      <span className="font-medium text-sm">{item.clientName}</span>
+                      <span className="mt-0.5 block text-xs text-gray-500">
+                        {item.providerName} ({item.providerSlug})
+                        {item.cpfCnpj ? ` — ${item.cpfCnpj}` : ''}
+                      </span>
+                    </div>
+                  </div>
+                  <span className="mt-1 inline-flex w-fit rounded-full bg-gray-100 px-2 py-0.5 text-xs text-gray-700 dark:bg-gray-800 dark:text-gray-300 sm:mt-0">
+                    Contrato: {CONTRACT_STATUS[item.contractStatus] || item.contractStatus}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {selected && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">

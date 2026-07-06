@@ -9,6 +9,11 @@ import { Request } from 'express';
 import { GenerateImpersonationDto } from './dto/generate-impersonation.dto';
 import { portalImpersonationExchangeUrl } from './noc-support-url.util';
 
+export interface NocSupportProviderSearchResult {
+  providerSlug: string;
+  providerName: string;
+}
+
 export interface NocSupportClientSearchResult {
   providerSlug: string;
   providerName: string;
@@ -17,6 +22,11 @@ export interface NocSupportClientSearchResult {
   cpfCnpj: string | null;
   contractId: number;
   contractStatus: string;
+}
+
+export interface NocSupportSearchResponse {
+  providers: NocSupportProviderSearchResult[];
+  clients: NocSupportClientSearchResult[];
 }
 
 interface ProviderRow {
@@ -59,15 +69,15 @@ export class NocSupportService {
     private readonly activityLogsService: ActivityLogsService,
   ) {}
 
-  async searchClients(query: string): Promise<NocSupportClientSearchResult[]> {
+  async search(query: string): Promise<NocSupportSearchResponse> {
     const q = query?.trim() || '';
     if (q.length < 3) {
-      return [];
+      return { providers: [], clients: [] };
     }
 
     const safeQ = q.replace(/[#%_]/g, '').trim();
     if (safeQ.length < 3) {
-      return [];
+      return { providers: [], clients: [] };
     }
 
     const providers = await this.dataSource.query<ProviderRow[]>(
@@ -87,94 +97,87 @@ export class NocSupportService {
     const prefix = `${safeQ}%`;
     const digitsOnly = safeQ.replace(/\D/g, '');
     const digitsLike = digitsOnly.length >= 3 ? `%${digitsOnly}%` : null;
-
-    const allResults: Array<NocSupportClientSearchResult & { relevance: number }> = [];
     const qLower = safeQ.toLowerCase();
+
+    const providerResults: NocSupportProviderSearchResult[] = [];
+    for (const provider of providers) {
+      const providerName = provider.trade_name || provider.company_name;
+      const providerMatched =
+        provider.slug.toLowerCase().includes(qLower) ||
+        provider.company_name.toLowerCase().includes(qLower) ||
+        (provider.trade_name || '').toLowerCase().includes(qLower);
+
+      if (providerMatched) {
+        providerResults.push({
+          providerSlug: provider.slug,
+          providerName,
+        });
+      }
+    }
+
+    providerResults.sort((a, b) => {
+      const aSlug = a.providerSlug.toLowerCase();
+      const bSlug = b.providerSlug.toLowerCase();
+      if (aSlug === qLower && bSlug !== qLower) return -1;
+      if (bSlug === qLower && aSlug !== qLower) return 1;
+      if (aSlug.startsWith(qLower) && !bSlug.startsWith(qLower)) return -1;
+      if (bSlug.startsWith(qLower) && !aSlug.startsWith(qLower)) return 1;
+      return a.providerName.localeCompare(b.providerName, 'pt-BR');
+    });
+
+    const allClientResults: Array<NocSupportClientSearchResult & { relevance: number }> = [];
 
     for (const provider of providers) {
       try {
         const schema = `provix_isp_${provider.slug}`;
         const providerName = provider.trade_name || provider.company_name;
-        const providerMatched =
-          provider.slug.toLowerCase().includes(qLower) ||
-          provider.company_name.toLowerCase().includes(qLower) ||
-          (provider.trade_name || '').toLowerCase().includes(qLower);
+        const params: Array<string> = [prefix, like, like, like];
+        let digitsClause = '';
 
-        let rows: RawSearchRow[];
-
-        if (providerMatched) {
-          rows = await this.dataSource.query<RawSearchRow[]>(
-            `
-            SELECT
-              cl.id            AS client_id,
-              cl.name          AS client_name,
-              cl.cpf_cnpj,
-              ct.id            AS contract_id,
-              ct.status        AS contract_status,
-              0                AS relevance
-            FROM \`${schema}\`.\`clients\` cl
-            INNER JOIN \`${schema}\`.\`contracts\` ct ON ct.client_id = cl.id
-              AND ct.status != 'cancelled'
-            INNER JOIN (
-              SELECT client_id, MAX(id) AS max_id
-              FROM \`${schema}\`.\`contracts\`
-              WHERE status != 'cancelled'
-              GROUP BY client_id
-            ) latest ON latest.max_id = ct.id
-            WHERE cl.status != 'cancelled'
-            ORDER BY cl.name ASC
-            LIMIT 20
-          `,
-          );
-        } else {
-          const params: Array<string> = [prefix, like, like, like];
-          let digitsClause = '';
-
-          if (digitsLike) {
-            digitsClause = `
-              OR REPLACE(REPLACE(REPLACE(cl.cpf_cnpj, '.', ''), '-', ''), '/', '') LIKE ?
-              OR REPLACE(REPLACE(REPLACE(REPLACE(cl.phone, '(', ''), ')', ''), '-', ''), ' ', '') LIKE ?
-            `;
-            params.push(digitsLike, digitsLike);
-          }
-
-          rows = await this.dataSource.query<RawSearchRow[]>(
-            `
-            SELECT
-              cl.id            AS client_id,
-              cl.name          AS client_name,
-              cl.cpf_cnpj,
-              ct.id            AS contract_id,
-              ct.status        AS contract_status,
-              CASE
-                WHEN cl.name LIKE ? THEN 0
-                WHEN cl.name LIKE ? THEN 1
-                ELSE 2
-              END              AS relevance
-            FROM \`${schema}\`.\`clients\` cl
-            INNER JOIN \`${schema}\`.\`contracts\` ct ON ct.client_id = cl.id
-              AND ct.status != 'cancelled'
-            INNER JOIN (
-              SELECT client_id, MAX(id) AS max_id
-              FROM \`${schema}\`.\`contracts\`
-              WHERE status != 'cancelled'
-              GROUP BY client_id
-            ) latest ON latest.max_id = ct.id
-            WHERE cl.status != 'cancelled'
-              AND (
-                cl.name LIKE ?
-                OR cl.phone LIKE ?
-                ${digitsClause}
-              )
-            ORDER BY relevance ASC, cl.name ASC
-            LIMIT 20
-          `,
-            params,
-          );
+        if (digitsLike) {
+          digitsClause = `
+            OR REPLACE(REPLACE(REPLACE(cl.cpf_cnpj, '.', ''), '-', ''), '/', '') LIKE ?
+            OR REPLACE(REPLACE(REPLACE(REPLACE(cl.phone, '(', ''), ')', ''), '-', ''), ' ', '') LIKE ?
+          `;
+          params.push(digitsLike, digitsLike);
         }
 
+        const rows = await this.dataSource.query<RawSearchRow[]>(
+          `
+          SELECT
+            cl.id            AS client_id,
+            cl.name          AS client_name,
+            cl.cpf_cnpj,
+            ct.id            AS contract_id,
+            ct.status        AS contract_status,
+            CASE
+              WHEN cl.name LIKE ? THEN 0
+              WHEN cl.name LIKE ? THEN 1
+              ELSE 2
+            END              AS relevance
+          FROM \`${schema}\`.\`clients\` cl
+          INNER JOIN \`${schema}\`.\`contracts\` ct ON ct.client_id = cl.id
+            AND ct.status != 'cancelled'
+          INNER JOIN (
+            SELECT client_id, MAX(id) AS max_id
+            FROM \`${schema}\`.\`contracts\`
+            WHERE status != 'cancelled'
+            GROUP BY client_id
+          ) latest ON latest.max_id = ct.id
+          WHERE cl.status != 'cancelled'
+            AND (
+              cl.name LIKE ?
+              OR cl.phone LIKE ?
+              ${digitsClause}
+            )
+          ORDER BY relevance ASC, cl.name ASC
+          LIMIT 20
+        `,
+          params,
+        );
+
         for (const row of rows) {
-          allResults.push({
+          allClientResults.push({
             providerSlug: provider.slug,
             providerName,
             clientId: row.client_id,
@@ -190,14 +193,17 @@ export class NocSupportService {
       }
     }
 
-    allResults.sort((a, b) => {
+    allClientResults.sort((a, b) => {
       if (a.relevance !== b.relevance) {
         return a.relevance - b.relevance;
       }
       return a.clientName.localeCompare(b.clientName, 'pt-BR');
     });
 
-    return allResults.slice(0, 20).map(({ relevance: _r, ...rest }) => rest);
+    return {
+      providers: providerResults.slice(0, 10),
+      clients: allClientResults.slice(0, 20).map(({ relevance: _r, ...rest }) => rest),
+    };
   }
 
   async generateImpersonation(
