@@ -2,9 +2,14 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Building2, Copy, ExternalLink, Headphones, Loader2, Search, User } from 'lucide-react';
+import { Building2, Copy, Headphones, Loader2, Search, User } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import {
+  applyNocProviderAccessSession,
+  saveSuperAdminSessionForNocProviderAccess,
+} from '@/lib/noc-provider-support';
+import {
+  generateNocProviderAccess,
   generateNocSupportAccess,
   NocSupportProviderSearchResult,
   NocSupportSearchResult,
@@ -18,13 +23,6 @@ const CONTRACT_STATUS: Record<string, string> = {
   cancelled: 'Cancelado',
 };
 
-function providerPortalUrl(slug: string): string {
-  if (typeof window !== 'undefined') {
-    return `${window.location.origin}/${slug}/central/login`;
-  }
-  return `/${slug}/central/login`;
-}
-
 export default function SuportePage() {
   const { isSuperAdmin, loading: authLoading } = useAuth();
   const router = useRouter();
@@ -32,7 +30,8 @@ export default function SuportePage() {
   const [providers, setProviders] = useState<NocSupportProviderSearchResult[]>([]);
   const [clients, setClients] = useState<NocSupportSearchResult[]>([]);
   const [searching, setSearching] = useState(false);
-  const [selected, setSelected] = useState<NocSupportSearchResult | null>(null);
+  const [selectedClient, setSelectedClient] = useState<NocSupportSearchResult | null>(null);
+  const [selectedProvider, setSelectedProvider] = useState<NocSupportProviderSearchResult | null>(null);
   const [reason, setReason] = useState('');
   const [reasonError, setReasonError] = useState('');
   const [generating, setGenerating] = useState(false);
@@ -81,8 +80,19 @@ export default function SuportePage() {
     return () => clearTimeout(timer);
   }, [query]);
 
-  const openModal = (item: NocSupportSearchResult) => {
-    setSelected(item);
+  const openClientModal = (item: NocSupportSearchResult) => {
+    setSelectedClient(item);
+    setSelectedProvider(null);
+    setReason('');
+    setReasonError('');
+    setGenerateError('');
+    setLastExchangeUrl('');
+    setCopied(false);
+  };
+
+  const openProviderModal = (item: NocSupportProviderSearchResult) => {
+    setSelectedProvider(item);
+    setSelectedClient(null);
     setReason('');
     setReasonError('');
     setGenerateError('');
@@ -92,15 +102,12 @@ export default function SuportePage() {
 
   const closeModal = () => {
     if (generating) return;
-    setSelected(null);
+    setSelectedClient(null);
+    setSelectedProvider(null);
   };
 
-  const openProviderPortal = (provider: NocSupportProviderSearchResult) => {
-    window.open(providerPortalUrl(provider.providerSlug), '_blank', 'noopener,noreferrer');
-  };
-
-  const handleGenerate = async () => {
-    if (!selected) return;
+  const handleGenerateClientAccess = async () => {
+    if (!selectedClient) return;
     const trimmed = reason.trim();
     if (trimmed.length < 10) {
       setReasonError('Informe o motivo com pelo menos 10 caracteres');
@@ -111,8 +118,8 @@ export default function SuportePage() {
     setGenerating(true);
     try {
       const { data } = await generateNocSupportAccess({
-        providerSlug: selected.providerSlug,
-        clientId: selected.clientId,
+        providerSlug: selectedClient.providerSlug,
+        clientId: selectedClient.clientId,
         reason: trimmed,
       });
       setLastExchangeUrl(data.exchangeUrl);
@@ -122,6 +129,33 @@ export default function SuportePage() {
         err.response?.data?.message || 'Nao foi possivel gerar o acesso de suporte',
       );
     } finally {
+      setGenerating(false);
+    }
+  };
+
+  const handleGenerateProviderAccess = async () => {
+    if (!selectedProvider) return;
+    const trimmed = reason.trim();
+    if (trimmed.length < 10) {
+      setReasonError('Informe o motivo com pelo menos 10 caracteres');
+      return;
+    }
+    setReasonError('');
+    setGenerateError('');
+    setGenerating(true);
+    try {
+      const { data } = await generateNocProviderAccess({
+        providerSlug: selectedProvider.providerSlug,
+        reason: trimmed,
+      });
+      saveSuperAdminSessionForNocProviderAccess();
+      applyNocProviderAccessSession(data.access_token, data.user);
+      router.push('/dashboard');
+      window.location.reload();
+    } catch (err: any) {
+      setGenerateError(
+        err.response?.data?.message || 'Nao foi possivel acessar o painel do provedor',
+      );
       setGenerating(false);
     }
   };
@@ -141,15 +175,16 @@ export default function SuportePage() {
 
   const hasResults = providers.length > 0 || clients.length > 0;
   const qLen = query.trim().length;
+  const modalOpen = !!selectedClient || !!selectedProvider;
 
   return (
     <div className="p-6 max-w-3xl">
       <div className="mb-6 flex items-center gap-3">
         <Headphones className="text-[#DC2626]" size={24} />
         <div>
-          <h1 className="text-xl font-semibold">Suporte ao Cliente</h1>
+          <h1 className="text-xl font-semibold">Suporte NOC</h1>
           <p className="text-sm text-gray-500 dark:text-gray-400">
-            Abra o portal do provedor ou busque um cliente para acesso auditado
+            Acesse o painel administrativo do provedor ou o portal do cliente com auditoria
           </p>
         </div>
       </div>
@@ -163,7 +198,7 @@ export default function SuportePage() {
           type="text"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Slug ou nome do provedor, ou nome/CPF/telefone do cliente"
+          placeholder="Slug do provedor (ex: hi-digital) ou nome/CPF/telefone do cliente"
           className="w-full rounded-lg border border-gray-200 bg-white py-2.5 pl-10 pr-3 text-sm dark:border-gray-700 dark:bg-[#1a1a1a]"
         />
         {searching && (
@@ -186,21 +221,21 @@ export default function SuportePage() {
 
       {!hasResults && qLen >= 3 && !searching && !searchError && (
         <p className="rounded-lg border border-gray-200 px-4 py-6 text-center text-sm text-gray-500 dark:border-gray-700">
-          Nenhum resultado. Use o slug do provedor (ex: bflink) ou dados do cliente.
+          Nenhum resultado. Use o slug do provedor ou dados do cliente.
         </p>
       )}
 
       {providers.length > 0 && (
         <section className="mb-4">
           <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-500">
-            Portais do provedor
+            Painel administrativo do provedor
           </h2>
           <ul className="divide-y divide-gray-100 rounded-lg border border-gray-200 dark:divide-gray-800 dark:border-gray-700">
             {providers.map((provider) => (
               <li key={provider.providerSlug}>
                 <button
                   type="button"
-                  onClick={() => openProviderPortal(provider)}
+                  onClick={() => openProviderModal(provider)}
                   className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left hover:bg-gray-50 dark:hover:bg-gray-900/50"
                 >
                   <div className="flex min-w-0 items-start gap-3">
@@ -208,13 +243,12 @@ export default function SuportePage() {
                     <div className="min-w-0">
                       <span className="block font-medium text-sm">{provider.providerName}</span>
                       <span className="text-xs text-gray-500">
-                        Portal: /{provider.providerSlug}/central
+                        Painel interno — slug: {provider.providerSlug}
                       </span>
                     </div>
                   </div>
-                  <span className="inline-flex flex-shrink-0 items-center gap-1 text-xs font-medium text-[#DC2626]">
-                    Abrir portal
-                    <ExternalLink size={14} />
+                  <span className="flex-shrink-0 text-xs font-medium text-[#DC2626]">
+                    Acessar painel
                   </span>
                 </button>
               </li>
@@ -226,14 +260,14 @@ export default function SuportePage() {
       {clients.length > 0 && (
         <section>
           <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-500">
-            Clientes — acesso auditado ao portal
+            Portal do cliente — acesso auditado
           </h2>
           <ul className="divide-y divide-gray-100 rounded-lg border border-gray-200 dark:divide-gray-800 dark:border-gray-700">
             {clients.map((item) => (
               <li key={`${item.providerSlug}-${item.clientId}`}>
                 <button
                   type="button"
-                  onClick={() => openModal(item)}
+                  onClick={() => openClientModal(item)}
                   className="flex w-full flex-col gap-1 px-4 py-3 text-left hover:bg-gray-50 dark:hover:bg-gray-900/50 sm:flex-row sm:items-center sm:justify-between"
                 >
                   <div className="flex min-w-0 items-start gap-3">
@@ -256,13 +290,25 @@ export default function SuportePage() {
         </section>
       )}
 
-      {selected && (
+      {modalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
           <div className="w-full max-w-md rounded-xl bg-white p-6 shadow-lg dark:bg-[#111111]">
-            <h2 className="text-lg font-semibold">Gerar acesso de suporte</h2>
-            <p className="mt-1 text-sm text-gray-500">
-              {selected.clientName} — {selected.providerName}
-            </p>
+            {selectedProvider ? (
+              <>
+                <h2 className="text-lg font-semibold">Acessar painel administrativo</h2>
+                <p className="mt-1 text-sm text-gray-500">
+                  {selectedProvider.providerName} — voce entrara no painel interno do provedor
+                  (clientes, financeiro, rede), nao no portal do cliente final.
+                </p>
+              </>
+            ) : (
+              <>
+                <h2 className="text-lg font-semibold">Acesso ao portal do cliente</h2>
+                <p className="mt-1 text-sm text-gray-500">
+                  {selectedClient?.clientName} — {selectedClient?.providerName}
+                </p>
+              </>
+            )}
 
             <div className="mt-4">
               <label className="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-400">
@@ -276,7 +322,7 @@ export default function SuportePage() {
                 }}
                 rows={3}
                 className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm dark:border-gray-700 dark:bg-[#1a1a1a]"
-                placeholder="Ex: Cliente nao ve fatura no portal - ticket #1234"
+                placeholder="Ex: Suporte configuracao gateway - ticket #1234"
               />
               {reasonError && (
                 <p className="mt-1 text-xs text-red-600">{reasonError}</p>
@@ -289,7 +335,7 @@ export default function SuportePage() {
               </p>
             )}
 
-            {lastExchangeUrl && (
+            {lastExchangeUrl && selectedClient && (
               <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3 dark:border-amber-900 dark:bg-amber-950/30">
                 <p className="text-xs text-amber-900 dark:text-amber-200">
                   Link gerado (valido por 60 segundos). Se o navegador bloqueou o popup, copie e abra
@@ -321,12 +367,16 @@ export default function SuportePage() {
               {!lastExchangeUrl && (
                 <button
                   type="button"
-                  onClick={handleGenerate}
+                  onClick={
+                    selectedProvider
+                      ? handleGenerateProviderAccess
+                      : handleGenerateClientAccess
+                  }
                   disabled={generating}
                   className="inline-flex items-center gap-2 rounded-lg bg-[#DC2626] px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
                 >
                   {generating && <Loader2 size={16} className="animate-spin" />}
-                  Gerar acesso
+                  {selectedProvider ? 'Entrar no painel' : 'Gerar acesso'}
                 </button>
               )}
             </div>

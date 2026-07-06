@@ -5,6 +5,10 @@ import { useRouter } from 'next/navigation';
 import { getUser, getToken, removeToken } from '@/lib/auth';
 import { resolveUserPermissions, type UserPermissions } from '@/lib/permissions';
 import { AuthUser } from '@/types';
+import {
+  isNocProviderSupportSession,
+  restoreSuperAdminSessionFromNocProviderAccess,
+} from '@/lib/noc-provider-support';
 
 export function useAuth() {
   const [user, setUser] = useState<AuthUser | null>(null);
@@ -28,6 +32,14 @@ export function useAuth() {
   );
 
   const logout = async () => {
+    if (isNocProviderSupportSession()) {
+      if (restoreSuperAdminSessionFromNocProviderAccess()) {
+        router.push('/suporte');
+        window.location.reload();
+        return;
+      }
+    }
+
     const token = getToken();
     const u = getUser() as AuthUser | null;
 

@@ -7,7 +7,9 @@ import { ActivityLogsService } from '../../isp/clients/activity-logs/activity-lo
 import { getClientIp } from '../../common/client-ip';
 import { Request } from 'express';
 import { GenerateImpersonationDto } from './dto/generate-impersonation.dto';
+import { GenerateProviderAccessDto } from './dto/generate-provider-access.dto';
 import { portalImpersonationExchangeUrl } from './noc-support-url.util';
+import { DEFAULT_PERMISSIONS } from '../../isp/users/users.service';
 
 export interface NocSupportProviderSearchResult {
   providerSlug: string;
@@ -316,6 +318,90 @@ export class NocSupportService {
     return {
       exchangeToken,
       exchangeUrl: portalImpersonationExchangeUrl(dto.providerSlug, exchangeToken),
+    };
+  }
+
+  async generateProviderAccess(
+    dto: GenerateProviderAccessDto,
+    nocUser: { id: string; email?: string },
+    req: Request,
+  ): Promise<{
+    access_token: string;
+    user: {
+      id: string;
+      name: string;
+      email: string;
+      role: string;
+      provider: { id: string; name: string; slug: string };
+    };
+  }> {
+    const ipAddress = getClientIp(req) || undefined;
+
+    const [provider] = await this.dataSource.query<ProviderRow[]>(
+      `
+      SELECT p.id, p.slug, p.company_name, p.trade_name
+      FROM \`provix_core\`.\`providers\` p
+      WHERE p.slug = ? AND p.status IN ('active', 'trial')
+      LIMIT 1
+    `,
+      [dto.providerSlug],
+    );
+
+    if (!provider) {
+      throw new NotFoundException(
+        `Provedor "${dto.providerSlug}" nao encontrado ou inativo`,
+      );
+    }
+
+    const [nocUserRow] = await this.dataSource.query<NocUserRow[]>(
+      `SELECT name FROM \`provix_core\`.\`users\` WHERE id = ? LIMIT 1`,
+      [nocUser.id],
+    );
+    const nocUserName = nocUserRow?.name || nocUser.email || 'Super Admin';
+    const providerDisplayName = provider.trade_name || provider.company_name;
+    const displayName = `NOC: ${nocUserName}`;
+
+    const access_token = this.jwtService.sign(
+      {
+        sub: 0,
+        email: nocUser.email,
+        role: 'admin',
+        name: displayName,
+        providerId: provider.id,
+        providerSlug: provider.slug,
+        providerName: providerDisplayName,
+        permissions: DEFAULT_PERMISSIONS.admin,
+        nocSupport: true,
+        nocUserId: nocUser.id,
+        nocUserName,
+      },
+      { expiresIn: '2h' },
+    );
+
+    try {
+      await this.activityLogsService.log(dto.providerSlug, {
+        application: 'provix-suporte-noc-painel',
+        userName: displayName,
+        action: `Acesso ao painel administrativo do provedor pela equipe NOC — motivo: ${dto.reason.trim()}`,
+        ipAddress,
+      });
+    } catch (err) {
+      console.error('[NocSupport] Falha ao registrar activity_logs (painel):', err);
+    }
+
+    return {
+      access_token,
+      user: {
+        id: '0',
+        name: displayName,
+        email: nocUser.email || '',
+        role: 'admin',
+        provider: {
+          id: provider.id,
+          name: providerDisplayName,
+          slug: provider.slug,
+        },
+      },
     };
   }
 }

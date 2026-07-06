@@ -8,6 +8,7 @@ import ProviderSidebar from '@/components/layout/ProviderSidebar';
 import TopBar from '@/components/layout/TopBar';
 import { Footer } from '@/components/layout/Footer';
 import { ToastProvider } from '@/components/ui/Toast';
+import NocProviderSupportBanner from '@/components/layout/NocProviderSupportBanner';
 
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
   const { user, loading, isSuperAdmin } = useAuth();
@@ -54,6 +55,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
 
       <div className="flex min-h-screen min-w-0 flex-1 flex-col">
         <TopBar onMenuClick={() => setMobileOpen(true)} />
+        <NocProviderSupportBanner />
         <main className="flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto p-4 sm:p-6">
           <div className="flex-1">{children}</div>
           <Footer />

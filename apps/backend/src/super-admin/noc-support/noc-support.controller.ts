@@ -4,6 +4,7 @@ import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { Roles, RolesGuard } from '../../auth/roles.guard';
 import { NocSupportService } from './noc-support.service';
 import { GenerateImpersonationDto } from './dto/generate-impersonation.dto';
+import { GenerateProviderAccessDto } from './dto/generate-provider-access.dto';
 
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Roles('super_admin')
@@ -23,5 +24,14 @@ export class NocSupportController {
   ) {
     const user = req.user as { id: string; email?: string };
     return this.nocSupportService.generateImpersonation(dto, user, req);
+  }
+
+  @Post('provider-access/generate')
+  generateProviderAccess(
+    @Body() dto: GenerateProviderAccessDto,
+    @Req() req: Request,
+  ) {
+    const user = req.user as { id: string; email?: string };
+    return this.nocSupportService.generateProviderAccess(dto, user, req);
   }
 }
