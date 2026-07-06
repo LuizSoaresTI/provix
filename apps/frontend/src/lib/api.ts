@@ -95,6 +95,11 @@ export const uploadCompanyLogo = (file: File, print = false) => {
 export const generateHybridBoleto = (clientId: string, invoiceId: string | number) =>
   api.post(`/isp/clients/${clientId}/billing/${invoiceId}/hybrid-boleto`);
 
+export const getHybridBoletoPdf = (clientId: string, invoiceId: string | number) =>
+  api.get(`/isp/clients/${clientId}/billing/${invoiceId}/hybrid-boleto-pdf`, {
+    responseType: 'blob',
+  });
+
 export const getClientBilling = (clientId: string, contractId?: string) =>
   api.get(`/isp/clients/${clientId}/billing${contractId ? `?contract_id=${contractId}` : ''}`);
 

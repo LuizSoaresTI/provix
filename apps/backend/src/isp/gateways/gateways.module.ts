@@ -10,13 +10,15 @@ import { SicoobService } from './sicoob/sicoob.service';
 import { SicoobWebhookController } from './sicoob/sicoob-webhook.controller';
 import { InternalBillingService } from './internal/internal-billing.service';
 import { HybridBoletoService } from './internal/hybrid-boleto.service';
+import { HybridBoletoPdfService } from './internal/hybrid-boleto-pdf.service';
 import { IspCompanyModule } from '../company/isp-company.module';
 import { ClientsModule } from '../clients/clients.module';
+import { SharedPdfModule } from '../../shared/pdf/shared-pdf.module';
 
 @Module({
-  imports: [forwardRef(() => ClientsModule), IspCompanyModule],
+  imports: [forwardRef(() => ClientsModule), IspCompanyModule, SharedPdfModule],
   controllers: [GatewaysController, EfiWebhookController, AsaasWebhookController, SicoobWebhookController],
-  providers: [GatewaysService, GatewayAccountsService, EfiService, AsaasService, SicoobService, InternalBillingService, HybridBoletoService],
-  exports: [GatewaysService, GatewayAccountsService, EfiService, AsaasService, SicoobService, InternalBillingService, HybridBoletoService],
+  providers: [GatewaysService, GatewayAccountsService, EfiService, AsaasService, SicoobService, InternalBillingService, HybridBoletoService, HybridBoletoPdfService],
+  exports: [GatewaysService, GatewayAccountsService, EfiService, AsaasService, SicoobService, InternalBillingService, HybridBoletoService, HybridBoletoPdfService],
 })
 export class GatewaysModule {}

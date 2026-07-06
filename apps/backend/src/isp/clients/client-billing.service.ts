@@ -11,6 +11,7 @@ import { AsaasService } from '../gateways/asaas/asaas.service';
 import { SicoobService } from '../gateways/sicoob/sicoob.service';
 import { InternalBillingService } from '../gateways/internal/internal-billing.service';
 import { HybridBoletoService } from '../gateways/internal/hybrid-boleto.service';
+import { HybridBoletoPdfService } from '../gateways/internal/hybrid-boleto-pdf.service';
 import { IspCompanyService } from '../company/isp-company.service';
 import { ActivityLogsService } from './activity-logs/activity-logs.service';
 import {
@@ -29,6 +30,7 @@ export class ClientBillingService {
     private sicoobService: SicoobService,
     private internalBillingService: InternalBillingService,
     private hybridBoletoService: HybridBoletoService,
+    private hybridBoletoPdfService: HybridBoletoPdfService,
     private ispCompanyService: IspCompanyService,
     private activityLogsService: ActivityLogsService,
   ) {}
@@ -268,6 +270,10 @@ export class ClientBillingService {
 
   async generateHybridBoleto(slug: string, invoiceId: string) {
     return this.hybridBoletoService.generate(slug, invoiceId);
+  }
+
+  async generateHybridBoletoPdf(slug: string, invoiceId: string) {
+    return this.hybridBoletoPdfService.generatePdf(slug, invoiceId);
   }
 
   async getReceiptData(slug: string, invoiceId: string) {

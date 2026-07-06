@@ -9,7 +9,9 @@ import {
   Query,
   UseGuards,
   Request,
+  Res,
 } from '@nestjs/common';
+import { Response } from 'express';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { ProviderSlug } from '../../common/decorators/provider-slug.decorator';
 import { ClientBillingService } from './client-billing.service';
@@ -63,6 +65,22 @@ export class ClientBillingController {
     @Param('invoiceId') invoiceId: string,
   ) {
     return this.clientBillingService.generateHybridBoleto(slug, invoiceId);
+  }
+
+  @Get(':invoiceId/hybrid-boleto-pdf')
+  async getHybridBoletoPdf(
+    @ProviderSlug() slug: string,
+    @Param('invoiceId') invoiceId: string,
+    @Res() res: Response,
+  ) {
+    const { buffer, filename } =
+      await this.clientBillingService.generateHybridBoletoPdf(slug, invoiceId);
+    res.set({
+      'Content-Type': 'application/pdf',
+      'Content-Disposition': `inline; filename="${filename}"`,
+      'Content-Length': buffer.length,
+    });
+    res.end(buffer);
   }
 
   @Get(':invoiceId/receipt')

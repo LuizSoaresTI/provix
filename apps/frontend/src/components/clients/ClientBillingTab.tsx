@@ -1012,7 +1012,11 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
       )}
 
       {hybridData && (
-        <HybridBoletoModal data={hybridData} onClose={() => setHybridData(null)} />
+        <HybridBoletoModal
+          data={hybridData}
+          clientId={clientId}
+          onClose={() => setHybridData(null)}
+        />
       )}
 
       {receiptData && (

@@ -2,7 +2,7 @@
 
 import { useRef, useState } from 'react';
 import { Copy } from 'lucide-react';
-import { useReactToPrint } from 'react-to-print';
+import { getHybridBoletoPdf } from '@/lib/api';
 
 export type HybridBoletoData = {
   invoice_id: string;
@@ -35,29 +35,29 @@ export type HybridBoletoData = {
 
 type Props = {
   data: HybridBoletoData;
+  clientId: string;
   onClose: () => void;
 };
 
-export function HybridBoletoModal({ data, onClose }: Props) {
+export function HybridBoletoModal({ data, clientId, onClose }: Props) {
   const printRef = useRef<HTMLDivElement>(null);
   const [copied, setCopied] = useState(false);
+  const [loadingPdf, setLoadingPdf] = useState(false);
 
-  const handlePrint = useReactToPrint({
-    contentRef: printRef,
-    documentTitle: `Boleto-PIX-${String(data.invoice_id).slice(0, 8)}`,
-    pageStyle: `
-      @page {
-        size: 20cm 8cm;
-        margin: 0;
-      }
-      @media print {
-        body {
-          -webkit-print-color-adjust: exact;
-          print-color-adjust: exact;
-        }
-      }
-    `,
-  });
+  const handlePrintPdf = async () => {
+    setLoadingPdf(true);
+    try {
+      const response = await getHybridBoletoPdf(clientId, data.invoice_id);
+      const blob = new Blob([response.data], { type: 'application/pdf' });
+      const url = URL.createObjectURL(blob);
+      window.open(url, '_blank');
+    } catch (error) {
+      console.error('Erro ao gerar PDF do boleto:', error);
+      alert('Nao foi possivel gerar o PDF do boleto. Tente novamente.');
+    } finally {
+      setLoadingPdf(false);
+    }
+  };
 
   const formatDate = (d: string) =>
     d ? new Date(d).toLocaleDateString('pt-BR') : '—';
@@ -93,10 +93,11 @@ export function HybridBoletoModal({ data, onClose }: Props) {
           <div className="flex gap-2">
             <button
               type="button"
-              onClick={() => handlePrint()}
-              className="px-4 py-2 bg-[#DC2626] hover:bg-[#B91C1C] text-white rounded-lg text-sm font-medium"
+              onClick={handlePrintPdf}
+              disabled={loadingPdf}
+              className="px-4 py-2 bg-[#DC2626] hover:bg-[#B91C1C] text-white rounded-lg text-sm font-medium disabled:opacity-50"
             >
-              Imprimir
+              {loadingPdf ? 'Gerando PDF...' : 'Imprimir'}
             </button>
             <button
               type="button"
