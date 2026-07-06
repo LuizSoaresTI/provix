@@ -54,8 +54,18 @@
 
 ### Deploy producao
 
-- `git pull origin main` + `./deploy.sh all` na VPS-APP
-- Validacao pos-deploy documentada abaixo
+- Commit frontend: `11bf4c7`
+- `git pull origin main` + `./deploy.sh all` na VPS-APP (2026-07-06)
+- Validacao pos-deploy:
+
+| Teste | Resultado |
+|-------|-----------|
+| Bundle gateway contem "Contas Portadoras", sem `getInternalConfig` | OK |
+| `GET /isp/gateways/configured` hi-digital | `internal` + 2 contas em `accounts_by_type` |
+| `POST .../clients/5/billing/1/hybrid-boleto` hi-digital | HTTP 201, payload Bruno/700 MEGAS |
+| Portadores DB hi-digital | contas id 1 e 2 `gateway=internal` ativas |
+
+**Status: MODULO 80 EM PRODUCAO**
 
 ## Arquivos alterados (modulo completo)
 
