@@ -1,6 +1,7 @@
 /**
- * node-routeros lanca RosException em Channel.onUnknown fora da Promise do write(),
- * derrubando o processo Node (502 no Apache). Converte !empty/unknown em trap rejeitavel.
+ * node-routeros lanca RosException fora da Promise do write(), derrubando o processo Node (502).
+ * - Channel.onUnknown (!empty)
+ * - Receiver.sendTagData (UNREGISTEREDTAG apos resposta orfa)
  */
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { Channel } = require('node-routeros/dist/Channel') as {
@@ -21,4 +22,28 @@ Channel.prototype.onUnknown = function onUnknownPatched(this: {
   this.emit('trap', {
     message: `Resposta inesperada do Mikrotik (${detail})`,
   });
+};
+
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { Receiver } = require('node-routeros/dist/connector/Receiver') as {
+  Receiver: {
+    prototype: {
+      sendTagData: (currentTag: string) => void;
+      cleanUp: () => void;
+      tags: Map<string, { callback: (packet: unknown) => void }>;
+      currentPacket: unknown[];
+    };
+  };
+};
+
+Receiver.prototype.sendTagData = function sendTagDataPatched(this: {
+  tags: Map<string, { callback: (packet: unknown) => void }>;
+  currentPacket: unknown[];
+  cleanUp: () => void;
+}, currentTag: string) {
+  const tag = this.tags.get(currentTag);
+  if (tag) {
+    tag.callback(this.currentPacket);
+  }
+  this.cleanUp();
 };
