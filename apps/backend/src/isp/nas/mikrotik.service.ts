@@ -42,6 +42,27 @@ export class MikrotikService {
     return tunnelIp;
   }
 
+  private patchRouterOsUnknownReplies(api: RouterOSAPI): void {
+    const apiAny = api as any;
+    const originalOpenChannel = apiAny.openChannel?.bind(api);
+    if (!originalOpenChannel) return;
+
+    apiAny.openChannel = () => {
+      const channel = originalOpenChannel();
+      channel.removeAllListeners('unknown');
+      channel.once('unknown', (reply: unknown) => {
+        const detail =
+          typeof reply === 'object' && reply !== null
+            ? JSON.stringify(reply)
+            : String(reply ?? '!empty');
+        channel.emit('trap', {
+          message: `Resposta inesperada do Mikrotik (${detail})`,
+        });
+      });
+      return channel;
+    };
+  }
+
   private async connect(
     host: string,
     port: number,
@@ -56,6 +77,7 @@ export class MikrotikService {
     const api = new RouterOSAPI({ host: resolvedHost, port, user: username, password, timeout: 15 });
     try {
       await api.connect();
+      this.patchRouterOsUnknownReplies(api);
       return api;
     } catch (error: any) {
       throw new BadRequestException(`Nao foi possivel conectar ao Mikrotik: ${error.message}`);
