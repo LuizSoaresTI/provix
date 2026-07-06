@@ -15,11 +15,16 @@ export const deleteClient = (clientId: number | string) =>
 export const getClientStats = () => api.get('/isp/clients/stats');
 
 // --- Planos de Serviço ---
-export const getServicePlans = () => api.get('/isp/service-plans');
+export const getServicePlans = (params?: { includeInactive?: boolean }) =>
+  api.get('/isp/service-plans', {
+    params: params?.includeInactive ? { includeInactive: '1' } : undefined,
+  });
 export const getServicePlan = (id: string) => api.get(`/isp/service-plans/${id}`);
 export const createServicePlan = (data: object) => api.post('/isp/service-plans', data);
 export const updateServicePlan = (id: string, data: object) => api.patch(`/isp/service-plans/${id}`, data);
 export const toggleServicePlan = (id: string) => api.patch(`/isp/service-plans/${id}/toggle`);
+/** DELETE na API — efeito: soft delete (is_active = 0), bloqueado se houver contratos vinculados */
+export const deleteServicePlan = (id: string | number) => api.delete(`/isp/service-plans/${id}`);
 
 // --- Contratos ---
 export const getContracts = (params?: object) => api.get('/isp/contracts', { params });

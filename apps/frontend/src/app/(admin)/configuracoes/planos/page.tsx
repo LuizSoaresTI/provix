@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Plus, Wifi } from 'lucide-react';
 import api from '@/lib/api';
+import { deleteServicePlan, getServicePlans } from '@/lib/isp-api';
 import PromoBadge from '@/components/service-plans/PromoBadge';
 
 export default function PlanosServicoPage() {
@@ -12,13 +13,34 @@ export default function PlanosServicoPage() {
 
   const fetch = () => {
     setLoading(true);
-    api.get('/isp/service-plans').then(r => setPlans(r.data)).catch(() => {}).finally(() => setLoading(false));
+    getServicePlans({ includeInactive: true })
+      .then((r) => setPlans(r.data))
+      .catch(() => {})
+      .finally(() => setLoading(false));
   };
   useEffect(fetch, []);
 
   const handleToggle = async (id: string) => {
     await api.patch(`/isp/service-plans/${id}/toggle`);
     fetch();
+  };
+
+  const handleDeactivate = async (plan: { id: string | number; name: string }) => {
+    if (
+      !confirm(
+        `Desativar o plano "${plan.name}"?\n\nO plano permanece no sistema (soft delete). Planos com contratos vinculados nao podem ser desativados por aqui.`,
+      )
+    ) {
+      return;
+    }
+    try {
+      await deleteServicePlan(plan.id);
+      fetch();
+    } catch (err: unknown) {
+      const apiErr = err as { response?: { data?: { message?: string | string[] } } };
+      const msg = apiErr.response?.data?.message;
+      alert(Array.isArray(msg) ? msg.join(', ') : msg || 'Erro ao desativar plano');
+    }
   };
 
   return (
@@ -57,7 +79,24 @@ export default function PlanosServicoPage() {
               </div>
               <p className="text-xl font-bold text-gray-900 dark:text-gray-100 mb-2">R$ {Number(plan.price).toFixed(2).replace('.', ',')}<span className="text-sm font-normal text-gray-500">/mês</span></p>
               {plan.promo_enabled ? <PromoBadge promoPrice={plan.promo_price} promoMonths={plan.promo_months} /> : null}
-              <button onClick={() => router.push(`/configuracoes/planos/${plan.id}/editar`)} className="mt-3 text-xs text-primary hover:underline block">Editar</button>
+              <div className="mt-3 flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => router.push(`/configuracoes/planos/${plan.id}/editar`)}
+                  className="text-xs text-primary hover:underline"
+                >
+                  Editar
+                </button>
+                {plan.is_active ? (
+                  <button
+                    type="button"
+                    onClick={() => handleDeactivate(plan)}
+                    className="text-xs text-red-600 hover:underline dark:text-red-400"
+                  >
+                    Desativar
+                  </button>
+                ) : null}
+              </div>
             </div>
           ))}
         </div>

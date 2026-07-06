@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Patch, Param, Body, UseGuards, ParseIntPipe } from '@nestjs/common';
+import { Controller, Get, Post, Patch, Delete, Param, Body, Query, UseGuards, ParseIntPipe } from '@nestjs/common';
 import { ServicePlansService } from './service-plans.service';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { ProviderSlug } from '../../common/decorators/provider-slug.decorator';
@@ -11,7 +11,13 @@ export class ServicePlansController {
   constructor(private readonly service: ServicePlansService) {}
 
   @Get()
-  findAll(@ProviderSlug() slug: string) { return this.service.findAll(slug); }
+  findAll(
+    @ProviderSlug() slug: string,
+    @Query('includeInactive') includeInactive?: string,
+  ) {
+    const showInactive = includeInactive === '1' || includeInactive === 'true';
+    return this.service.findAll(slug, showInactive);
+  }
 
   @Get(':id')
   findOne(@ProviderSlug() slug: string, @Param('id', ParseIntPipe) id: number) { return this.service.findOne(slug, id); }
@@ -24,4 +30,9 @@ export class ServicePlansController {
 
   @Patch(':id/toggle')
   toggle(@ProviderSlug() slug: string, @Param('id', ParseIntPipe) id: number) { return this.service.toggleStatus(slug, id); }
+
+  @Delete(':id')
+  remove(@ProviderSlug() slug: string, @Param('id', ParseIntPipe) id: number) {
+    return this.service.remove(slug, id);
+  }
 }

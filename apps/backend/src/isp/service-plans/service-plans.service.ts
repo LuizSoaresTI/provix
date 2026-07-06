@@ -8,9 +8,12 @@ import { UpdateServicePlanDto } from './dto/update-service-plan.dto';
 export class ServicePlansService {
   constructor(@InjectDataSource() private dataSource: DataSource) {}
 
-  async findAll(providerSlug: string) {
+  async findAll(providerSlug: string, includeInactive = false) {
     const schema = `provix_isp_${providerSlug}`;
-    return this.dataSource.query(`SELECT * FROM \`${schema}\`.\`service_plans\` ORDER BY price ASC`);
+    const activeFilter = includeInactive ? '' : 'WHERE is_active = 1';
+    return this.dataSource.query(
+      `SELECT id, name, description, download_mbps, upload_mbps, price, mikrotik_profile, contract_template, promo_enabled, promo_price, promo_months, early_payment_discount, is_active, created_at, updated_at FROM \`${schema}\`.\`service_plans\` ${activeFilter} ORDER BY price ASC`,
+    );
   }
 
   async findOne(providerSlug: string, id: number | string) {
@@ -68,6 +71,27 @@ export class ServicePlansService {
     const plan = await this.findOne(providerSlug, id);
     await this.dataSource.query(`UPDATE \`${schema}\`.\`service_plans\` SET is_active = ? WHERE id = ?`, [plan.is_active ? 0 : 1, id]);
     return this.findOne(providerSlug, id);
+  }
+
+  async remove(providerSlug: string, id: number) {
+    const schema = `provix_isp_${providerSlug}`;
+    await this.findOne(providerSlug, id);
+
+    const [vinculos] = await this.dataSource.query(
+      `SELECT COUNT(*) AS total FROM \`${schema}\`.\`contracts\` WHERE service_plan_id = ?`,
+      [id],
+    );
+    if (Number(vinculos?.total) > 0) {
+      throw new BadRequestException(
+        'Plano vinculado a contratos. Nao e possivel desativar — mantenha inativo ou altere os contratos.',
+      );
+    }
+
+    await this.dataSource.query(
+      `UPDATE \`${schema}\`.\`service_plans\` SET is_active = 0, updated_at = NOW() WHERE id = ?`,
+      [id],
+    );
+    return { message: 'Plano desativado com sucesso' };
   }
 
   getPriceForMonth(
