@@ -124,18 +124,20 @@ export function HybridBoletoModal({ data, onClose }: Props) {
               flexDirection: 'column',
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', borderBottom: '1px solid #333', paddingBottom: '8px', marginBottom: '10px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
               {logoUrl && (
-                <img src={logoUrl} alt="Logo" style={{ maxHeight: '28px', maxWidth: '48px', objectFit: 'contain' }} />
+                <img src={logoUrl} alt="Logo" style={{ maxHeight: '32px', maxWidth: '52px', objectFit: 'contain', flexShrink: 0 }} />
               )}
-              <div style={{ fontSize: '7px' }}>
-                <div style={{ fontSize: '9px', fontWeight: 'bold' }}>{displayName}</div>
-                {data.provider_cnpj && <div>CNPJ: {data.provider_cnpj}</div>}
-                {data.provider_phone && <div>Tel: {data.provider_phone}</div>}
-                {data.provider_whatsapp && <div>WhatsApp: {data.provider_whatsapp}</div>}
-                {data.provider_email && <div>{data.provider_email}</div>}
+              <div>
+                <div style={{ fontSize: '12px', fontWeight: 'bold', lineHeight: 1.2 }}>{displayName}</div>
+                <div style={{ fontSize: '9px', lineHeight: 1.3 }}>
+                  {data.provider_cnpj && <>CNPJ: {data.provider_cnpj}</>}
+                  {data.provider_cnpj && data.provider_phone && ' · '}
+                  {data.provider_phone && <>Tel: {data.provider_phone}</>}
+                </div>
               </div>
             </div>
+            <div style={{ borderTop: '1.5px solid #333', marginBottom: '4px' }} />
 
             <div style={{ display: 'flex', gap: '16px', flex: 1, alignItems: 'stretch' }}>
               <div style={{ flex: 1.7, fontSize: '9px', lineHeight: '1.5' }}>

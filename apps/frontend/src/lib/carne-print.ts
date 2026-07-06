@@ -102,8 +102,8 @@ function renderBoletoHtml(b: BoletoData): string {
   const displayName = b.provider_trade_name || b.provider_name || 'Provedor';
   const logoUrl = resolveLogoUrl(b.provider_logo);
   const logoImg = logoUrl
-    ? `<img src="${logoUrl}" style="width:24px;height:24px;border-radius:3px;object-fit:contain;flex-shrink:0" />`
-    : `<div style="width:24px;height:24px;border-radius:3px;background:#eee;flex-shrink:0"></div>`;
+    ? `<img src="${logoUrl}" style="width:28px;height:28px;border-radius:3px;object-fit:contain;flex-shrink:0" />`
+    : `<div style="width:28px;height:28px;border-radius:3px;background:#eee;flex-shrink:0"></div>`;
 
   const refLine = b.description || `Parcela ${b.parcela_numero || '—'}`;
   const finePercent = b.fine_percent != null ? b.fine_percent : null;
@@ -115,8 +115,8 @@ function renderBoletoHtml(b: BoletoData): string {
       <div style="display:flex;align-items:center;gap:8px;">
         ${logoImg}
         <div>
-          <div style="font-size:10px;font-weight:bold">${displayName}</div>
-          <div style="font-size:7px">
+          <div style="font-size:12px;font-weight:bold;line-height:1.2">${displayName}</div>
+          <div style="font-size:9px;line-height:1.3">
             ${b.provider_cnpj ? `CNPJ: ${b.provider_cnpj}` : ''}${b.provider_cnpj && b.provider_phone ? ' &middot; ' : ''}${b.provider_phone ? `Tel: ${b.provider_phone}` : ''}
           </div>
         </div>
