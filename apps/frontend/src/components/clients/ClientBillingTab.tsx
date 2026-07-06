@@ -142,7 +142,7 @@ function hasCobrancaGerada(inv: Invoice): boolean {
 }
 
 function hasBoletoPdf(inv: Invoice): boolean {
-  return Boolean(inv.boleto_pdf || inv.boleto_link);
+  return Boolean(inv.boleto_pdf || inv.boleto_link || inv.boleto_barcode);
 }
 
 function isOpenInvoice(status: string): boolean {
@@ -381,8 +381,16 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
     }
     setBusy(true);
     try {
-      await generateClientBoleto(clientId, { invoice_id: target.id, gateway: gw });
+      const { data } = await generateClientBoleto(clientId, { invoice_id: target.id, gateway: gw });
       refreshAll();
+      setBoletoTarget({
+        ...target,
+        gateway: gw,
+        payment_method: 'boleto',
+        boleto_pdf: data?.pdf ?? target.boleto_pdf,
+        boleto_barcode: data?.linha_digitavel || data?.codigo_barras || target.boleto_barcode,
+        gateway_charge_id: data?.nosso_numero ?? target.gateway_charge_id,
+      });
     } catch (err: unknown) {
       const error = err as { response?: { data?: { message?: string } } };
       alert(error.response?.data?.message || 'Erro ao gerar boleto');
@@ -986,7 +994,7 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
       />
 
       {boletoTarget && (
-        <BoletoPdfModal invoice={boletoTarget} onClose={() => setBoletoTarget(null)} />
+        <BoletoPdfModal clientId={clientId} invoice={boletoTarget} onClose={() => setBoletoTarget(null)} />
       )}
 
       {hybridData && (

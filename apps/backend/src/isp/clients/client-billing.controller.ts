@@ -29,6 +29,15 @@ export class ClientBillingController {
     return this.clientBillingService.findAll(slug, clientId, contractId);
   }
 
+  @Get(':invoiceId')
+  findOne(
+    @ProviderSlug() slug: string,
+    @Param('clientId') clientId: string,
+    @Param('invoiceId') invoiceId: string,
+  ) {
+    return this.clientBillingService.findOne(slug, clientId, invoiceId);
+  }
+
   @Post('pix')
   generatePix(
     @ProviderSlug() slug: string,
