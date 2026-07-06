@@ -19,16 +19,13 @@ export class HybridBoletoService {
   }
 
   async generate(slug: string, invoiceId: string) {
-    const config = await this.internalBillingService.getConfig(slug);
-    if (!config) {
-      throw new BadRequestException('Cobranca Interna nao configurada. Configure em Gateway.');
-    }
-
-    const [invoice] = await this.dataSource.query(
+    const [invoiceRow] = await this.dataSource.query(
       `
       SELECT
         i.id, i.total, i.amount, i.due_date, i.status, i.reference_month,
         i.pix_qrcode, i.pix_qrcode_image, i.payment_method,
+        i.payment_account_id AS invoice_payment_account_id,
+        ct.payment_account_id AS contract_payment_account_id,
         cl.name AS client_name, cl.cpf_cnpj AS client_document,
         sp.name AS plan_name, sp.description AS plan_description,
         sp.early_payment_discount
@@ -41,14 +38,29 @@ export class HybridBoletoService {
       [invoiceId],
     );
 
-    if (!invoice) throw new BadRequestException('Fatura nao encontrada');
-    if (invoice.status === 'paid') throw new BadRequestException('Fatura ja esta paga');
+    if (!invoiceRow) throw new BadRequestException('Fatura nao encontrada');
+    if (invoiceRow.status === 'paid') throw new BadRequestException('Fatura ja esta paga');
 
-    const baseAmount = parseFloat(invoice.total ?? invoice.amount);
-    const discount = parseFloat(invoice.early_payment_discount) || 0;
+    const paymentAccountId =
+      invoiceRow.invoice_payment_account_id ?? invoiceRow.contract_payment_account_id ?? null;
+
+    const config = await this.internalBillingService.resolveInternalConfig(
+      slug,
+      paymentAccountId != null ? Number(paymentAccountId) : null,
+    );
+    if (!config) {
+      throw new BadRequestException(
+        'Cobranca Interna nao configurada. Configure em Contas Portadoras.',
+      );
+    }
+
+    const accountId = config.id ? Number(config.id) : paymentAccountId ?? undefined;
+
+    const baseAmount = parseFloat(invoiceRow.total ?? invoiceRow.amount);
+    const discount = parseFloat(invoiceRow.early_payment_discount) || 0;
     const today = new Date();
     today.setHours(0, 0, 0, 0);
-    const due = new Date(invoice.due_date);
+    const due = new Date(invoiceRow.due_date);
     due.setHours(0, 0, 0, 0);
     const beforeDue = today <= due;
     const discountApplied = beforeDue && discount > 0;
@@ -56,10 +68,10 @@ export class HybridBoletoService {
       ? Math.max(0, +(baseAmount - discount).toFixed(2))
       : baseAmount;
 
-    if (!invoice.pix_qrcode || invoice.payment_method !== 'pix') {
-      await this.internalBillingService.generatePix(slug, invoiceId, chargeAmount);
+    if (!invoiceRow.pix_qrcode || invoiceRow.payment_method !== 'pix') {
+      await this.internalBillingService.generatePix(slug, invoiceId, chargeAmount, accountId);
     } else if (discountApplied) {
-      await this.internalBillingService.generatePix(slug, invoiceId, chargeAmount);
+      await this.internalBillingService.generatePix(slug, invoiceId, chargeAmount, accountId);
     }
 
     const [updated] = await this.dataSource.query(
@@ -78,17 +90,17 @@ export class HybridBoletoService {
 
     return {
       invoice_id: invoiceId,
-      client_name: invoice.client_name,
-      client_document: invoice.client_document,
-      plan_name: invoice.plan_name,
-      plan_description: invoice.plan_description,
-      description: `Mensalidade referente a ${this.formatReferenceMonth(invoice.reference_month)}`,
+      client_name: invoiceRow.client_name,
+      client_document: invoiceRow.client_document,
+      plan_name: invoiceRow.plan_name,
+      plan_description: invoiceRow.plan_description,
+      description: `Mensalidade referente a ${this.formatReferenceMonth(invoiceRow.reference_month)}`,
       amount: baseAmount,
-      due_date: invoice.due_date,
+      due_date: invoiceRow.due_date,
       early_payment_discount: discountApplied ? discount : 0,
       amount_with_discount: discountApplied ? chargeAmount : null,
-      fine_percent: parseFloat(config.fine_percent) || 2,
-      daily_interest_percent: parseFloat(config.daily_interest_percent) || 0.033,
+      fine_percent: parseFloat(String(config.fine_percent)) || 2,
+      daily_interest_percent: parseFloat(String(config.daily_interest_percent)) || 0.033,
       pix_qrcode: updated?.pix_qrcode,
       pix_qrcode_image: updated?.pix_qrcode_image,
       pix_key: config.pix_key,

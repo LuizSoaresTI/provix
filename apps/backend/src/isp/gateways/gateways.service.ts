@@ -338,10 +338,14 @@ export class GatewaysService {
       gateways.push({ value: 'sicoob', label: 'Sicoob', sandbox: sicoob.sandbox });
     }
 
-    const [internal] = await this.dataSource.query(
+    const [internalGateway] = await this.dataSource.query(
+      `SELECT id FROM \`${schema}\`.gateway_configs
+       WHERE gateway = 'internal' AND active = 1 LIMIT 1`,
+    );
+    const [internalLegacy] = await this.dataSource.query(
       `SELECT id FROM \`${schema}\`.internal_billing_config WHERE active = 1 LIMIT 1`,
     );
-    if (internal) {
+    if (internalGateway || internalLegacy) {
       gateways.push({ value: 'internal', label: 'Cobranca Interna' });
     }
 

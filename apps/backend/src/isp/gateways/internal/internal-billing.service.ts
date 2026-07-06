@@ -15,6 +15,32 @@ import {
 export class InternalBillingService {
   constructor(@InjectDataSource() private dataSource: DataSource) {}
 
+  private schema(slug: string): string {
+    return `provix_isp_${slug}`;
+  }
+
+  private async columnExists(slug: string, column: string): Promise<boolean> {
+    const schema = this.schema(slug);
+    const rows = await this.dataSource.query(
+      `
+      SELECT 1 FROM information_schema.COLUMNS
+      WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'gateway_configs' AND COLUMN_NAME = ?
+      LIMIT 1
+    `,
+      [schema, column],
+    );
+    return rows.length > 0;
+  }
+
+  private async gatewayFineDailySelect(slug: string): Promise<string> {
+    const hasFine = await this.columnExists(slug, 'fine_percent');
+    const hasDaily = await this.columnExists(slug, 'daily_interest_percent');
+    const parts: string[] = [];
+    if (hasFine) parts.push('gc.fine_percent');
+    if (hasDaily) parts.push('gc.daily_interest_percent');
+    return parts.length ? `, ${parts.join(', ')}` : '';
+  }
+
   async getConfig(slug: string) {
     const [config] = await this.dataSource.query(
       `SELECT id, pix_key, pix_key_type, merchant_name, merchant_city,
@@ -28,9 +54,11 @@ export class InternalBillingService {
   }
 
   async getConfigById(slug: string, accountId: number) {
+    const fineDaily = await this.gatewayFineDailySelect(slug);
     const [config] = await this.dataSource.query(
       `
-      SELECT gc.id, gc.gateway, gc.pix_key, gc.apelido, gc.active,
+      SELECT gc.id, gc.gateway, gc.pix_key, gc.apelido, gc.active
+             ${fineDaily},
              p.city AS provider_city
       FROM \`provix_isp_${slug}\`.gateway_configs gc
       JOIN provix_core.providers p ON p.slug = ?
@@ -45,14 +73,67 @@ export class InternalBillingService {
     if (config.gateway !== 'internal') {
       throw new BadRequestException('Conta portadora informada nao e do tipo Internal');
     }
+    return this.mapGatewayConfigRow(config);
+  }
+
+  private mapGatewayConfigRow(config: {
+    id: number;
+    pix_key: string;
+    apelido?: string | null;
+    provider_city?: string | null;
+    active?: number;
+    fine_percent?: number | string | null;
+    daily_interest_percent?: number | string | null;
+  }) {
     return {
       id: config.id,
       pix_key: config.pix_key,
       pix_key_type: null,
       merchant_name: config.apelido || 'PROVIX ISP',
       merchant_city: normalizeEmvText(config.provider_city || 'BRASIL', 15) || 'BRASIL',
+      fine_percent: config.fine_percent ?? 2,
+      daily_interest_percent: config.daily_interest_percent ?? 0.033,
       active: config.active,
     };
+  }
+
+  async getDefaultInternalGatewayConfig(slug: string) {
+    const fineDaily = await this.gatewayFineDailySelect(slug);
+    const [config] = await this.dataSource.query(
+      `
+      SELECT gc.id, gc.pix_key, gc.apelido, gc.active
+             ${fineDaily},
+             p.city AS provider_city
+      FROM \`provix_isp_${slug}\`.gateway_configs gc
+      JOIN provix_core.providers p ON p.slug = ?
+      WHERE gc.gateway = 'internal' AND gc.active = 1 AND gc.is_default = 1
+      ORDER BY gc.id ASC
+      LIMIT 1
+    `,
+      [slug],
+    );
+    return config ? this.mapGatewayConfigRow(config) : null;
+  }
+
+  /** gateway_configs (conta ou padrao) com fallback legado internal_billing_config. */
+  async resolveInternalConfig(slug: string, accountId?: number | null) {
+    if (accountId != null) {
+      try {
+        const byId = await this.getConfigById(slug, accountId);
+        if (byId?.active !== 0) {
+          return byId;
+        }
+      } catch {
+        // segue para padrao / legado
+      }
+    }
+
+    const defaultAccount = await this.getDefaultInternalGatewayConfig(slug);
+    if (defaultAccount) {
+      return defaultAccount;
+    }
+
+    return this.getConfig(slug);
   }
 
   private async resolveConfig(slug: string, accountId?: number) {
