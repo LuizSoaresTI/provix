@@ -27,6 +27,8 @@ export class HybridBoletoService {
         i.payment_account_id AS invoice_payment_account_id,
         ct.payment_account_id AS contract_payment_account_id,
         cl.name AS client_name, cl.cpf_cnpj AS client_document,
+        cl.address_street, cl.address_number, cl.address_complement,
+        cl.address_neighborhood, cl.address_city, cl.address_state, cl.address_zip,
         sp.name AS plan_name, sp.description AS plan_description,
         sp.early_payment_discount
       FROM \`provix_isp_${slug}\`.invoices i
@@ -88,10 +90,21 @@ export class HybridBoletoService {
       company.state,
     ].filter(Boolean);
 
+    const clientAddressParts = [
+      invoiceRow.address_street,
+      invoiceRow.address_number,
+      invoiceRow.address_complement,
+      invoiceRow.address_neighborhood,
+      invoiceRow.address_city,
+      invoiceRow.address_state,
+      invoiceRow.address_zip,
+    ].filter(Boolean);
+
     return {
       invoice_id: invoiceId,
       client_name: invoiceRow.client_name,
       client_document: invoiceRow.client_document,
+      client_address: clientAddressParts.length > 0 ? clientAddressParts.join(', ') : undefined,
       plan_name: invoiceRow.plan_name,
       plan_description: invoiceRow.plan_description,
       description: `Mensalidade referente a ${this.formatReferenceMonth(invoiceRow.reference_month)}`,

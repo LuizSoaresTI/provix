@@ -8,6 +8,7 @@ export type HybridBoletoData = {
   invoice_id: string;
   client_name: string;
   client_document?: string;
+  client_address?: string;
   plan_name: string;
   plan_description?: string;
   description: string;
@@ -46,7 +47,7 @@ export function HybridBoletoModal({ data, onClose }: Props) {
     documentTitle: `Boleto-PIX-${String(data.invoice_id).slice(0, 8)}`,
     pageStyle: `
       @page {
-        size: 8cm 20cm;
+        size: 20cm 8cm;
         margin: 0;
       }
       @media print {
@@ -113,12 +114,14 @@ export function HybridBoletoModal({ data, onClose }: Props) {
             className="bg-white text-black mx-auto"
             style={{
               fontFamily: 'Arial, sans-serif',
-              fontSize: '8px',
+              fontSize: '9px',
               lineHeight: '1.35',
-              width: '8cm',
-              minHeight: '20cm',
+              width: '20cm',
+              height: '8cm',
               padding: '4mm',
               boxSizing: 'border-box',
+              display: 'flex',
+              flexDirection: 'column',
             }}
           >
             <div style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', borderBottom: '1px solid #333', paddingBottom: '8px', marginBottom: '10px' }}>
@@ -134,61 +137,46 @@ export function HybridBoletoModal({ data, onClose }: Props) {
               </div>
             </div>
 
-            <div style={{ fontSize: '9px', fontWeight: 'bold', marginBottom: '6px' }}>
-              BOLETO DE COBRANCA
-            </div>
-
-            <div style={{ display: 'flex', gap: '6px', marginBottom: '8px', alignItems: 'flex-start' }}>
-              <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ display: 'flex', gap: '16px', flex: 1, alignItems: 'stretch' }}>
+              <div style={{ flex: 1.7, fontSize: '9px', lineHeight: '1.5' }}>
+                <div style={{ fontSize: '9px', fontWeight: 'bold', marginBottom: '3px' }}>
+                  BOLETO DE COBRANCA
+                </div>
                 <div><strong>Cliente:</strong> {data.client_name}</div>
                 {data.client_document && <div><strong>CPF/CNPJ:</strong> {data.client_document}</div>}
                 <div><strong>Plano:</strong> {data.plan_name}</div>
+                {data.client_address && <div><strong>Endereco:</strong> {data.client_address}</div>}
                 <div><strong>Ref:</strong> {data.description}</div>
+                <div style={{ color: '#555' }}>
+                  Multa {data.fine_percent}% + Juros {data.daily_interest_percent}% a.d. apos vencimento
+                </div>
               </div>
-              <div style={{ width: '88px', flexShrink: 0, border: '1px solid #ddd', borderRadius: '3px', padding: '4px', textAlign: 'center' }}>
-                {data.pix_qrcode_image && (
-                  <img src={data.pix_qrcode_image} alt="QR Code PIX" style={{ width: '78px', height: '78px' }} />
+
+              <div style={{ width: '130px', flexShrink: 0, textAlign: 'right', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '4px' }}>
+                <div style={{ fontSize: '16px', fontWeight: 'bold' }}>{formatMoney(data.amount)}</div>
+                <div style={{ fontSize: '9px' }}>
+                  <strong>Vencimento:</strong><br />{formatDate(data.due_date)}
+                </div>
+                {data.early_payment_discount && data.early_payment_discount > 0 && (
+                  <div style={{ fontSize: '8px' }}>
+                    Desconto: {formatMoney(data.early_payment_discount)}
+                    {data.amount_with_discount != null && <> · Com desc.: {formatMoney(data.amount_with_discount)}</>}
+                  </div>
                 )}
-                <div style={{ fontSize: '6px', fontWeight: 'bold', marginTop: '3px' }}>PAGUE COM PIX</div>
+                <div style={{ border: '1px solid #ddd', borderRadius: '4px', padding: '5px', textAlign: 'center', marginTop: '2px' }}>
+                  {data.pix_qrcode_image && (
+                    <img src={data.pix_qrcode_image} alt="QR Code PIX" style={{ width: '72px', height: '72px' }} />
+                  )}
+                  <div style={{ fontSize: '6px', fontWeight: 'bold', marginTop: '3px' }}>PAGUE COM PIX</div>
+                </div>
               </div>
             </div>
 
-            <div style={{ marginBottom: '8px' }}>
-              <div style={{ fontWeight: 'bold', marginBottom: '2px' }}>Copia e cola:</div>
-              <div style={{ fontSize: '6px', wordBreak: 'break-all', fontFamily: 'monospace', background: '#f9f9f9', padding: '4px', border: '1px solid #ddd' }}>
+            <div>
+              <div style={{ fontSize: '8px', fontWeight: 'bold', marginBottom: '2px' }}>Copia e cola:</div>
+              <div style={{ fontSize: '7px', wordBreak: 'break-all', fontFamily: 'monospace', background: '#f9f9f9', padding: '4px', border: '1px solid #ddd' }}>
                 {data.pix_qrcode || '—'}
               </div>
-            </div>
-
-            <div style={{ marginBottom: '8px' }}>
-              <div style={{ fontSize: '13px', fontWeight: 'bold' }}>Valor: {formatMoney(data.amount)}</div>
-              <div><strong>Vencimento:</strong> {formatDate(data.due_date)}</div>
-              {data.early_payment_discount && data.early_payment_discount > 0 && (
-                <>
-                  <div><strong>Desconto ate o vencimento:</strong> {formatMoney(data.early_payment_discount)}</div>
-                  {data.amount_with_discount != null && (
-                    <div><strong>Valor com desconto:</strong> {formatMoney(data.amount_with_discount)}</div>
-                  )}
-                </>
-              )}
-            </div>
-
-            <div style={{ marginBottom: '8px', padding: '6px', background: '#f5f5f5', borderRadius: '3px', fontSize: '7px' }}>
-              <div style={{ fontWeight: 'bold', marginBottom: '2px' }}>Apos o vencimento:</div>
-              <div>Multa: {data.fine_percent}% + Juros: {data.daily_interest_percent}% ao dia</div>
-            </div>
-
-            <div style={{ borderTop: '1px solid #ccc', paddingTop: '8px', fontSize: '7px' }}>
-              <div style={{ fontWeight: 'bold', marginBottom: '4px' }}>Ou pague presencialmente em nossa loja:</div>
-              <div>{data.boleto_address || data.provider_address || '—'}</div>
-              {data.boleto_footer_message && (
-                <div style={{ marginTop: '6px', fontSize: '7px', color: '#555' }}>{data.boleto_footer_message}</div>
-              )}
-              {data.manual_settlement && (
-                <div style={{ marginTop: '6px', fontSize: '7px', color: '#666' }}>
-                  Apos o pagamento, envie o comprovante. A baixa sera realizada manualmente.
-                </div>
-              )}
             </div>
           </div>
 
