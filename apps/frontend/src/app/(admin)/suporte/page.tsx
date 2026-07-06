@@ -29,6 +29,7 @@ export default function SuportePage() {
   const [generating, setGenerating] = useState(false);
   const [generateError, setGenerateError] = useState('');
   const [lastExchangeUrl, setLastExchangeUrl] = useState('');
+  const [copied, setCopied] = useState(false);
   const [searchError, setSearchError] = useState('');
 
   useEffect(() => {
