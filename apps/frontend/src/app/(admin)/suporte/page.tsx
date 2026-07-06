@@ -29,7 +29,7 @@ export default function SuportePage() {
   const [generating, setGenerating] = useState(false);
   const [generateError, setGenerateError] = useState('');
   const [lastExchangeUrl, setLastExchangeUrl] = useState('');
-  const [copied, setCopied] = useState(false);
+  const [searchError, setSearchError] = useState('');
 
   useEffect(() => {
     if (!authLoading && !isSuperAdmin) {
@@ -46,9 +46,20 @@ export default function SuportePage() {
 
     const timer = setTimeout(() => {
       setSearching(true);
+      setSearchError('');
       searchNocSupportClients(q)
         .then((res) => setResults(res.data || []))
-        .catch(() => setResults([]))
+        .catch((err: any) => {
+          setResults([]);
+          const status = err.response?.status;
+          if (status === 403) {
+            setSearchError('Acesso restrito ao Super Admin. Faca login como Super Admin para usar esta tela.');
+          } else if (status === 401) {
+            setSearchError('Sessao expirada. Faca login novamente.');
+          } else {
+            setSearchError('Nao foi possivel buscar clientes. Tente novamente.');
+          }
+        })
         .finally(() => setSearching(false));
     }, 400);
 
@@ -130,7 +141,7 @@ export default function SuportePage() {
           type="text"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Nome, CPF/CNPJ ou telefone (min. 3 caracteres)"
+          placeholder="Nome do cliente, CPF/CNPJ, telefone ou slug do provedor (ex: bflink)"
           className="w-full rounded-lg border border-gray-200 bg-white py-2.5 pl-10 pr-3 text-sm dark:border-gray-700 dark:bg-[#1a1a1a]"
         />
         {searching && (
@@ -145,9 +156,17 @@ export default function SuportePage() {
         <p className="text-xs text-gray-500">Digite pelo menos 3 caracteres para buscar.</p>
       )}
 
+      {searchError && (
+        <p className="mb-3 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700 dark:bg-red-950/40 dark:text-red-300">
+          {searchError}
+        </p>
+      )}
+
       <ul className="divide-y divide-gray-100 rounded-lg border border-gray-200 dark:divide-gray-800 dark:border-gray-700">
-        {results.length === 0 && query.trim().length >= 3 && !searching && (
-          <li className="px-4 py-6 text-center text-sm text-gray-500">Nenhum cliente encontrado</li>
+        {results.length === 0 && query.trim().length >= 3 && !searching && !searchError && (
+          <li className="px-4 py-6 text-center text-sm text-gray-500">
+            Nenhum cliente encontrado. Busque por nome, CPF/CNPJ, telefone ou slug do provedor.
+          </li>
         )}
         {results.map((item) => (
           <li key={`${item.providerSlug}-${item.clientId}`}>

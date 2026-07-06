@@ -89,56 +89,89 @@ export class NocSupportService {
     const digitsLike = digitsOnly.length >= 3 ? `%${digitsOnly}%` : null;
 
     const allResults: Array<NocSupportClientSearchResult & { relevance: number }> = [];
+    const qLower = safeQ.toLowerCase();
 
     for (const provider of providers) {
       try {
         const schema = `provix_isp_${provider.slug}`;
-        const params: Array<string> = [prefix, like, like, like];
-        let digitsClause = '';
-
-        if (digitsLike) {
-          digitsClause = `
-            OR REPLACE(REPLACE(REPLACE(cl.cpf_cnpj, '.', ''), '-', ''), '/', '') LIKE ?
-            OR REPLACE(REPLACE(REPLACE(REPLACE(cl.phone, '(', ''), ')', ''), '-', ''), ' ', '') LIKE ?
-          `;
-          params.push(digitsLike, digitsLike);
-        }
-
-        const rows = await this.dataSource.query<RawSearchRow[]>(
-          `
-          SELECT
-            cl.id            AS client_id,
-            cl.name          AS client_name,
-            cl.cpf_cnpj,
-            ct.id            AS contract_id,
-            ct.status        AS contract_status,
-            CASE
-              WHEN cl.name LIKE ? THEN 0
-              WHEN cl.name LIKE ? THEN 1
-              ELSE 2
-            END              AS relevance
-          FROM \`${schema}\`.\`clients\` cl
-          INNER JOIN \`${schema}\`.\`contracts\` ct ON ct.client_id = cl.id
-            AND ct.status != 'cancelled'
-          INNER JOIN (
-            SELECT client_id, MAX(id) AS max_id
-            FROM \`${schema}\`.\`contracts\`
-            WHERE status != 'cancelled'
-            GROUP BY client_id
-          ) latest ON latest.max_id = ct.id
-          WHERE cl.status != 'cancelled'
-            AND (
-              cl.name LIKE ?
-              OR cl.phone LIKE ?
-              ${digitsClause}
-            )
-          ORDER BY relevance ASC, cl.name ASC
-          LIMIT 20
-        `,
-          params,
-        );
-
         const providerName = provider.trade_name || provider.company_name;
+        const providerMatched =
+          provider.slug.toLowerCase().includes(qLower) ||
+          provider.company_name.toLowerCase().includes(qLower) ||
+          (provider.trade_name || '').toLowerCase().includes(qLower);
+
+        let rows: RawSearchRow[];
+
+        if (providerMatched) {
+          rows = await this.dataSource.query<RawSearchRow[]>(
+            `
+            SELECT
+              cl.id            AS client_id,
+              cl.name          AS client_name,
+              cl.cpf_cnpj,
+              ct.id            AS contract_id,
+              ct.status        AS contract_status,
+              0                AS relevance
+            FROM \`${schema}\`.\`clients\` cl
+            INNER JOIN \`${schema}\`.\`contracts\` ct ON ct.client_id = cl.id
+              AND ct.status != 'cancelled'
+            INNER JOIN (
+              SELECT client_id, MAX(id) AS max_id
+              FROM \`${schema}\`.\`contracts\`
+              WHERE status != 'cancelled'
+              GROUP BY client_id
+            ) latest ON latest.max_id = ct.id
+            WHERE cl.status != 'cancelled'
+            ORDER BY cl.name ASC
+            LIMIT 20
+          `,
+          );
+        } else {
+          const params: Array<string> = [prefix, like, like, like];
+          let digitsClause = '';
+
+          if (digitsLike) {
+            digitsClause = `
+              OR REPLACE(REPLACE(REPLACE(cl.cpf_cnpj, '.', ''), '-', ''), '/', '') LIKE ?
+              OR REPLACE(REPLACE(REPLACE(REPLACE(cl.phone, '(', ''), ')', ''), '-', ''), ' ', '') LIKE ?
+            `;
+            params.push(digitsLike, digitsLike);
+          }
+
+          rows = await this.dataSource.query<RawSearchRow[]>(
+            `
+            SELECT
+              cl.id            AS client_id,
+              cl.name          AS client_name,
+              cl.cpf_cnpj,
+              ct.id            AS contract_id,
+              ct.status        AS contract_status,
+              CASE
+                WHEN cl.name LIKE ? THEN 0
+                WHEN cl.name LIKE ? THEN 1
+                ELSE 2
+              END              AS relevance
+            FROM \`${schema}\`.\`clients\` cl
+            INNER JOIN \`${schema}\`.\`contracts\` ct ON ct.client_id = cl.id
+              AND ct.status != 'cancelled'
+            INNER JOIN (
+              SELECT client_id, MAX(id) AS max_id
+              FROM \`${schema}\`.\`contracts\`
+              WHERE status != 'cancelled'
+              GROUP BY client_id
+            ) latest ON latest.max_id = ct.id
+            WHERE cl.status != 'cancelled'
+              AND (
+                cl.name LIKE ?
+                OR cl.phone LIKE ?
+                ${digitsClause}
+              )
+            ORDER BY relevance ASC, cl.name ASC
+            LIMIT 20
+          `,
+            params,
+          );
+        }
 
         for (const row of rows) {
           allResults.push({
