@@ -5,11 +5,10 @@ import api, {
   registerSicoobWebhook,
   registerSicoobWebhookBoleto,
   saveAsaasConfig,
-  saveInternalConfig,
   saveSicoobConfig,
 } from '@/lib/api';
 
-type GatewayId = 'efi' | 'asaas' | 'sicoob' | 'internal';
+type GatewayId = 'efi' | 'asaas' | 'sicoob';
 
 type Props = {
   open: boolean;
@@ -17,7 +16,6 @@ type Props = {
   efiConfig: Record<string, unknown> | null;
   asaasConfig: Record<string, unknown> | null;
   sicoobConfig: Record<string, unknown> | null;
-  internalConfig: Record<string, unknown> | null;
   providerSlug: string;
   onClose: () => void;
   onSaved: () => void;
@@ -32,7 +30,6 @@ export default function GatewayConfigModal({
   efiConfig,
   asaasConfig,
   sicoobConfig,
-  internalConfig,
   providerSlug,
   onClose,
   onSaved,
@@ -62,10 +59,6 @@ export default function GatewayConfigModal({
   const [sicoobCert, setSicoobCert] = useState<File | null>(null);
   const [sicoobBlockDays, setSicoobBlockDays] = useState('3');
 
-  const [internalPixKey, setInternalPixKey] = useState('');
-  const [internalMerchant, setInternalMerchant] = useState('');
-  const [internalCity, setInternalCity] = useState('');
-
   const apiBase = process.env.NEXT_PUBLIC_API_URL || 'https://app.provixisp.com.br/api';
 
   useEffect(() => {
@@ -91,12 +84,7 @@ export default function GatewayConfigModal({
       setSicoobPixKey(String(sicoobConfig.pix_key || ''));
       setSicoobBlockDays(String(sicoobConfig.block_days_after_due ?? 3));
     }
-    if (gateway === 'internal' && internalConfig) {
-      setInternalPixKey(String(internalConfig.pix_key || ''));
-      setInternalMerchant(String(internalConfig.merchant_name || ''));
-      setInternalCity(String(internalConfig.merchant_city || ''));
-    }
-  }, [open, gateway, efiConfig, asaasConfig, sicoobConfig, internalConfig]);
+  }, [open, gateway, efiConfig, asaasConfig, sicoobConfig]);
 
   if (!open || !gateway) return null;
 
@@ -104,7 +92,6 @@ export default function GatewayConfigModal({
     efi: 'Configurar Efi',
     asaas: 'Configurar Asaas',
     sicoob: 'Configurar Sicoob',
-    internal: 'Configurar Cobranca Interna',
   };
 
   const handleSaveEfi = async () => {
@@ -157,16 +144,6 @@ export default function GatewayConfigModal({
         if (sicoobCertPassword) fd.append('cert_password', sicoobCertPassword);
         if (sicoobCert) fd.append('cert', sicoobCert);
         await saveSicoobConfig(fd);
-      } else {
-        if (!internalPixKey || !internalMerchant || !internalCity) {
-          setError('Preencha chave PIX, nome e cidade');
-          return;
-        }
-        await saveInternalConfig({
-          pix_key: internalPixKey,
-          merchant_name: internalMerchant,
-          merchant_city: internalCity,
-        });
       }
       onSaved();
       onClose();
@@ -271,14 +248,6 @@ export default function GatewayConfigModal({
                 </button>
               </div>
             )}
-          </div>
-        )}
-
-        {gateway === 'internal' && (
-          <div className="mt-4 space-y-3">
-            <input className={inp} placeholder="Chave PIX" value={internalPixKey} onChange={(e) => setInternalPixKey(e.target.value)} />
-            <input className={inp} placeholder="Nome recebedor" value={internalMerchant} onChange={(e) => setInternalMerchant(e.target.value)} />
-            <input className={inp} placeholder="Cidade" value={internalCity} onChange={(e) => setInternalCity(e.target.value)} />
           </div>
         )}
 

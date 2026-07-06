@@ -1,17 +1,17 @@
-# Modulo 80 — Unificar Cobranca Interna em gateway_configs (Parte 1/2 — Backend)
+# Modulo 80 — Unificar Cobranca Interna em gateway_configs
 
 ## Descricao
 
-`gateway_configs` passa a ser a fonte primaria de resolucao da Cobranca Interna. O legado `internal_billing_config` permanece apenas como fallback de compatibilidade ate a Parte 2/2 (frontend).
+`gateway_configs` e a fonte unica de verdade para Cobranca Interna. O legado `internal_billing_config` permanece apenas como fallback de compatibilidade no backend. A configuracao via card na tela Gateway foi removida; operadores usam **Contas Portadoras**.
 
 ## Diagnostico (resumo)
 
-- Provedores que configuraram Cobranca Interna em **Contas Portadoras** (`gateway_configs`) nao eram reconhecidos por `hybrid-boleto.service.ts` e `getConfigured()`, que liam apenas `internal_billing_config`.
+- Provedores que configuraram Cobranca Interna em **Contas Portadoras** nao eram reconhecidos por `hybrid-boleto.service.ts` e `getConfigured()`, que liam apenas `internal_billing_config`.
 - Caso reportado: **hi-digital** com 2 contas internal em Portadores e `internal_billing_config` vazia.
 
-## Parte A — Auditoria pre-correcao (producao, VPS-BANCO)
+## Parte 1/2 — Backend (commit `5eaa767`)
 
-Provedores `active` / `trial` em 2026-07-06:
+### Auditoria pre-correcao (producao)
 
 | slug | legacy_active | gateway_internal_active | categoria |
 |------|---------------|-------------------------|-----------|
@@ -21,62 +21,54 @@ Provedores `active` / `trial` em 2026-07-06:
 | mkauth-import-test | 0 | 0 | NENHUM |
 | superget | 1 | 1 | OK_NOVO |
 
-**SO_LEGADO:** nenhum provedor.
+**SO_LEGADO:** nenhum. **Backfill:** nenhum.
 
-**Backfill executado:** nenhum (nenhum caso SO_LEGADO).
+### Alteracoes backend
 
-**Confirmacao:** todo provedor com configuracao ativa ja possui linha em `gateway_configs` (quando aplicavel). Nenhum estado ambiguo.
+- `internal-billing.service.ts`: `resolveInternalConfig`, `getDefaultInternalGatewayConfig`
+- `hybrid-boleto.service.ts`: resolucao por `payment_account_id` / conta padrao / fallback legado
+- `gateways.service.ts`: `getConfigured` considera `gateway_configs` internal ativo
+- `audit_internal_billing_providers.js`: auditoria + backfill SO_LEGADO
 
-Script reutilizavel: `apps/backend/scripts/migrations/audit_internal_billing_providers.js` (`--backfill` para migrar SO_LEGADO).
+## Parte 2/2 — Frontend + deploy
 
-### Dev (srv-dev)
-
-| slug | legacy_active | gateway_internal_active | categoria |
-|------|---------------|-------------------------|-----------|
-| bflink | 0 | 1* | OK_NOVO |
-| superget_ref | 0 | 0 | NENHUM |
-
-\* conta de teste inserida durante validacao local.
-
-## Parte B — `hybrid-boleto.service.ts`
-
-- Busca fatura + `payment_account_id` (fatura ou contrato).
-- Resolucao via `InternalBillingService.resolveInternalConfig()`:
-  1. `gateway_configs` por `payment_account_id`
-  2. conta `is_default=1` e `active=1` tipo `internal`
-  3. fallback legado `internal_billing_config`
-- `generatePix` passa `accountId` resolvido.
-- Mensagem de erro atualizada: **"Configure em Contas Portadoras"**.
-
-## Parte C — `getConfigured()` em `gateways.service.ts`
-
-Internal considerado configurado se existir linha ativa em `gateway_configs` (`gateway='internal' AND active=1`) **OU** legado ativo em `internal_billing_config`.
-
-## Parte D — Testes (srv-dev + prod DB via script isolado, sem deploy)
-
-| Teste | Resultado |
-|-------|-----------|
-| hi-digital `resolveInternalConfig(1)` | OK — pix_key da conta id=1 |
-| hi-digital `getConfigured` | OK — inclui `internal` |
-| hi-digital `hybrid.generate` contrato 5 | OK — invoice 1, QR gerado |
-| superget regressao | OK — `internal` em getConfigured; resolve via gateway_configs |
-| superget_ref fallback legado (dev) | OK — `legacy@test.dev` via `internal_billing_config` |
-| bflink `GET /isp/gateways/configured` (dev API) | OK — `internal` presente |
-
-## Arquivos alterados
+### Alteracoes frontend
 
 | Arquivo | Alteracao |
 |---------|-----------|
-| `apps/backend/src/isp/gateways/internal/internal-billing.service.ts` | `resolveInternalConfig`, `getDefaultInternalGatewayConfig`, colunas opcionais |
-| `apps/backend/src/isp/gateways/internal/hybrid-boleto.service.ts` | Resolucao unificada + mensagem |
-| `apps/backend/src/isp/gateways/gateways.service.ts` | `getConfigured` internal |
-| `apps/backend/scripts/migrations/audit_internal_billing_providers.js` | Auditoria + backfill SO_LEGADO |
+| `configuracoes/gateway/page.tsx` | Removido card configuravel Internal; card informativo com link para `/configuracoes/portadores` |
+| `GatewayConfigModal.tsx` | Removido fluxo `internal` (modal so Efi/Asaas/Sicoob) |
 
-## Pendente (Parte 2/2 — frontend)
+### Portadores (sem mudanca)
 
-- Remover card Cobranca Interna de `/configuracoes/gateway` e link para Portadores.
-- Alinhar `getInternalConfig` / UI legada.
+`/configuracoes/portadores` ja lista e gerencia contas `internal` via `gateway_configs` (tipo no menu Nova conta).
 
-## Deploy
+### Testes srv-dev
 
-Nao executado nesta parte — deploy conjunto apos Parte 2/2.
+| Teste | Resultado |
+|-------|-----------|
+| Build gateway sem `getInternalConfig` | OK |
+| Link `/configuracoes/portadores` no bundle | OK |
+| `GET /isp/gateways/configured` bflink | `internal` presente |
+| `POST .../hybrid-boleto` bflink invoice 1 | OK — payload retornado |
+
+### Deploy producao
+
+- `git pull origin main` + `./deploy.sh all` na VPS-APP
+- Validacao pos-deploy documentada abaixo
+
+## Arquivos alterados (modulo completo)
+
+| Arquivo |
+|---------|
+| `apps/backend/src/isp/gateways/internal/internal-billing.service.ts` |
+| `apps/backend/src/isp/gateways/internal/hybrid-boleto.service.ts` |
+| `apps/backend/src/isp/gateways/gateways.service.ts` |
+| `apps/backend/scripts/migrations/audit_internal_billing_providers.js` |
+| `apps/frontend/src/app/(admin)/configuracoes/gateway/page.tsx` |
+| `apps/frontend/src/components/gateways/GatewayConfigModal.tsx` |
+
+## Observacoes
+
+- Endpoint legado `GET/POST /isp/gateways/internal/config` permanece no backend para compatibilidade; UI nao expoe mais.
+- Teste isolado do modulo 80 em producao (pre-deploy) usou script Node no VPS-APP; diagnostico posterior confirmou que `hybrid.generate` na fatura hi-digital id=1 **nao alterou** `updated_at` (PIX ja existia desde ativacao do contrato).

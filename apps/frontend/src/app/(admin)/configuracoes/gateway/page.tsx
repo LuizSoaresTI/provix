@@ -1,12 +1,13 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { CreditCard, MoreVertical } from 'lucide-react';
-import api, { getAsaasConfig, getInternalConfig, getSicoobConfig } from '@/lib/api';
+import Link from 'next/link';
+import { ArrowRight, CreditCard, MoreVertical } from 'lucide-react';
+import api, { getAsaasConfig, getSicoobConfig } from '@/lib/api';
 import { getUser } from '@/lib/auth';
 import GatewayConfigModal from '@/components/gateways/GatewayConfigModal';
 
-type GatewayId = 'efi' | 'asaas' | 'sicoob' | 'internal';
+type GatewayId = 'efi' | 'asaas' | 'sicoob';
 
 const GATEWAY_META: Record<
   GatewayId,
@@ -33,20 +34,12 @@ const GATEWAY_META: Record<
     methods: ['PIX', 'Boleto'],
     color: '#006B3F',
   },
-  internal: {
-    name: 'Cobranca Interna',
-    initials: 'PI',
-    subtitle: 'PIX proprio — QR Code EMV sem gateway',
-    methods: ['PIX'],
-    color: '#DC2626',
-  },
 };
 
 export default function GatewayPage() {
   const [efiConfig, setEfiConfig] = useState<Record<string, unknown> | null>(null);
   const [asaasConfig, setAsaasConfig] = useState<Record<string, unknown> | null>(null);
   const [sicoobConfig, setSicoobConfig] = useState<Record<string, unknown> | null>(null);
-  const [internalConfig, setInternalConfig] = useState<Record<string, unknown> | null>(null);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
@@ -62,13 +55,11 @@ export default function GatewayPage() {
       api.get('/isp/gateways/efi/config').catch(() => ({ data: null })),
       getAsaasConfig().catch(() => ({ data: null })),
       getSicoobConfig().catch(() => ({ data: null })),
-      getInternalConfig().catch(() => ({ data: null })),
     ])
-      .then(([efiRes, asaasRes, sicoobRes, internalRes]) => {
+      .then(([efiRes, asaasRes, sicoobRes]) => {
         setEfiConfig(efiRes.data);
         setAsaasConfig(asaasRes.data);
         setSicoobConfig(sicoobRes.data);
-        setInternalConfig(internalRes.data);
       })
       .finally(() => setLoading(false));
   }, []);
@@ -79,15 +70,9 @@ export default function GatewayPage() {
 
   const items = useMemo(
     () =>
-      (['efi', 'asaas', 'sicoob', 'internal'] as GatewayId[]).map((id) => {
+      (['efi', 'asaas', 'sicoob'] as GatewayId[]).map((id) => {
         const config =
-          id === 'efi'
-            ? efiConfig
-            : id === 'asaas'
-              ? asaasConfig
-              : id === 'sicoob'
-                ? sicoobConfig
-                : internalConfig;
+          id === 'efi' ? efiConfig : id === 'asaas' ? asaasConfig : sicoobConfig;
         const meta = GATEWAY_META[id];
         const configured = !!config;
         const sandbox = configured ? !!config.sandbox : null;
@@ -102,9 +87,6 @@ export default function GatewayPage() {
         if (id === 'sicoob' && configured) {
           detail = `${sandbox ? 'Sandbox' : 'Producao'} · Coop. ${String(config.sicoob_numero_cooperativa || '')} · Conta ${String(config.sicoob_numero_conta || '')}`;
         }
-        if (id === 'internal' && configured) {
-          detail = `${String(config.merchant_name || '')} · ${String(config.pix_key || '').slice(0, 20)}`;
-        }
 
         let webhook = '';
         if (id === 'efi') {
@@ -113,13 +95,11 @@ export default function GatewayPage() {
           webhook = `Webhook · ${apiBase}/webhooks/asaas/${providerSlug}`;
         } else if (id === 'sicoob') {
           webhook = `Webhook PIX · ${apiBase}/webhooks/sicoob/pix/${providerSlug}`;
-        } else {
-          webhook = 'Baixa manual — sem webhook';
         }
 
         return { id, meta, configured, sandbox, detail, webhook };
       }),
-    [efiConfig, asaasConfig, sicoobConfig, internalConfig, apiBase, providerSlug],
+    [efiConfig, asaasConfig, sicoobConfig, apiBase, providerSlug],
   );
 
   const filtered = items.filter((item) => {
@@ -135,6 +115,12 @@ export default function GatewayPage() {
     return matchSearch && matchStatus;
   });
 
+  const showInternalInfo =
+    !search.trim() ||
+    'cobranca interna'.includes(search.toLowerCase()) ||
+    'pix'.includes(search.toLowerCase()) ||
+    search.toLowerCase().includes('intern');
+
   const openConfig = (id: GatewayId) => {
     setConfigGateway(id);
     setMenuOpen(null);
@@ -148,8 +134,7 @@ export default function GatewayPage() {
   const webhookUrl = (id: GatewayId) => {
     if (id === 'efi') return `${apiBase}/webhooks/efi/pix/${providerSlug}`;
     if (id === 'asaas') return `${apiBase}/webhooks/asaas/${providerSlug}`;
-    if (id === 'sicoob') return `${apiBase}/webhooks/sicoob/pix/${providerSlug}`;
-    return '';
+    return `${apiBase}/webhooks/sicoob/pix/${providerSlug}`;
   };
 
   const inp =
@@ -181,13 +166,43 @@ export default function GatewayPage() {
             <div key={i} className="h-20 bg-gray-100 dark:bg-gray-800 rounded-xl animate-pulse" />
           ))}
         </div>
-      ) : filtered.length === 0 ? (
+      ) : filtered.length === 0 && !showInternalInfo ? (
         <div className="text-center py-12 text-gray-500">
           <CreditCard size={40} className="mx-auto mb-2 opacity-50" />
           <p>Nenhum gateway encontrado.</p>
         </div>
       ) : (
         <div className="space-y-2">
+          {showInternalInfo && (
+            <div className="bg-white dark:bg-[#111111] border border-gray-200 dark:border-gray-800 rounded-xl p-4 flex items-center gap-4">
+              <div
+                className="w-10 h-10 rounded-full flex items-center justify-center text-white text-sm font-bold shrink-0"
+                style={{ backgroundColor: '#DC2626' }}
+              >
+                PI
+              </div>
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="font-semibold">Cobranca Interna</span>
+                  <span className="px-2 py-0.5 rounded text-xs font-medium bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-300">
+                    PIX
+                  </span>
+                </div>
+                <p className="text-sm text-gray-500">
+                  Gerencie contas PIX proprias (QR Code EMV) em Contas Portadoras.
+                </p>
+                <p className="text-xs text-gray-400 mt-0.5">Baixa manual — sem webhook</p>
+              </div>
+              <Link
+                href="/configuracoes/portadores"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#DC2626] px-3 py-2 text-sm font-medium text-white hover:bg-[#B91C1C] shrink-0"
+              >
+                Contas Portadoras
+                <ArrowRight size={16} />
+              </Link>
+            </div>
+          )}
+
           {filtered.map((item) => (
             <div
               key={item.id}
@@ -245,15 +260,13 @@ export default function GatewayPage() {
                     >
                       {item.configured ? 'Editar configuracao' : 'Configurar'}
                     </button>
-                    {item.id !== 'internal' && (
-                      <button
-                        type="button"
-                        className="w-full text-left px-3 py-2 hover:bg-gray-50 dark:hover:bg-gray-800"
-                        onClick={() => copyWebhook(webhookUrl(item.id))}
-                      >
-                        Copiar URL webhook
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      className="w-full text-left px-3 py-2 hover:bg-gray-50 dark:hover:bg-gray-800"
+                      onClick={() => copyWebhook(webhookUrl(item.id))}
+                    >
+                      Copiar URL webhook
+                    </button>
                   </div>
                 )}
               </div>
@@ -268,7 +281,6 @@ export default function GatewayPage() {
         efiConfig={efiConfig}
         asaasConfig={asaasConfig}
         sicoobConfig={sicoobConfig}
-        internalConfig={internalConfig}
         providerSlug={providerSlug}
         onClose={() => setConfigGateway(null)}
         onSaved={loadConfigs}
