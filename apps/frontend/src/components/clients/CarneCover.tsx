@@ -22,6 +22,8 @@ export type CarneCoverData = {
   provider_cnpj?: string;
   provider_phone?: string;
   provider_logo?: string;
+  fine_percent?: number;
+  daily_interest_percent?: number;
 };
 
 const formatMoney = (v: number) =>

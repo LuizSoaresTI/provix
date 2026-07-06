@@ -535,13 +535,27 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
         alert('Nenhuma parcela de carne encontrada para este contrato');
         return;
       }
+      const clientAddress = [
+        cover.client_address,
+        cover.client_number,
+        cover.client_neighborhood,
+        cover.client_city,
+        cover.client_state,
+        cover.client_zip,
+      ]
+        .filter(Boolean)
+        .join(', ') || undefined;
       const boletos = parcelasPix.map((p: any, idx: number) => ({
         invoice_id: p.invoice_id,
         client_name: cover.client_name,
         client_document: cover.client_document,
+        client_address: clientAddress,
         plan_name: cover.plan_name,
+        description: p.description,
         amount: p.amount,
         due_date: p.due_date,
+        fine_percent: cover.fine_percent,
+        daily_interest_percent: cover.daily_interest_percent,
         pix_qrcode: p.pix_qrcode,
         pix_qrcode_image: p.pix_qrcode_image,
         provider_trade_name: cover.provider_trade_name,

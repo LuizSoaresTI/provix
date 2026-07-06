@@ -47,6 +47,26 @@ export class CarneService {
     return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
   }
 
+  private formatReferenceMonthLabel(ref: string) {
+    if (!ref || !ref.includes('-')) return ref;
+    const [y, m] = ref.split('-');
+    return `${m}/${y}`;
+  }
+
+  private async resolveCarneFineConfig(slug: string, paymentAccountId: number | null) {
+    const config = await this.internalBillingService.resolveInternalConfig(
+      slug,
+      paymentAccountId != null ? Number(paymentAccountId) : null,
+    );
+    if (!config) {
+      return { fine_percent: undefined as number | undefined, daily_interest_percent: undefined as number | undefined };
+    }
+    return {
+      fine_percent: parseFloat(String(config.fine_percent)) || 2,
+      daily_interest_percent: parseFloat(String(config.daily_interest_percent)) || 0.033,
+    };
+  }
+
   calculateProportional(
     activationDate: Date,
     dueDay: number,
@@ -322,11 +342,13 @@ export class CarneService {
       pix_qrcode_image?: string;
       boleto_pdf?: string;
       boleto_barcode?: string;
+      description?: string;
     }> = [];
 
     for (let i = 0; i < preview.parcelas.length; i++) {
       const parcela = preview.parcelas[i];
       const invoiceId = invoiceIds[i];
+      const dueDate = new Date(parcela.due_date + 'T12:00:00');
       const [inv] = await this.dataSource.query(
         `SELECT pix_qrcode, pix_qrcode_image, boleto_pdf, boleto_barcode
          FROM \`provix_isp_${slug}\`.invoices WHERE id = ?`,
@@ -339,15 +361,25 @@ export class CarneService {
         pix_qrcode_image: inv?.pix_qrcode_image,
         boleto_pdf: inv?.boleto_pdf,
         boleto_barcode: inv?.boleto_barcode,
+        description: `Mensalidade referente a ${this.formatReferenceMonthLabel(this.referenceMonth(dueDate))}`,
       });
     }
+
+    const fineConfig = await this.resolveCarneFineConfig(
+      slug,
+      contract.payment_account_id != null ? Number(contract.payment_account_id) : null,
+    );
 
     return {
       message: `Carne gerado com sucesso — ${preview.months} parcelas`,
       invoice_ids: invoiceIds,
       total_value: preview.total_value,
       is_proportional: preview.is_proportional,
-      cover,
+      cover: {
+        ...cover,
+        fine_percent: fineConfig.fine_percent,
+        daily_interest_percent: fineConfig.daily_interest_percent,
+      },
       parcelas: parcelasComPix,
     };
   }
@@ -367,7 +399,7 @@ export class CarneService {
 
     const invoices = await this.dataSource.query(
       `
-      SELECT id, total, amount, due_date, status, pix_qrcode, pix_qrcode_image, boleto_pdf, boleto_barcode
+      SELECT id, total, amount, due_date, status, reference_month, pix_qrcode, pix_qrcode_image, boleto_pdf, boleto_barcode
       FROM \`provix_isp_${slug}\`.invoices
       WHERE contract_id = ?
         AND status IN ('pending', 'overdue')
@@ -396,6 +428,9 @@ export class CarneService {
         is_proportional: idx === 0 && amount < monthlyAmount - 0.01,
         pix_qrcode: inv.pix_qrcode,
         pix_qrcode_image: inv.pix_qrcode_image,
+        description: inv.reference_month
+          ? `Mensalidade referente a ${this.formatReferenceMonthLabel(inv.reference_month)}`
+          : undefined,
       };
     });
 
@@ -424,9 +459,17 @@ export class CarneService {
     };
 
     const cover = await this.buildCoverData(slug, coverData);
+    const fineConfig = await this.resolveCarneFineConfig(
+      slug,
+      contract.payment_account_id != null ? Number(contract.payment_account_id) : null,
+    );
 
     return {
-      cover,
+      cover: {
+        ...cover,
+        fine_percent: fineConfig.fine_percent,
+        daily_interest_percent: fineConfig.daily_interest_percent,
+      },
       parcelas,
       invoice_ids: invoices.map((inv: any) => inv.id),
     };

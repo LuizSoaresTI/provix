@@ -4,9 +4,13 @@ type BoletoData = {
   invoice_id: string | number;
   client_name: string;
   client_document?: string;
+  client_address?: string;
   plan_name: string;
+  description?: string;
   amount: number;
   due_date: string;
+  fine_percent?: number;
+  daily_interest_percent?: number;
   pix_qrcode?: string;
   pix_qrcode_image?: string;
   provider_trade_name?: string;
@@ -98,45 +102,50 @@ function renderBoletoHtml(b: BoletoData): string {
   const displayName = b.provider_trade_name || b.provider_name || 'Provedor';
   const logoUrl = resolveLogoUrl(b.provider_logo);
   const logoImg = logoUrl
-    ? `<img src="${logoUrl}" style="max-height:60px;max-width:120px;object-fit:contain" />`
-    : '';
+    ? `<img src="${logoUrl}" style="width:24px;height:24px;border-radius:3px;object-fit:contain;flex-shrink:0" />`
+    : `<div style="width:24px;height:24px;border-radius:3px;background:#eee;flex-shrink:0"></div>`;
+
+  const refLine = b.description || `Parcela ${b.parcela_numero || '—'}`;
+  const finePercent = b.fine_percent != null ? b.fine_percent : null;
+  const interestPercent = b.daily_interest_percent != null ? b.daily_interest_percent : null;
+  const showFineLine = finePercent != null && interestPercent != null;
 
   return `
-    <div style="font-family:Arial,sans-serif;font-size:13px;line-height:1.5;padding:32px;color:#111">
-      <div style="display:flex;align-items:flex-start;gap:16px;border-bottom:2px solid #333;padding-bottom:16px;margin-bottom:20px">
+    <div style="width:20cm;height:8cm;padding:4mm;box-sizing:border-box;font-family:Arial,sans-serif;font-size:9px;display:flex;flex-direction:column;gap:6px;">
+      <div style="display:flex;align-items:center;gap:8px;">
         ${logoImg}
         <div>
-          <div style="font-size:18px;font-weight:bold">${displayName}</div>
-          ${b.provider_cnpj ? `<div>CNPJ: ${b.provider_cnpj}</div>` : ''}
-          ${b.provider_phone ? `<div>Tel: ${b.provider_phone}</div>` : ''}
-        </div>
-      </div>
-      <div style="font-size:16px;font-weight:bold;margin-bottom:16px">
-        BOLETO PIX — Parcela ${b.parcela_numero || '—'}
-      </div>
-      <div style="margin-bottom:16px">
-        <div><strong>Cliente:</strong> ${b.client_name}</div>
-        ${b.client_document ? `<div><strong>CPF/CNPJ:</strong> ${b.client_document}</div>` : ''}
-        <div><strong>Plano:</strong> ${b.plan_name}</div>
-      </div>
-      <div style="margin-bottom:16px">
-        <div style="font-size:20px;font-weight:bold">Valor: ${formatMoney(b.amount)}</div>
-        <div><strong>Vencimento:</strong> ${formatDate(b.due_date)}</div>
-      </div>
-      <div style="border-top:1px solid #ccc;padding-top:16px">
-        <div style="font-weight:bold;margin-bottom:12px">PAGUE COM PIX</div>
-        <div style="display:flex;gap:20px;align-items:flex-start">
-          ${b.pix_qrcode_image ? `<img src="${b.pix_qrcode_image}" style="width:140px;height:140px" />` : ''}
-          <div style="flex:1">
-            <div style="font-weight:bold;margin-bottom:4px">Copia e cola:</div>
-            <div style="font-size:10px;word-break:break-all;font-family:monospace;background:#f9f9f9;padding:8px;border:1px solid #ddd">
-              ${b.pix_qrcode || '—'}
-            </div>
+          <div style="font-size:10px;font-weight:bold">${displayName}</div>
+          <div style="font-size:7px">
+            ${b.provider_cnpj ? `CNPJ: ${b.provider_cnpj}` : ''}${b.provider_cnpj && b.provider_phone ? ' &middot; ' : ''}${b.provider_phone ? `Tel: ${b.provider_phone}` : ''}
           </div>
         </div>
       </div>
-      <div style="margin-top:16px;font-size:11px;color:#666">
-        Apos o pagamento, envie o comprovante. A baixa sera realizada manualmente.
+      <div style="border-top:1.5px solid #333"></div>
+      <div style="display:flex;gap:16px;flex:1;align-items:stretch">
+        <div style="flex:1.7;font-size:9px;line-height:1.5">
+          <div style="font-size:9px;font-weight:bold;margin-bottom:3px">BOLETO DE COBRANCA</div>
+          <div><strong>Cliente:</strong> ${b.client_name}</div>
+          ${b.client_document ? `<div><strong>CPF/CNPJ:</strong> ${b.client_document}</div>` : ''}
+          <div><strong>Plano:</strong> ${b.plan_name}</div>
+          ${b.client_address ? `<div><strong>Endereco:</strong> ${b.client_address}</div>` : ''}
+          <div><strong>Ref:</strong> ${refLine}</div>
+          ${showFineLine ? `<div style="color:#555">Multa ${finePercent}% + Juros ${interestPercent}% a.d. apos vencimento</div>` : ''}
+        </div>
+        <div style="width:130px;flex-shrink:0;text-align:right;display:flex;flex-direction:column;align-items:flex-end;gap:4px">
+          <div style="font-size:16px;font-weight:bold">${formatMoney(b.amount)}</div>
+          <div style="font-size:9px"><strong>Vencimento:</strong><br/>${formatDate(b.due_date)}</div>
+          <div style="border:1px solid #ddd;border-radius:4px;padding:5px;text-align:center;margin-top:2px">
+            ${b.pix_qrcode_image ? `<img src="${b.pix_qrcode_image}" style="width:72px;height:72px" />` : ''}
+            <div style="font-size:6px;font-weight:bold;margin-top:3px">PAGUE COM PIX</div>
+          </div>
+        </div>
+      </div>
+      <div>
+        <div style="font-size:8px;font-weight:bold;margin-bottom:2px">Copia e cola:</div>
+        <div style="font-size:7px;word-break:break-all;font-family:monospace;background:#f9f9f9;padding:4px;border:1px solid #ddd">
+          ${b.pix_qrcode || '—'}
+        </div>
       </div>
     </div>
   `;
@@ -165,6 +174,7 @@ export function printCarneCompleto(
     <head>
       <title>Carne de Pagamento — ${clientName}</title>
       <style>
+        @page { size: 20cm 8cm; margin: 0; }
         @media print { .page-break { page-break-after: always; } }
         body { font-family: Arial, sans-serif; margin: 0; }
       </style>
