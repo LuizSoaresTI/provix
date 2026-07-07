@@ -9,7 +9,7 @@ export type InternalBoletoPdfData = {
   plan_name: string;
   description: string;
   amount: number;
-  due_date: string;
+  due_date: string | Date;
   fine_percent: number;
   daily_interest_percent: number;
   pix_qrcode?: string;
@@ -36,10 +36,16 @@ export function formatMoneyBr(v: number): string {
   return `R$ ${parseFloat(String(v)).toFixed(2).replace('.', ',')}`;
 }
 
-export function formatDateBr(d: string): string {
+export function formatDateBr(d: string | Date | unknown): string {
   if (!d) return '—';
-  const date = new Date(d.includes('T') ? d : `${d}T12:00:00`);
-  if (Number.isNaN(date.getTime())) return escHtml(d);
+  if (d instanceof Date) {
+    if (Number.isNaN(d.getTime())) return '—';
+    return d.toLocaleDateString('pt-BR');
+  }
+  const str = String(d);
+  if (!str || str === 'Invalid Date') return '—';
+  const date = new Date(str.includes('T') ? str : `${str.slice(0, 10)}T12:00:00`);
+  if (Number.isNaN(date.getTime())) return escHtml(str);
   return date.toLocaleDateString('pt-BR');
 }
 
