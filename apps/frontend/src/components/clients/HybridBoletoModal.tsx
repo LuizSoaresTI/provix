@@ -45,14 +45,39 @@ export function HybridBoletoModal({ data, clientId, onClose }: Props) {
   const [loadingPdf, setLoadingPdf] = useState(false);
 
   const handlePrintPdf = async () => {
+    const popup = window.open('', '_blank');
+    if (!popup) {
+      alert('Permita pop-ups para visualizar o PDF do boleto.');
+      return;
+    }
+
     setLoadingPdf(true);
     try {
       const response = await getHybridBoletoPdf(clientId, data.invoice_id);
-      const blob = new Blob([response.data], { type: 'application/pdf' });
+      const blob =
+        response.data instanceof Blob
+          ? response.data
+          : new Blob([response.data], { type: 'application/pdf' });
+
+      if (blob.type.includes('json') || blob.size < 50) {
+        const text = await blob.text();
+        let message = 'Nao foi possivel gerar o PDF do boleto. Tente novamente.';
+        try {
+          const parsed = JSON.parse(text) as { message?: string };
+          if (parsed.message) message = parsed.message;
+        } catch {
+          /* resposta nao-JSON */
+        }
+        popup.close();
+        alert(message);
+        return;
+      }
+
       const url = URL.createObjectURL(blob);
-      window.open(url, '_blank');
-    } catch (error) {
-      console.error('Erro ao gerar PDF do boleto:', error);
+      popup.location.href = url;
+      setTimeout(() => URL.revokeObjectURL(url), 120_000);
+    } catch {
+      popup.close();
       alert('Nao foi possivel gerar o PDF do boleto. Tente novamente.');
     } finally {
       setLoadingPdf(false);
