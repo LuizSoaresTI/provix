@@ -3,6 +3,7 @@ import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { getClientIp } from '../../common/client-ip';
 import { ProviderSlug } from '../../common/decorators/provider-slug.decorator';
 import { ProvisionOnuDto } from './dto/provision-onu.dto';
+import { RemoveOnuDto } from './dto/remove-onu.dto';
 import { SaveOnuDto } from './dto/save-onu.dto';
 import { OnuService } from './onu.service';
 
@@ -46,9 +47,16 @@ export class OnuController {
   remove(
     @ProviderSlug() slug: string,
     @Param('contractId') contractId: string,
+    @Body() dto: RemoveOnuDto,
     @Request() req: any,
   ) {
-    return this.onuService.remove(slug, contractId, req.user?.id, getClientIp(req) || undefined);
+    return this.onuService.remove(
+      slug,
+      contractId,
+      req.user?.id,
+      getClientIp(req) || undefined,
+      dto.fiber_disconnected_confirmed,
+    );
   }
 
   @Get('status')

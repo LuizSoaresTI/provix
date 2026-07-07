@@ -15,7 +15,7 @@ export class OltService {
   async findAll(slug: string) {
     return this.dataSource.query(`
       SELECT o.id, o.name, o.model, o.ip_address, o.ssh_port, o.username, o.active,
-             o.default_vlan, o.default_lineprofile, o.default_srvprofile,
+             o.vendor, o.default_vlan, o.default_lineprofile, o.default_srvprofile,
              (SELECT COUNT(*) FROM \`provix_isp_${slug}\`.olt_templates t
               WHERE t.olt_id = o.id AND t.active = 1) AS template_count
       FROM \`provix_isp_${slug}\`.olts o
@@ -26,7 +26,7 @@ export class OltService {
   async findOne(slug: string, id: number) {
     const [olt] = await this.dataSource.query(
       `SELECT id, name, model, ip_address, ssh_port, username, password, enable_password, active,
-              default_vlan, default_lineprofile, default_srvprofile, created_at, updated_at
+              vendor, default_vlan, default_lineprofile, default_srvprofile, created_at, updated_at
        FROM \`provix_isp_${slug}\`.olts WHERE id = ?`,
       [id],
     );
@@ -39,8 +39,8 @@ export class OltService {
       `
       INSERT INTO \`provix_isp_${slug}\`.olts
         (name, model, ip_address, ssh_port, username, password, enable_password,
-         default_vlan, default_lineprofile, default_srvprofile)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         default_vlan, default_lineprofile, default_srvprofile, vendor)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `,
       [
         dto.name,
@@ -53,6 +53,7 @@ export class OltService {
         dto.default_vlan ?? null,
         dto.default_lineprofile || null,
         dto.default_srvprofile || null,
+        dto.vendor || 'huawei',
       ],
     );
     return { id: result.insertId, message: 'OLT cadastrada com sucesso' };
@@ -75,6 +76,7 @@ export class OltService {
       'default_vlan',
       'default_lineprofile',
       'default_srvprofile',
+      'vendor',
     ];
 
     for (const field of fields) {

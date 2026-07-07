@@ -1,8 +1,10 @@
 import { Module } from '@nestjs/common';
+import { HttpModule } from '@nestjs/axios';
 import { ClientsModule } from '../clients/clients.module';
 import { AuthorizedOnusController } from './authorized-onus.controller';
 import { AuthorizedOnusService } from './authorized-onus.service';
 import { OltController } from './olt.controller';
+import { OltParksProfilesService } from './olt-parks-profiles.service';
 import { OltService } from './olt.service';
 import { OnuController } from './onu.controller';
 import { OnuService } from './onu.service';
@@ -11,7 +13,7 @@ import { OltTemplatesService } from './olt-templates.service';
 import { SshExecutorService } from './ssh-executor.service';
 
 @Module({
-  imports: [ClientsModule],
+  imports: [ClientsModule, HttpModule],
   controllers: [
     OltController,
     OnuController,
@@ -20,11 +22,12 @@ import { SshExecutorService } from './ssh-executor.service';
   ],
   providers: [
     OltService,
+    OltParksProfilesService,
     OnuService,
     SshExecutorService,
     OltTemplatesService,
     AuthorizedOnusService,
   ],
-  exports: [OltService, OnuService, OltTemplatesService, AuthorizedOnusService],
+  exports: [OltService, OnuService, OltTemplatesService, AuthorizedOnusService, OltParksProfilesService],
 })
 export class OltModule {}

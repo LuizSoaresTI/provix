@@ -1,4 +1,4 @@
-import { IsBoolean, IsInt, IsOptional, IsString, MaxLength, Min } from 'class-validator';
+import { IsBoolean, IsEnum, IsInt, IsOptional, IsString, MaxLength, Min } from 'class-validator';
 
 export class UpdateOltDto {
   @IsOptional() @IsString() @MaxLength(100) name?: string;
@@ -12,4 +12,5 @@ export class UpdateOltDto {
   @IsOptional() @IsInt() @Min(1) default_vlan?: number;
   @IsOptional() @IsString() @MaxLength(50) default_lineprofile?: string;
   @IsOptional() @IsString() @MaxLength(50) default_srvprofile?: string;
+  @IsOptional() @IsEnum(['huawei', 'parks']) vendor?: 'huawei' | 'parks';
 }

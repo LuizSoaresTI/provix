@@ -1,6 +1,8 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
+import { HttpService } from '@nestjs/axios';
+import { firstValueFrom } from 'rxjs';
 import { ActivityLogsService } from '../clients/activity-logs/activity-logs.service';
 import { AuthorizedOnusService } from './authorized-onus.service';
 import {
@@ -11,6 +13,7 @@ import {
   isServicePortCommandOk,
   trimOltSessionLog,
 } from './olt-huawei-scripts';
+import { OltParksProfilesService } from './olt-parks-profiles.service';
 import { OltTemplatesService } from './olt-templates.service';
 import { SaveOnuDto } from './dto/save-onu.dto';
 import { SshExecutorService, SshScriptOptions } from './ssh-executor.service';
@@ -18,11 +21,15 @@ import { SshExecutorService, SshScriptOptions } from './ssh-executor.service';
 const DEFAULT_STATUS_SCRIPT = `interface gpon 0/{slot}
 display ont optical-info {port} {ont_id}`;
 
+const OLT_SERVICE_URL = process.env.OLT_SERVICE_URL || 'http://127.0.0.1:5000';
+
 @Injectable()
 export class OnuService {
   constructor(
     @InjectDataSource() private dataSource: DataSource,
     private sshExecutor: SshExecutorService,
+    private httpService: HttpService,
+    private oltParksProfilesService: OltParksProfilesService,
     private oltTemplatesService: OltTemplatesService,
     private authorizedOnusService: AuthorizedOnusService,
     private activityLogsService: ActivityLogsService,
@@ -132,7 +139,9 @@ export class OnuService {
     const template = await this.oltTemplatesService.findOne(slug, templateId);
 
     const [olt] = await this.dataSource.query(
-      `SELECT * FROM \`provix_isp_${slug}\`.olts WHERE id = ? AND active = 1 LIMIT 1`,
+      `SELECT id, name, model, ip_address, ssh_port, username, password, enable_password, active,
+              default_vlan, default_lineprofile, default_srvprofile, vendor
+       FROM \`provix_isp_${slug}\`.olts WHERE id = ? AND active = 1 LIMIT 1`,
       [template.olt_id],
     );
     if (!olt) throw new BadRequestException('OLT nao encontrada');
@@ -148,6 +157,20 @@ export class OnuService {
     `,
       [contractId],
     );
+
+    if ((olt.vendor || 'huawei') === 'parks') {
+      return this.provisionParks(
+        slug,
+        contractId,
+        templateId,
+        olt,
+        resolvedOnuData,
+        contract,
+        template,
+        userId,
+        ipAddress,
+      );
+    }
 
     const serial = String(resolvedOnuData.serial_number || resolvedOnuData.serial_display || '').trim();
     if (!serial || serial.length < 8) {
@@ -364,21 +387,262 @@ export class OnuService {
     };
   }
 
+  private async callOltService<T>(
+    path: string,
+    payload: Record<string, unknown>,
+    timeoutMs = 120000,
+  ): Promise<T> {
+    try {
+      const response = await firstValueFrom(
+        this.httpService.post(`${OLT_SERVICE_URL}${path}`, payload, { timeout: timeoutMs }),
+      );
+      return response.data as T;
+    } catch (error: any) {
+      if (error?.response?.data?.error) {
+        throw new BadRequestException(String(error.response.data.error));
+      }
+      if (error?.code === 'ECONNREFUSED' || error?.code === 'ETIMEDOUT') {
+        throw new BadRequestException(
+          `Microservico OLT indisponivel (${OLT_SERVICE_URL}). Verifique se olt-service esta em execucao.`,
+        );
+      }
+      throw new BadRequestException(
+        error?.message || 'Falha de comunicacao com o microservico OLT',
+      );
+    }
+  }
+
+  private async provisionParks(
+    slug: string,
+    contractId: number | string,
+    templateId: number,
+    olt: Record<string, unknown>,
+    resolvedOnuData: Record<string, unknown>,
+    contract: Record<string, unknown> | undefined,
+    template: Record<string, unknown>,
+    userId?: string,
+    ipAddress?: string,
+  ) {
+    const serial = String(resolvedOnuData.serial_number || resolvedOnuData.serial_display || '').trim();
+    if (!serial || serial.length < 8) {
+      throw new BadRequestException(
+        'Serial da ONU invalido ou vazio. Informe o serial antes de provisionar.',
+      );
+    }
+
+    const gponPort = Number(resolvedOnuData.port ?? 0);
+    if (!gponPort || gponPort < 1) {
+      throw new BadRequestException('Porta GPON e obrigatoria para provisionamento Parks');
+    }
+
+    const modeRaw = String(resolvedOnuData.mode || 'bridge').trim().toLowerCase();
+    if (modeRaw !== 'bridge' && modeRaw !== 'router') {
+      throw new BadRequestException('mode deve ser bridge ou router para OLT Parks');
+    }
+    const mode = modeRaw as 'bridge' | 'router';
+
+    const profile = await this.oltParksProfilesService.findProfileForProvision(
+      slug,
+      Number(olt.id),
+      gponPort,
+      mode,
+    );
+    if (!profile) {
+      throw new BadRequestException(
+        `Nenhum perfil Parks configurado para a porta gpon1/${gponPort} em modo ${mode}. Configure em OLT > Perfis Parks.`,
+      );
+    }
+
+    const alias = String(
+      resolvedOnuData.descricao || contract?.pppoe_username || contract?.client_name || serial,
+    ).trim();
+
+    const payload: Record<string, unknown> = {
+      vendor: 'parks',
+      host: olt.ip_address,
+      port: olt.ssh_port || 23,
+      username: olt.username,
+      password: olt.password,
+      gpon_port: gponPort,
+      serial_number: serial,
+      alias,
+      flow_profile: profile.flow_profile,
+      mode,
+    };
+    if (mode === 'bridge') {
+      payload.vlan_translation_profile = profile.vlan_translation_profile;
+    }
+
+    const serviceResult = await this.callOltService<{
+      success: boolean;
+      output: string;
+      error?: string;
+    }>('/provision', payload);
+
+    const fullOutput = serviceResult.output || '';
+    const lastError = serviceResult.error;
+    const provisionSucceeded = serviceResult.success === true;
+
+    await this.saveOnu(slug, contractId, {
+      olt_id: Number(olt.id),
+      template_id: templateId,
+      serial_number: serial,
+      slot: Number(resolvedOnuData.slot ?? 0),
+      port: gponPort,
+      vlan: profile.vlan != null ? Number(profile.vlan) : undefined,
+      descricao: alias,
+    });
+
+    const newStatus = provisionSucceeded ? 'provisioned' : 'error';
+    await this.dataSource.query(
+      `
+      UPDATE \`provix_isp_${slug}\`.contract_onus SET
+        status = ?, provision_log = ?, updated_at = NOW()
+      WHERE contract_id = ?
+    `,
+      [newStatus, trimOltSessionLog(fullOutput), contractId],
+    );
+
+    await this.activityLogsService.log(slug, {
+      clientId: contract?.client_id as number | string | undefined,
+      contractId,
+      application: 'provix',
+      userId,
+      relatedObject: `ONU ${serial}`,
+      action: provisionSucceeded
+        ? `ONU ${serial} provisionada na OLT Parks via template ${template.name}`
+        : `Erro ao provisionar ONU ${serial} na OLT Parks: ${lastError || 'falha no microservico'}`,
+      ipAddress,
+    });
+
+    if (provisionSucceeded) {
+      await this.authorizedOnusService.register(slug, {
+        olt_id: Number(olt.id),
+        contract_id: Number(contractId),
+        sn_onu: serial,
+        vlan: profile.vlan != null ? Number(profile.vlan) : undefined,
+        slot: resolvedOnuData.slot != null ? Number(resolvedOnuData.slot) : undefined,
+        port: gponPort,
+        template_id: templateId,
+        template_name: String(template.name || ''),
+      });
+    }
+
+    return {
+      success: provisionSucceeded,
+      status: newStatus,
+      message: provisionSucceeded
+        ? `ONU ${serial} liberada com sucesso na OLT Parks (porta gpon1/${gponPort}, modo ${mode}).`
+        : `Falha ao liberar ONU ${serial} na OLT Parks. ${lastError || 'Verifique o log da operacao.'}`,
+      ont_id: null,
+      template_used: template.name,
+      script_executed: null,
+      output: fullOutput,
+      error: provisionSucceeded ? undefined : lastError,
+    };
+  }
+
+  private async removeParks(
+    slug: string,
+    contractId: number | string,
+    onu: Record<string, unknown>,
+    olt: Record<string, unknown>,
+    contract: Record<string, unknown> | undefined,
+    userId?: string,
+    ipAddress?: string,
+    fiberDisconnectedConfirmed?: boolean,
+  ) {
+    if (fiberDisconnectedConfirmed !== true) {
+      throw new BadRequestException(
+        'Confirmacao de desconexao fisica da fibra e obrigatoria antes de remover uma ONU na Parks.',
+      );
+    }
+
+    const gponPort = Number(onu.port ?? 0);
+    if (!gponPort || gponPort < 1) {
+      throw new BadRequestException('Porta GPON nao informada para remocao Parks');
+    }
+
+    const payload = {
+      vendor: 'parks',
+      host: olt.ip_address,
+      port: olt.ssh_port || 23,
+      username: olt.username,
+      password: olt.password,
+      gpon_port: gponPort,
+      serial_number: String(onu.serial_number || ''),
+      fiber_disconnected_confirmed: true,
+    };
+
+    const serviceResult = await this.callOltService<{
+      success: boolean;
+      output: string;
+      error?: string;
+    }>('/remove', payload);
+
+    const removedFromOlt = serviceResult.success === true;
+    const newStatus = removedFromOlt ? 'removed' : 'error';
+
+    await this.dataSource.query(
+      `
+      UPDATE \`provix_isp_${slug}\`.contract_onus SET
+        status = ?, provision_log = ?, updated_at = NOW()
+      WHERE contract_id = ?
+    `,
+      [newStatus, trimOltSessionLog(serviceResult.output || ''), contractId],
+    );
+
+    await this.activityLogsService.log(slug, {
+      clientId: contract?.client_id as number | string | undefined,
+      contractId,
+      application: 'provix',
+      userId,
+      relatedObject: `ONU ${onu.serial_number}`,
+      action: removedFromOlt
+        ? `ONU ${onu.serial_number} removida da OLT Parks ${olt.name}`
+        : `Erro ao remover ONU ${onu.serial_number} na OLT Parks: ${serviceResult.error || 'falha no microservico'}`,
+      ipAddress,
+    });
+
+    if (removedFromOlt) {
+      const [authOnu] = await this.dataSource.query(
+        `
+        SELECT id FROM \`provix_isp_${slug}\`.authorized_onus
+        WHERE sn_onu = ? AND status = 'active' LIMIT 1
+      `,
+        [onu.serial_number],
+      );
+
+      if (authOnu) {
+        await this.authorizedOnusService.remove(slug, authOnu.id);
+      }
+    }
+
+    return {
+      success: removedFromOlt,
+      status: newStatus,
+      removed_from_olt: removedFromOlt,
+      message: removedFromOlt
+        ? `ONU ${onu.serial_number} removida com sucesso da OLT Parks ${olt.name}.`
+        : `Falha ao remover ONU ${onu.serial_number} da OLT Parks. ${serviceResult.error || 'Verifique o log.'}`,
+      output: serviceResult.output,
+      error: removedFromOlt ? undefined : serviceResult.error,
+    };
+  }
+
   async remove(
     slug: string,
     contractId: number | string,
     userId?: string,
     ipAddress?: string,
+    fiberDisconnectedConfirmed?: boolean,
   ) {
     const onu = await this.findByContract(slug, contractId);
     if (!onu) throw new BadRequestException('ONU nao cadastrada para este contrato');
 
-    if (onu.ont_id == null) {
-      throw new BadRequestException('ONT ID nao informado — impossivel remover da OLT');
-    }
-
     const [olt] = await this.dataSource.query(
-      `SELECT * FROM \`provix_isp_${slug}\`.olts WHERE id = ? AND active = 1 LIMIT 1`,
+      `SELECT id, name, model, ip_address, ssh_port, username, password, enable_password, active, vendor
+       FROM \`provix_isp_${slug}\`.olts WHERE id = ? AND active = 1 LIMIT 1`,
       [onu.olt_id],
     );
     if (!olt) throw new BadRequestException('OLT nao encontrada');
@@ -392,6 +656,23 @@ export class OnuService {
     `,
       [contractId],
     );
+
+    if ((olt.vendor || 'huawei') === 'parks') {
+      return this.removeParks(
+        slug,
+        contractId,
+        onu,
+        olt,
+        contract,
+        userId,
+        ipAddress,
+        fiberDisconnectedConfirmed,
+      );
+    }
+
+    if (onu.ont_id == null) {
+      throw new BadRequestException('ONT ID nao informado — impossivel remover da OLT');
+    }
 
     const result = await this.sshExecutor.executeRemove(
       olt.ip_address,
