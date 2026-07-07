@@ -134,6 +134,11 @@ export const generateCarne = (contractId: string | number, months: number) =>
 export const getCarnePrintData = (contractId: string | number) =>
   api.get(`/isp/contracts/${contractId}/carne/print`);
 
+export const getCarnePdf = (contractId: string | number) =>
+  api.get(`/isp/contracts/${contractId}/carne-pdf`, {
+    responseType: 'blob',
+  });
+
 export const searchFinancialInvoices = (query: string) =>
   api.get(`/isp/financial/invoices?q=${encodeURIComponent(query)}`);
 

@@ -2,10 +2,11 @@
 
 import { useEffect, useState } from 'react';
 import { Loader2 } from 'lucide-react';
-import { previewCarne, generateCarne } from '@/lib/api';
+import { previewCarne, generateCarne, getCarnePdf } from '@/lib/api';
 import { updateContractStatus } from '@/lib/isp-api';
 import { CarneCover, type CarneCoverData } from '@/components/clients/CarneCover';
-import { printCarneCompleto } from '@/lib/carne-print';
+import { PdfViewerModal } from '@/components/common/PdfViewerModal';
+import { blobFromApiResponse, createPdfObjectUrl, revokePdfObjectUrl } from '@/lib/pdf-blob-response';
 
 type Parcela = {
   numero: number;
@@ -65,6 +66,11 @@ export function CarneModal({
   const [parcelasPix, setParcelasPix] = useState<any[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [pdfViewer, setPdfViewer] = useState<{
+    url: string | null;
+    loading: boolean;
+    error: string;
+  } | null>(null);
 
   useEffect(() => {
     if (!open) {
@@ -139,38 +145,30 @@ export function CarneModal({
   };
 
   const handlePrint = async () => {
-    if (!cover || !parcelasPix.length) return;
-    const clientAddress = [
-      cover.client_address,
-      cover.client_number,
-      cover.client_neighborhood,
-      cover.client_city,
-      cover.client_state,
-      cover.client_zip,
-    ]
-      .filter(Boolean)
-      .join(', ') || undefined;
-    const boletos = parcelasPix.map((p, idx) => ({
-      invoice_id: p.invoice_id,
-      client_name: cover.client_name,
-      client_document: cover.client_document,
-      client_address: clientAddress,
-      plan_name: cover.plan_name,
-      description: p.description,
-      amount: p.amount,
-      due_date: p.due_date,
-      fine_percent: cover.fine_percent,
-      daily_interest_percent: cover.daily_interest_percent,
-      pix_qrcode: p.pix_qrcode,
-      pix_qrcode_image: p.pix_qrcode_image,
-      provider_trade_name: cover.provider_trade_name,
-      provider_name: cover.provider_name,
-      provider_cnpj: cover.provider_cnpj,
-      provider_phone: cover.provider_phone,
-      provider_logo: cover.provider_logo,
-      parcela_numero: idx + 1,
-    }));
-    printCarneCompleto(clientName, cover, boletos);
+    setBusy(true);
+    setError('');
+    try {
+      if (pdfViewer?.url) revokePdfObjectUrl(pdfViewer.url);
+      setPdfViewer({ url: null, loading: true, error: '' });
+      const blob = await blobFromApiResponse(await getCarnePdf(contractId));
+      setPdfViewer({
+        url: createPdfObjectUrl(blob),
+        loading: false,
+        error: '',
+      });
+    } catch (e: unknown) {
+      const err = e as { response?: { data?: { message?: string } }; message?: string };
+      setPdfViewer({
+        url: null,
+        loading: false,
+        error:
+          err.message ||
+          err.response?.data?.message ||
+          'Erro ao gerar PDF do carne',
+      });
+    } finally {
+      setBusy(false);
+    }
   };
 
   if (!open) return null;
@@ -400,7 +398,7 @@ export function CarneModal({
               <button
                 type="button"
                 onClick={handlePrint}
-                disabled={busy || !parcelasPix.length}
+                disabled={busy}
                 className="px-4 py-2 bg-[#DC2626] text-white rounded-lg text-sm disabled:opacity-50"
               >
                 Imprimir Carne Completo
@@ -416,6 +414,19 @@ export function CarneModal({
           )}
         </div>
       </div>
+
+      <PdfViewerModal
+        open={Boolean(pdfViewer)}
+        title={`Carne — ${clientName}`}
+        pdfUrl={pdfViewer?.url || null}
+        loading={pdfViewer?.loading}
+        error={pdfViewer?.error}
+        filename={`carne-contrato-${contractId}.pdf`}
+        onClose={() => {
+          if (pdfViewer?.url) revokePdfObjectUrl(pdfViewer.url);
+          setPdfViewer(null);
+        }}
+      />
     </div>
   );
 }

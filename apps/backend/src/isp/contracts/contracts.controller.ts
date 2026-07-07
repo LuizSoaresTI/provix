@@ -1,4 +1,18 @@
-import { Controller, Get, Post, Patch, Param, Body, Query, Request, UseGuards, ParseIntPipe, BadRequestException } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Post,
+  Patch,
+  Param,
+  Body,
+  Query,
+  Request,
+  UseGuards,
+  ParseIntPipe,
+  BadRequestException,
+  Res,
+} from '@nestjs/common';
+import { Response } from 'express';
 import { ContractsService } from './contracts.service';
 import { PortalService } from '../../portal/portal.service';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
@@ -9,6 +23,7 @@ import { CreateContractDto } from './dto/create-contract.dto';
 import { UpdateContractDto } from './dto/update-contract.dto';
 import { SetFixedIpDto } from './dto/set-fixed-ip.dto';
 import { CarneService } from '../financial/carne.service';
+import { CarnePdfService } from '../financial/carne-pdf.service';
 import { ContractStockService } from '../stock/contract-stock.service';
 
 @Controller('isp/contracts')
@@ -18,6 +33,7 @@ export class ContractsController {
     private readonly service: ContractsService,
     private readonly portalService: PortalService,
     private readonly carneService: CarneService,
+    private readonly carnePdfService: CarnePdfService,
     private readonly contractStockService: ContractStockService,
   ) {}
 
@@ -55,6 +71,21 @@ export class ContractsController {
     @Param('contractId', ParseIntPipe) contractId: number,
   ) {
     return this.carneService.getCarnePrintData(slug, contractId);
+  }
+
+  @Get(':contractId/carne-pdf')
+  async getCarnePdf(
+    @ProviderSlug() slug: string,
+    @Param('contractId', ParseIntPipe) contractId: number,
+    @Res() res: Response,
+  ) {
+    const { buffer, filename } = await this.carnePdfService.generatePdf(slug, contractId);
+    res.set({
+      'Content-Type': 'application/pdf',
+      'Content-Disposition': `inline; filename="${filename}"`,
+      'Content-Length': buffer.length,
+    });
+    res.end(buffer);
   }
 
   @Get(':contractId/change-plan/preview')

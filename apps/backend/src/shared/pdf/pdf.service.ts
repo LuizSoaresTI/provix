@@ -18,6 +18,7 @@ export class PdfService {
       width?: string;
       height?: string;
       margin?: { top: string; bottom: string; left: string; right: string };
+      preferCSSPageSize?: boolean;
     },
   ): Promise<Buffer> {
     try {
@@ -40,7 +41,9 @@ export class PdfService {
         margin,
       };
 
-      if (options.width && options.height) {
+      if (options.preferCSSPageSize) {
+        pdfOptions.preferCSSPageSize = true;
+      } else if (options.width && options.height) {
         pdfOptions.width = options.width;
         pdfOptions.height = options.height;
       } else {
