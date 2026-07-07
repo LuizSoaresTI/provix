@@ -61,6 +61,8 @@ export class InvoicesController {
   findOne(@ProviderSlug() slug: string, @Param('id', ParseIntPipe) id: number) { return this.service.findOne(slug, id); }
 
   @Post('generate')
+  @UseGuards(RolesGuard)
+  @Roles('admin', 'financial')
   generate(@ProviderSlug() slug: string, @Body() dto: GenerateInvoiceDto, @Request() req: any) {
     return this.service.generateInvoice(slug, dto, {
       userId: req.user?.id,
@@ -70,6 +72,8 @@ export class InvoicesController {
   }
 
   @Post('generate-batch')
+  @UseGuards(RolesGuard)
+  @Roles('admin', 'financial')
   generateBatch(@ProviderSlug() slug: string, @Body() dto: GenerateBatchDto, @Request() req: any) {
     return this.service.generateBatch(slug, dto, {
       userId: req.user?.id,
