@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Copy } from 'lucide-react';
 import { getHybridBoletoPdf } from '@/lib/api';
 
@@ -41,17 +41,31 @@ type Props = {
 
 export function HybridBoletoModal({ data, clientId, onClose }: Props) {
   const printRef = useRef<HTMLDivElement>(null);
+  const pdfIframeRef = useRef<HTMLIFrameElement>(null);
   const [copied, setCopied] = useState(false);
   const [loadingPdf, setLoadingPdf] = useState(false);
+  const [pdfUrl, setPdfUrl] = useState<string | null>(null);
+  const [pdfError, setPdfError] = useState('');
+
+  useEffect(() => {
+    return () => {
+      if (pdfUrl?.startsWith('blob:')) {
+        URL.revokeObjectURL(pdfUrl);
+      }
+    };
+  }, [pdfUrl]);
+
+  const closePdfViewer = () => {
+    if (pdfUrl?.startsWith('blob:')) {
+      URL.revokeObjectURL(pdfUrl);
+    }
+    setPdfUrl(null);
+    setPdfError('');
+  };
 
   const handlePrintPdf = async () => {
-    const popup = window.open('', '_blank');
-    if (!popup) {
-      alert('Permita pop-ups para visualizar o PDF do boleto.');
-      return;
-    }
-
     setLoadingPdf(true);
+    setPdfError('');
     try {
       const response = await getHybridBoletoPdf(clientId, data.invoice_id);
       const blob =
@@ -68,20 +82,38 @@ export function HybridBoletoModal({ data, clientId, onClose }: Props) {
         } catch {
           /* resposta nao-JSON */
         }
-        popup.close();
-        alert(message);
+        setPdfError(message);
         return;
       }
 
-      const url = URL.createObjectURL(blob);
-      popup.location.href = url;
-      setTimeout(() => URL.revokeObjectURL(url), 120_000);
+      if (pdfUrl?.startsWith('blob:')) {
+        URL.revokeObjectURL(pdfUrl);
+      }
+      setPdfUrl(URL.createObjectURL(blob));
     } catch {
-      popup.close();
-      alert('Nao foi possivel gerar o PDF do boleto. Tente novamente.');
+      setPdfError('Nao foi possivel gerar o PDF do boleto. Tente novamente.');
     } finally {
       setLoadingPdf(false);
     }
+  };
+
+  const handlePrintLoadedPdf = () => {
+    try {
+      pdfIframeRef.current?.contentWindow?.print();
+    } catch {
+      setPdfError('Use o botao Imprimir do visualizador de PDF abaixo.');
+    }
+  };
+
+  const handleDownloadPdf = () => {
+    if (!pdfUrl) return;
+    const anchor = document.createElement('a');
+    anchor.href = pdfUrl;
+    anchor.download = `boleto-pix-${String(data.invoice_id).slice(0, 8)}.pdf`;
+    anchor.rel = 'noopener';
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
   };
 
   const formatDate = (d: string) =>
@@ -122,7 +154,7 @@ export function HybridBoletoModal({ data, clientId, onClose }: Props) {
               disabled={loadingPdf}
               className="px-4 py-2 bg-[#DC2626] hover:bg-[#B91C1C] text-white rounded-lg text-sm font-medium disabled:opacity-50"
             >
-              {loadingPdf ? 'Gerando PDF...' : 'Imprimir'}
+              {loadingPdf ? 'Gerando PDF...' : pdfUrl ? 'Atualizar PDF' : 'Imprimir'}
             </button>
             <button
               type="button"
@@ -135,6 +167,55 @@ export function HybridBoletoModal({ data, clientId, onClose }: Props) {
         </div>
 
         <div className="overflow-y-auto p-4">
+          {pdfError && (
+            <p className="mb-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700 dark:border-red-900 dark:bg-red-950 dark:text-red-300">
+              {pdfError}
+            </p>
+          )}
+
+          {pdfUrl && (
+            <div className="mb-4 rounded-lg border border-gray-200 dark:border-gray-700 overflow-hidden">
+              <div className="flex flex-wrap gap-2 p-3 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-[#0a0a0a]">
+                <button
+                  type="button"
+                  onClick={handlePrintLoadedPdf}
+                  className="px-4 py-2 bg-[#DC2626] hover:bg-[#B91C1C] text-white rounded-lg text-sm font-medium"
+                >
+                  Imprimir PDF
+                </button>
+                <a
+                  href={pdfUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-4 py-2 border border-[#DC2626] text-[#DC2626] rounded-lg text-sm font-medium hover:bg-red-50 dark:hover:bg-red-950"
+                >
+                  Abrir em nova aba
+                </a>
+                <button
+                  type="button"
+                  onClick={handleDownloadPdf}
+                  className="px-4 py-2 border border-gray-200 dark:border-gray-700 rounded-lg text-sm font-medium"
+                >
+                  Baixar PDF
+                </button>
+                <button
+                  type="button"
+                  onClick={closePdfViewer}
+                  className="px-4 py-2 border border-gray-200 dark:border-gray-700 rounded-lg text-sm"
+                >
+                  Ocultar PDF
+                </button>
+              </div>
+              <iframe
+                ref={pdfIframeRef}
+                title="Boleto PDF"
+                src={pdfUrl}
+                className="w-full bg-white"
+                style={{ height: '420px' }}
+              />
+            </div>
+          )}
+
           <div
             ref={printRef}
             className="bg-white text-black mx-auto"
@@ -227,7 +308,6 @@ export function HybridBoletoModal({ data, clientId, onClose }: Props) {
           )}
         </div>
       </div>
-
     </div>
   );
 }
