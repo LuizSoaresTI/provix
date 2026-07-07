@@ -32,6 +32,7 @@ class TelnetSession:
         self.timeout = timeout
         self.sock: socket.socket | None = None
         self.output_chunks: list[str] = []
+        self._consumed_upto = 0
 
     @property
     def output(self) -> str:
@@ -67,6 +68,8 @@ class TelnetSession:
             except socket.timeout:
                 break
 
+        self._consumed_upto = len(self.output)
+
     def _read_until(self, markers: tuple[str, ...], max_wait: float = 12.0) -> str:
         if not self.sock:
             raise TelnetError('Sessao Telnet nao conectada')
@@ -75,8 +78,17 @@ class TelnetSession:
         lowered_markers = tuple(m.lower() for m in markers)
 
         while time.time() < end:
-            current = self.output.lower()
-            if any(marker in current for marker in lowered_markers):
+            new_portion = self.output[self._consumed_upto:].lower()
+            match_pos = -1
+            matched_marker_len = 0
+            for marker in lowered_markers:
+                idx = new_portion.find(marker)
+                if idx != -1 and (match_pos == -1 or idx < match_pos):
+                    match_pos = idx
+                    matched_marker_len = len(marker)
+
+            if match_pos != -1:
+                self._consumed_upto += match_pos + matched_marker_len
                 return self.output
 
             try:
