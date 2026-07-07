@@ -48,6 +48,10 @@ class TelnetSession:
         self.sock = socket.create_connection((self.host, self.port), timeout=self.timeout)
         self.sock.settimeout(1.5)
         self._drain_initial(3.0)
+        lowered = self.output.lower()
+        if 'press' in lowered and 'return' in lowered:
+            self.sock.sendall(b'\r\n')
+            self._drain_initial(2.0)
 
     def close(self) -> None:
         if self.sock:
@@ -150,6 +154,39 @@ def validate_parks_base(data: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def validate_parks_connection(data: dict[str, Any]) -> dict[str, Any]:
+    vendor = str(data.get('vendor', '')).strip().lower()
+    if vendor != 'parks':
+        raise ValueError('vendor deve ser "parks" nesta versao do microservico')
+
+    required = ['host', 'port', 'username', 'password']
+    missing = [field for field in required if data.get(field) in (None, '')]
+    if missing:
+        raise ValueError(f'Campos obrigatorios ausentes: {", ".join(missing)}')
+
+    return {
+        'host': str(data['host']).strip(),
+        'port': int(data['port']),
+        'username': str(data['username']).strip(),
+        'password': str(data['password']),
+    }
+
+
+def test_parks_connection(host: str, port: int, username: str, password: str) -> str:
+    session = TelnetSession(host, port)
+    try:
+        logger.info('Test Telnet Parks host=%s port=%s user=%s', host, port, username)
+        session.connect()
+        session.login(username, password)
+        session._read_until(('#', '>'), 8.0)
+        tail = session.output.lower()
+        if any(token in tail for token in ('invalid', 'failed', 'denied', 'incorrect')):
+            raise TelnetError('Falha de autenticacao Telnet na OLT Parks')
+        return session.output
+    finally:
+        session.close()
+
+
 def run_parks_commands(host: str, port: int, username: str, password: str, commands: list[str]) -> str:
     session = TelnetSession(host, port)
     try:
@@ -216,6 +253,30 @@ def build_remove_commands(data: dict[str, Any]) -> list[str]:
 @app.route('/health', methods=['GET'])
 def health():
     return jsonify({'status': 'ok'})
+
+
+@app.route('/test-connection', methods=['POST'])
+def test_connection():
+    try:
+        payload = require_json()
+        conn = validate_parks_connection(payload)
+        output = test_parks_connection(
+            conn['host'],
+            conn['port'],
+            conn['username'],
+            conn['password'],
+        )
+        trimmed = output[-2000:] if len(output) > 2000 else output
+        return jsonify({'success': True, 'output': trimmed, 'error': None})
+    except ValueError as exc:
+        logger.warning('Test Parks rejeitado: %s', exc)
+        return jsonify({'success': False, 'output': '', 'error': str(exc)}), 400
+    except TelnetError as exc:
+        logger.error('Test Parks Telnet: %s', exc)
+        return jsonify({'success': False, 'output': '', 'error': str(exc)}), 502
+    except Exception as exc:
+        logger.exception('Test Parks erro inesperado')
+        return jsonify({'success': False, 'output': '', 'error': str(exc)}), 500
 
 
 @app.route('/provision', methods=['POST'])

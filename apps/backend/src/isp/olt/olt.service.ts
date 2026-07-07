@@ -1,15 +1,20 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
+import { HttpService } from '@nestjs/axios';
+import { firstValueFrom } from 'rxjs';
 import { CreateOltDto } from './dto/create-olt.dto';
 import { UpdateOltDto } from './dto/update-olt.dto';
 import { SshExecutorService } from './ssh-executor.service';
+
+const OLT_SERVICE_URL = process.env.OLT_SERVICE_URL || 'http://127.0.0.1:5000';
 
 @Injectable()
 export class OltService {
   constructor(
     @InjectDataSource() private dataSource: DataSource,
     private sshExecutor: SshExecutorService,
+    private httpService: HttpService,
   ) {}
 
   async findAll(slug: string) {
@@ -96,6 +101,11 @@ export class OltService {
 
   async testConnection(slug: string, id: number) {
     const olt = await this.findOne(slug, id);
+
+    if ((olt.vendor || 'huawei') === 'parks') {
+      return this.testParksConnection(olt);
+    }
+
     const scriptOpts = {
       enablePassword: olt.enable_password || undefined,
       needConfig: false,
@@ -128,6 +138,50 @@ export class OltService {
       output: result.output?.substring(0, 500),
       error: result.error,
     };
+  }
+
+  private async testParksConnection(olt: Record<string, unknown>) {
+    try {
+      const response = await firstValueFrom(
+        this.httpService.post(
+          `${OLT_SERVICE_URL}/test-connection`,
+          {
+            vendor: 'parks',
+            host: olt.ip_address,
+            port: olt.ssh_port || 23,
+            username: olt.username,
+            password: olt.password,
+          },
+          { timeout: 45000 },
+        ),
+      );
+      const data = response.data as { success?: boolean; output?: string; error?: string };
+      return {
+        connected: data.success === true,
+        output: data.output?.substring(0, 500) || '',
+        error: data.error,
+      };
+    } catch (error: any) {
+      if (error?.response?.data?.error) {
+        return {
+          connected: false,
+          output: '',
+          error: String(error.response.data.error),
+        };
+      }
+      if (error?.code === 'ECONNREFUSED' || error?.code === 'ETIMEDOUT') {
+        return {
+          connected: false,
+          output: '',
+          error: `Microservico OLT indisponivel (${OLT_SERVICE_URL}). Verifique se olt-service esta em execucao.`,
+        };
+      }
+      return {
+        connected: false,
+        output: '',
+        error: error?.message || 'Falha de comunicacao com o microservico OLT',
+      };
+    }
   }
 
   async getAutofindOnus(slug: string, oltId: number) {
