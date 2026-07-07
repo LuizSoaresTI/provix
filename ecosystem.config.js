@@ -30,5 +30,15 @@ module.exports = {
         NODE_ENV: 'production',
       },
     },
+    {
+      name: 'olt-service',
+      cwd: path.join(root, 'olt-service'),
+      script: path.join(root, 'olt-service/.venv/bin/python3'),
+      args: 'app.py',
+      instances: 1,
+      autorestart: true,
+      watch: false,
+      max_memory_restart: '200M',
+    },
   ],
 };
