@@ -77,16 +77,28 @@ export class InvoicesService {
     const [existing] = await this.dataSource.query(`SELECT id FROM \`${schema}\`.\`invoices\` WHERE contract_id = ? AND reference_month = ?`, [dto.contractId, dto.referenceMonth]);
     if (existing) throw new ConflictException('Fatura já gerada para este mês');
 
-    // Buscar plano e calcular valor correto (normal ou promocional)
-    const plans = await this.dataSource.query(`SELECT * FROM \`${schema}\`.\`service_plans\` WHERE id = ? LIMIT 1`, [contract.service_plan_id]);
-    if (!plans.length) throw new NotFoundException('Plano de serviço não encontrado.');
-    const amount = this.servicePlansService.getPriceForMonth(plans[0], new Date(contract.start_date), dto.referenceMonth);
+    const manualAmount = dto.amount !== undefined && dto.amount !== null;
+    const manualDueDate = dto.dueDate !== undefined && dto.dueDate !== null && dto.dueDate !== '';
 
-    const dueDay = contract.due_day;
-    const [year, month] = dto.referenceMonth.split('-').map(Number);
-    const lastDay = new Date(year, month, 0).getDate();
-    const day = Math.min(dueDay, lastDay);
-    const dueDate = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    let amount: number;
+    if (manualAmount) {
+      amount = dto.amount!;
+    } else {
+      const plans = await this.dataSource.query(`SELECT * FROM \`${schema}\`.\`service_plans\` WHERE id = ? LIMIT 1`, [contract.service_plan_id]);
+      if (!plans.length) throw new NotFoundException('Plano de serviço não encontrado.');
+      amount = this.servicePlansService.getPriceForMonth(plans[0], new Date(contract.start_date), dto.referenceMonth);
+    }
+
+    let dueDate: string;
+    if (manualDueDate) {
+      dueDate = dto.dueDate!.slice(0, 10);
+    } else {
+      const dueDay = contract.due_day;
+      const [year, month] = dto.referenceMonth.split('-').map(Number);
+      const lastDay = new Date(year, month, 0).getDate();
+      const day = Math.min(dueDay, lastDay);
+      dueDate = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    }
 
     const discount = dto.discount || 0;
     const today = new Date();
@@ -104,22 +116,36 @@ export class InvoicesService {
     }
 
     const total = amount - discount + fine + interest;
+
+    const manualAuditNote = '[Boleto avulso — valor/vencimento definidos manualmente]';
+    let invoiceNotes: string | null = dto.notes || null;
+    if (manualAmount || manualDueDate) {
+      invoiceNotes = invoiceNotes
+        ? `${invoiceNotes}\n${manualAuditNote}`
+        : manualAuditNote;
+    }
+
     const result = await this.dataSource.query(
       `INSERT INTO \`${schema}\`.\`invoices\` (contract_id, client_id, reference_month, amount, discount, fine, interest, total, status, due_date, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [dto.contractId, contract.client_id, dto.referenceMonth, amount, discount, +fine.toFixed(2), +interest.toFixed(2), +total.toFixed(2), status, dueDate, dto.notes || null]
+      [dto.contractId, contract.client_id, dto.referenceMonth, amount, discount, +fine.toFixed(2), +interest.toFixed(2), +total.toFixed(2), status, dueDate, invoiceNotes]
     );
     const id = result.insertId;
 
-    await this.activityLogsService.log(providerSlug, {
-      clientId: contract.client_id,
-      contractId: dto.contractId,
-      application: 'provix',
-      userId: logContext?.userId,
-      userName: logContext?.userName,
-      relatedObject: `Fatura #${String(id).slice(0, 8)}`,
-      action: `Fatura gerada — Valor: R$ ${(+total).toFixed(2)} — Vencimento: ${dueDate}`,
-      ipAddress: logContext?.ipAddress,
-    });
+    const manualSuffix = manualAmount || manualDueDate ? ' — valores manuais (boleto avulso)' : '';
+    try {
+      await this.activityLogsService.log(providerSlug, {
+        clientId: contract.client_id,
+        contractId: dto.contractId,
+        application: 'provix',
+        userId: logContext?.userId,
+        userName: logContext?.userName,
+        relatedObject: `Fatura #${String(id).slice(0, 8)}`,
+        action: `Fatura gerada — Valor: R$ ${(+total).toFixed(2)} — Vencimento: ${dueDate}${manualSuffix}`,
+        ipAddress: logContext?.ipAddress,
+      });
+    } catch (logError: any) {
+      console.error('[ActivityLog] Falha ao registrar log de auditoria:', logError?.message);
+    }
 
     return this.findOne(providerSlug, id);
   }
