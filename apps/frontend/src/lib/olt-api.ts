@@ -8,6 +8,18 @@ export const updateOlt = (id: number, data: Record<string, unknown>) =>
 export const testOltConnection = (id: number) => api.post(`/isp/olts/${id}/test-connection`);
 export const autofindOnus = (oltId: number) => api.post(`/isp/olts/${oltId}/autofind`);
 
+export const listParksPortProfiles = (oltId: string | number) =>
+  api.get(`/isp/olts/${oltId}/parks-profiles`);
+
+export const createParksPortProfile = (oltId: string | number, data: object) =>
+  api.post(`/isp/olts/${oltId}/parks-profiles`, data);
+
+export const updateParksPortProfile = (id: string | number, data: object) =>
+  api.patch(`/isp/olts/parks-profiles/${id}`, data);
+
+export const removeParksPortProfile = (id: string | number) =>
+  api.delete(`/isp/olts/parks-profiles/${id}`);
+
 export const getTemplates = (oltId?: number) =>
   api.get(`/isp/olt-templates${oltId ? `?olt_id=${oltId}` : ''}`);
 export const getTemplate = (id: number) => api.get(`/isp/olt-templates/${id}`);
@@ -33,8 +45,11 @@ export const provisionOnu = (
   api.post(`/isp/contracts/${contractId}/onu/provision`, data, {
     timeout: OLT_SSH_TIMEOUT_MS,
   });
-export const removeOnu = (contractId: string) =>
-  api.post(`/isp/contracts/${contractId}/onu/remove`, undefined, {
+export const removeOnu = (
+  contractId: string,
+  data?: { fiber_disconnected_confirmed?: boolean },
+) =>
+  api.post(`/isp/contracts/${contractId}/onu/remove`, data ?? {}, {
     timeout: OLT_SSH_TIMEOUT_MS,
   });
 export const checkOnuStatus = (contractId: string) =>

@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { Loader2, RefreshCw, Search } from 'lucide-react';
+import { Loader2, RefreshCw, Search, AlertTriangle } from 'lucide-react';
 import { useToast } from '@/components/ui/Toast';
 import { getContract } from '@/lib/isp-api';
 import {
@@ -46,6 +46,7 @@ type OltRow = {
   model?: string;
   ip_address: string;
   active: number;
+  vendor?: 'huawei' | 'parks';
   default_vlan?: number | null;
   default_lineprofile?: string | null;
   default_srvprofile?: string | null;
@@ -60,6 +61,7 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
   const [loading, setLoading] = useState(true);
   const [checking, setChecking] = useState(false);
   const [removing, setRemoving] = useState(false);
+  const [fiberDisconnectedConfirmed, setFiberDisconnectedConfirmed] = useState(false);
   const [log, setLog] = useState('');
 
   const [autofindOpen, setAutofindOpen] = useState(false);
@@ -122,8 +124,9 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
 
   useEffect(() => {
     setLoading(true);
+    setFiberDisconnectedConfirmed(false);
     Promise.all([loadOlts(), loadOnu(), loadContract()]).finally(() => setLoading(false));
-  }, [loadOlts, loadOnu, loadContract]);
+  }, [loadOlts, loadOnu, loadContract, contractId]);
 
   const refreshStatus = useCallback(async () => {
     if (!onu?.ont_id) return;
@@ -262,10 +265,15 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
 
   const handleRemove = async () => {
     if (!confirm('ATENCAO: A ONU sera removida da OLT. Continuar?')) return;
+    const linkedOltForRemove = onu?.olt_id ? olts.find((olt) => olt.id === onu.olt_id) : null;
+    const parksOlt = linkedOltForRemove?.vendor === 'parks';
     setRemoving(true);
     try {
-      const { data } = await removeOnu(contractId);
+      const { data } = await removeOnu(contractId, {
+        fiber_disconnected_confirmed: parksOlt ? fiberDisconnectedConfirmed : undefined,
+      });
       setLog(data.output || data.error || '');
+      setFiberDisconnectedConfirmed(false);
 
       const removeOk = data.success || data.status === 'removed';
       if (removeOk) {
@@ -307,10 +315,13 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
   const signal = statusData?.signal ?? onu?.last_signal;
   const hasProvisioned = onu && onu.status === 'provisioned';
   const hasOnuRecord = onu && onu.status !== 'removed';
+  const linkedOlt = onu?.olt_id ? olts.find((olt) => olt.id === onu.olt_id) : null;
+  const isParksOlt = linkedOlt?.vendor === 'parks';
   const canRemoveOnu =
     hasOnuRecord &&
-    onu.ont_id != null &&
+    (isParksOlt ? true : onu.ont_id != null) &&
     ['provisioned', 'error', 'pending'].includes(onu.status);
+  const parksRemoveReady = !isParksOlt || fiberDisconnectedConfirmed;
   const canCheckSignal = onu && onu.ont_id != null;
 
   return (
@@ -381,11 +392,32 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
                   Atualizar Sinal
                 </button>
               )}
+              {canRemoveOnu && isParksOlt && (
+                <div className="col-span-2 rounded-lg border border-amber-300 bg-amber-50 dark:bg-amber-900/20 dark:border-amber-700 p-3 space-y-2">
+                  <div className="flex items-start gap-2 text-amber-900 dark:text-amber-200">
+                    <AlertTriangle size={18} className="shrink-0 mt-0.5" />
+                    <p className="text-xs leading-relaxed">
+                      Atencao: OLTs Parks podem sofrer dano na porta PON se uma ONU for removida
+                      sem antes desconectar fisicamente a fibra ou desligar o equipamento do cliente.
+                      Confirme que isso ja foi feito antes de continuar.
+                    </p>
+                  </div>
+                  <label className="flex items-start gap-2 text-xs cursor-pointer">
+                    <input
+                      type="checkbox"
+                      className="mt-0.5"
+                      checked={fiberDisconnectedConfirmed}
+                      onChange={(e) => setFiberDisconnectedConfirmed(e.target.checked)}
+                    />
+                    <span>Confirmo que a fibra/equipamento foi desconectado fisicamente</span>
+                  </label>
+                </div>
+              )}
               {canRemoveOnu && (
                 <button
                   type="button"
                   onClick={handleRemove}
-                  disabled={removing}
+                  disabled={removing || !parksRemoveReady}
                   className="px-3 py-1.5 border border-red-500 text-red-500 rounded-lg text-xs disabled:opacity-50"
                 >
                   {removing ? 'Removendo...' : 'Remover ONU'}

@@ -5,7 +5,7 @@ import { Loader2, Plus, RefreshCw, Server } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import AuthorizedOnusSection from '@/components/olt/AuthorizedOnusSection';
-import { createOlt, getOlts, getOlt, testOltConnection, updateOlt } from '@/lib/olt-api';
+import { createOlt, getOlts, getOlt, testOltConnection, updateOlt, listParksPortProfiles, createParksPortProfile, updateParksPortProfile, removeParksPortProfile } from '@/lib/olt-api';
 
 type OltRow = {
   id: number;
@@ -15,10 +15,21 @@ type OltRow = {
   ssh_port: number;
   username: string;
   active: number;
+  vendor?: 'huawei' | 'parks';
   template_count?: number;
   default_vlan?: number | null;
   default_lineprofile?: string | null;
   default_srvprofile?: string | null;
+};
+
+type ParksPortProfile = {
+  id: number;
+  olt_id: number;
+  gpon_port: number;
+  mode: 'bridge' | 'router';
+  vlan: number;
+  flow_profile: string;
+  vlan_translation_profile?: string | null;
 };
 
 function OltsPageContent() {
@@ -38,6 +49,7 @@ function OltsPageContent() {
   const [form, setForm] = useState({
     name: '',
     model: '',
+    vendor: 'huawei' as 'huawei' | 'parks',
     ip_address: '',
     ssh_port: 22,
     username: '',
@@ -46,6 +58,19 @@ function OltsPageContent() {
     default_vlan: '' as number | '',
     default_lineprofile: '',
     default_srvprofile: '',
+  });
+
+  const [parksProfiles, setParksProfiles] = useState<ParksPortProfile[]>([]);
+  const [parksProfilesLoading, setParksProfilesLoading] = useState(false);
+  const [profileFormOpen, setProfileFormOpen] = useState(false);
+  const [profileEditId, setProfileEditId] = useState<number | null>(null);
+  const [profileSaving, setProfileSaving] = useState(false);
+  const [profileForm, setProfileForm] = useState({
+    gpon_port: 1,
+    mode: 'bridge' as 'bridge' | 'router',
+    vlan: 100,
+    flow_profile: '',
+    vlan_translation_profile: '',
   });
 
   const setTab = (tab: 'olts' | 'onus', oltId?: number) => {
@@ -72,11 +97,32 @@ function OltsPageContent() {
     load();
   }, [load]);
 
+  const loadParksProfiles = useCallback(async (oltId: number) => {
+    setParksProfilesLoading(true);
+    try {
+      const { data } = await listParksPortProfiles(oltId);
+      setParksProfiles(Array.isArray(data) ? data : []);
+    } catch {
+      setParksProfiles([]);
+    } finally {
+      setParksProfilesLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (formOpen && editId && form.vendor === 'parks') {
+      loadParksProfiles(editId);
+    } else if (!formOpen) {
+      setParksProfiles([]);
+    }
+  }, [formOpen, editId, form.vendor, loadParksProfiles]);
+
   const openNew = () => {
     setEditId(null);
     setForm({
       name: '',
       model: '',
+      vendor: 'huawei',
       ip_address: '',
       ssh_port: 22,
       username: '',
@@ -86,6 +132,7 @@ function OltsPageContent() {
       default_lineprofile: '',
       default_srvprofile: '',
     });
+    setParksProfiles([]);
     setTestResult('');
     setFormOpen(true);
   };
@@ -97,6 +144,7 @@ function OltsPageContent() {
       setForm({
         name: data.name || '',
         model: data.model || '',
+        vendor: data.vendor === 'parks' ? 'parks' : 'huawei',
         ip_address: data.ip_address || '',
         ssh_port: data.ssh_port || 22,
         username: data.username || '',
@@ -110,6 +158,73 @@ function OltsPageContent() {
       setFormOpen(true);
     } catch (e: any) {
       alert(e.response?.data?.message || 'Erro ao carregar OLT');
+    }
+  };
+
+  const openProfileForm = (profile?: ParksPortProfile) => {
+    if (profile) {
+      setProfileEditId(profile.id);
+      setProfileForm({
+        gpon_port: profile.gpon_port,
+        mode: profile.mode,
+        vlan: profile.vlan,
+        flow_profile: profile.flow_profile,
+        vlan_translation_profile: profile.vlan_translation_profile || '',
+      });
+    } else {
+      setProfileEditId(null);
+      setProfileForm({
+        gpon_port: 1,
+        mode: 'bridge',
+        vlan: 100,
+        flow_profile: '',
+        vlan_translation_profile: '',
+      });
+    }
+    setProfileFormOpen(true);
+  };
+
+  const handleSaveProfile = async () => {
+    if (!editId) return;
+    if (!profileForm.flow_profile.trim()) {
+      alert('Informe o nome do perfil de flow');
+      return;
+    }
+    if (profileForm.mode === 'bridge' && !profileForm.vlan_translation_profile.trim()) {
+      alert('Informe o perfil de vlan-translation para modo Bridge');
+      return;
+    }
+    setProfileSaving(true);
+    try {
+      const payload = {
+        gpon_port: profileForm.gpon_port,
+        mode: profileForm.mode,
+        vlan: profileForm.vlan,
+        flow_profile: profileForm.flow_profile.trim(),
+        vlan_translation_profile:
+          profileForm.mode === 'bridge' ? profileForm.vlan_translation_profile.trim() : null,
+      };
+      if (profileEditId) {
+        await updateParksPortProfile(profileEditId, payload);
+      } else {
+        await createParksPortProfile(editId, payload);
+      }
+      setProfileFormOpen(false);
+      await loadParksProfiles(editId);
+    } catch (e: any) {
+      alert(e.response?.data?.message || 'Erro ao salvar perfil');
+    } finally {
+      setProfileSaving(false);
+    }
+  };
+
+  const handleDeleteProfile = async (id: number) => {
+    if (!editId || !confirm('Remover este perfil de porta?')) return;
+    try {
+      await removeParksPortProfile(id);
+      await loadParksProfiles(editId);
+    } catch (e: any) {
+      alert(e.response?.data?.message || 'Erro ao remover perfil');
     }
   };
 
@@ -177,7 +292,11 @@ function OltsPageContent() {
             <Server size={24} className="text-[#DC2626]" />
             OLTs Cadastradas
           </h1>
-          <p className="text-gray-500 text-sm mt-1">Integracao Huawei GPON via SSH</p>
+          <p className="text-gray-500 text-sm mt-1">
+            {formOpen && form.vendor === 'parks'
+              ? 'Integracao Parks GPON via Telnet'
+              : 'Integracao Huawei GPON via SSH'}
+          </p>
         </div>
         <div className="flex gap-2">
           <button
@@ -348,7 +467,20 @@ function OltsPageContent() {
                 />
               </div>
               <div>
-                <label className="block text-gray-500 mb-1">Porta SSH</label>
+                <label className="block text-gray-500 mb-1">Fabricante</label>
+                <select
+                  className="w-full border rounded-lg px-3 py-2 dark:bg-[#0a0a0a] dark:border-gray-700"
+                  value={form.vendor}
+                  onChange={(e) =>
+                    setForm({ ...form, vendor: e.target.value as 'huawei' | 'parks' })
+                  }
+                >
+                  <option value="huawei">Huawei</option>
+                  <option value="parks">Parks</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-gray-500 mb-1">Porta SSH/Telnet</label>
                 <input
                   type="number"
                   className="w-full border rounded-lg px-3 py-2 dark:bg-[#0a0a0a] dark:border-gray-700"
@@ -408,10 +540,14 @@ function OltsPageContent() {
                     marginBottom: '12px',
                   }}
                 >
-                  Valores Padrao de Provisionamento
+                  {form.vendor === 'parks'
+                    ? 'Perfis de Porta GPON (Parks)'
+                    : 'Valores Padrao de Provisionamento'}
                 </div>
               </div>
 
+              {form.vendor === 'huawei' ? (
+                <>
               <div>
                 <label className="block text-gray-500 mb-1">VLAN Padrao</label>
                 <input
@@ -458,6 +594,75 @@ function OltsPageContent() {
                   Srv Profile padrao para novas ONUs
                 </span>
               </div>
+                </>
+              ) : !editId ? (
+                <div className="col-span-2 text-sm text-gray-500 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg p-3">
+                  Salve a OLT primeiro para configurar os perfis de porta GPON.
+                </div>
+              ) : (
+                <div className="col-span-2 space-y-3">
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={() => openProfileForm()}
+                      className="px-3 py-1.5 text-xs bg-[#DC2626] text-white rounded-lg hover:bg-red-700"
+                    >
+                      Adicionar perfil
+                    </button>
+                  </div>
+                  {parksProfilesLoading ? (
+                    <div className="flex justify-center py-4">
+                      <Loader2 className="animate-spin text-gray-400" size={20} />
+                    </div>
+                  ) : parksProfiles.length === 0 ? (
+                    <p className="text-sm text-gray-500 text-center py-4">
+                      Nenhum perfil cadastrado para esta OLT.
+                    </p>
+                  ) : (
+                    <div className="overflow-x-auto border border-gray-200 dark:border-gray-800 rounded-lg">
+                      <table className="w-full text-xs">
+                        <thead>
+                          <tr className="border-b text-left text-gray-500">
+                            <th className="p-2">Porta GPON</th>
+                            <th className="p-2">Modo</th>
+                            <th className="p-2">VLAN</th>
+                            <th className="p-2">Flow Profile</th>
+                            <th className="p-2">VLAN Translation</th>
+                            <th className="p-2 text-right">Acoes</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {parksProfiles.map((profile) => (
+                            <tr key={profile.id} className="border-b border-gray-100 dark:border-gray-800 last:border-0">
+                              <td className="p-2 font-mono">gpon1/{profile.gpon_port}</td>
+                              <td className="p-2 capitalize">{profile.mode}</td>
+                              <td className="p-2">{profile.vlan}</td>
+                              <td className="p-2">{profile.flow_profile}</td>
+                              <td className="p-2">{profile.vlan_translation_profile || '—'}</td>
+                              <td className="p-2 text-right space-x-2">
+                                <button
+                                  type="button"
+                                  onClick={() => openProfileForm(profile)}
+                                  className="text-[#DC2626] hover:underline"
+                                >
+                                  Editar
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteProfile(profile.id)}
+                                  className="text-red-500 hover:underline"
+                                >
+                                  Remover
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              )}
             </form>
             {testResult && (
               <pre className="mt-3 p-2 bg-gray-50 dark:bg-[#0a0a0a] rounded text-xs font-mono max-h-24 overflow-auto whitespace-pre-wrap">
@@ -486,6 +691,92 @@ function OltsPageContent() {
                 className="px-4 py-2 text-sm bg-[#DC2626] text-white rounded-lg disabled:opacity-50"
               >
                 {saving ? 'Salvando...' : 'Salvar'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {profileFormOpen && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4">
+          <div className="bg-white dark:bg-[#111111] rounded-xl w-full max-w-md p-6 border border-gray-200 dark:border-gray-800">
+            <h2 className="text-lg font-semibold mb-4">
+              {profileEditId ? 'Editar perfil de porta' : 'Adicionar perfil de porta'}
+            </h2>
+            <div className="grid grid-cols-2 gap-3 text-sm">
+              <div>
+                <label className="block text-gray-500 mb-1">Porta GPON</label>
+                <input
+                  type="number"
+                  min={1}
+                  className="w-full border rounded-lg px-3 py-2 dark:bg-[#0a0a0a] dark:border-gray-700"
+                  value={profileForm.gpon_port}
+                  onChange={(e) => setProfileForm({ ...profileForm, gpon_port: +e.target.value })}
+                />
+                <span className="text-xs text-gray-400">Ex: 1 para gpon1/1</span>
+              </div>
+              <div>
+                <label className="block text-gray-500 mb-1">Modo</label>
+                <select
+                  className="w-full border rounded-lg px-3 py-2 dark:bg-[#0a0a0a] dark:border-gray-700"
+                  value={profileForm.mode}
+                  onChange={(e) =>
+                    setProfileForm({
+                      ...profileForm,
+                      mode: e.target.value as 'bridge' | 'router',
+                    })
+                  }
+                >
+                  <option value="bridge">Bridge</option>
+                  <option value="router">Router</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-gray-500 mb-1">VLAN</label>
+                <input
+                  type="number"
+                  min={1}
+                  className="w-full border rounded-lg px-3 py-2 dark:bg-[#0a0a0a] dark:border-gray-700"
+                  value={profileForm.vlan}
+                  onChange={(e) => setProfileForm({ ...profileForm, vlan: +e.target.value })}
+                />
+              </div>
+              <div>
+                <label className="block text-gray-500 mb-1">Perfil de flow</label>
+                <input
+                  className="w-full border rounded-lg px-3 py-2 dark:bg-[#0a0a0a] dark:border-gray-700"
+                  value={profileForm.flow_profile}
+                  onChange={(e) => setProfileForm({ ...profileForm, flow_profile: e.target.value })}
+                />
+              </div>
+              {profileForm.mode === 'bridge' && (
+                <div className="col-span-2">
+                  <label className="block text-gray-500 mb-1">Perfil vlan-translation</label>
+                  <input
+                    className="w-full border rounded-lg px-3 py-2 dark:bg-[#0a0a0a] dark:border-gray-700"
+                    value={profileForm.vlan_translation_profile}
+                    onChange={(e) =>
+                      setProfileForm({ ...profileForm, vlan_translation_profile: e.target.value })
+                    }
+                  />
+                </div>
+              )}
+            </div>
+            <div className="flex justify-end gap-2 mt-6">
+              <button
+                type="button"
+                onClick={() => setProfileFormOpen(false)}
+                className="px-4 py-2 text-sm border rounded-lg"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveProfile}
+                disabled={profileSaving}
+                className="px-4 py-2 text-sm bg-[#DC2626] text-white rounded-lg disabled:opacity-50"
+              >
+                {profileSaving ? 'Salvando...' : 'Salvar perfil'}
               </button>
             </div>
           </div>
