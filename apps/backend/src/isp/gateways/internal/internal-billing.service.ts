@@ -89,12 +89,11 @@ export class InternalBillingService {
     fine_percent?: number | string | null;
     daily_interest_percent?: number | string | null;
   }) {
-    const holderName = config.pix_holder_name?.trim() || config.apelido?.trim() || '';
     return {
       id: config.id,
       pix_key: config.pix_key,
       pix_key_type: null,
-      merchant_name: holderName || 'PROVIX ISP',
+      pix_holder_name: config.pix_holder_name?.trim() || null,
       merchant_city: normalizeEmvText(config.provider_city || 'BRASIL', 15) || 'BRASIL',
       fine_percent: config.fine_percent ?? 2,
       daily_interest_percent: config.daily_interest_percent ?? 0.033,
@@ -218,10 +217,25 @@ export class InternalBillingService {
 
     const pixKeyType = resolvePixKeyType(config.pix_key, config.pix_key_type);
     const txId = buildInvoiceTxId(invoiceId);
+
+    let pixHolderName = '';
+    if ('pix_holder_name' in config) {
+      pixHolderName = config.pix_holder_name?.trim() || '';
+    } else if ('merchant_name' in config && config.merchant_name != null) {
+      pixHolderName = String(config.merchant_name).trim();
+    }
+
+    if (!pixHolderName) {
+      throw new BadRequestException(
+        'Nome do titular da chave Pix nao configurado para esta conta portadora. ' +
+          'Configure em Contas Portadoras > Cobranca Interna antes de gerar cobrancas Pix.',
+      );
+    }
+
     const payload = generatePixPayload(
       config.pix_key,
       pixKeyType,
-      config.merchant_name,
+      pixHolderName,
       config.merchant_city,
       amount,
       txId,
@@ -253,7 +267,7 @@ export class InternalBillingService {
       qrcode_image: qrDataUrl,
       tx_id: txId,
       pix_key: config.pix_key,
-      merchant_name: config.merchant_name,
+      merchant_name: pixHolderName,
       merchant_city: config.merchant_city,
       valor: amount.toFixed(2),
       manual_settlement: true,
