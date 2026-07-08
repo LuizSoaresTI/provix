@@ -4,6 +4,21 @@ import { useRouter } from 'next/navigation';
 import { Info, Loader2 } from 'lucide-react';
 import { generateInvoice, generateBatch } from '@/lib/invoices-api';
 import { getContracts } from '@/lib/isp-api';
+import { GATEWAY_TYPE_LABELS, type GatewayAccountType } from '@/lib/gateway-accounts';
+
+const fmtContractGateway = (gateway?: string | null) => {
+  if (!gateway) return 'Portador nao definido';
+  return GATEWAY_TYPE_LABELS[gateway as GatewayAccountType] || gateway.toUpperCase();
+};
+
+const fmtContractOption = (c: {
+  id: number | string;
+  client_name?: string;
+  plan_name?: string;
+  price?: number | string;
+  gateway?: string | null;
+}) =>
+  `#${c.id} — ${c.client_name || 'Cliente'} — ${c.plan_name || 'Plano'} — R$ ${c.price} — ${fmtContractGateway(c.gateway)}`;
 
 export default function GerarFaturaPage() {
   const router = useRouter();
@@ -42,8 +57,13 @@ export default function GerarFaturaPage() {
     }
 
     try {
-      await generateInvoice(payload);
-      router.push('/financeiro');
+      const res = await generateInvoice(payload);
+      const invoiceId = res.data?.id;
+      if (invoiceId) {
+        router.push(`/financeiro/${invoiceId}`);
+      } else {
+        router.push('/financeiro');
+      }
     } catch (err: any) {
       alert(err.response?.data?.message || 'Erro');
       setLoading(false);
@@ -70,8 +90,23 @@ export default function GerarFaturaPage() {
           <div><label className="block text-sm font-medium mb-1">Contrato *</label>
             <select required value={form.contractId} onChange={e => setForm({...form, contractId: e.target.value})} className="w-full px-3 py-2 rounded-md border border-border bg-background text-sm">
               <option value="">Selecione...</option>
-              {contracts.map(c => <option key={c.id} value={c.id}>{c.client_name} — {c.plan_name} — R$ {c.price}</option>)}
+              {contracts.map(c => <option key={c.id} value={c.id}>{fmtContractOption(c)}</option>)}
             </select>
+            {form.contractId && (() => {
+              const selected = contracts.find((c) => String(c.id) === String(form.contractId));
+              if (!selected?.gateway) return null;
+              return (
+                <p className="mt-1 text-xs text-gray-500">
+                  Portador deste contrato: <strong>{fmtContractGateway(selected.gateway)}</strong>
+                  {selected.gateway === 'internal' && manualBilling && (
+                    <span className="text-amber-600 dark:text-amber-400">
+                      {' '}
+                      — boleto avulso bancario (Sicoob/Efi/Asaas) exige contrato com portador bancario, nao Cobranca Interna.
+                    </span>
+                  )}
+                </p>
+              );
+            })()}
           </div>
           <div><label className="block text-sm font-medium mb-1">Mês de referência *</label><input type="month" required value={form.referenceMonth} onChange={e => setForm({...form, referenceMonth: e.target.value})} className="w-full px-3 py-2 rounded-md border border-border bg-background text-sm" /></div>
           <div className="flex items-start gap-2">
