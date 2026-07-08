@@ -77,6 +77,8 @@ export default function InvoiceDetailPage() {
       setChargeGateway(defaultGateway);
       if (defaultGateway === 'internal') {
         setChargeMethod('pix');
+      } else if (defaultGateway === 'sicoob' || defaultGateway === 'efi' || defaultGateway === 'asaas') {
+        setChargeMethod('boleto');
       }
       setShowCharge(true);
     } catch {
@@ -227,8 +229,8 @@ export default function InvoiceDetailPage() {
 
       {/* Modal Gerar Cobrança */}
       {showCharge && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50" onClick={() => setShowCharge(false)}>
-          <div className="bg-card border border-border rounded-xl p-6 w-full max-w-sm" onClick={e => e.stopPropagation()}>
+        <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50" onClick={() => setShowCharge(false)}>
+          <div className="bg-white dark:bg-[#111111] border border-gray-200 dark:border-gray-800 rounded-xl p-6 w-full max-w-sm shadow-xl" onClick={e => e.stopPropagation()}>
             <h3 className="text-lg font-semibold mb-4">Gerar Cobranca — Fatura #{id}</h3>
             <div className="mb-4">
               <p className="text-sm font-medium mb-2">Gateway:</p>
@@ -238,7 +240,10 @@ export default function InvoiceDetailPage() {
                     type="radio"
                     checked={chargeGateway === 'efi'}
                     disabled={!efiConfigured}
-                    onChange={() => setChargeGateway('efi')}
+                    onChange={() => {
+                      setChargeGateway('efi');
+                      setChargeMethod('boleto');
+                    }}
                     className="accent-primary"
                   />
                   <span>Gerencianet Efi {!efiConfigured && '(nao configurado)'}</span>
@@ -248,7 +253,10 @@ export default function InvoiceDetailPage() {
                     type="radio"
                     checked={chargeGateway === 'asaas'}
                     disabled={!asaasConfigured}
-                    onChange={() => setChargeGateway('asaas')}
+                    onChange={() => {
+                      setChargeGateway('asaas');
+                      setChargeMethod('boleto');
+                    }}
                     className="accent-primary"
                   />
                   <span>Asaas {!asaasConfigured && '(nao configurado)'}</span>
@@ -258,7 +266,10 @@ export default function InvoiceDetailPage() {
                     type="radio"
                     checked={chargeGateway === 'sicoob'}
                     disabled={!sicoobConfigured}
-                    onChange={() => setChargeGateway('sicoob')}
+                    onChange={() => {
+                      setChargeGateway('sicoob');
+                      setChargeMethod('boleto');
+                    }}
                     className="accent-primary"
                   />
                   <span>Sicoob {!sicoobConfigured && '(nao configurado)'}</span>
@@ -279,7 +290,7 @@ export default function InvoiceDetailPage() {
               </div>
             </div>
             <div className="mb-6">
-              <p className="text-sm font-medium mb-2">Método de Pagamento:</p>
+              <p className="text-sm font-medium mb-2">Metodo de Pagamento:</p>
               <div className="space-y-2">
                 {(['pix', 'boleto'] as const).map(m => (
                   <label key={m} className={`flex items-center gap-2 text-sm ${chargeGateway === 'internal' && m === 'boleto' ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}`}>
@@ -290,10 +301,21 @@ export default function InvoiceDetailPage() {
                       onChange={() => setChargeMethod(m)}
                       className="accent-primary"
                     />
-                    <span className="capitalize">{m === 'pix' ? 'PIX' : 'Boleto Bancario'}</span>
+                    <span>
+                      {m === 'pix'
+                        ? 'Somente PIX (sem boleto PDF)'
+                        : chargeGateway === 'sicoob' || chargeGateway === 'efi' || chargeGateway === 'asaas'
+                          ? 'Boleto + PIX (hibrido — inclui PDF e chave PIX)'
+                          : 'Boleto Bancario'}
+                    </span>
                   </label>
                 ))}
               </div>
+              {(chargeGateway === 'sicoob' || chargeGateway === 'efi' || chargeGateway === 'asaas') && chargeMethod === 'boleto' && (
+                <p className="mt-2 text-xs text-gray-500">
+                  O boleto bancario ja gera a chave PIX (copia e cola) na mesma cobranca.
+                </p>
+              )}
             </div>
             <div className="flex gap-3">
               <button onClick={() => setShowCharge(false)} className="px-4 py-2 border border-gray-200 dark:border-gray-700 rounded-lg text-sm hover:bg-gray-50 dark:hover:bg-gray-800">Cancelar</button>
@@ -307,8 +329,8 @@ export default function InvoiceDetailPage() {
 
       {/* Modal Registrar Pagamento */}
       {showPay && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50" onClick={() => setShowPay(false)}>
-          <div className="bg-card border border-border rounded-xl p-6 w-full max-w-md" onClick={e => e.stopPropagation()}>
+        <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50" onClick={() => setShowPay(false)}>
+          <div className="bg-white dark:bg-[#111111] border border-gray-200 dark:border-gray-800 rounded-xl p-6 w-full max-w-md shadow-xl" onClick={e => e.stopPropagation()}>
             <h3 className="text-lg font-semibold mb-4">Registrar Pagamento</h3>
             <div className="space-y-3">
               <div><label className="block text-sm font-medium mb-1">Data do pagamento</label><input type="date" value={payForm.paidAt} onChange={e => setPayForm({...payForm, paidAt: e.target.value})} className="w-full px-3 py-2 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-sm" /></div>
