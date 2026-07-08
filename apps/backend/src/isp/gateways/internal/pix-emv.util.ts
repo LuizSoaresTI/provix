@@ -117,9 +117,12 @@ export function generatePixPayload(
   const city = normalizeEmvText(merchantCity, 15);
   const tx = buildInvoiceTxId(txId) || 'PROVIX';
 
+  // Point of Initiation 11 = PIX estatico (cobranca interna / chave + valor no EMV).
+  // Nao usar 12 (dinamico): bancos consultam o PSP do recebedor e rejeitam se a
+  // cobranca nao existir na API do banco (ex.: Inter — "pagamento rejeitado pelo PSP").
   let payload =
     emvField('00', '01') +
-    emvField('01', '12') +
+    emvField('01', '11') +
     emvField('26', merchantAccount) +
     emvField('52', '0000') +
     emvField('53', '986') +
