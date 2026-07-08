@@ -1,0 +1,37 @@
+export type GatewayFlags = {
+  internal: boolean;
+  efi: boolean;
+  asaas: boolean;
+  sicoob: boolean;
+};
+
+export type ContractGatewaySource = {
+  id?: string | number;
+  gateway?: string | null;
+};
+
+/**
+ * Prioridade: gateway do contrato (ou hint) > flags do provedor > sicoob.
+ * Mesma logica usada na aba financeira do cliente e no modal de cobranca manual.
+ */
+export function pickGatewayForContract(
+  contractId: string | number | null | undefined,
+  contracts: ContractGatewaySource[],
+  flags: GatewayFlags,
+  contractGatewayHint?: string | null,
+): string {
+  const contract = contractId
+    ? contracts.find((c) => String(c.id) === String(contractId))
+    : contracts[0];
+  const gw = contract?.gateway || contractGatewayHint;
+
+  if (gw === 'sicoob' || gw === 'efi' || gw === 'asaas' || gw === 'internal') {
+    return gw;
+  }
+
+  if (flags.sicoob) return 'sicoob';
+  if (flags.efi) return 'efi';
+  if (flags.asaas) return 'asaas';
+  if (flags.internal) return 'internal';
+  return 'sicoob';
+}

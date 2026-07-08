@@ -32,6 +32,7 @@ import {
   emitirNfcom,
   getNfcomByInvoice,
 } from '@/lib/api';
+import { pickGatewayForContract } from '@/lib/gateway-utils';
 import { blobFromApiResponse, createPdfObjectUrl, revokePdfObjectUrl } from '@/lib/pdf-blob-response';
 import { useToast } from '@/components/ui/Toast';
 
@@ -114,29 +115,6 @@ const SECTION_TABS: { id: TituloSection; label: string }[] = [
   { id: 'pagos', label: 'Pagos' },
   { id: 'cancelados', label: 'Cancelados' },
 ];
-
-function pickGatewayForContract(
-  contractId: string | number | null | undefined,
-  contracts: Contract[],
-  flags: { internal: boolean; efi: boolean; asaas: boolean; sicoob: boolean },
-  contractGatewayHint?: string | null,
-): string {
-  const contract = contractId
-    ? contracts.find((c) => String(c.id) === String(contractId))
-    : contracts[0];
-  const gw = contract?.gateway || contractGatewayHint;
-
-  // Portador do contrato tem prioridade absoluta — nao depende de flags carregadas
-  if (gw === 'sicoob' || gw === 'efi' || gw === 'asaas' || gw === 'internal') {
-    return gw;
-  }
-
-  if (flags.sicoob) return 'sicoob';
-  if (flags.efi) return 'efi';
-  if (flags.asaas) return 'asaas';
-  if (flags.internal) return 'internal';
-  return 'sicoob';
-}
 
 function hasCobrancaGerada(inv: Invoice): boolean {
   return Boolean(inv.gateway_charge_id || inv.pix_qrcode || inv.boleto_barcode || inv.boleto_pdf);

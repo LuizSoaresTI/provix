@@ -5,6 +5,7 @@ import { Copy, Loader2 } from 'lucide-react';
 import { getInvoice, payInvoice, cancelInvoice } from '@/lib/invoices-api';
 import InvoiceStatusBadge from '@/components/invoices/InvoiceStatusBadge';
 import api, { getInternalConfig } from '@/lib/api';
+import { pickGatewayForContract } from '@/lib/gateway-utils';
 import { downloadPdfFromSource, usePdfDisplayUrl } from '@/lib/pdf-blob';
 
 const fmt = (v: number) => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(v);
@@ -67,10 +68,16 @@ export default function InvoiceDetailPage() {
       setAsaasConfigured(hasAsaas);
       setSicoobConfigured(hasSicoob);
       setInternalConfigured(hasInternal);
-      if (hasInternal) setChargeGateway('internal');
-      else if (hasEfi) setChargeGateway('efi');
-      else if (hasAsaas) setChargeGateway('asaas');
-      else if (hasSicoob) setChargeGateway('sicoob');
+      const defaultGateway = pickGatewayForContract(
+        inv?.contract_id,
+        [],
+        { internal: hasInternal, efi: hasEfi, asaas: hasAsaas, sicoob: hasSicoob },
+        inv?.contract_gateway,
+      ) as 'efi' | 'asaas' | 'sicoob' | 'internal';
+      setChargeGateway(defaultGateway);
+      if (defaultGateway === 'internal') {
+        setChargeMethod('pix');
+      }
       setShowCharge(true);
     } catch {
       alert('Erro ao carregar configuracao dos gateways');

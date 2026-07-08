@@ -53,7 +53,7 @@ export class InvoicesService {
   async findOne(providerSlug: string, id: number | string) {
     const schema = `provix_isp_${providerSlug}`;
     const [inv] = await this.dataSource.query(
-      `SELECT i.*, c.name as client_name, c.cpf_cnpj as client_cpf_cnpj, ct.pppoe_username, sp.name as service_plan_name FROM \`${schema}\`.\`invoices\` i JOIN \`${schema}\`.\`clients\` c ON c.id = i.client_id JOIN \`${schema}\`.\`contracts\` ct ON ct.id = i.contract_id JOIN \`${schema}\`.\`service_plans\` sp ON sp.id = ct.service_plan_id WHERE i.id = ?`, [id]
+      `SELECT i.*, c.name as client_name, c.cpf_cnpj as client_cpf_cnpj, ct.pppoe_username, ct.gateway AS contract_gateway, sp.name as service_plan_name FROM \`${schema}\`.\`invoices\` i JOIN \`${schema}\`.\`clients\` c ON c.id = i.client_id JOIN \`${schema}\`.\`contracts\` ct ON ct.id = i.contract_id JOIN \`${schema}\`.\`service_plans\` sp ON sp.id = ct.service_plan_id WHERE i.id = ?`, [id]
     );
     if (!inv) throw new NotFoundException('Fatura não encontrada');
     return inv;
