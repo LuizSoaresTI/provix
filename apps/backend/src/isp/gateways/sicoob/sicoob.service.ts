@@ -3,6 +3,7 @@ import { DataSource } from 'typeorm';
 import { InjectDataSource } from '@nestjs/typeorm';
 import * as fs from 'fs';
 import * as https from 'https';
+import * as QRCode from 'qrcode';
 import { URL } from 'url';
 import { decrypt } from '../../../common/utils/crypto.util';
 import { ActivityLogsService } from '../../clients/activity-logs/activity-logs.service';
@@ -595,24 +596,16 @@ export class SicoobService {
       throw new BadRequestException('Sicoob nao retornou txid na cobranca PIX');
     }
 
-    const locId = pixResponse?.loc?.id;
-    if (!locId) {
-      throw new BadRequestException('Sicoob nao retornou loc.id na cobranca PIX');
+    const payload = pixResponse?.brcode;
+    if (!payload) {
+      throw new BadRequestException('Sicoob nao retornou o payload (brcode) na cobranca PIX');
     }
 
-    const qrResponse = await this.makeRequest(
-      `${urls.pix}/loc/${locId}/qrcode`,
-      'GET',
-      certPath,
-      certPassword,
-      {
-        token,
-        clientId: config.client_id,
-      },
-    );
-
-    const qrcode = qrResponse?.qrcode || qrResponse?.emv || '';
-    const qrcodeImage = qrResponse?.imagemQrcode || qrResponse?.imagem_base64 || null;
+    const qrDataUrl = await QRCode.toDataURL(payload, {
+      errorCorrectionLevel: 'M',
+      margin: 2,
+      width: 256,
+    });
 
     await this.dataSource.query(
       `
@@ -626,13 +619,13 @@ export class SicoobService {
         updated_at = NOW()
       WHERE id = ?
     `,
-      [config.id, txid, qrcode, qrcodeImage, invoiceId],
+      [config.id, txid, payload, qrDataUrl, invoiceId],
     );
 
     return {
       txid,
-      qrcode,
-      qrcode_image: qrcodeImage,
+      qrcode: payload,
+      qrcode_image: qrDataUrl,
       valor,
     };
   }
