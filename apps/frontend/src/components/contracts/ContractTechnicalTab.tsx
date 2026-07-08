@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Loader2, RefreshCw, Activity, History, Wifi } from 'lucide-react';
 import { getPppoeSession, getPppoeHistory, syncPppoeLogs } from '@/lib/isp-api';
 import ContractOnuTab from './ContractOnuTab';
@@ -19,6 +19,13 @@ function formatBytesDisplay(n: number) {
     u++;
   }
   return `${v.toFixed(1)} ${units[u]}`;
+}
+
+function formatBitsPerSecond(bps: number) {
+  if (!bps || bps <= 0) return '0 bps';
+  if (bps >= 1_000_000) return `${(bps / 1_000_000).toFixed(2)} Mbps`;
+  if (bps >= 1_000) return `${(bps / 1_000).toFixed(1)} Kbps`;
+  return `${Math.round(bps)} bps`;
 }
 
 function getConnectionBadge(contractStatus: string, online: boolean) {
@@ -68,12 +75,42 @@ export default function ContractTechnicalTab({
   const [historyLimit, setHistoryLimit] = useState(50);
   const [sessionError, setSessionError] = useState('');
   const [showRemoteAccessModal, setShowRemoteAccessModal] = useState(false);
+  const [trafficRates, setTrafficRates] = useState({ downloadBps: 0, uploadBps: 0 });
+  const trafficSampleRef = useRef<{ bytesIn: number; bytesOut: number; at: number } | null>(null);
 
   const loadSession = useCallback(async () => {
     setLoadingSession(true);
     setSessionError('');
     try {
       const { data } = await getPppoeSession(contractId);
+      const now = Date.now();
+      const sample = trafficSampleRef.current;
+      if (data.online && sample) {
+        const elapsedSec = (now - sample.at) / 1000;
+        if (elapsedSec >= 1) {
+          const downloadBps = Math.max(
+            0,
+            ((Number(data.bytes_in || 0) - sample.bytesIn) * 8) / elapsedSec,
+          );
+          const uploadBps = Math.max(
+            0,
+            ((Number(data.bytes_out || 0) - sample.bytesOut) * 8) / elapsedSec,
+          );
+          setTrafficRates({ downloadBps, uploadBps });
+        }
+      } else if (data.online) {
+        setTrafficRates({ downloadBps: 0, uploadBps: 0 });
+      }
+      if (data.online) {
+        trafficSampleRef.current = {
+          bytesIn: Number(data.bytes_in || 0),
+          bytesOut: Number(data.bytes_out || 0),
+          at: now,
+        };
+      } else {
+        trafficSampleRef.current = null;
+        setTrafficRates({ downloadBps: 0, uploadBps: 0 });
+      }
       setSession(data);
     } catch (e: any) {
       setSessionError(e.response?.data?.message || 'Erro ao consultar sessão');
@@ -194,8 +231,21 @@ export default function ContractTechnicalTab({
                   <span className="font-mono">—</span>
                 )}
               </div>
+              <div>
+                <span className="text-gray-500 block">IPv6</span>
+                <span className="font-mono text-xs">{session.ipv6_address || '—'}</span>
+              </div>
               <div><span className="text-gray-500 block">Uptime</span><span>{session.uptime || (isSuspended && !session.online ? '—' : '—')}</span></div>
-              <div><span className="text-gray-500 block">Interface / Caller-ID</span><span className="font-mono text-xs">{session.interface || '—'}</span></div>
+              <div>
+                <span className="text-gray-500 block">Interface PPPoE</span>
+                <span className="font-mono text-xs">
+                  {session.interface_name || session.interface || session.pppoe_server_interface || '—'}
+                </span>
+              </div>
+              <div>
+                <span className="text-gray-500 block">Caller-ID (MAC)</span>
+                <span className="font-mono text-xs">{session.caller_id || '—'}</span>
+              </div>
               <div><span className="text-gray-500 block">Serviço PPPoE</span><span>{session.service || '—'}</span></div>
               <div>
                 <span className="text-gray-500 block">Perfil</span>
@@ -203,11 +253,20 @@ export default function ContractTechnicalTab({
               </div>
               <div><span className="text-gray-500 block">NAS</span><span>{session.nas_name || '—'}</span></div>
               {session.online && (
-                <div className="md:col-span-2 pt-2 border-t border-gray-100 dark:border-gray-800">
-                  <span className="text-gray-500 block mb-1">Consumo</span>
-                  <div className="flex gap-6">
-                    <span>↓ Download: <strong>{formatBytesDisplay(session.bytes_in || 0)}</strong></span>
-                    <span>↑ Upload: <strong>{formatBytesDisplay(session.bytes_out || 0)}</strong></span>
+                <div className="md:col-span-2 pt-2 border-t border-gray-100 dark:border-gray-800 space-y-2">
+                  <div>
+                    <span className="text-gray-500 block mb-1">Trafego em tempo real</span>
+                    <div className="flex gap-6">
+                      <span>↓ Download: <strong>{formatBitsPerSecond(session.download_bps || trafficRates.downloadBps || 0)}</strong></span>
+                      <span>↑ Upload: <strong>{formatBitsPerSecond(session.upload_bps || trafficRates.uploadBps || 0)}</strong></span>
+                    </div>
+                  </div>
+                  <div>
+                    <span className="text-gray-500 block mb-1">Consumo acumulado (sessao)</span>
+                    <div className="flex gap-6">
+                      <span>↓ Download: <strong>{formatBytesDisplay(session.bytes_in || 0)}</strong></span>
+                      <span>↑ Upload: <strong>{formatBytesDisplay(session.bytes_out || 0)}</strong></span>
+                    </div>
                   </div>
                 </div>
               )}
@@ -216,9 +275,19 @@ export default function ContractTechnicalTab({
               )}
             </div>
           ) : (
-            <p className="text-gray-500">
-              {session?.message || session?.error || 'Cliente não possui sessão PPPoE ativa no momento.'}
-            </p>
+            <div className="text-gray-500 space-y-2">
+              <p>{session?.message || session?.error || 'Cliente não possui sessão PPPoE ativa no momento.'}</p>
+              {session?.username && (
+                <p>
+                  Login PPPoE: <span className="font-mono text-gray-400">{session.username}</span>
+                </p>
+              )}
+              {session?.nas_name && (
+                <p>
+                  NAS: <span className="text-gray-400">{session.nas_name}</span>
+                </p>
+              )}
+            </div>
           )}
         </div>
       )}

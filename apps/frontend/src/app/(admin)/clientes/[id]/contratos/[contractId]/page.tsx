@@ -127,8 +127,12 @@ export default function ContractDetailPage() {
     setSyncLoading(true);
     try {
       const r = await syncContractMikrotik(contractId as string);
-      alert(r.data.message || 'Mikrotik sincronizado');
-      load();
+      if (r.data.synced === false) {
+        load();
+      } else {
+        alert(r.data.message || 'Mikrotik sincronizado');
+        load();
+      }
     } catch (e: any) {
       alert(e.response?.data?.message || 'Erro ao sincronizar Mikrotik');
     }
@@ -347,7 +351,7 @@ export default function ContractDetailPage() {
             <div><span className="provix-label block">Mikrotik</span><span className="provix-value">{contract.mikrotik_synced ? 'Sincronizado' : 'Nao sincronizado'}</span></div>
             {contract.mikrotik_sync_error && (
               <div className="md:col-span-3 rounded bg-red-50 p-2 text-xs text-red-700 dark:bg-red-950/30 dark:text-red-400">
-                Erro Mikrotik: {contract.mikrotik_sync_error}
+                {contract.mikrotik_sync_error}
                 <button
                   type="button"
                   onClick={handleSyncMikrotik}

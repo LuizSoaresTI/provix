@@ -24,6 +24,25 @@ export interface MikrotikVpnOptions {
   vpn_tunnel_ip?: string | null;
 }
 
+export interface MikrotikActiveSessionOnline {
+  online: true;
+  uptime?: string;
+  address?: string;
+  ipv6Address?: string | null;
+  macAddress?: string;
+  interfaceName?: string;
+  serverInterface?: string;
+  download?: string | number;
+  upload?: string | number;
+  profile?: string;
+  service?: string;
+  sessionId?: string;
+  downloadBps?: number;
+  uploadBps?: number;
+}
+
+export type MikrotikActiveSessionResult = { online: false } | MikrotikActiveSessionOnline;
+
 @Injectable()
 export class MikrotikService {
   private readonly logger = new Logger(MikrotikService.name);
@@ -80,20 +99,29 @@ export class MikrotikService {
     }
   }
 
-  private async writeAll(api: RouterOSAPI, path: string): Promise<MikrotikRow[]> {
+  private async writeAll(
+    api: RouterOSAPI,
+    path: string,
+    args?: string[],
+  ): Promise<MikrotikRow[]> {
     try {
-      const rows = await api.write(path);
+      const rows = args?.length ? await api.write(path, args) : await api.write(path);
       return Array.isArray(rows) ? rows : [];
     } catch (error: any) {
       throw new BadRequestException(`Erro Mikrotik ${path}: ${this.formatMikrotikError(error)}`);
     }
   }
 
-  /** Evita filtros ?name= no RouterOS, que retornam !empty e derrubam node-routeros. */
+  /** Busca por nome com filtro ?name= (RouterOS retorna !empty se nao existir — tratado no patch). */
   private async findByName(api: RouterOSAPI, path: string, name: string): Promise<MikrotikRow | null> {
-    const rows = await this.writeAll(api, path);
-    const target = name.trim().toLowerCase();
-    return rows.find((row) => (row.name || '').toLowerCase() === target) || null;
+    const target = name.trim();
+    const rows = await this.writeAll(api, path, [`?name=${target}`]);
+    if (rows.length > 0) {
+      return rows[0];
+    }
+    const all = await this.writeAll(api, path);
+    const targetLower = target.toLowerCase();
+    return all.find((row) => (row.name || '').toLowerCase() === targetLower) || null;
   }
 
   private async closeApi(api?: RouterOSAPI): Promise<void> {
@@ -280,6 +308,155 @@ export class MikrotikService {
     return { synced, errors, message: `${synced} plano(s) sincronizado(s)${errors.length ? `, ${errors.length} erro(s)` : ''}` };
   }
 
+  private parseMikrotikNumber(value: string | number | undefined): number {
+    if (value === undefined || value === null || value === '') return 0;
+    const n = Number(value);
+    return Number.isFinite(n) ? n : 0;
+  }
+
+  private async tryWriteAll(
+    api: RouterOSAPI,
+    path: string,
+    args?: string[],
+  ): Promise<MikrotikRow[]> {
+    try {
+      return await this.writeAll(api, path, args);
+    } catch (error: any) {
+      this.logger.warn(`Mikrotik ${path} ignorado: ${error?.message || error}`);
+      return [];
+    }
+  }
+
+  private buildBasicActiveSession(session: MikrotikRow): MikrotikActiveSessionOnline {
+    const interfaceName = this.resolvePppoeClientInterface(session);
+    return {
+      online: true,
+      uptime: session.uptime,
+      address: session.address,
+      ipv6Address: null,
+      macAddress: session['caller-id'],
+      interfaceName,
+      download: session['bytes-in'],
+      upload: session['bytes-out'],
+      profile: session.profile,
+      service: session.service,
+      sessionId: session['.id'],
+      downloadBps: 0,
+      uploadBps: 0,
+    };
+  }
+
+  /** Interface dinamica do cliente PPPoE (ex: <pppoe-login>). */
+  private resolvePppoeClientInterface(session: MikrotikRow): string {
+    const fromSession = String(session.interface || session['interface-name'] || '').trim();
+    if (fromSession) return fromSession;
+    const login = String(session.name || '').trim();
+    if (!login) return '';
+    return `<pppoe-${login}>`;
+  }
+
+  private async resolvePppoeServerInterface(api: RouterOSAPI, pppoeLogin: string): Promise<string> {
+    const login = pppoeLogin.trim().toLowerCase();
+    const bindings = await this.tryWriteAll(api, '/interface/pppoe-server/print');
+    for (const binding of bindings) {
+      const user = String(binding.user || '').trim().toLowerCase();
+      if (user !== login) continue;
+      const serviceName = String(binding.service || binding['service-name'] || '').trim();
+      if (serviceName) return formatPppoeServerInterfaceLabel(serviceName);
+    }
+    return '';
+  }
+
+  private async resolveSessionProfile(
+    api: RouterOSAPI,
+    pppoeLogin: string,
+    session: MikrotikRow,
+    profileByLogin?: Map<string, string>,
+  ): Promise<string | undefined> {
+    const fromActive = String(session.profile || '').trim();
+    if (fromActive) return fromActive;
+    const cached = profileByLogin?.get(pppoeLogin.trim().toLowerCase());
+    if (cached) return cached;
+    try {
+      const secret = await this.findByName(api, '/ppp/secret/print', pppoeLogin);
+      const fromSecret = String(secret?.profile || '').trim();
+      return fromSecret || undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  private async resolveIpv6Address(
+    api: RouterOSAPI,
+    interfaceName: string,
+    session: MikrotikRow,
+  ): Promise<string | null> {
+    const fromActive = String(session['ipv6-address'] || session['ipv6-addresses'] || '').trim();
+    if (fromActive) return fromActive.split(',')[0].trim();
+    if (!interfaceName) return null;
+    try {
+      const rows = await this.tryWriteAll(api, '/ipv6/address/print', [`?interface=${interfaceName}`]);
+      for (const row of rows) {
+        if (row.disabled === 'true') continue;
+        const addr = String(row.address || '').trim();
+        if (addr && !addr.toLowerCase().startsWith('fe80')) return addr;
+      }
+    } catch {
+      /* IPv6 pode nao estar habilitado no NAS */
+    }
+    return null;
+  }
+
+  private async readInterfaceTrafficBps(
+    api: RouterOSAPI,
+    interfaceName: string,
+  ): Promise<{ downloadBps: number; uploadBps: number }> {
+    if (!interfaceName) return { downloadBps: 0, uploadBps: 0 };
+    try {
+      const rows = await api.write('/interface/monitor-traffic', [
+        `=interface=${interfaceName}`,
+        '=once=',
+      ]);
+      const row = Array.isArray(rows) ? rows[0] : rows;
+      if (!row) return { downloadBps: 0, uploadBps: 0 };
+      const rx = this.parseMikrotikNumber(row['rx-bits-per-second']);
+      const tx = this.parseMikrotikNumber(row['tx-bits-per-second']);
+      return { downloadBps: tx, uploadBps: rx };
+    } catch {
+      return { downloadBps: 0, uploadBps: 0 };
+    }
+  }
+
+  private async enrichPppActiveSession(
+    api: RouterOSAPI,
+    session: MikrotikRow,
+    pppoeLogin: string,
+  ): Promise<MikrotikActiveSessionOnline> {
+    const result = this.buildBasicActiveSession(session);
+
+    try {
+      const serverInterface = await this.resolvePppoeServerInterface(api, pppoeLogin);
+      if (serverInterface) result.serverInterface = serverInterface;
+    } catch {
+      /* opcional */
+    }
+
+    try {
+      const profile = await this.resolveSessionProfile(api, pppoeLogin, session);
+      if (profile) result.profile = profile;
+    } catch {
+      /* opcional */
+    }
+
+    try {
+      result.ipv6Address = await this.resolveIpv6Address(api, result.interfaceName || '', session);
+    } catch {
+      /* opcional */
+    }
+
+    return result;
+  }
+
   async getActiveSession(
     host: string,
     port: number,
@@ -287,7 +464,7 @@ export class MikrotikService {
     password: string,
     pppoeLogin: string,
     vpnOptions?: MikrotikVpnOptions,
-  ) {
+  ): Promise<MikrotikActiveSessionResult> {
     let api: RouterOSAPI | undefined;
     try {
       api = await this.connect(host, port, username, password, vpnOptions);
@@ -296,18 +473,16 @@ export class MikrotikService {
       const session = sessions.find((s) => (s.name || '').toLowerCase() === login);
       if (!session) return { online: false };
 
-      return {
-        online: true,
-        uptime: session.uptime,
-        address: session.address,
-        macAddress: session['caller-id'],
-        download: session['bytes-in'],
-        upload: session['bytes-out'],
-        profile: session.profile,
-        service: session.service,
-        sessionId: session['.id'],
-      };
-    } catch {
+      try {
+        return await this.enrichPppActiveSession(api, session, pppoeLogin);
+      } catch (error: any) {
+        this.logger.warn(
+          `Enriquecimento PPPoE falhou para ${pppoeLogin}, retornando sessao basica: ${error?.message || error}`,
+        );
+        return this.buildBasicActiveSession(session);
+      }
+    } catch (error: any) {
+      this.logger.warn(`getActiveSession falhou para ${pppoeLogin}: ${error?.message || error}`);
       return { online: false };
     } finally {
       await this.closeApi(api);
@@ -338,7 +513,9 @@ export class MikrotikService {
       api = await this.connect(host, port, username, password, vpnOptions);
       const sessions = await this.writeAll(api, '/ppp/active/print');
       const pppoeServerBindings = await this.writeAll(api, '/interface/pppoe-server/print');
+      const secrets = await this.writeAll(api, '/ppp/secret/print');
       const serverLabelByLogin = new Map<string, string>();
+      const profileByLogin = new Map<string, string>();
       for (const binding of pppoeServerBindings) {
         const login = String(binding.user || '').trim().toLowerCase();
         const serviceName = String(binding.service || binding['service-name'] || '').trim();
@@ -346,19 +523,30 @@ export class MikrotikService {
           serverLabelByLogin.set(login, formatPppoeServerInterfaceLabel(serviceName));
         }
       }
+      for (const secret of secrets) {
+        const login = String(secret.name || '').trim().toLowerCase();
+        const profile = String(secret.profile || '').trim();
+        if (login && profile) profileByLogin.set(login, profile);
+      }
 
       return sessions
         .map((session) => {
           const pppoeLogin = String(session.name || '').trim();
+          const loginKey = pppoeLogin.toLowerCase();
+          const clientInterface = this.resolvePppoeClientInterface(session);
           return {
             pppoeLogin,
             address: session.address,
             macAddress: session['caller-id'],
             download: session['bytes-in'],
             upload: session['bytes-out'],
-            profile: session.profile,
+            profile:
+              String(session.profile || '').trim() ||
+              profileByLogin.get(loginKey) ||
+              undefined,
             service: session.service,
-            interfaceName: serverLabelByLogin.get(pppoeLogin.toLowerCase()),
+            interfaceName: clientInterface || serverLabelByLogin.get(loginKey),
+            serverInterface: serverLabelByLogin.get(loginKey),
           };
         })
         .filter((session) => session.pppoeLogin.length > 0);
@@ -420,9 +608,18 @@ export class MikrotikService {
   }
 
   private async findPppoeSecret(api: RouterOSAPI, pppoeLogin: string): Promise<MikrotikRow | null> {
-    const login = pppoeLogin.trim().toLowerCase();
-    const all = await this.writeAll(api, '/ppp/secret/print');
-    return all.find((s) => (s.name || '').toLowerCase() === login) || null;
+    const login = pppoeLogin.trim();
+    const queries = [login];
+    if (login.toLowerCase() !== login) {
+      queries.push(login.toLowerCase());
+    }
+    for (const name of queries) {
+      const rows = await this.writeAll(api, '/ppp/secret/print', [`?name=${name}`]);
+      if (rows.length > 0) {
+        return rows[0];
+      }
+    }
+    return null;
   }
 
   async changePppoeProfile(

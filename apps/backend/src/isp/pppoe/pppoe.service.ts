@@ -109,7 +109,7 @@ export class PppoeService {
 
     if (!session.online) {
       const base = {
-        online: false,
+        online: false as const,
         username: contract.pppoe_username,
         contract_status: contract.status,
         nas_name: nas.name,
@@ -121,8 +121,11 @@ export class PppoeService {
             ...base,
             profile: last.profile || 'suspenso',
             ip_address: last.ip_address,
+            ipv6_address: last.ipv6_address,
             service: last.service,
-            interface: last.interface,
+            interface: last.interface_name || last.interface,
+            interface_name: last.interface_name,
+            caller_id: last.interface,
             message: 'Aguardando reconexão PPPoE no perfil de bloqueio',
           };
         }
@@ -130,22 +133,36 @@ export class PppoeService {
       return base;
     }
 
-    await this.upsertActiveSession(slug, contractId, contract.pppoe_username, session, nas.id);
+    const activeSession = session;
+
+    await this.upsertActiveSession(slug, contractId, contract.pppoe_username, activeSession, nas.id);
 
     return {
       online: true,
       username: contract.pppoe_username,
       contract_status: contract.status,
-      ip_address: session.address || null,
-      uptime: session.uptime || null,
-      interface: session.macAddress || null,
-      service: session.service || null,
-      profile: session.profile || null,
-      bytes_in: parseInt(String(session.download || '0'), 10),
-      bytes_out: parseInt(String(session.upload || '0'), 10),
+      ip_address: activeSession.address || null,
+      ipv6_address: activeSession.ipv6Address || null,
+      uptime: activeSession.uptime || null,
+      caller_id: activeSession.macAddress || null,
+      interface: activeSession.interfaceName || activeSession.serverInterface || null,
+      interface_name: activeSession.interfaceName || null,
+      pppoe_server_interface: activeSession.serverInterface || null,
+      service: activeSession.service || null,
+      profile: activeSession.profile || null,
+      bytes_in: this.parseTrafficBytes(activeSession.download),
+      bytes_out: this.parseTrafficBytes(activeSession.upload),
+      download_bps: activeSession.downloadBps || 0,
+      upload_bps: activeSession.uploadBps || 0,
       nas_name: nas.name,
-      session_id: session.sessionId || null,
+      session_id: activeSession.sessionId || null,
     };
+  }
+
+  private parseTrafficBytes(value: string | number | undefined): number {
+    if (value === undefined || value === null || value === '') return 0;
+    const n = Number(value);
+    return Number.isFinite(n) ? n : 0;
   }
 
   private async upsertActiveSession(
@@ -154,8 +171,10 @@ export class PppoeService {
     username: string,
     session: {
       address?: string;
+      ipv6Address?: string;
       macAddress?: string;
       interfaceName?: string;
+      serverInterface?: string;
       service?: string;
       profile?: string;
       download?: string | number;
@@ -171,8 +190,8 @@ export class PppoeService {
       [contractId],
     );
 
-    const bytesIn = parseInt(String(session.download || '0'), 10);
-    const bytesOut = parseInt(String(session.upload || '0'), 10);
+    const bytesIn = this.parseTrafficBytes(session.download);
+    const bytesOut = this.parseTrafficBytes(session.upload);
 
     if (!existing) {
       await this.dataSource.query(
@@ -405,7 +424,7 @@ export class PppoeService {
 
   private async getLastOpenSession(slug: string, contractId: number | string) {
     const [row] = await this.dataSource.query(
-      `SELECT ip_address, interface, service, profile FROM \`${this.schema(slug)}\`.\`pppoe_sessions\`
+      `SELECT ip_address, interface, interface_name, service, profile FROM \`${this.schema(slug)}\`.\`pppoe_sessions\`
        WHERE contract_id = ? AND disconnected_at IS NULL
        ORDER BY connected_at DESC LIMIT 1`,
       [contractId],
