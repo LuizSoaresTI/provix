@@ -55,9 +55,12 @@ export class InternalBillingService {
 
   async getConfigById(slug: string, accountId: number) {
     const fineDaily = await this.gatewayFineDailySelect(slug);
+    const hasPixHolderName = await this.columnExists(slug, 'pix_holder_name');
+    const pixHolderCol = hasPixHolderName ? ', gc.pix_holder_name' : '';
     const [config] = await this.dataSource.query(
       `
       SELECT gc.id, gc.gateway, gc.pix_key, gc.apelido, gc.active
+             ${pixHolderCol}
              ${fineDaily},
              p.city AS provider_city
       FROM \`provix_isp_${slug}\`.gateway_configs gc
@@ -80,16 +83,18 @@ export class InternalBillingService {
     id: number;
     pix_key: string;
     apelido?: string | null;
+    pix_holder_name?: string | null;
     provider_city?: string | null;
     active?: number;
     fine_percent?: number | string | null;
     daily_interest_percent?: number | string | null;
   }) {
+    const holderName = config.pix_holder_name?.trim() || config.apelido?.trim() || '';
     return {
       id: config.id,
       pix_key: config.pix_key,
       pix_key_type: null,
-      merchant_name: config.apelido || 'PROVIX ISP',
+      merchant_name: holderName || 'PROVIX ISP',
       merchant_city: normalizeEmvText(config.provider_city || 'BRASIL', 15) || 'BRASIL',
       fine_percent: config.fine_percent ?? 2,
       daily_interest_percent: config.daily_interest_percent ?? 0.033,
@@ -99,9 +104,12 @@ export class InternalBillingService {
 
   async getDefaultInternalGatewayConfig(slug: string) {
     const fineDaily = await this.gatewayFineDailySelect(slug);
+    const hasPixHolderName = await this.columnExists(slug, 'pix_holder_name');
+    const pixHolderCol = hasPixHolderName ? ', gc.pix_holder_name' : '';
     const [config] = await this.dataSource.query(
       `
       SELECT gc.id, gc.pix_key, gc.apelido, gc.active
+             ${pixHolderCol}
              ${fineDaily},
              p.city AS provider_city
       FROM \`provix_isp_${slug}\`.gateway_configs gc

@@ -6,6 +6,7 @@ export type GatewayAccountListItem = {
   id: number;
   gateway: GatewayAccountType;
   apelido: string | null;
+  pix_holder_name?: string | null;
   sandbox: boolean;
   active: boolean;
   is_default: boolean;
@@ -19,6 +20,7 @@ export type GatewayAccountDetail = GatewayAccountListItem & {
   block_days_after_due?: number;
   client_id?: string;
   pix_key?: string | null;
+  pix_holder_name?: string | null;
   pix_cert_path?: string | null;
   cert_configured?: boolean;
   api_key_preview?: string | null;

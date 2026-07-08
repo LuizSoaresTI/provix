@@ -50,6 +50,11 @@ export class CreateGatewayAccountDto extends GatewayBillingOptionsDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(100)
+  pix_holder_name?: string;
+
+  @IsOptional()
+  @IsString()
   cert_password?: string;
 
   @IsOptional()

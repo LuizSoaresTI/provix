@@ -25,6 +25,7 @@ type GatewayAccountRow = {
   client_id: string;
   client_secret: string;
   pix_key: string | null;
+  pix_holder_name: string | null;
   pix_cert_path: string | null;
   sicoob_cert_path: string | null;
   sicoob_cert_password: string | null;
@@ -129,23 +130,32 @@ export class GatewayAccountsService {
         if (!dto.pix_key?.trim()) {
           throw new BadRequestException('pix_key e obrigatoria para conta Internal');
         }
+        if (!dto.pix_holder_name?.trim()) {
+          throw new BadRequestException(
+            'pix_holder_name e obrigatorio para conta Internal (nome do titular da chave Pix)',
+          );
+        }
         break;
       default:
         throw new BadRequestException('Tipo de gateway invalido');
     }
   }
 
-  private mapListRow(row: {
-    id: number;
-    gateway: string;
-    apelido: string | null;
-    sandbox: number;
-    active: number;
-    is_default: number;
-    created_at: Date;
-    updated_at: Date;
-  }) {
-    return {
+  private mapListRow(
+    row: {
+      id: number;
+      gateway: string;
+      apelido: string | null;
+      pix_holder_name?: string | null;
+      sandbox: number;
+      active: number;
+      is_default: number;
+      created_at: Date;
+      updated_at: Date;
+    },
+    hasPixHolderName: boolean,
+  ) {
+    const base = {
       id: row.id,
       gateway: row.gateway,
       apelido: row.apelido,
@@ -155,6 +165,10 @@ export class GatewayAccountsService {
       created_at: row.created_at,
       updated_at: row.updated_at,
     };
+    if (hasPixHolderName && row.gateway === 'internal') {
+      return { ...base, pix_holder_name: row.pix_holder_name ?? null };
+    }
+    return base;
   }
 
   private mapDetailRow(row: GatewayAccountRow) {
@@ -213,6 +227,7 @@ export class GatewayAccountsService {
     return {
       ...base,
       pix_key: row.pix_key,
+      pix_holder_name: row.pix_holder_name ?? null,
       fine_percent: row.fine_percent ?? null,
       daily_interest_percent: row.daily_interest_percent ?? null,
     };
@@ -222,9 +237,11 @@ export class GatewayAccountsService {
     const schema = this.schema(slug);
     const hasFine = await this.columnExists(slug, 'fine_percent');
     const hasDaily = await this.columnExists(slug, 'daily_interest_percent');
+    const hasPixHolderName = await this.columnExists(slug, 'pix_holder_name');
 
     const fineCols = hasFine ? ', fine_percent' : '';
     const dailyCols = hasDaily ? ', daily_interest_percent' : '';
+    const pixHolderCols = hasPixHolderName ? ', pix_holder_name' : '';
 
     const [row] = await this.dataSource.query(
       `
@@ -235,7 +252,7 @@ export class GatewayAccountsService {
              sicoob_numero_contrato_cobranca, sicoob_pix_key,
              auto_boleto, auto_boleto_months, block_days_after_due,
              created_at, updated_at
-             ${fineCols}${dailyCols}
+             ${fineCols}${dailyCols}${pixHolderCols}
       FROM \`${schema}\`.gateway_configs
       WHERE id = ?
       LIMIT 1
@@ -254,6 +271,8 @@ export class GatewayAccountsService {
     const schema = this.schema(slug);
     const params: string[] = [];
     let typeFilter = '';
+    const hasPixHolderName = await this.columnExists(slug, 'pix_holder_name');
+    const pixHolderCol = hasPixHolderName ? ', pix_holder_name' : '';
 
     if (type) {
       if (!['efi', 'asaas', 'sicoob', 'internal'].includes(type)) {
@@ -266,6 +285,7 @@ export class GatewayAccountsService {
     const rows = await this.dataSource.query(
       `
       SELECT id, gateway, apelido, sandbox, active, is_default, created_at, updated_at
+             ${pixHolderCol}
       FROM \`${schema}\`.gateway_configs
       WHERE 1=1${typeFilter}
       ORDER BY gateway ASC, is_default DESC, id ASC
@@ -273,7 +293,7 @@ export class GatewayAccountsService {
       params,
     );
 
-    return rows.map((row: GatewayAccountRow) => this.mapListRow(row));
+    return rows.map((row: GatewayAccountRow) => this.mapListRow(row, hasPixHolderName));
   }
 
   async getAccount(slug: string, id: number) {
@@ -308,6 +328,7 @@ export class GatewayAccountsService {
 
     const hasFine = await this.columnExists(slug, 'fine_percent');
     const hasDaily = await this.columnExists(slug, 'daily_interest_percent');
+    const hasPixHolderName = await this.columnExists(slug, 'pix_holder_name');
 
     if (dto.gateway === 'efi') {
       const cols = [
@@ -475,12 +496,38 @@ export class GatewayAccountsService {
       cols.push('daily_interest_percent');
       vals.push(dto.daily_interest_percent ?? 0.033);
     }
+    if (hasPixHolderName) {
+      cols.push('pix_holder_name');
+      vals.push(dto.pix_holder_name!.trim());
+    }
     const result = await this.dataSource.query(
       `INSERT INTO \`${schema}\`.gateway_configs (${cols.map((c) => `\`${c}\``).join(', ')})
        VALUES (${cols.map(() => '?').join(', ')})`,
       vals,
     );
     return this.getAccount(slug, result.insertId);
+  }
+
+  private resolveInternalPixHolderName(
+    dto: UpdateGatewayAccountDto,
+    existing: GatewayAccountRow,
+  ): string | null | undefined {
+    if (dto.pix_holder_name !== undefined) {
+      const trimmed = dto.pix_holder_name.trim();
+      if (!trimmed) {
+        throw new BadRequestException(
+          'pix_holder_name e obrigatorio para conta Internal (nome do titular da chave Pix)',
+        );
+      }
+      return trimmed;
+    }
+    const current = existing.pix_holder_name?.trim();
+    if (!current) {
+      throw new BadRequestException(
+        'pix_holder_name e obrigatorio para conta Internal (nome do titular da chave Pix)',
+      );
+    }
+    return undefined;
   }
 
   async updateAccount(
@@ -601,9 +648,17 @@ export class GatewayAccountsService {
         params.push(dto.daily_interest_percent);
       }
     } else if (existing.gateway === 'internal') {
+      const hasPixHolderName = await this.columnExists(slug, 'pix_holder_name');
       if (dto.pix_key !== undefined) {
         updates.push('pix_key = ?');
         params.push(dto.pix_key.trim());
+      }
+      if (hasPixHolderName) {
+        const resolved = this.resolveInternalPixHolderName(dto, existing);
+        if (resolved !== undefined) {
+          updates.push('pix_holder_name = ?');
+          params.push(resolved);
+        }
       }
       if (dto.fine_percent !== undefined && (await this.columnExists(slug, 'fine_percent'))) {
         updates.push('fine_percent = ?');

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   ChevronDown,
   CreditCard,
   Loader2,
@@ -25,6 +26,14 @@ import {
 type ConfirmAction =
   | { type: 'set-default'; account: GatewayAccountListItem }
   | { type: 'toggle'; account: GatewayAccountListItem };
+
+function needsPixHolderReview(account: GatewayAccountListItem): boolean {
+  if (account.gateway !== 'internal') return false;
+  const apelido = account.apelido?.trim() || '';
+  const holder = account.pix_holder_name?.trim() || '';
+  if (!apelido || !holder) return false;
+  return apelido === holder;
+}
 
 export default function PortadoresPage() {
   const [accounts, setAccounts] = useState<GatewayAccountListItem[]>([]);
@@ -197,6 +206,14 @@ export default function PortadoresPage() {
                         <tr key={accountKey}>
                           <td className="font-medium">
                             {account.apelido || `Conta #${account.id}`}
+                            {needsPixHolderReview(account) && (
+                              <span
+                                className="ml-2 inline-flex align-middle text-amber-600 dark:text-amber-400"
+                                title="Revise se este e o nome real do titular da chave Pix"
+                              >
+                                <AlertTriangle size={14} aria-hidden />
+                              </span>
+                            )}
                             <span className="ml-2 text-xs text-gray-400">id {account.id}</span>
                           </td>
                           <td>

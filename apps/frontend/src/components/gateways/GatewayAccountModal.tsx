@@ -48,6 +48,7 @@ export default function GatewayAccountModal({
   const [clientSecret, setClientSecret] = useState('');
   const [apiKey, setApiKey] = useState('');
   const [pixKey, setPixKey] = useState('');
+  const [pixHolderName, setPixHolderName] = useState('');
   const [certFile, setCertFile] = useState<File | null>(null);
   const [certPassword, setCertPassword] = useState('');
   const [sicoobCoop, setSicoobCoop] = useState('');
@@ -72,6 +73,7 @@ export default function GatewayAccountModal({
       setActive(true);
       setClientId('');
       setPixKey('');
+      setPixHolderName('');
       setSicoobCoop('');
       setSicoobConta('');
       setSicoobCedente('');
@@ -92,6 +94,7 @@ export default function GatewayAccountModal({
         setActive(!!data.active);
         setClientId(data.client_id || '');
         setPixKey(data.pix_key || data.sicoob_pix_key || '');
+        setPixHolderName(data.pix_holder_name || '');
         setSicoobCoop(data.sicoob_numero_cooperativa || '');
         setSicoobConta(data.sicoob_numero_conta || '');
         setSicoobCedente(data.sicoob_conta_cedente || '');
@@ -165,8 +168,9 @@ export default function GatewayAccountModal({
       if (isEdit && certFile && !certPassword.trim()) missing.push('Senha do certificado (obrigatoria ao enviar novo .pfx)');
       if (missing.length) return `Preencha: ${missing.join(', ')}`;
     }
-    if (effectiveGateway === 'internal' && !pixKey.trim()) {
-      return 'Informe a chave PIX';
+    if (effectiveGateway === 'internal') {
+      if (!pixKey.trim()) return 'Informe a chave PIX';
+      if (!pixHolderName.trim()) return 'Informe o nome do titular da chave Pix';
     }
     return null;
   };
@@ -201,6 +205,7 @@ export default function GatewayAccountModal({
           fd.append('sandbox', sandbox ? 'true' : 'false');
           fd.append('active', active ? 'true' : 'false');
           fd.append('pix_key', pixKey.trim());
+          fd.append('pix_holder_name', pixHolderName.trim());
           appendBilling(fd);
           await createGatewayAccount(fd);
         }
@@ -223,6 +228,7 @@ export default function GatewayAccountModal({
             sandbox,
             active,
             pix_key: pixKey.trim(),
+            pix_holder_name: pixHolderName.trim(),
             block_days_after_due: Number(blockDays) || 1,
           });
         }
@@ -378,7 +384,23 @@ export default function GatewayAccountModal({
             )}
 
             {effectiveGateway === 'internal' && (
-              <input className={inp} placeholder="Chave PIX" value={pixKey} onChange={(e) => setPixKey(e.target.value)} />
+              <>
+                <input className={inp} placeholder="Chave PIX" value={pixKey} onChange={(e) => setPixKey(e.target.value)} />
+                <div>
+                  <label className="mb-1 block text-sm font-medium">Nome do Titular da Chave Pix</label>
+                  <input
+                    className={inp}
+                    placeholder="Ex.: BRUNO DE FARIAS MOREIRA"
+                    value={pixHolderName}
+                    onChange={(e) => setPixHolderName(e.target.value)}
+                  />
+                  <p className="mt-1 text-xs text-gray-500">
+                    Digite EXATAMENTE como aparece no aplicativo do banco onde a chave Pix foi criada. Um nome
+                    diferente do titular real pode fazer o banco do pagador rejeitar o pagamento por suspeita de
+                    fraude.
+                  </p>
+                </div>
+              </>
             )}
 
             <div>
