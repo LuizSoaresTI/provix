@@ -30,6 +30,12 @@ export function createPortalApi(slug: string) {
   return api;
 }
 
+export async function getPortalInvoicePayment(slug: string, invoiceId: number | string) {
+  const portalApi = createPortalApi(slug);
+  const { data } = await portalApi.get(`/portal/${slug}/invoices/${invoiceId}/payment`);
+  return data;
+}
+
 export async function getPortalProviderInfo(slug: string) {
   const { data } = await axios.get(
     `${process.env.NEXT_PUBLIC_API_URL}/portal/${slug}/info`,

@@ -90,7 +90,15 @@ export class PortalAuthService {
         AND cl.status = 'active'
         AND ct.status != 'cancelled'
         AND ct.portal_password_hash IS NOT NULL
-      ORDER BY ct.id DESC
+      ORDER BY
+        CASE
+          WHEN EXISTS (
+            SELECT 1 FROM \`provix_isp_${slug}\`.invoices inv
+            WHERE inv.contract_id = ct.id AND inv.status IN ('pending', 'overdue')
+          ) THEN 0
+          ELSE 1
+        END ASC,
+        ct.id DESC
       LIMIT 1
     `,
       [cpfCnpjClean],

@@ -26,14 +26,35 @@ export class PortalService {
     return 'offline';
   }
 
+  private invoicePaymentSelect() {
+    return `
+      id, contract_id, total AS amount, due_date, status,
+      gateway, payment_method, gateway_charge_id,
+      pix_qrcode, pix_qrcode_image,
+      boleto_barcode, boleto_link, boleto_pdf
+    `;
+  }
+
+  private async getClientPendingInvoice(s: string, clientId: number) {
+    const [pendingInvoice] = await this.dataSource.query(
+      `
+      SELECT ${this.invoicePaymentSelect()}
+      FROM \`${s}\`.invoices i
+      JOIN \`${s}\`.contracts ct ON ct.id = i.contract_id
+      WHERE ct.client_id = ? AND i.status IN ('pending', 'overdue')
+      ORDER BY i.due_date ASC
+      LIMIT 1
+    `,
+      [clientId],
+    );
+    return pendingInvoice || null;
+  }
+
   private async getContractBilling(s: string, contractId: number, contractStatus: string) {
     const [pendingInvoice] = await this.dataSource.query(
       `
       SELECT
-        id, contract_id, total AS amount, due_date, status,
-        gateway, payment_method,
-        pix_qrcode, pix_qrcode_image,
-        boleto_barcode, boleto_link, boleto_pdf
+        ${this.invoicePaymentSelect()}
       FROM \`${s}\`.invoices
       WHERE contract_id = ? AND status IN ('pending', 'overdue')
       ORDER BY due_date ASC
@@ -117,7 +138,7 @@ export class PortalService {
     data.connection_status = primaryBilling.connection_status;
     data.connection_ip = primaryBilling.connection_ip;
 
-    const pendingInvoice = primaryBilling.pending_invoice;
+    const pendingInvoice = await this.getClientPendingInvoice(s, clientId);
     const lastPaid = primaryBilling.last_paid;
 
     const contractsList = await this.getContracts(slug, clientId);
@@ -132,7 +153,7 @@ export class PortalService {
       `
       SELECT
         id, total AS amount, due_date, paid_at, status,
-        gateway, payment_method,
+        gateway, payment_method, gateway_charge_id,
         pix_qrcode, pix_qrcode_image,
         boleto_barcode, boleto_link, boleto_pdf
       FROM \`${s}\`.invoices
@@ -147,7 +168,7 @@ export class PortalService {
       `
       SELECT
         i.id, i.contract_id, i.total AS amount, i.due_date, i.paid_at, i.status,
-        i.gateway, i.payment_method,
+        i.gateway, i.payment_method, i.gateway_charge_id,
         i.pix_qrcode, i.pix_qrcode_image,
         i.boleto_barcode, i.boleto_link, i.boleto_pdf,
         sp.name AS plan_name
@@ -256,6 +277,26 @@ export class PortalService {
     `,
       [contractId],
     );
+  }
+
+  async getInvoicePayment(slug: string, clientId: number, invoiceId: number) {
+    const s = this.schema(slug);
+    const [data] = await this.dataSource.query(
+      `
+      SELECT ${this.invoicePaymentSelect()}
+      FROM \`${s}\`.invoices i
+      JOIN \`${s}\`.contracts ct ON ct.id = i.contract_id
+      WHERE i.id = ? AND ct.client_id = ? AND i.status IN ('pending', 'overdue')
+      LIMIT 1
+    `,
+      [invoiceId, clientId],
+    );
+
+    if (!data) {
+      throw new NotFoundException('Cobranca nao disponivel para esta fatura');
+    }
+
+    return data;
   }
 
   async getReceipt(slug: string, contractId: number, invoiceId: number) {

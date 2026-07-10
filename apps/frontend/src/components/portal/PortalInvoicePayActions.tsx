@@ -5,6 +5,8 @@ import { hasPortalBoleto, hasPortalPix } from '@/lib/portal-utils';
 type Invoice = {
   id?: number;
   payment_method?: string | null;
+  gateway?: string | null;
+  gateway_charge_id?: string | number | null;
   boleto_barcode?: string | null;
   boleto_link?: string | null;
   boleto_pdf?: string | null;

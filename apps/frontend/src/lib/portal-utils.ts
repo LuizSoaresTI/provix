@@ -148,22 +148,53 @@ export function isVisiblePortalInvoice(status: string) {
   return isPayableInvoiceStatus(status) || status === 'paid';
 }
 
+const BANK_GATEWAYS = new Set(['sicoob', 'efi', 'asaas']);
+
+function portalField(value?: string | null) {
+  return String(value ?? '').trim();
+}
+
+function portalGateway(invoice: { gateway?: string | null }) {
+  return portalField(invoice.gateway).toLowerCase();
+}
+
+function hasPortalCharge(invoice: { gateway_charge_id?: string | number | null }) {
+  return invoice.gateway_charge_id !== null && invoice.gateway_charge_id !== undefined && String(invoice.gateway_charge_id).trim() !== '';
+}
+
 export function hasPortalBoleto(invoice: {
   boleto_barcode?: string | null;
   boleto_link?: string | null;
   boleto_pdf?: string | null;
   payment_method?: string | null;
+  gateway_charge_id?: string | number | null;
+  gateway?: string | null;
+  pix_qrcode?: string | null;
 }) {
-  return Boolean(
-    invoice.boleto_barcode ||
-      invoice.boleto_link ||
-      invoice.boleto_pdf ||
-      invoice.payment_method === 'boleto',
-  );
+  if (portalField(invoice.boleto_barcode) || portalField(invoice.boleto_link) || portalField(invoice.boleto_pdf)) {
+    return true;
+  }
+  if (portalField(invoice.payment_method).toLowerCase() === 'boleto') {
+    return true;
+  }
+  const gw = portalGateway(invoice);
+  if (hasPortalCharge(invoice) && BANK_GATEWAYS.has(gw)) {
+    return portalField(invoice.payment_method).toLowerCase() === 'boleto' || portalField(invoice.boleto_barcode).length > 0 || portalField(invoice.boleto_pdf).length > 0 || portalField(invoice.pix_qrcode).length > 0;
+  }
+  return false;
 }
 
-export function hasPortalPix(invoice: { pix_qrcode?: string | null }) {
-  return Boolean(invoice.pix_qrcode?.trim());
+export function hasPortalPix(invoice: {
+  pix_qrcode?: string | null;
+  gateway_charge_id?: string | number | null;
+  gateway?: string | null;
+  payment_method?: string | null;
+}) {
+  if (portalField(invoice.pix_qrcode)) return true;
+  if (portalField(invoice.payment_method).toLowerCase() === 'pix' && hasPortalCharge(invoice)) return true;
+  const gw = portalGateway(invoice);
+  if (hasPortalCharge(invoice) && BANK_GATEWAYS.has(gw)) return true;
+  return false;
 }
 
 export function isPortalHybridInvoice(invoice: {

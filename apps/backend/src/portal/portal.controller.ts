@@ -69,6 +69,17 @@ export class PortalController {
     return this.portalService.getTickets(slug, client.contract_id);
   }
 
+  @Get('invoices/:invoiceId/payment')
+  @UseGuards(PortalJwtGuard)
+  getInvoicePayment(
+    @Param('slug') slug: string,
+    @Param('invoiceId', ParseIntPipe) invoiceId: number,
+    @PortalClient() client: any,
+  ) {
+    this.assertSlug(slug, client);
+    return this.portalService.getInvoicePayment(slug, client.sub, invoiceId);
+  }
+
   @Get('invoices/:invoiceId/receipt')
   @UseGuards(PortalJwtGuard)
   getReceipt(
