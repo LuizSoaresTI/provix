@@ -74,7 +74,10 @@ export class InvoicesService {
     const [contract] = await this.dataSource.query(`SELECT * FROM \`${schema}\`.\`contracts\` WHERE id = ? AND status != 'cancelled'`, [dto.contractId]);
     if (!contract) throw new NotFoundException('Contrato não encontrado ou cancelado');
 
-    const [existing] = await this.dataSource.query(`SELECT id FROM \`${schema}\`.\`invoices\` WHERE contract_id = ? AND reference_month = ?`, [dto.contractId, dto.referenceMonth]);
+    const [existing] = await this.dataSource.query(
+      `SELECT id FROM \`${schema}\`.\`invoices\` WHERE contract_id = ? AND reference_month = ? AND status != 'cancelled'`,
+      [dto.contractId, dto.referenceMonth],
+    );
     if (existing) throw new ConflictException('Fatura já gerada para este mês');
 
     const manualAmount = dto.amount !== undefined && dto.amount !== null;
