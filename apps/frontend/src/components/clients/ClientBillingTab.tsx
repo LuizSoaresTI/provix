@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { FileText, Loader2, Receipt } from 'lucide-react';
+import { Copy, FileText, Loader2, Receipt } from 'lucide-react';
 import InvoiceStatusBadge from '@/components/invoices/InvoiceStatusBadge';
 import CancelTituloModal from '@/components/clients/CancelTituloModal';
 import PaymentPromiseModal from '@/components/clients/PaymentPromiseModal';
@@ -20,6 +20,7 @@ import {
   generateHybridBoleto,
   getCarnePdf,
   getClientBilling,
+  getClientBillingInvoice,
   getConfiguredGateways,
   getHybridBoletoPdf,
   getInternalConfig,
@@ -160,6 +161,7 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
   const [selectedInvoiceId, setSelectedInvoiceId] = useState<string | number | null>(null);
   const [nfcomStatus, setNfcomStatus] = useState<Record<number, NfcomInvoiceRow | null>>({});
   const [nfcomBusyId, setNfcomBusyId] = useState<number | null>(null);
+  const [copiedPixId, setCopiedPixId] = useState<string | number | null>(null);
 
   const gatewayFlags = useMemo(
     () => ({ internal: internalOk, efi: efiOk, asaas: asaasOk, sicoob: sicoobOk }),
@@ -370,20 +372,32 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
     try {
       const { data } = await generateClientBoleto(clientId, { invoice_id: target.id, gateway: gw });
       refreshAll();
-      setBoletoTarget({
-        ...target,
-        gateway: gw,
-        payment_method: 'boleto',
-        boleto_pdf: data?.pdf ?? target.boleto_pdf,
-        boleto_barcode: data?.linha_digitavel || data?.codigo_barras || target.boleto_barcode,
-        gateway_charge_id: data?.nosso_numero ?? target.gateway_charge_id,
-      });
+      let updated = { ...target, gateway: gw, payment_method: 'boleto' as const };
+      try {
+        const detail = await getClientBillingInvoice(clientId, target.id);
+        if (detail.data) updated = { ...updated, ...detail.data };
+      } catch {
+        updated = {
+          ...updated,
+          boleto_pdf: data?.pdf ?? target.boleto_pdf,
+          boleto_barcode: data?.linha_digitavel || data?.codigo_barras || target.boleto_barcode,
+          gateway_charge_id: data?.nosso_numero ?? target.gateway_charge_id,
+        };
+      }
+      setBoletoTarget(updated);
     } catch (err: unknown) {
       const error = err as { response?: { data?: { message?: string } } };
       alert(error.response?.data?.message || 'Erro ao gerar boleto');
     } finally {
       setBusy(false);
     }
+  };
+
+  const copyPixCode = async (inv: Invoice) => {
+    if (!inv.pix_qrcode) return;
+    await navigator.clipboard.writeText(inv.pix_qrcode);
+    setCopiedPixId(inv.id);
+    setTimeout(() => setCopiedPixId(null), 2000);
   };
 
   const handleGenerateHybridBoleto = async (invoice?: Invoice) => {
@@ -681,6 +695,49 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
               </button>
             </>
           )}
+        </div>
+      )}
+
+      {section === 'aberto' && selectedInvoice?.pix_qrcode && (
+        <div className="mb-4 rounded-xl border border-gray-200 bg-white p-4 dark:border-gray-800 dark:bg-[#111111]">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <h4 className="text-sm font-semibold">
+              Codigo PIX — Titulo #{selectedInvoice.id} · {fmt(selectedInvoice.total || selectedInvoice.amount)} · venc. {fmtDate(selectedInvoice.due_date)}
+            </h4>
+            <span className="text-xs uppercase text-gray-500">
+              {pickGatewayForContract(
+                selectedInvoice.contract_id,
+                contracts,
+                gatewayFlags,
+                selectedInvoice.contract_gateway,
+              )}
+            </span>
+          </div>
+          {selectedInvoice.pix_qrcode_image ? (
+            <div className="mb-3 flex justify-center">
+              <img
+                src={selectedInvoice.pix_qrcode_image}
+                alt="QR Code PIX"
+                className="h-40 w-40 rounded-lg border border-gray-200 object-contain dark:border-gray-700"
+              />
+            </div>
+          ) : null}
+          <label className="mb-1 block text-xs text-gray-500">Codigo PIX (copia e cola)</label>
+          <div className="flex gap-2">
+            <input
+              readOnly
+              value={selectedInvoice.pix_qrcode}
+              className="min-w-0 flex-1 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 font-mono text-xs break-all dark:border-gray-700 dark:bg-gray-900"
+            />
+            <button
+              type="button"
+              onClick={() => copyPixCode(selectedInvoice)}
+              className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#F97316] px-3 py-2 text-xs font-medium text-white hover:bg-[#EA580C]"
+            >
+              <Copy size={14} />
+              {copiedPixId === selectedInvoice.id ? 'Copiado' : 'Copiar'}
+            </button>
+          </div>
         </div>
       )}
 
