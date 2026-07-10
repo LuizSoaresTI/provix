@@ -167,21 +167,11 @@ export function hasPortalBoleto(invoice: {
   boleto_link?: string | null;
   boleto_pdf?: string | null;
   payment_method?: string | null;
-  gateway_charge_id?: string | number | null;
-  gateway?: string | null;
-  pix_qrcode?: string | null;
 }) {
   if (portalField(invoice.boleto_barcode) || portalField(invoice.boleto_link) || portalField(invoice.boleto_pdf)) {
     return true;
   }
-  if (portalField(invoice.payment_method).toLowerCase() === 'boleto') {
-    return true;
-  }
-  const gw = portalGateway(invoice);
-  if (hasPortalCharge(invoice) && BANK_GATEWAYS.has(gw)) {
-    return portalField(invoice.payment_method).toLowerCase() === 'boleto' || portalField(invoice.boleto_barcode).length > 0 || portalField(invoice.boleto_pdf).length > 0 || portalField(invoice.pix_qrcode).length > 0;
-  }
-  return false;
+  return portalField(invoice.payment_method).toLowerCase() === 'boleto';
 }
 
 export function hasPortalPix(invoice: {
