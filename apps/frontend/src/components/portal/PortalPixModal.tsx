@@ -40,20 +40,24 @@ export default function PortalPixModal({ invoice, onClose }: Props) {
               className="h-48 w-48 rounded-lg border border-gray-200 object-contain"
             />
           </div>
+        ) : invoice.pix_qrcode ? (
+          <p className="mt-4 rounded-lg bg-gray-50 p-4 text-center text-sm text-gray-500">
+            Use o codigo PIX abaixo no app do seu banco.
+          </p>
         ) : (
           <div className="mt-4 rounded-lg bg-gray-50 p-4 text-center text-sm text-gray-500">
-            QR Code PIX nao disponivel. Entre em contato com o provedor.
+            Codigo PIX nao disponivel. Entre em contato com o provedor.
           </div>
         )}
 
         {invoice.pix_qrcode && (
           <div className="mt-4">
-            <label className="mb-1 block text-xs text-gray-500">Copia e cola</label>
+            <label className="mb-1 block text-xs text-gray-500">Codigo PIX (copia e cola)</label>
             <div className="flex gap-2">
               <input
                 readOnly
                 value={invoice.pix_qrcode}
-                className="min-w-0 flex-1 rounded-lg border border-gray-200 px-3 py-2 text-xs"
+                className="min-w-0 flex-1 rounded-lg border border-gray-200 px-3 py-2 font-mono text-xs break-all"
               />
               <button
                 type="button"

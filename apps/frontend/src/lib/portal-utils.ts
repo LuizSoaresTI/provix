@@ -148,6 +148,34 @@ export function isVisiblePortalInvoice(status: string) {
   return isPayableInvoiceStatus(status) || status === 'paid';
 }
 
+export function hasPortalBoleto(invoice: {
+  boleto_barcode?: string | null;
+  boleto_link?: string | null;
+  boleto_pdf?: string | null;
+  payment_method?: string | null;
+}) {
+  return Boolean(
+    invoice.boleto_barcode ||
+      invoice.boleto_link ||
+      invoice.boleto_pdf ||
+      invoice.payment_method === 'boleto',
+  );
+}
+
+export function hasPortalPix(invoice: { pix_qrcode?: string | null }) {
+  return Boolean(invoice.pix_qrcode?.trim());
+}
+
+export function isPortalHybridInvoice(invoice: {
+  boleto_barcode?: string | null;
+  boleto_link?: string | null;
+  boleto_pdf?: string | null;
+  payment_method?: string | null;
+  pix_qrcode?: string | null;
+}) {
+  return hasPortalBoleto(invoice) && hasPortalPix(invoice);
+}
+
 export function connectionLabel(status: string) {
   const map: Record<string, string> = {
     online: 'Online',

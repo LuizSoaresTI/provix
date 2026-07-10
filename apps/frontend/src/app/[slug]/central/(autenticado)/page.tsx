@@ -6,20 +6,9 @@ import { useParams, useRouter } from 'next/navigation';
 import PortalPixModal from '@/components/portal/PortalPixModal';
 import PortalBoletoModal from '@/components/portal/PortalBoletoModal';
 import PortalReceiptModal from '@/components/portal/PortalReceiptModal';
+import PortalInvoicePayActions from '@/components/portal/PortalInvoicePayActions';
 import { usePortal } from '@/components/portal/PortalContext';
 import { fmtDate, fmtMoneyPlain, fmtMonthYear, invoiceStatusLabel, invoiceStatusStyle, isPayableInvoiceStatus, isVisiblePortalInvoice } from '@/lib/portal-utils';
-
-function openPayModal(
-  invoice: any,
-  setPix: (v: any) => void,
-  setBoleto: (v: any) => void,
-) {
-  if (invoice.payment_method === 'boleto' || (invoice.boleto_barcode && !invoice.pix_qrcode)) {
-    setBoleto(invoice);
-  } else {
-    setPix(invoice);
-  }
-}
 
 const contractStatusLabels: Record<string, string> = {
   active: 'Ativo',
@@ -276,28 +265,11 @@ export default function PortalDashboardPage() {
                     >
                       Vence em {fmtDate(ctPending.due_date)}
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => openPayModal(ctPending, setPixInvoice, setBoletoInvoice)}
-                      style={{
-                        width: '100%',
-                        background: '#F97316',
-                        color: '#fff',
-                        border: 'none',
-                        borderRadius: '8px',
-                        padding: '8px',
-                        fontSize: '13px',
-                        fontWeight: 500,
-                        cursor: 'pointer',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        gap: '6px',
-                      }}
-                    >
-                      <i className="ti ti-qrcode" style={{ fontSize: '14px' }} aria-hidden="true" />
-                      {ctPending.payment_method === 'boleto' ? 'Ver Boleto' : 'Pagar com PIX'}
-                    </button>
+                    <PortalInvoicePayActions
+                      invoice={ctPending}
+                      onBoleto={() => setBoletoInvoice(ctPending)}
+                      onPix={() => setPixInvoice(ctPending)}
+                    />
                   </>
                 ) : (
                   <div style={{ color: '#16a34a', fontSize: '13px', marginBottom: '12px' }}>
@@ -520,21 +492,12 @@ export default function PortalDashboardPage() {
                         Comprovante
                       </button>
                     ) : isPayableInvoiceStatus(inv.status) ? (
-                      <button
-                        type="button"
-                        onClick={() => openPayModal(inv, setPixInvoice, setBoletoInvoice)}
-                        style={{
-                          background: '#f8f9fa',
-                          border: '0.5px solid #e5e7eb',
-                          color: '#374151',
-                          padding: '4px 10px',
-                          borderRadius: '6px',
-                          fontSize: '11px',
-                          cursor: 'pointer',
-                        }}
-                      >
-                        Pagar
-                      </button>
+                      <PortalInvoicePayActions
+                        invoice={inv}
+                        variant="table"
+                        onBoleto={() => setBoletoInvoice(inv)}
+                        onPix={() => setPixInvoice(inv)}
+                      />
                     ) : (
                       <span style={{ color: '#9ca3af', fontSize: '11px' }}>—</span>
                     )}

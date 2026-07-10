@@ -156,24 +156,24 @@ export default function InvoiceDetailPage() {
               <span>Método: <strong className="text-gray-900 dark:text-gray-100 capitalize">{inv.payment_method}</strong></span>
             </div>
 
-            {inv.payment_method === 'pix' && inv.pix_qrcode && (
+            {inv.pix_qrcode && (
               <div className="space-y-3">
                 {inv.pix_qrcode_image && (
                   <div className="flex justify-center">
                     <img src={inv.pix_qrcode_image} alt="QR Code PIX" className="w-48 h-48" />
                   </div>
                 )}
-                {inv.gateway === 'internal' && (
+                {inv.gateway === 'internal' && inv.payment_method === 'pix' && (
                   <p className="text-xs text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-800 rounded-lg p-3">
                     Baixa manual: confira o comprovante enviado pelo cliente antes de registrar o pagamento.
                   </p>
                 )}
                 <div>
-                  <p className="text-xs text-gray-500 mb-1">Copia e cola:</p>
+                  <p className="text-xs text-gray-500 mb-1">Codigo PIX (copia e cola):</p>
                   <div className="flex gap-2">
-                    <input readOnly value={inv.pix_qrcode} className="flex-1 px-3 py-2 rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 text-xs font-mono" />
-                    <button onClick={() => copyToClipboard(inv.pix_qrcode, 'pix')} className="px-3 py-2 border border-gray-200 dark:border-gray-700 rounded-lg text-xs hover:bg-gray-50 dark:hover:bg-gray-800">
-                      {copied === 'pix' ? '✓' : <Copy size={14} />}
+                    <input readOnly value={inv.pix_qrcode} className="flex-1 px-3 py-2 rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 text-xs font-mono break-all" />
+                    <button onClick={() => copyToClipboard(inv.pix_qrcode, 'pix')} className="shrink-0 px-3 py-2 border border-gray-200 dark:border-gray-700 rounded-lg text-xs hover:bg-gray-50 dark:hover:bg-gray-800">
+                      {copied === 'pix' ? 'Copiado' : <Copy size={14} />}
                     </button>
                   </div>
                 </div>
@@ -209,7 +209,6 @@ export default function InvoiceDetailPage() {
                       Baixar PDF
                     </button>
                   )}
-                  {inv.pix_qrcode && <button onClick={() => copyToClipboard(inv.pix_qrcode, 'pix_boleto')} className="px-3 py-2 border border-gray-200 dark:border-gray-700 rounded-lg text-xs hover:bg-gray-50 dark:hover:bg-gray-800">{copied === 'pix_boleto' ? '✓ Copiado' : 'Pagar com PIX'}</button>}
                 </div>
                 {boletoPdfUrl && (
                   <iframe title="Boleto PDF" src={boletoPdfUrl} className="mt-3 h-96 w-full rounded-lg border border-gray-200 dark:border-gray-700" />

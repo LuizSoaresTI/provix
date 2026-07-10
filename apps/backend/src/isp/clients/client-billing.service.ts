@@ -104,6 +104,8 @@ export class ClientBillingService {
         i.gateway,
         i.payment_method,
         i.gateway_charge_id,
+        i.pix_qrcode,
+        i.pix_qrcode_image,
         i.boleto_barcode,
         i.boleto_link,
         i.boleto_pdf,

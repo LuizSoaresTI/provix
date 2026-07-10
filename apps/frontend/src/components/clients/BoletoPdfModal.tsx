@@ -15,6 +15,8 @@ type Invoice = {
   boleto_barcode?: string | null;
   boleto_link?: string | null;
   boleto_pdf?: string | null;
+  pix_qrcode?: string | null;
+  pix_qrcode_image?: string | null;
 };
 
 type Props = {
@@ -60,6 +62,12 @@ export function BoletoPdfModal({ clientId, invoice, onClose }: Props) {
 
   const pdfSource = detail.boleto_pdf || detail.boleto_link || '';
   const pdfUrl = usePdfDisplayUrl(pdfSource);
+
+  const copyPix = async () => {
+    if (!detail.pix_qrcode) return;
+    await navigator.clipboard.writeText(detail.pix_qrcode);
+    alert('Codigo PIX copiado');
+  };
 
   const copyBarcode = async () => {
     if (!detail.boleto_barcode) return;
@@ -163,6 +171,37 @@ export function BoletoPdfModal({ clientId, invoice, onClose }: Props) {
             <p className="text-sm text-gray-500">
               PDF do boleto nao disponivel. Gere o boleto novamente ou aguarde a emissao no gateway.
             </p>
+          )}
+
+          {detail.pix_qrcode && (
+            <div className="mt-5 border-t border-gray-200 pt-4 dark:border-gray-700">
+              <h4 className="mb-3 text-sm font-semibold">Pagar com PIX</h4>
+              {detail.pix_qrcode_image ? (
+                <div className="mb-3 flex justify-center">
+                  <img
+                    src={detail.pix_qrcode_image}
+                    alt="QR Code PIX"
+                    className="h-40 w-40 rounded-lg border border-gray-200 object-contain dark:border-gray-700"
+                  />
+                </div>
+              ) : null}
+              <label className="mb-1 block text-xs text-gray-500">Codigo PIX (copia e cola)</label>
+              <div className="flex gap-2">
+                <input
+                  readOnly
+                  value={detail.pix_qrcode}
+                  className="min-w-0 flex-1 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 font-mono text-xs break-all dark:border-gray-700 dark:bg-gray-900"
+                />
+                <button
+                  type="button"
+                  onClick={copyPix}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#F97316] px-3 py-2 text-xs font-medium text-white hover:bg-[#EA580C]"
+                >
+                  <Copy size={14} />
+                  Copiar
+                </button>
+              </div>
+            </div>
           )}
         </div>
       </div>

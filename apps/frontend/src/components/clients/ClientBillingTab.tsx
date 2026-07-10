@@ -8,6 +8,7 @@ import CancelTituloModal from '@/components/clients/CancelTituloModal';
 import PaymentPromiseModal from '@/components/clients/PaymentPromiseModal';
 import PaymentPromiseBadge from '@/components/clients/PaymentPromiseBadge';
 import { BoletoPdfModal } from '@/components/clients/BoletoPdfModal';
+import PortalPixModal from '@/components/portal/PortalPixModal';
 import { InvoiceReceiptModal } from '@/components/clients/InvoiceReceiptModal';
 import { CarneModal } from '@/components/clients/CarneModal';
 import { PdfViewerModal } from '@/components/common/PdfViewerModal';
@@ -152,6 +153,7 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
   const [carneOpen, setCarneOpen] = useState(false);
   const [cancelTarget, setCancelTarget] = useState<Invoice | null>(null);
   const [boletoTarget, setBoletoTarget] = useState<Invoice | null>(null);
+  const [pixTarget, setPixTarget] = useState<Invoice | null>(null);
   const [promiseTarget, setPromiseTarget] = useState<Invoice | null>(null);
   const [activePromises, setActivePromises] = useState<Record<string, ActivePromise>>({});
   const [promiseMaxDays, setPromiseMaxDays] = useState(5);
@@ -765,7 +767,7 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
                     <div className="flex justify-end gap-1">
                       {section === 'aberto' && (
                         <>
-                          {!inv.pix_qrcode && (
+                          {!inv.pix_qrcode ? (
                             <button
                               type="button"
                               onClick={(e) => {
@@ -774,6 +776,17 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
                               }}
                               disabled={busy}
                               className="rounded px-2 py-1 text-xs text-[#DC2626] hover:bg-red-50"
+                            >
+                              PIX
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setPixTarget(inv);
+                              }}
+                              className="rounded px-2 py-1 text-xs text-[#F97316] hover:bg-orange-50"
                             >
                               PIX
                             </button>
@@ -1006,6 +1019,19 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
 
       {boletoTarget && (
         <BoletoPdfModal clientId={clientId} invoice={boletoTarget} onClose={() => setBoletoTarget(null)} />
+      )}
+
+      {pixTarget && (
+        <PortalPixModal
+          invoice={{
+            id: Number(pixTarget.id),
+            amount: pixTarget.total || pixTarget.amount,
+            due_date: pixTarget.due_date,
+            pix_qrcode: pixTarget.pix_qrcode,
+            pix_qrcode_image: pixTarget.pix_qrcode_image,
+          }}
+          onClose={() => setPixTarget(null)}
+        />
       )}
 
       <PdfViewerModal

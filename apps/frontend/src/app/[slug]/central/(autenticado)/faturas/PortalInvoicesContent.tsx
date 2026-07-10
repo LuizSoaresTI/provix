@@ -5,20 +5,9 @@ import { useSearchParams } from 'next/navigation';
 import PortalPixModal from '@/components/portal/PortalPixModal';
 import PortalBoletoModal from '@/components/portal/PortalBoletoModal';
 import PortalReceiptModal from '@/components/portal/PortalReceiptModal';
+import PortalInvoicePayActions from '@/components/portal/PortalInvoicePayActions';
 import { usePortal } from '@/components/portal/PortalContext';
 import { fmtDate, fmtMoneyPlain, fmtMonthYear, invoiceStatusLabel, invoiceStatusStyle, isPayableInvoiceStatus, isVisiblePortalInvoice } from '@/lib/portal-utils';
-
-function openPayModal(
-  invoice: any,
-  setPix: (v: any) => void,
-  setBoleto: (v: any) => void,
-) {
-  if (invoice.payment_method === 'boleto' || (invoice.boleto_barcode && !invoice.pix_qrcode)) {
-    setBoleto(invoice);
-  } else {
-    setPix(invoice);
-  }
-}
 
 export default function PortalInvoicesContent() {
   const searchParams = useSearchParams();
@@ -131,21 +120,12 @@ export default function PortalInvoicesContent() {
                         Comprovante
                       </button>
                     ) : isPayableInvoiceStatus(inv.status) ? (
-                      <button
-                        type="button"
-                        onClick={() => openPayModal(inv, setPixInvoice, setBoletoInvoice)}
-                        style={{
-                          background: '#f8f9fa',
-                          border: '0.5px solid #e5e7eb',
-                          color: '#374151',
-                          padding: '4px 10px',
-                          borderRadius: '6px',
-                          fontSize: '11px',
-                          cursor: 'pointer',
-                        }}
-                      >
-                        Pagar
-                      </button>
+                      <PortalInvoicePayActions
+                        invoice={inv}
+                        variant="table"
+                        onBoleto={() => setBoletoInvoice(inv)}
+                        onPix={() => setPixInvoice(inv)}
+                      />
                     ) : (
                       <span style={{ color: '#9ca3af', fontSize: '11px' }}>—</span>
                     )}
