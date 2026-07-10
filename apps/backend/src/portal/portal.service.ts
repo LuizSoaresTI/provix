@@ -26,19 +26,20 @@ export class PortalService {
     return 'offline';
   }
 
-  private invoicePaymentSelect() {
+  private invoicePaymentSelect(alias?: string) {
+    const p = alias ? `${alias}.` : '';
     return `
-      id, contract_id, total AS amount, due_date, status,
-      gateway, payment_method, gateway_charge_id,
-      pix_qrcode, pix_qrcode_image,
-      boleto_barcode, boleto_link, boleto_pdf
+      ${p}id, ${p}contract_id, ${p}total AS amount, ${p}due_date, ${p}status,
+      ${p}gateway, ${p}payment_method, ${p}gateway_charge_id,
+      ${p}pix_qrcode, ${p}pix_qrcode_image,
+      ${p}boleto_barcode, ${p}boleto_link, ${p}boleto_pdf
     `;
   }
 
   private async getClientPendingInvoice(s: string, clientId: number) {
     const [pendingInvoice] = await this.dataSource.query(
       `
-      SELECT ${this.invoicePaymentSelect()}
+      SELECT ${this.invoicePaymentSelect('i')}
       FROM \`${s}\`.invoices i
       JOIN \`${s}\`.contracts ct ON ct.id = i.contract_id
       WHERE ct.client_id = ? AND i.status IN ('pending', 'overdue')
@@ -283,7 +284,7 @@ export class PortalService {
     const s = this.schema(slug);
     const [data] = await this.dataSource.query(
       `
-      SELECT ${this.invoicePaymentSelect()}
+      SELECT ${this.invoicePaymentSelect('i')}
       FROM \`${s}\`.invoices i
       JOIN \`${s}\`.contracts ct ON ct.id = i.contract_id
       WHERE i.id = ? AND ct.client_id = ? AND i.status IN ('pending', 'overdue')
