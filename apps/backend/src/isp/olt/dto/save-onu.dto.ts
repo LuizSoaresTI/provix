@@ -3,6 +3,7 @@ import { IsInt, IsNotEmpty, IsOptional, IsString, MaxLength, Min } from 'class-v
 export class SaveOnuDto {
   @IsInt() @Min(1) olt_id: number;
   @IsString() @IsNotEmpty() @MaxLength(50) serial_number: string;
+  @IsOptional() @IsString() @MaxLength(50) onu_type?: string;
   @IsOptional() @IsInt() @Min(0) slot?: number;
   @IsInt() @Min(0) port: number;
   @IsOptional() @IsInt() @Min(0) ont_id?: number;

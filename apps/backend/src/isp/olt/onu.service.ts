@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { HttpService } from '@nestjs/axios';
@@ -23,8 +23,13 @@ display ont optical-info {port} {ont_id}`;
 
 const OLT_SERVICE_URL = process.env.OLT_SERVICE_URL || 'http://127.0.0.1:5000';
 
+// Serial ZTE: 4 letras + 8 hexadecimais (ex: ZTEGD1AC84C0). Mesma regra do microservico.
+const ZTE_SERIAL_RE = /^[A-Za-z]{4}[0-9A-Fa-f]{8}$/;
+
 @Injectable()
 export class OnuService {
+  private readonly logger = new Logger(OnuService.name);
+
   constructor(
     @InjectDataSource() private dataSource: DataSource,
     private sshExecutor: SshExecutorService,
@@ -82,7 +87,7 @@ export class OnuService {
       await this.dataSource.query(
         `
         UPDATE \`provix_isp_${slug}\`.contract_onus SET
-          olt_id = ?, template_id = ?, serial_number = ?, slot = ?, port = ?,
+          olt_id = ?, template_id = ?, serial_number = ?, onu_type = ?, slot = ?, port = ?,
           ont_id = ?, lineprofile = ?, srvprofile = ?, vlan = ?,
           descricao = ?, updated_at = NOW()
         WHERE contract_id = ?
@@ -91,6 +96,7 @@ export class OnuService {
           dto.olt_id,
           dto.template_id ?? null,
           dto.serial_number,
+          dto.onu_type || null,
           dto.slot ?? 0,
           dto.port,
           dto.ont_id ?? null,
@@ -105,15 +111,16 @@ export class OnuService {
       await this.dataSource.query(
         `
         INSERT INTO \`provix_isp_${slug}\`.contract_onus
-          (contract_id, olt_id, template_id, serial_number, slot, port,
+          (contract_id, olt_id, template_id, serial_number, onu_type, slot, port,
            ont_id, lineprofile, srvprofile, vlan, descricao)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `,
         [
           contractId,
           dto.olt_id,
           dto.template_id ?? null,
           dto.serial_number,
+          dto.onu_type || null,
           dto.slot ?? 0,
           dto.port,
           dto.ont_id ?? null,
@@ -160,6 +167,20 @@ export class OnuService {
 
     if ((olt.vendor || 'huawei') === 'parks') {
       return this.provisionParks(
+        slug,
+        contractId,
+        templateId,
+        olt,
+        resolvedOnuData,
+        contract,
+        template,
+        userId,
+        ipAddress,
+      );
+    }
+
+    if ((olt.vendor || 'huawei') === 'zte') {
+      return this.provisionZte(
         slug,
         contractId,
         templateId,
@@ -542,6 +563,149 @@ export class OnuService {
     };
   }
 
+  private async provisionZte(
+    slug: string,
+    contractId: number | string,
+    templateId: number,
+    olt: Record<string, unknown>,
+    resolvedOnuData: Record<string, unknown>,
+    contract: Record<string, unknown> | undefined,
+    template: Record<string, unknown>,
+    userId?: string,
+    ipAddress?: string,
+  ) {
+    const serial = String(resolvedOnuData.serial_number || resolvedOnuData.serial_display || '').trim();
+    if (!ZTE_SERIAL_RE.test(serial)) {
+      throw new BadRequestException(
+        `Serial ZTE invalido: "${serial}". Formato esperado: 4 letras + 8 hexadecimais (ex: ZTEGD1AC84C0).`,
+      );
+    }
+
+    const onuType = String(resolvedOnuData.onu_type || '').trim();
+    if (!onuType) {
+      throw new BadRequestException('Tipo de ONU obrigatorio para provisionamento ZTE');
+    }
+
+    const slot = Number(resolvedOnuData.slot ?? 0);
+    const ponPort = Number(resolvedOnuData.port ?? 0);
+    if (!ponPort || ponPort < 1) {
+      throw new BadRequestException('Porta PON e obrigatoria para provisionamento ZTE');
+    }
+
+    const onuId =
+      resolvedOnuData.ont_id != null && Number(resolvedOnuData.ont_id) > 0
+        ? Number(resolvedOnuData.ont_id)
+        : null;
+    if (onuId == null) {
+      throw new BadRequestException('ONU ID (ont_id) e obrigatorio para provisionamento ZTE');
+    }
+
+    const lineprofile = String(resolvedOnuData.lineprofile || '').trim();
+    const srvprofile = String(resolvedOnuData.srvprofile || '').trim();
+    const vlan = resolvedOnuData.vlan != null ? Number(resolvedOnuData.vlan) : null;
+    if (!lineprofile || !srvprofile || vlan == null || Number.isNaN(vlan)) {
+      throw new BadRequestException(
+        'VLAN, Line Profile e Srv Profile sao obrigatorios para provisionamento ZTE.',
+      );
+    }
+
+    const payload: Record<string, unknown> = {
+      vendor: 'zte',
+      host: olt.ip_address,
+      port: olt.ssh_port || 23,
+      username: olt.username,
+      password: olt.password,
+      slot,
+      pon_port: ponPort,
+      onu_id: onuId,
+      onu_type: onuType,
+      serial_number: serial,
+      lineprofile,
+      srvprofile,
+      vlan,
+    };
+
+    const serviceResult = await this.callOltService<{
+      success: boolean;
+      output: string;
+      error?: string;
+    }>('/provision', payload, 300000);
+
+    const fullOutput = serviceResult.output || '';
+    const lastError = serviceResult.error;
+    const provisionSucceeded = serviceResult.success === true;
+
+    await this.saveOnu(slug, contractId, {
+      olt_id: Number(olt.id),
+      template_id: templateId,
+      serial_number: serial,
+      onu_type: onuType,
+      slot,
+      port: ponPort,
+      ont_id: onuId,
+      lineprofile,
+      srvprofile,
+      vlan,
+      descricao: resolvedOnuData.descricao ? String(resolvedOnuData.descricao) : undefined,
+    });
+
+    const newStatus = provisionSucceeded ? 'provisioned' : 'error';
+    await this.dataSource.query(
+      `
+      UPDATE \`provix_isp_${slug}\`.contract_onus SET
+        status = ?, provision_log = ?, updated_at = NOW()
+      WHERE contract_id = ?
+    `,
+      [newStatus, trimOltSessionLog(fullOutput), contractId],
+    );
+
+    try {
+      await this.activityLogsService.log(slug, {
+        clientId: contract?.client_id as number | string | undefined,
+        contractId,
+        application: 'provix',
+        userId,
+        relatedObject: `ONU ${serial}`,
+        action: provisionSucceeded
+          ? `ONU ${serial} (${onuType}) provisionada na OLT ZTE ${olt.name} (ONU ${onuId})`
+          : `Erro ao provisionar ONU ${serial} na OLT ZTE: ${lastError || 'falha no microservico'}`,
+        ipAddress,
+      });
+    } catch (logErr) {
+      this.logger.error(`Falha ao registrar log de provisionamento ZTE: ${(logErr as Error).message}`);
+    }
+
+    if (provisionSucceeded) {
+      await this.authorizedOnusService.register(slug, {
+        olt_id: Number(olt.id),
+        contract_id: Number(contractId),
+        sn_onu: serial,
+        onu_type: onuType,
+        vlan,
+        slot,
+        port: ponPort,
+        ont_id: onuId,
+        lineprofile,
+        srvprofile,
+        template_id: templateId,
+        template_name: String(template.name || ''),
+      });
+    }
+
+    return {
+      success: provisionSucceeded,
+      status: newStatus,
+      message: provisionSucceeded
+        ? `ONU ${serial} liberada com sucesso na OLT ZTE ${olt.name} (ONU ${onuId}, VLAN ${vlan}).`
+        : `Falha ao liberar ONU ${serial} na OLT ZTE. ${lastError || 'Verifique o log da operacao.'}`,
+      ont_id: onuId,
+      template_used: template.name,
+      script_executed: null,
+      output: fullOutput,
+      error: provisionSucceeded ? undefined : lastError,
+    };
+  }
+
   private async removeParks(
     slug: string,
     contractId: number | string,
@@ -630,6 +794,94 @@ export class OnuService {
     };
   }
 
+  private async removeZte(
+    slug: string,
+    contractId: number | string,
+    onu: Record<string, unknown>,
+    olt: Record<string, unknown>,
+    contract: Record<string, unknown> | undefined,
+    userId?: string,
+    ipAddress?: string,
+  ) {
+    const ponPort = Number(onu.port ?? 0);
+    if (!ponPort || ponPort < 1) {
+      throw new BadRequestException('Porta PON nao informada para remocao ZTE');
+    }
+    if (onu.ont_id == null) {
+      throw new BadRequestException('ONU ID (ont_id) nao informado — impossivel remover da OLT ZTE');
+    }
+
+    const payload = {
+      vendor: 'zte',
+      host: olt.ip_address,
+      port: olt.ssh_port || 23,
+      username: olt.username,
+      password: olt.password,
+      slot: Number(onu.slot ?? 0),
+      pon_port: ponPort,
+      onu_id: Number(onu.ont_id),
+    };
+
+    const serviceResult = await this.callOltService<{
+      success: boolean;
+      output: string;
+      error?: string;
+    }>('/remove', payload, 200000);
+
+    const removedFromOlt = serviceResult.success === true;
+    const newStatus = removedFromOlt ? 'removed' : 'error';
+
+    await this.dataSource.query(
+      `
+      UPDATE \`provix_isp_${slug}\`.contract_onus SET
+        status = ?, provision_log = ?, updated_at = NOW()
+      WHERE contract_id = ?
+    `,
+      [newStatus, trimOltSessionLog(serviceResult.output || ''), contractId],
+    );
+
+    try {
+      await this.activityLogsService.log(slug, {
+        clientId: contract?.client_id as number | string | undefined,
+        contractId,
+        application: 'provix',
+        userId,
+        relatedObject: `ONU ${onu.serial_number}`,
+        action: removedFromOlt
+          ? `ONU ${onu.serial_number} removida da OLT ZTE ${olt.name}`
+          : `Erro ao remover ONU ${onu.serial_number} na OLT ZTE: ${serviceResult.error || 'falha no microservico'}`,
+        ipAddress,
+      });
+    } catch (logErr) {
+      this.logger.error(`Falha ao registrar log de remocao ZTE: ${(logErr as Error).message}`);
+    }
+
+    if (removedFromOlt) {
+      const [authOnu] = await this.dataSource.query(
+        `
+        SELECT id FROM \`provix_isp_${slug}\`.authorized_onus
+        WHERE sn_onu = ? AND status = 'active' LIMIT 1
+      `,
+        [onu.serial_number],
+      );
+
+      if (authOnu) {
+        await this.authorizedOnusService.remove(slug, authOnu.id);
+      }
+    }
+
+    return {
+      success: removedFromOlt,
+      status: newStatus,
+      removed_from_olt: removedFromOlt,
+      message: removedFromOlt
+        ? `ONU ${onu.serial_number} removida com sucesso da OLT ZTE ${olt.name}.`
+        : `Falha ao remover ONU ${onu.serial_number} da OLT ZTE. ${serviceResult.error || 'Verifique o log.'}`,
+      output: serviceResult.output,
+      error: removedFromOlt ? undefined : serviceResult.error,
+    };
+  }
+
   async remove(
     slug: string,
     contractId: number | string,
@@ -668,6 +920,10 @@ export class OnuService {
         ipAddress,
         fiberDisconnectedConfirmed,
       );
+    }
+
+    if ((olt.vendor || 'huawei') === 'zte') {
+      return this.removeZte(slug, contractId, onu, olt, contract, userId, ipAddress);
     }
 
     if (onu.ont_id == null) {
@@ -757,6 +1013,10 @@ export class OnuService {
       return { provisioned: onu.status === 'provisioned', onu };
     }
 
+    if ((olt.vendor || 'huawei') === 'zte') {
+      return this.checkStatusZte(slug, contractId, onu, olt);
+    }
+
     const script = this.oltTemplatesService.fillTemplate(DEFAULT_STATUS_SCRIPT, onu);
     const result = await this.sshExecutor.executeScript(
       olt.ip_address,
@@ -803,6 +1063,75 @@ export class OnuService {
       signal,
       olt_rx_signal,
       raw_output: result.output?.substring(0, 1000),
+      onu,
+    };
+  }
+
+  private async checkStatusZte(
+    slug: string,
+    contractId: number | string,
+    onu: Record<string, unknown>,
+    olt: Record<string, unknown>,
+  ) {
+    const payload = {
+      vendor: 'zte',
+      host: olt.ip_address,
+      port: olt.ssh_port || 23,
+      username: olt.username,
+      password: olt.password,
+      slot: Number(onu.slot ?? 0),
+      pon_port: Number(onu.port ?? 0),
+      onu_id: Number(onu.ont_id),
+    };
+
+    let serviceResult: {
+      success: boolean;
+      olt_rx_dbm?: number | null;
+      onu_rx_dbm?: number | null;
+      admin_state?: string | null;
+      phase_state?: string | null;
+      output?: string;
+      error?: string;
+    };
+    try {
+      serviceResult = await this.callOltService('/onu-signal', payload, 150000);
+    } catch (err) {
+      return {
+        provisioned: onu.status === 'provisioned',
+        onu,
+        error: (err as Error).message || 'Falha ao consultar sinal na OLT ZTE',
+      };
+    }
+
+    // ONU Rx (sinal visto pela ONU) mapeia para "signal", igual ao fluxo Huawei.
+    const signal = serviceResult.onu_rx_dbm ?? null;
+    const olt_rx_signal = serviceResult.olt_rx_dbm ?? null;
+    const online =
+      signal !== null ||
+      olt_rx_signal !== null ||
+      (serviceResult.phase_state || '').toLowerCase() === 'working';
+
+    if (signal !== null) {
+      await this.dataSource.query(
+        `
+        UPDATE \`provix_isp_${slug}\`.contract_onus SET
+          last_signal = ?, last_check = NOW()
+        WHERE contract_id = ?
+      `,
+        [signal, contractId],
+      );
+      onu.last_signal = signal;
+      onu.last_check = new Date();
+    }
+
+    return {
+      provisioned: onu.status === 'provisioned',
+      online,
+      signal,
+      olt_rx_signal,
+      admin_state: serviceResult.admin_state ?? null,
+      phase_state: serviceResult.phase_state ?? null,
+      raw_output: (serviceResult.output || '').substring(0, 1000),
       onu,
     };
   }

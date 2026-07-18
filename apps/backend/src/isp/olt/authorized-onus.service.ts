@@ -6,6 +6,7 @@ export type RegisterAuthorizedOnuData = {
   olt_id: number;
   contract_id: number;
   sn_onu: string;
+  onu_type?: string;
   vlan?: number;
   slot?: number;
   port?: number;
@@ -106,6 +107,7 @@ export class AuthorizedOnusService {
         `
         UPDATE \`provix_isp_${slug}\`.authorized_onus SET
           contract_id = ?,
+          onu_type = ?,
           vlan = ?,
           slot = ?,
           port = ?,
@@ -122,6 +124,7 @@ export class AuthorizedOnusService {
       `,
         [
           data.contract_id,
+          data.onu_type ?? null,
           data.vlan ?? null,
           data.slot ?? null,
           data.port ?? null,
@@ -139,14 +142,15 @@ export class AuthorizedOnusService {
     const result = await this.dataSource.query(
       `
       INSERT INTO \`provix_isp_${slug}\`.authorized_onus
-        (olt_id, contract_id, sn_onu, vlan, slot, port, ont_id,
+        (olt_id, contract_id, sn_onu, onu_type, vlan, slot, port, ont_id,
          lineprofile, srvprofile, template_id, template_name)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `,
       [
         data.olt_id,
         data.contract_id,
         data.sn_onu,
+        data.onu_type ?? null,
         data.vlan ?? null,
         data.slot ?? null,
         data.port ?? null,
