@@ -474,6 +474,45 @@ def _parse_zte_uncfg(segment: str) -> list[dict[str, str]]:
     return results
 
 
+def _parse_zte_onu_types(segment: str) -> list[dict[str, str]]:
+    # Saida de 'show onu-type gpon' vem em blocos (nao tabela). Cada modelo
+    # comeca em 'ONU type name: <nome>' e traz um 'Description: <desc>' (pode
+    # ser vazio). O valor essencial e o nome exato, que vai literalmente em
+    # 'onu {id} type {onu_type} sn {serial}'.
+    results: list[dict[str, str]] = []
+    current: dict[str, str] | None = None
+    for line in segment.splitlines():
+        stripped = line.strip()
+        lowered = stripped.lower()
+        if lowered.startswith('onu type name:'):
+            if current and current.get('onu_type'):
+                results.append(current)
+            name = stripped.split(':', 1)[1].strip()
+            current = {'onu_type': name, 'description': ''}
+        elif current is not None and lowered.startswith('description:'):
+            current['description'] = stripped.split(':', 1)[1].strip()
+    if current and current.get('onu_type'):
+        results.append(current)
+    return results
+
+
+def build_zte_onu_types_command() -> str:
+    return 'show onu-type gpon'
+
+
+def get_zte_onu_types(conn: dict[str, Any]) -> dict[str, Any]:
+    cmd = build_zte_onu_types_command()
+    output = run_zte_commands(
+        conn['host'],
+        conn['port'],
+        conn['username'],
+        conn['password'],
+        [cmd],
+    )
+    onu_types = _parse_zte_onu_types(_extract_command_output(output, cmd))
+    return {'onu_types': onu_types, 'output': output}
+
+
 def get_zte_onu_signal(target: dict[str, Any]) -> dict[str, Any]:
     slot = target['slot']
     pon_port = target['pon_port']
@@ -702,6 +741,30 @@ def uncfg_onus():
         return jsonify({'success': False, 'error': str(exc)}), 502
     except Exception as exc:
         logger.exception('uncfg-onus erro inesperado')
+        return jsonify({'success': False, 'error': str(exc)}), 500
+
+
+@app.route('/onu-types', methods=['POST'])
+def onu_types():
+    try:
+        payload = require_json()
+        vendor = str(payload.get('vendor', '')).strip().lower()
+        if vendor != 'zte':
+            return jsonify({
+                'success': False,
+                'error': f'/onu-types nao implementado para vendor "{vendor}"',
+            }), 400
+        conn = validate_zte_connection(payload)
+        result = get_zte_onu_types(conn)
+        return jsonify({'success': True, 'error': None, **result})
+    except ValueError as exc:
+        logger.warning('onu-types rejeitado: %s', exc)
+        return jsonify({'success': False, 'error': str(exc)}), 400
+    except TelnetError as exc:
+        logger.error('onu-types Telnet: %s', exc)
+        return jsonify({'success': False, 'error': str(exc)}), 502
+    except Exception as exc:
+        logger.exception('onu-types erro inesperado')
         return jsonify({'success': False, 'error': str(exc)}), 500
 
 
