@@ -179,7 +179,9 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
       fsp: selected.fsp,
       slot: parseInt(selected.slot, 10) || 0,
       port: parseInt(selected.port, 10) || 0,
-      ont_id: parseInt(selected.ont_id || '0', 10) || 0,
+      // ZTE nao atribui onu_id na descoberta (uncfg) — o operador define um ID livre da porta.
+      // Default 1 (caso comum: 1a ONU da porta); editavel e obrigatorio para ZTE.
+      ont_id: parseInt(selected.ont_id || '0', 10) || (autofindOlt.vendor === 'zte' ? 1 : 0),
       lineprofile: autofindOlt.default_lineprofile || '',
       srvprofile: autofindOlt.default_srvprofile || '',
       vlan: autofindOlt.default_vlan ?? 0,
@@ -246,6 +248,10 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
     }
     if (isZteOlt && !provForm.onu_type.trim()) {
       alert('Tipo de ONU (onu_type) e obrigatorio para provisionamento ZTE');
+      return;
+    }
+    if (isZteOlt && (!provForm.ont_id || provForm.ont_id < 1)) {
+      alert('ONU ID e obrigatorio para ZTE. Informe um ID livre (1-128) desta porta PON.');
       return;
     }
     setProvisionLoading(true);
@@ -588,8 +594,13 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
                 <input type="number" className="w-full border rounded px-2 py-1 dark:bg-[#0a0a0a] dark:border-gray-700" value={provForm.port} onChange={(e) => setProvForm({ ...provForm, port: +e.target.value })} />
               </div>
               <div>
-                <span className="text-gray-500 block">ONT ID</span>
-                <input type="number" className="w-full border rounded px-2 py-1 dark:bg-[#0a0a0a] dark:border-gray-700" value={provForm.ont_id} onChange={(e) => setProvForm({ ...provForm, ont_id: +e.target.value })} />
+                <span className="text-gray-500 block">{isZteOlt ? 'ONU ID *' : 'ONT ID'}</span>
+                <input type="number" min={isZteOlt ? 1 : 0} className="w-full border rounded px-2 py-1 dark:bg-[#0a0a0a] dark:border-gray-700" value={provForm.ont_id} onChange={(e) => setProvForm({ ...provForm, ont_id: +e.target.value })} />
+                {isZteOlt && (
+                  <p className="text-xs text-gray-400 mt-1">
+                    Defina um ID livre (1-128) para esta ONU nesta porta PON.
+                  </p>
+                )}
               </div>
             </div>
             {isZteOlt && (
