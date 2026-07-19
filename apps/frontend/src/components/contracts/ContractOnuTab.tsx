@@ -620,25 +620,43 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
             {isZteOlt && (
               <div className="mb-4">
                 <label className="text-gray-500 block mb-1">Tipo de ONU (modelo) *</label>
-                <input
-                  list="zte-onu-types"
-                  placeholder="Ex: ZTE-F600"
-                  className="w-full border rounded px-2 py-1 dark:bg-[#0a0a0a] dark:border-gray-700"
-                  value={provForm.onu_type}
-                  onChange={(e) => setProvForm({ ...provForm, onu_type: e.target.value })}
-                />
-                <datalist id="zte-onu-types">
-                  {onuTypes.map((t) => (
-                    <option key={t.onu_type} value={t.onu_type}>
-                      {t.description ? `${t.onu_type} — ${t.description}` : t.onu_type}
-                    </option>
-                  ))}
-                </datalist>
+                {onuTypes.length > 0 ? (
+                  // Select estrito: so tipos REGISTRADOS na OLT (show onu-type gpon).
+                  // O modelo detectado do hardware (ex: 2F-FX1200) nao entra na lista, entao
+                  // nao e selecionavel — evita o erro %Code 63904 (Not support this ONU).
+                  <select
+                    className="w-full border rounded px-2 py-1 dark:bg-[#0a0a0a] dark:border-gray-700"
+                    value={provForm.onu_type}
+                    onChange={(e) => setProvForm({ ...provForm, onu_type: e.target.value })}
+                  >
+                    <option value="">Selecione um tipo registrado...</option>
+                    {onuTypes.map((t) => (
+                      <option key={t.onu_type} value={t.onu_type}>
+                        {t.description ? `${t.onu_type} — ${t.description}` : t.onu_type}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  // Fallback quando a lista nao carregou (OLT offline): input livre para nao travar.
+                  <>
+                    <input
+                      placeholder="Ex: ZTE-F660"
+                      className="w-full border rounded px-2 py-1 dark:bg-[#0a0a0a] dark:border-gray-700"
+                      value={provForm.onu_type}
+                      onChange={(e) => setProvForm({ ...provForm, onu_type: e.target.value })}
+                    />
+                    <p className="text-xs text-amber-500 mt-1">
+                      Nao foi possivel listar os tipos da OLT (offline?). Digite um tipo valido de
+                      &quot;show onu-type gpon&quot;.
+                    </p>
+                  </>
+                )}
                 <p className="text-xs text-gray-400 mt-1">
-                  {detectedModel ? `Modelo detectado: ${detectedModel}. ` : ''}
-                  Selecione um tipo REGISTRADO na OLT (lista). O modelo detectado do hardware
-                  pode nao ser um tipo registrado — se nao estiver na lista, escolha o tipo
-                  compativel. Enviar um tipo nao registrado faz a OLT recusar (Not support this ONU).
+                  {detectedModel
+                    ? `Modelo detectado no hardware: ${detectedModel} (NAO e um tipo registrado, nao selecionavel). `
+                    : ''}
+                  Obrigatorio escolher um tipo REGISTRADO na OLT. Enviar um tipo nao registrado
+                  faz a OLT recusar (Not support this ONU).
                 </p>
               </div>
             )}
