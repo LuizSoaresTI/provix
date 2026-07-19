@@ -9,6 +9,7 @@ import {
   checkOnuStatus,
   getContractOnu,
   getOlts,
+  getOltOnuTypes,
   getTemplates,
   previewTemplate,
   provisionOnu,
@@ -46,11 +47,13 @@ type OltRow = {
   model?: string;
   ip_address: string;
   active: number;
-  vendor?: 'huawei' | 'parks';
+  vendor?: 'huawei' | 'parks' | 'zte';
   default_vlan?: number | null;
   default_lineprofile?: string | null;
   default_srvprofile?: string | null;
 };
+
+type ZteOnuType = { onu_type: string; description?: string };
 
 export default function ContractOnuTab({ contractId }: { contractId: string }) {
   const toast = useToast();
@@ -87,8 +90,12 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
     srvprofile: '',
     vlan: 0,
     descricao: '',
+    onu_type: '',
     template_id: 0,
   });
+  const [onuTypes, setOnuTypes] = useState<ZteOnuType[]>([]);
+
+  const isZteOlt = autofindOlt?.vendor === 'zte';
 
   const loadOlts = useCallback(async () => {
     try {
@@ -177,6 +184,7 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
       srvprofile: autofindOlt.default_srvprofile || '',
       vlan: autofindOlt.default_vlan ?? 0,
       descricao: '',
+      onu_type: '',
       template_id: 0,
     });
     try {
@@ -185,21 +193,33 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
     } catch {
       setTemplates([]);
     }
+    // Sugestoes de modelo de ONU (datalist) apenas para OLT ZTE; falha nao trava o form.
+    setOnuTypes([]);
+    if (autofindOlt.vendor === 'zte') {
+      getOltOnuTypes(autofindOlt.id)
+        .then(({ data }) => setOnuTypes(Array.isArray(data?.onu_types) ? data.onu_types : []))
+        .catch(() => setOnuTypes([]));
+    }
     setProvisionOpen(true);
   };
 
-  const buildOnuData = () => ({
-    olt_id: provForm.olt_id,
-    serial_number: provForm.serial_number,
-    fsp: provForm.fsp,
-    slot: provForm.slot,
-    port: provForm.port,
-    ont_id: provForm.ont_id,
-    lineprofile: provForm.lineprofile,
-    srvprofile: provForm.srvprofile,
-    vlan: provForm.vlan,
-    descricao: provForm.descricao,
-  });
+  const buildOnuData = () => {
+    const base: Record<string, unknown> = {
+      olt_id: provForm.olt_id,
+      serial_number: provForm.serial_number,
+      fsp: provForm.fsp,
+      slot: provForm.slot,
+      port: provForm.port,
+      ont_id: provForm.ont_id,
+      lineprofile: provForm.lineprofile,
+      srvprofile: provForm.srvprofile,
+      vlan: provForm.vlan,
+      descricao: provForm.descricao,
+    };
+    // onu_type so e enviado para ZTE (obrigatorio la); irrelevante para huawei/parks.
+    if (isZteOlt) base.onu_type = provForm.onu_type.trim();
+    return base;
+  };
 
   const handlePreview = async () => {
     if (!provForm.template_id) {
@@ -222,6 +242,10 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
   const handleProvision = async () => {
     if (!provForm.template_id) {
       alert('Selecione um template');
+      return;
+    }
+    if (isZteOlt && !provForm.onu_type.trim()) {
+      alert('Tipo de ONU (onu_type) e obrigatorio para provisionamento ZTE');
       return;
     }
     setProvisionLoading(true);
@@ -568,6 +592,29 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
                 <input type="number" className="w-full border rounded px-2 py-1 dark:bg-[#0a0a0a] dark:border-gray-700" value={provForm.ont_id} onChange={(e) => setProvForm({ ...provForm, ont_id: +e.target.value })} />
               </div>
             </div>
+            {isZteOlt && (
+              <div className="mb-4">
+                <label className="text-gray-500 block mb-1">Tipo de ONU (modelo) *</label>
+                <input
+                  list="zte-onu-types"
+                  placeholder="Ex: ZTE-F600"
+                  className="w-full border rounded px-2 py-1 dark:bg-[#0a0a0a] dark:border-gray-700"
+                  value={provForm.onu_type}
+                  onChange={(e) => setProvForm({ ...provForm, onu_type: e.target.value })}
+                />
+                <datalist id="zte-onu-types">
+                  {onuTypes.map((t) => (
+                    <option key={t.onu_type} value={t.onu_type}>
+                      {t.description ? `${t.onu_type} — ${t.description}` : t.onu_type}
+                    </option>
+                  ))}
+                </datalist>
+                <p className="text-xs text-gray-400 mt-1">
+                  Obrigatorio para ZTE. Vai literalmente no comando da OLT (onu {'{id}'} type {'{modelo}'} sn {'{serial}'}).
+                  {onuTypes.length === 0 && ' Digite manualmente se a lista nao carregar.'}
+                </p>
+              </div>
+            )}
             <p className="text-xs text-gray-500 mb-2">Dados adicionais (conforme template):</p>
             <div className="grid grid-cols-2 gap-3 text-sm mb-4">
               <div>

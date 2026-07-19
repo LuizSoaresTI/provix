@@ -15,7 +15,7 @@ type OltRow = {
   ssh_port: number;
   username: string;
   active: number;
-  vendor?: 'huawei' | 'parks';
+  vendor?: 'huawei' | 'parks' | 'zte';
   template_count?: number;
   default_vlan?: number | null;
   default_lineprofile?: string | null;
@@ -49,7 +49,7 @@ function OltsPageContent() {
   const [form, setForm] = useState({
     name: '',
     model: '',
-    vendor: 'huawei' as 'huawei' | 'parks',
+    vendor: 'huawei' as 'huawei' | 'parks' | 'zte',
     ip_address: '',
     ssh_port: 22,
     username: '',
@@ -144,7 +144,7 @@ function OltsPageContent() {
       setForm({
         name: data.name || '',
         model: data.model || '',
-        vendor: data.vendor === 'parks' ? 'parks' : 'huawei',
+        vendor: data.vendor === 'parks' ? 'parks' : data.vendor === 'zte' ? 'zte' : 'huawei',
         ip_address: data.ip_address || '',
         ssh_port: data.ssh_port || 22,
         username: data.username || '',
@@ -295,7 +295,9 @@ function OltsPageContent() {
           <p className="text-gray-500 text-sm mt-1">
             {formOpen && form.vendor === 'parks'
               ? 'Integracao Parks GPON via Telnet'
-              : 'Integracao Huawei GPON via SSH'}
+              : formOpen && form.vendor === 'zte'
+                ? 'Integracao ZTE C300/C600 via Telnet'
+                : 'Integracao Huawei GPON via SSH'}
           </p>
         </div>
         <div className="flex gap-2">
@@ -472,11 +474,12 @@ function OltsPageContent() {
                   className="w-full border rounded-lg px-3 py-2 dark:bg-[#0a0a0a] dark:border-gray-700"
                   value={form.vendor}
                   onChange={(e) =>
-                    setForm({ ...form, vendor: e.target.value as 'huawei' | 'parks' })
+                    setForm({ ...form, vendor: e.target.value as 'huawei' | 'parks' | 'zte' })
                   }
                 >
                   <option value="huawei">Huawei</option>
                   <option value="parks">Parks</option>
+                  <option value="zte">ZTE</option>
                 </select>
               </div>
               <div>
@@ -540,13 +543,15 @@ function OltsPageContent() {
                     marginBottom: '12px',
                   }}
                 >
+                  {/* 'Valores Padrao' cobre huawei E zte; apenas parks usa perfis de porta GPON */}
                   {form.vendor === 'parks'
                     ? 'Perfis de Porta GPON (Parks)'
                     : 'Valores Padrao de Provisionamento'}
                 </div>
               </div>
 
-              {form.vendor === 'huawei' ? (
+              {/* Ramo 'Valores Padrao' cobre huawei E zte (ambos usam VLAN/Line/Srv Profile). Apenas parks usa perfis de porta GPON abaixo. */}
+              {form.vendor !== 'parks' ? (
                 <>
               <div>
                 <label className="block text-gray-500 mb-1">VLAN Padrao</label>

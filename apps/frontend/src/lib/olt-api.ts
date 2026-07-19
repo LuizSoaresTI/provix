@@ -7,6 +7,7 @@ export const updateOlt = (id: number, data: Record<string, unknown>) =>
   api.patch(`/isp/olts/${id}`, data);
 export const testOltConnection = (id: number) => api.post(`/isp/olts/${id}/test-connection`);
 export const autofindOnus = (oltId: number) => api.post(`/isp/olts/${oltId}/autofind`);
+export const getOltOnuTypes = (oltId: number) => api.get(`/isp/olts/${oltId}/onu-types`);
 
 export const listParksPortProfiles = (oltId: string | number) =>
   api.get(`/isp/olts/${oltId}/parks-profiles`);
