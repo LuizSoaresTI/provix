@@ -271,7 +271,8 @@ export class OltService {
       error?: string;
     };
     try {
-      serviceResult = await this.postOltService('/uncfg-onus', payload, 90000);
+      // Login Telnet ZTE pode levar ~50-90s; margem ampla como no /onu-signal e test-connection.
+      serviceResult = await this.postOltService('/uncfg-onus', payload, 150000);
     } catch (error: any) {
       throw new BadRequestException(
         `Erro ao buscar ONUs ZTE: ${error?.message || 'falha de comunicacao com o microservico'}`,
