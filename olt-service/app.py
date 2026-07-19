@@ -270,9 +270,6 @@ ZTE_ERROR_CODES = {
     '%code 10': '%Code 10: Invalid parameter! — parametro invalido (ex: serial mal formatado)',
 }
 
-ZTE_SUCCESS_MARKER = '.[successful]'
-
-
 def validate_zte_serial(serial: Any) -> str:
     value = str(serial or '').strip()
     if not ZTE_SERIAL_RE.match(value):
@@ -629,11 +626,17 @@ def provision():
                 base['password'],
                 commands,
             )
-            succeeded = ZTE_SUCCESS_MARKER in output.lower()
+            # C300/C600 nao emitem '.[Successful]' nos comandos de config de ONU — o
+            # marcador nunca aparece. run_zte_commands ja levanta TelnetError nos codigos
+            # fatais (ZTE_ERROR_CODES); se chegou aqui, os comandos foram aceitos. Codigos
+            # benignos ('%Code 62391 ... re-create', '%Code 66661 ... already existed') sao
+            # reprovisionamento idempotente e contam como sucesso.
+            hard_error = _detect_zte_error(output)
+            succeeded = hard_error is None
             return jsonify({
                 'success': succeeded,
                 'output': output,
-                'error': None if succeeded else 'Provisionamento ZTE nao confirmado (.[Successful] ausente)',
+                'error': hard_error,
             })
         else:
             raise ValueError(f'vendor nao suportado: "{vendor}". Use "parks" ou "zte".')
@@ -677,11 +680,14 @@ def remove_onu():
                 base['password'],
                 commands,
             )
-            succeeded = ZTE_SUCCESS_MARKER in output.lower()
+            # 'no onu {id}' no C300/C600 nao emite '.[Successful]'. Erros fatais ja teriam
+            # levantado TelnetError em run_zte_commands; chegar aqui = comando aceito.
+            hard_error = _detect_zte_error(output)
+            succeeded = hard_error is None
             return jsonify({
                 'success': succeeded,
                 'output': output,
-                'error': None if succeeded else 'Remocao ZTE nao confirmada (.[Successful] ausente)',
+                'error': hard_error,
             })
         else:
             raise ValueError(f'vendor nao suportado: "{vendor}". Use "parks" ou "zte".')
