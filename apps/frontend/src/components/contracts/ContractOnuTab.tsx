@@ -94,6 +94,7 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
     template_id: 0,
   });
   const [onuTypes, setOnuTypes] = useState<ZteOnuType[]>([]);
+  const [detectedModel, setDetectedModel] = useState('');
 
   const isZteOlt = autofindOlt?.vendor === 'zte';
 
@@ -186,22 +187,33 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
       srvprofile: autofindOlt.default_srvprofile || '',
       vlan: autofindOlt.default_vlan ?? 0,
       descricao: '',
-      // ZTE: pre-preenche com o modelo detectado pela OLT no autofind (equipment_id = model do uncfg).
-      // Editavel via datalist caso o nome do onu-type registrado difira do modelo detectado.
-      onu_type: autofindOlt.vendor === 'zte' ? selected.equipment_id || '' : '',
+      // ZTE: NAO pre-preenche com o modelo detectado (equipment_id). O modelo fisico
+      // (ex: 2F-FX1200) frequentemente NAO e um onu-type REGISTRADO na OLT; enviar isso
+      // faz a OLT recusar ('%Code 63904: Not support this ONU'). O operador escolhe um
+      // tipo registrado no datalist; se o modelo detectado bater exatamente com um tipo
+      // registrado, pre-selecionamos apos carregar a lista (abaixo).
+      onu_type: '',
       template_id: 0,
     });
+    setDetectedModel(autofindOlt.vendor === 'zte' ? selected.equipment_id || '' : '');
     try {
       const { data } = await getTemplates(autofindOlt.id);
       setTemplates(Array.isArray(data) ? data : []);
     } catch {
       setTemplates([]);
     }
-    // Sugestoes de modelo de ONU (datalist) apenas para OLT ZTE; falha nao trava o form.
+    // Tipos de ONU REGISTRADOS na OLT (datalist) apenas para ZTE; falha nao trava o form.
     setOnuTypes([]);
     if (autofindOlt.vendor === 'zte') {
+      const model = selected.equipment_id || '';
       getOltOnuTypes(autofindOlt.id)
-        .then(({ data }) => setOnuTypes(Array.isArray(data?.onu_types) ? data.onu_types : []))
+        .then(({ data }) => {
+          const list: ZteOnuType[] = Array.isArray(data?.onu_types) ? data.onu_types : [];
+          setOnuTypes(list);
+          // Auto-preenche SOMENTE se o modelo detectado for um tipo realmente registrado.
+          const match = list.find((t) => t.onu_type.toLowerCase() === model.toLowerCase());
+          if (match) setProvForm((f) => ({ ...f, onu_type: match.onu_type }));
+        })
         .catch(() => setOnuTypes([]));
     }
     setProvisionOpen(true);
@@ -623,8 +635,10 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
                   ))}
                 </datalist>
                 <p className="text-xs text-gray-400 mt-1">
-                  Obrigatorio para ZTE. Vai literalmente no comando da OLT (onu {'{id}'} type {'{modelo}'} sn {'{serial}'}).
-                  {onuTypes.length === 0 && ' Digite manualmente se a lista nao carregar.'}
+                  {detectedModel ? `Modelo detectado: ${detectedModel}. ` : ''}
+                  Selecione um tipo REGISTRADO na OLT (lista). O modelo detectado do hardware
+                  pode nao ser um tipo registrado — se nao estiver na lista, escolha o tipo
+                  compativel. Enviar um tipo nao registrado faz a OLT recusar (Not support this ONU).
                 </p>
               </div>
             )}

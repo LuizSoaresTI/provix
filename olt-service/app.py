@@ -268,6 +268,7 @@ ZTE_ERROR_CODES = {
     '%error 20204': '%Error 20204: Ambiguous command — comando ambiguo (nome incompleto)',
     '%error 20206': '%Error 20206: Unrecognized command — comando nao existe neste contexto',
     '%code 10': '%Code 10: Invalid parameter! — parametro invalido (ex: serial mal formatado)',
+    '%code 63904': 'Tipo de ONU nao suportado/registrado na OLT (%Code 63904: Not support this ONU). Escolha um tipo valido de "show onu-type gpon".',
 }
 
 def validate_zte_serial(serial: Any) -> str:
