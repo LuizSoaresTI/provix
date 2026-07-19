@@ -103,7 +103,12 @@ export class OltService {
     const olt = await this.findOne(slug, id);
 
     if ((olt.vendor || 'huawei') === 'parks') {
-      return this.testParksConnection(olt);
+      return this.testMicroserviceConnection(olt, 'parks');
+    }
+
+    // ZTE fala Telnet (nao SSH2) — roteia para o microservico Flask.
+    if ((olt.vendor || 'huawei') === 'zte') {
+      return this.testMicroserviceConnection(olt, 'zte');
     }
 
     const scriptOpts = {
@@ -140,13 +145,16 @@ export class OltService {
     };
   }
 
-  private async testParksConnection(olt: Record<string, unknown>) {
+  private async testMicroserviceConnection(
+    olt: Record<string, unknown>,
+    vendor: 'parks' | 'zte',
+  ) {
     try {
       const response = await firstValueFrom(
         this.httpService.post(
           `${OLT_SERVICE_URL}/test-connection`,
           {
-            vendor: 'parks',
+            vendor,
             host: olt.ip_address,
             port: olt.ssh_port || 23,
             username: olt.username,
