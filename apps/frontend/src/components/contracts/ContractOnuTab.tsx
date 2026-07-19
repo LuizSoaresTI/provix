@@ -186,7 +186,9 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
       srvprofile: autofindOlt.default_srvprofile || '',
       vlan: autofindOlt.default_vlan ?? 0,
       descricao: '',
-      onu_type: '',
+      // ZTE: pre-preenche com o modelo detectado pela OLT no autofind (equipment_id = model do uncfg).
+      // Editavel via datalist caso o nome do onu-type registrado difira do modelo detectado.
+      onu_type: autofindOlt.vendor === 'zte' ? selected.equipment_id || '' : '',
       template_id: 0,
     });
     try {
