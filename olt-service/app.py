@@ -511,6 +511,121 @@ def get_zte_onu_types(conn: dict[str, Any]) -> dict[str, Any]:
     return {'onu_types': onu_types, 'output': output}
 
 
+def build_zte_tcont_profiles_command() -> str:
+    return 'show gpon profile tcont'
+
+
+def build_zte_traffic_profiles_command() -> str:
+    return 'show gpon profile traffic'
+
+
+def _int_or_none(token: str) -> int | None:
+    return int(token) if token.isdigit() else None
+
+
+def _parse_zte_tcont_profiles(segment: str) -> list[dict[str, Any]]:
+    # Saida de 'show gpon profile tcont' vem em blocos, um por profile:
+    #   Profile name :<nome>
+    #    Type           FBW(kbps)   ABW(kbps)   MBW(kbps)   PRIORITY   WEIGHT
+    #    <type>         <fbw>       <abw>       <mbw>       <prio>      <weight>
+    # A linha de dados comeca com o indice numerico de Type. PRIORITY/WEIGHT
+    # normalmente vem 'N/A' — mantidos como string para preservar o literal.
+    results: list[dict[str, Any]] = []
+    blocks = re.split(r'Profile name\s*:', segment)
+    for block in blocks[1:]:
+        lines = block.splitlines()
+        name = lines[0].strip()
+        if not name:
+            continue
+        entry: dict[str, Any] = {
+            'name': name,
+            'type': None,
+            'fbw_kbps': None,
+            'abw_kbps': None,
+            'mbw_kbps': None,
+            'priority': None,
+            'weight': None,
+        }
+        for line in lines[1:]:
+            stripped = line.strip()
+            if not stripped or 'FBW' in stripped or stripped.startswith('Type'):
+                continue
+            parts = stripped.split()
+            if parts and parts[0].isdigit():
+                entry['type'] = _int_or_none(parts[0])
+                if len(parts) > 1:
+                    entry['fbw_kbps'] = _int_or_none(parts[1])
+                if len(parts) > 2:
+                    entry['abw_kbps'] = _int_or_none(parts[2])
+                if len(parts) > 3:
+                    entry['mbw_kbps'] = _int_or_none(parts[3])
+                if len(parts) > 4:
+                    entry['priority'] = parts[4]
+                if len(parts) > 5:
+                    entry['weight'] = parts[5]
+                break
+        results.append(entry)
+    return results
+
+
+def _parse_zte_traffic_profiles(segment: str) -> list[dict[str, Any]]:
+    # Saida de 'show gpon profile traffic' vem em blocos, um por profile:
+    #   Profile name  :<nome>
+    #     SIR(kbps)    PIR(kbps)    CBS(kbytes)   PBS(kbytes)
+    #     <sir>        <pir>        <cbs>         <pbs>
+    # CBS/PBS podem ser 'default' ou numericos — mantidos como string.
+    results: list[dict[str, Any]] = []
+    blocks = re.split(r'Profile name\s*:', segment)
+    for block in blocks[1:]:
+        lines = block.splitlines()
+        name = lines[0].strip()
+        if not name:
+            continue
+        entry: dict[str, Any] = {
+            'name': name,
+            'sir_kbps': None,
+            'pir_kbps': None,
+            'cbs': None,
+            'pbs': None,
+        }
+        for line in lines[1:]:
+            stripped = line.strip()
+            if not stripped or 'SIR' in stripped:
+                continue
+            parts = stripped.split()
+            if parts and parts[0].isdigit():
+                entry['sir_kbps'] = _int_or_none(parts[0])
+                if len(parts) > 1:
+                    entry['pir_kbps'] = _int_or_none(parts[1])
+                if len(parts) > 2:
+                    entry['cbs'] = parts[2]
+                if len(parts) > 3:
+                    entry['pbs'] = parts[3]
+                break
+        results.append(entry)
+    return results
+
+
+def get_zte_gpon_profiles(conn: dict[str, Any]) -> dict[str, Any]:
+    cmd_tcont = build_zte_tcont_profiles_command()
+    cmd_traffic = build_zte_traffic_profiles_command()
+    # Ambos os comandos numa unica sessao Telnet (evita login duplicado ~50-90s).
+    output = run_zte_commands(
+        conn['host'],
+        conn['port'],
+        conn['username'],
+        conn['password'],
+        [cmd_tcont, cmd_traffic],
+    )
+    tcont_profiles = _parse_zte_tcont_profiles(_extract_command_output(output, cmd_tcont))
+    traffic_profiles = _parse_zte_traffic_profiles(_extract_command_output(output, cmd_traffic))
+    return {
+        'tcont_profiles': tcont_profiles,
+        'traffic_profiles': traffic_profiles,
+        'output': output,
+    }
+
+
 def get_zte_onu_signal(target: dict[str, Any]) -> dict[str, Any]:
     slot = target['slot']
     pon_port = target['pon_port']
@@ -772,6 +887,30 @@ def onu_types():
         return jsonify({'success': False, 'error': str(exc)}), 502
     except Exception as exc:
         logger.exception('onu-types erro inesperado')
+        return jsonify({'success': False, 'error': str(exc)}), 500
+
+
+@app.route('/gpon-profiles', methods=['POST'])
+def gpon_profiles():
+    try:
+        payload = require_json()
+        vendor = str(payload.get('vendor', '')).strip().lower()
+        if vendor != 'zte':
+            return jsonify({
+                'success': False,
+                'error': f'/gpon-profiles nao implementado para vendor "{vendor}"',
+            }), 400
+        conn = validate_zte_connection(payload)
+        result = get_zte_gpon_profiles(conn)
+        return jsonify({'success': True, 'error': None, **result})
+    except ValueError as exc:
+        logger.warning('gpon-profiles rejeitado: %s', exc)
+        return jsonify({'success': False, 'error': str(exc)}), 400
+    except TelnetError as exc:
+        logger.error('gpon-profiles Telnet: %s', exc)
+        return jsonify({'success': False, 'error': str(exc)}), 502
+    except Exception as exc:
+        logger.exception('gpon-profiles erro inesperado')
         return jsonify({'success': False, 'error': str(exc)}), 500
 
 
