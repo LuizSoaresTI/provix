@@ -83,4 +83,9 @@ export class OltController {
   autofind(@ProviderSlug() slug: string, @Param('id', ParseIntPipe) id: number) {
     return this.oltService.getAutofindOnus(slug, id);
   }
+
+  @Get(':id/onu-types')
+  onuTypes(@ProviderSlug() slug: string, @Param('id', ParseIntPipe) id: number) {
+    return this.oltService.getOnuTypes(slug, id);
+  }
 }

@@ -187,6 +187,10 @@ export class OltService {
   async getAutofindOnus(slug: string, oltId: number) {
     const olt = await this.findOne(slug, oltId);
 
+    if ((olt.vendor || 'huawei') === 'zte') {
+      return this.getZteAutofindOnus(oltId, olt);
+    }
+
     const result = await this.sshExecutor.executeScript(
       olt.ip_address,
       olt.ssh_port,
@@ -215,6 +219,121 @@ export class OltService {
       olt_name: olt.name,
       onus,
       total: onus.length,
+    };
+  }
+
+  private async postOltService<T>(
+    path: string,
+    payload: Record<string, unknown>,
+    timeoutMs: number,
+  ): Promise<T> {
+    try {
+      const response = await firstValueFrom(
+        this.httpService.post(`${OLT_SERVICE_URL}${path}`, payload, { timeout: timeoutMs }),
+      );
+      return response.data as T;
+    } catch (error: any) {
+      if (error?.response?.data?.error) {
+        throw new BadRequestException(String(error.response.data.error));
+      }
+      if (error?.code === 'ECONNREFUSED' || error?.code === 'ETIMEDOUT' || error?.code === 'ECONNABORTED') {
+        throw new BadRequestException(
+          `Microservico OLT indisponivel (${OLT_SERVICE_URL}). Verifique se olt-service esta em execucao.`,
+        );
+      }
+      throw new BadRequestException(
+        error?.message || 'Falha de comunicacao com o microservico OLT',
+      );
+    }
+  }
+
+  private async getZteAutofindOnus(oltId: number, olt: Record<string, unknown>) {
+    const payload = {
+      vendor: 'zte',
+      host: olt.ip_address,
+      port: olt.ssh_port || 23,
+      username: olt.username,
+      password: olt.password,
+    };
+
+    let serviceResult: {
+      success?: boolean;
+      onus?: { oltIndex?: string; model?: string; sn?: string }[];
+      error?: string;
+    };
+    try {
+      serviceResult = await this.postOltService('/uncfg-onus', payload, 90000);
+    } catch (error: any) {
+      throw new BadRequestException(
+        `Erro ao buscar ONUs ZTE: ${error?.message || 'falha de comunicacao com o microservico'}`,
+      );
+    }
+
+    const onus = (serviceResult.onus || []).map((item) => {
+      // oltIndex ZTE: "gpon-olt_1/{slot}/{pon_port}" -> fsp "1/{slot}/{pon_port}"
+      const fsp = String(item.oltIndex || '').replace(/^gpon-olt_/, '');
+      const parts = fsp.split('/');
+      const slot = parts[1] || '0';
+      const port = parts[2] || '0';
+      return {
+        serial_number: String(item.sn || '').trim(),
+        serial_display: String(item.sn || '').trim(),
+        fsp,
+        slot,
+        port,
+        ont_id: null, // ZTE uncfg nao atribui onu_id — o operador define no provisionamento
+        vendor_id: null,
+        equipment_id: item.model || null, // modelo detectado pela OLT
+        autofind_time: null,
+        status: 'uncfg',
+      };
+    });
+
+    return {
+      olt_id: oltId,
+      olt_name: olt.name,
+      onus,
+      total: onus.length,
+    };
+  }
+
+  async getOnuTypes(slug: string, id: number) {
+    const olt = await this.findOne(slug, id);
+
+    // onu-types e um auxiliar de UI (sugestao de modelos). So a ZTE precisa do
+    // valor exato de onu_type no comando. Para outros vendors, retornamos lista
+    // vazia (degrada bem no frontend, sem exigir tratamento de erro) em vez de
+    // 400 — decisao registrada no modulo 85.
+    if ((olt.vendor || 'huawei') !== 'zte') {
+      return {
+        olt_id: id,
+        olt_name: olt.name,
+        vendor: olt.vendor || 'huawei',
+        applicable: false,
+        onu_types: [],
+      };
+    }
+
+    const payload = {
+      vendor: 'zte',
+      host: olt.ip_address,
+      port: olt.ssh_port || 23,
+      username: olt.username,
+      password: olt.password,
+    };
+
+    const serviceResult = await this.postOltService<{
+      success?: boolean;
+      onu_types?: { onu_type: string; description?: string }[];
+      error?: string;
+    }>('/onu-types', payload, 120000);
+
+    return {
+      olt_id: id,
+      olt_name: olt.name,
+      vendor: 'zte',
+      applicable: true,
+      onu_types: serviceResult.onu_types || [],
     };
   }
 
