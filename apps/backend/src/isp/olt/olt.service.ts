@@ -160,7 +160,8 @@ export class OltService {
             username: olt.username,
             password: olt.password,
           },
-          { timeout: 45000 },
+          // Telnet ZTE pode levar ~50s no login; margem ampla (Apache ProxyTimeout=300, frontend sem timeout).
+          { timeout: 120000 },
         ),
       );
       const data = response.data as { success?: boolean; output?: string; error?: string };
