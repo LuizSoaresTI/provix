@@ -11,5 +11,5 @@ export class CreateOltDto {
   @IsOptional() @IsInt() @Min(1) default_vlan?: number;
   @IsOptional() @IsString() @MaxLength(50) default_lineprofile?: string;
   @IsOptional() @IsString() @MaxLength(50) default_srvprofile?: string;
-  @IsOptional() @IsEnum(['huawei', 'parks']) vendor?: 'huawei' | 'parks';
+  @IsOptional() @IsEnum(['huawei', 'parks', 'zte']) vendor?: 'huawei' | 'parks' | 'zte';
 }
