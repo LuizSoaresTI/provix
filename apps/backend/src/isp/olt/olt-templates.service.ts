@@ -121,6 +121,22 @@ export class OltTemplatesService {
       [contractId],
     );
 
+    const [olt] = await this.dataSource.query(
+      `SELECT vendor FROM \`provix_isp_${slug}\`.olts WHERE id = ? LIMIT 1`,
+      [template.olt_id],
+    );
+    const vendor = (olt?.vendor as string) || 'huawei';
+
+    // O provisionamento ZTE nao executa o script Huawei do template — usa comandos Telnet
+    // proprios. O preview precisa refletir os comandos reais (mesma ordem do microservico).
+    if (vendor === 'zte') {
+      return {
+        template_name: template.name,
+        script_preview: this.buildZtePreview(onuData),
+        variables_used: onuData,
+      };
+    }
+
     const ontId = Number(onuData.ont_id ?? 0);
     const lineprofile = String(onuData.lineprofile || '').trim();
     const srvprofile = String(onuData.srvprofile || '').trim();
@@ -147,6 +163,32 @@ export class OltTemplatesService {
       script_preview: scriptPreview,
       variables_used: onuData,
     };
+  }
+
+  // Espelha build_zte_provision_commands() do microservico Flask (olt-service/app.py).
+  private buildZtePreview(onu: Record<string, unknown>): string {
+    const slot = Number(onu.slot ?? 0);
+    const ponPort = Number(onu.port ?? 0);
+    const onuId = Number(onu.ont_id ?? 0);
+    const onuType = String(onu.onu_type || '').trim() || '{onu_type}';
+    const serial = String(onu.serial_number || onu.serial_display || '').trim() || '{serial}';
+    const lineprofile = String(onu.lineprofile || '').trim() || '{lineprofile}';
+    const srvprofile = String(onu.srvprofile || '').trim() || '{srvprofile}';
+    const vlan = onu.vlan != null && onu.vlan !== '' ? Number(onu.vlan) : '{vlan}';
+
+    return [
+      'configure terminal',
+      `interface gpon-olt_1/${slot}/${ponPort}`,
+      `onu ${onuId} type ${onuType} sn ${serial}`,
+      'exit',
+      `interface gpon-onu_1/${slot}/${ponPort}:${onuId}`,
+      `tcont 1 profile ${lineprofile}`,
+      'gemport 1 tcont 1',
+      `gemport 1 traffic-limit downstream ${srvprofile}`,
+      `service-port 1 vport 1 user-vlan ${vlan} vlan ${vlan}`,
+      'exit',
+      'end',
+    ].join('\n');
   }
 
   fillTemplate(script: string, onu: Record<string, unknown>, contract?: Record<string, unknown>): string {
