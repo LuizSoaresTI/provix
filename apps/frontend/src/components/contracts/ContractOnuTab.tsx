@@ -94,6 +94,8 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
     template_id: 0,
   });
   const [onuTypes, setOnuTypes] = useState<ZteOnuType[]>([]);
+  const [onuTypesLoading, setOnuTypesLoading] = useState(false);
+  const [onuTypesError, setOnuTypesError] = useState(false);
   const [detectedModel, setDetectedModel] = useState('');
 
   const isZteOlt = autofindOlt?.vendor === 'zte';
@@ -202,19 +204,29 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
     } catch {
       setTemplates([]);
     }
-    // Tipos de ONU REGISTRADOS na OLT (datalist) apenas para ZTE; falha nao trava o form.
+    // Tipos de ONU REGISTRADOS na OLT (select) apenas para ZTE; falha nao trava o form.
+    // O login Telnet da ZTE e lento (~60-90s): mantemos estado de "carregando" para
+    // NAO exibir a mensagem de "offline" durante a espera normal.
     setOnuTypes([]);
+    setOnuTypesError(false);
+    setOnuTypesLoading(false);
     if (autofindOlt.vendor === 'zte') {
       const model = selected.equipment_id || '';
+      setOnuTypesLoading(true);
       getOltOnuTypes(autofindOlt.id)
         .then(({ data }) => {
           const list: ZteOnuType[] = Array.isArray(data?.onu_types) ? data.onu_types : [];
           setOnuTypes(list);
+          setOnuTypesError(list.length === 0);
           // Auto-preenche SOMENTE se o modelo detectado for um tipo realmente registrado.
           const match = list.find((t) => t.onu_type.toLowerCase() === model.toLowerCase());
           if (match) setProvForm((f) => ({ ...f, onu_type: match.onu_type }));
         })
-        .catch(() => setOnuTypes([]));
+        .catch(() => {
+          setOnuTypes([]);
+          setOnuTypesError(true);
+        })
+        .finally(() => setOnuTypesLoading(false));
     }
     setProvisionOpen(true);
   };
@@ -620,7 +632,15 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
             {isZteOlt && (
               <div className="mb-4">
                 <label className="text-gray-500 block mb-1">Tipo de ONU (modelo) *</label>
-                {onuTypes.length > 0 ? (
+                {onuTypesLoading ? (
+                  // Login Telnet da ZTE demora ~60-90s; enquanto carrega NAO dizer "offline".
+                  <select
+                    disabled
+                    className="w-full border rounded px-2 py-1 dark:bg-[#0a0a0a] dark:border-gray-700 opacity-70"
+                  >
+                    <option>Carregando tipos da OLT... (pode levar ate ~90s)</option>
+                  </select>
+                ) : onuTypes.length > 0 ? (
                   // Select estrito: so tipos REGISTRADOS na OLT (show onu-type gpon).
                   // O modelo detectado do hardware (ex: 2F-FX1200) nao entra na lista, entao
                   // nao e selecionavel — evita o erro %Code 63904 (Not support this ONU).
