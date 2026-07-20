@@ -600,12 +600,15 @@ export class OnuService {
       throw new BadRequestException('ONU ID (ont_id) e obrigatorio para provisionamento ZTE');
     }
 
-    const lineprofile = String(resolvedOnuData.lineprofile || '').trim();
-    const srvprofile = String(resolvedOnuData.srvprofile || '').trim();
     const vlan = resolvedOnuData.vlan != null ? Number(resolvedOnuData.vlan) : null;
-    if (!lineprofile || !srvprofile || vlan == null || Number.isNaN(vlan)) {
+    if (vlan == null || Number.isNaN(vlan)) {
+      throw new BadRequestException('VLAN e obrigatoria para provisionamento ZTE.');
+    }
+
+    const pppoeLogin = String(contract?.pppoe_username || '').trim();
+    if (!pppoeLogin) {
       throw new BadRequestException(
-        'VLAN, Line Profile e Srv Profile sao obrigatorios para provisionamento ZTE.',
+        'Login PPPoE do contrato e obrigatorio para provisionamento ZTE (comando name na OLT).',
       );
     }
 
@@ -620,8 +623,7 @@ export class OnuService {
       onu_id: onuId,
       onu_type: onuType,
       serial_number: serial,
-      lineprofile,
-      srvprofile,
+      name: pppoeLogin,
       vlan,
     };
 
@@ -643,10 +645,10 @@ export class OnuService {
       slot,
       port: ponPort,
       ont_id: onuId,
-      lineprofile,
-      srvprofile,
+      lineprofile: '1G-PON',
+      srvprofile: null,
       vlan,
-      descricao: resolvedOnuData.descricao ? String(resolvedOnuData.descricao) : undefined,
+      descricao: pppoeLogin,
     });
 
     const newStatus = provisionSucceeded ? 'provisioned' : 'error';
@@ -685,8 +687,8 @@ export class OnuService {
         slot,
         port: ponPort,
         ont_id: onuId,
-        lineprofile,
-        srvprofile,
+        lineprofile: '1G-PON',
+        srvprofile: undefined,
         template_id: templateId,
         template_name: String(template.name || ''),
       });

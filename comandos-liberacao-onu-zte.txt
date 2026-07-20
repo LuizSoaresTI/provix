@@ -1,0 +1,86 @@
+=====================================================================
+ PROVIX - Comandos de liberacao (provisionamento) de ONU em OLT ZTE
+ OLT: ZTE C300/C600  |  Acesso: Telnet  |  Config validada em hardware
+=====================================================================
+
+Sequencia EXATA enviada pelo Provix (build_zte_provision_commands).
+Atualizado em 20/07/2026 conforme config validada por Luiz na ONU de teste.
+
+---------------------------------------------------------------------
+1) LIBERACAO (PROVISIONAMENTO) - modelo com placeholders
+---------------------------------------------------------------------
+terminal length 0
+configure terminal
+interface gpon-olt_1/{slot}/{pon_port}
+ onu {onu_id} type {onu_type} sn {serial}
+exit
+interface gpon-onu_1/{slot}/{pon_port}:{onu_id}
+ name {pppoe_login}
+ tcont 4 profile 1G-PON
+ gemport 1 tcont 4
+ service-port 1 vport 1 user-vlan {vlan} vlan {vlan}
+ pon-onu-mng gpon-onu_1/{slot}/{pon_port}:{onu_id}
+ service 1 gemport 1 vlan {vlan}
+exit
+exit
+end
+
+Legenda:
+  {slot}/{pon_port}  -> ex: 4/7  => gpon-olt_1/4/7
+  {onu_id}           -> ID livre na porta (ex: 1)
+  {onu_type}         -> tipo REGISTRADO (show onu-type gpon), ex: ZTE-F600
+  {serial}           -> ex: FHTT6A9DD578
+  {pppoe_login}      -> login PPPoE do contrato (comando "name" na OLT)
+  {vlan}             -> ex: 99
+
+NAO USA MAIS: lineprofile, srvprofile, traffic-limit downstream.
+
+---------------------------------------------------------------------
+2) EXEMPLO REAL (ONU de teste validada)
+---------------------------------------------------------------------
+terminal length 0
+configure terminal
+interface gpon-olt_1/4/7
+ onu 1 type ZTE-F600 sn FHTT6A9DD578
+exit
+interface gpon-onu_1/4/7:1
+ name TESTE
+ tcont 4 profile 1G-PON
+ gemport 1 tcont 4
+ service-port 1 vport 1 user-vlan 99 vlan 99
+ pon-onu-mng gpon-onu_1/4/7:1
+ service 1 gemport 1 vlan 99
+exit
+exit
+end
+
+(TESTE = login PPPoE do contrato no exemplo manual)
+
+---------------------------------------------------------------------
+3) REMOCAO
+---------------------------------------------------------------------
+terminal length 0
+configure terminal
+interface gpon-olt_1/{slot}/{pon_port}
+ no onu {onu_id}
+exit
+end
+
+---------------------------------------------------------------------
+4) CONSULTA DE SINAL / ESTADO
+---------------------------------------------------------------------
+show pon power olt-rx gpon-olt_1/{slot}/{pon_port}
+show pon power onu-rx gpon-olt_1/{slot}/{pon_port}
+show gpon onu state  gpon-olt_1/{slot}/{pon_port}
+
+ONU OK = Admin: enable | OMCC: enable | Phase: working
+
+---------------------------------------------------------------------
+5) AUXILIARES (somente leitura)
+---------------------------------------------------------------------
+show pon onu uncfg
+show onu-type gpon
+show gpon profile tcont
+show gpon profile traffic
+
+=====================================================================

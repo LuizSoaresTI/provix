@@ -132,7 +132,7 @@ export class OltTemplatesService {
     if (vendor === 'zte') {
       return {
         template_name: template.name,
-        script_preview: this.buildZtePreview(onuData),
+        script_preview: this.buildZtePreview(onuData, contract),
         variables_used: onuData,
       };
     }
@@ -166,26 +166,29 @@ export class OltTemplatesService {
   }
 
   // Espelha build_zte_provision_commands() do microservico Flask (olt-service/app.py).
-  private buildZtePreview(onu: Record<string, unknown>): string {
+  private buildZtePreview(onu: Record<string, unknown>, contract?: Record<string, unknown>): string {
     const slot = Number(onu.slot ?? 0);
     const ponPort = Number(onu.port ?? 0);
     const onuId = Number(onu.ont_id ?? 0);
     const onuType = String(onu.onu_type || '').trim() || '{onu_type}';
     const serial = String(onu.serial_number || onu.serial_display || '').trim() || '{serial}';
-    const lineprofile = String(onu.lineprofile || '').trim() || '{lineprofile}';
-    const srvprofile = String(onu.srvprofile || '').trim() || '{srvprofile}';
+    const name = String(contract?.pppoe_username || '').trim() || '{pppoe_login}';
     const vlan = onu.vlan != null && onu.vlan !== '' ? Number(onu.vlan) : '{vlan}';
+    const onuIf = `gpon-onu_1/${slot}/${ponPort}:${onuId}`;
 
     return [
       'configure terminal',
       `interface gpon-olt_1/${slot}/${ponPort}`,
       `onu ${onuId} type ${onuType} sn ${serial}`,
       'exit',
-      `interface gpon-onu_1/${slot}/${ponPort}:${onuId}`,
-      `tcont 1 profile ${lineprofile}`,
-      'gemport 1 tcont 1',
-      `gemport 1 traffic-limit downstream ${srvprofile}`,
+      `interface ${onuIf}`,
+      `name ${name}`,
+      'tcont 4 profile 1G-PON',
+      'gemport 1 tcont 4',
       `service-port 1 vport 1 user-vlan ${vlan} vlan ${vlan}`,
+      `pon-onu-mng ${onuIf}`,
+      `service 1 gemport 1 vlan ${vlan}`,
+      'exit',
       'exit',
       'end',
     ].join('\n');

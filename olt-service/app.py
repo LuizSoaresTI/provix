@@ -310,35 +310,52 @@ def validate_zte_onu_target(data: dict[str, Any]) -> dict[str, Any]:
 
 def validate_zte_base(data: dict[str, Any]) -> dict[str, Any]:
     target = validate_zte_onu_target(data)
-    required = ['onu_type', 'serial_number', 'lineprofile', 'srvprofile', 'vlan']
+    required = ['onu_type', 'serial_number', 'vlan']
     missing = [field for field in required if data.get(field) in (None, '')]
+    name = str(data.get('name') or data.get('pppoe_login') or '').strip()
+    if not name:
+        missing.append('name (pppoe_login)')
     if missing:
         raise ValueError(f'Campos obrigatorios ausentes: {", ".join(missing)}')
     return {
         **target,
         'onu_type': str(data['onu_type']).strip(),
         'serial_number': validate_zte_serial(data['serial_number']),
-        'lineprofile': str(data['lineprofile']).strip(),
-        'srvprofile': str(data['srvprofile']).strip(),
+        'name': name,
         'vlan': int(data['vlan']),
     }
+
+
+# Provisionamento ZTE validado em hardware (ONU teste FHTT6A9DD578, OLT_NATAL).
+ZTE_TCONT_ID = 4
+ZTE_TCONT_PROFILE = '1G-PON'
 
 
 def build_zte_provision_commands(data: dict[str, Any]) -> list[str]:
     slot = data['slot']
     pon_port = data['pon_port']
     onu_id = data['onu_id']
+    onu_if = f'gpon-onu_1/{slot}/{pon_port}:{onu_id}'
+    name = str(data.get('name') or data.get('pppoe_login') or '').strip()
+    vlan = data['vlan']
+    onu_if_cmds: list[str] = [f'interface {onu_if}']
+    if name:
+        onu_if_cmds.append(f'name {name}')
+    onu_if_cmds.extend([
+        f'tcont {ZTE_TCONT_ID} profile {ZTE_TCONT_PROFILE}',
+        f'gemport 1 tcont {ZTE_TCONT_ID}',
+        f'service-port 1 vport 1 user-vlan {vlan} vlan {vlan}',
+        f'pon-onu-mng {onu_if}',
+        f'service 1 gemport 1 vlan {vlan}',
+        'exit',
+        'exit',
+    ])
     return [
         'configure terminal',
         f'interface gpon-olt_1/{slot}/{pon_port}',
         f'onu {onu_id} type {data["onu_type"]} sn {data["serial_number"]}',
         'exit',
-        f'interface gpon-onu_1/{slot}/{pon_port}:{onu_id}',
-        f'tcont 1 profile {data["lineprofile"]}',
-        'gemport 1 tcont 1',
-        f'gemport 1 traffic-limit downstream {data["srvprofile"]}',
-        f'service-port 1 vport 1 user-vlan {data["vlan"]} vlan {data["vlan"]}',
-        'exit',
+        *onu_if_cmds,
         'end',
     ]
 
@@ -383,7 +400,10 @@ def run_zte_commands(
         for command in full_commands:
             start = len(session.output)
             session.write_line(command)
-            session._read_until(('(config-if)#', '(config)#', '#', '>'), 12.0)
+            session._read_until(
+                ('(gpon-onu-mng)#', '(config-if)#', '(config)#', '#', '>'),
+                12.0,
+            )
             segment = session.output[start:]
             error = _detect_zte_error(segment)
             if error:
