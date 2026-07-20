@@ -186,9 +186,9 @@ export class OltTemplatesService {
       'tcont 4 profile 1G-PON',
       'gemport 1 tcont 4',
       `service-port 1 vport 1 user-vlan ${vlan} vlan ${vlan}`,
+      'exit',
       `pon-onu-mng ${onuIf}`,
       `service 1 gemport 1 vlan ${vlan}`,
-      'exit',
       'exit',
       'end',
     ].join('\n');

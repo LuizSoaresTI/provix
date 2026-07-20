@@ -19,9 +19,9 @@ interface gpon-onu_1/{slot}/{pon_port}:{onu_id}
  tcont 4 profile 1G-PON
  gemport 1 tcont 4
  service-port 1 vport 1 user-vlan {vlan} vlan {vlan}
- pon-onu-mng gpon-onu_1/{slot}/{pon_port}:{onu_id}
- service 1 gemport 1 vlan {vlan}
 exit
+pon-onu-mng gpon-onu_1/{slot}/{pon_port}:{onu_id}
+service 1 gemport 1 vlan {vlan}
 exit
 end
 
@@ -48,9 +48,9 @@ interface gpon-onu_1/4/7:1
  tcont 4 profile 1G-PON
  gemport 1 tcont 4
  service-port 1 vport 1 user-vlan 99 vlan 99
- pon-onu-mng gpon-onu_1/4/7:1
- service 1 gemport 1 vlan 99
 exit
+pon-onu-mng gpon-onu_1/4/7:1
+service 1 gemport 1 vlan 99
 exit
 end
 

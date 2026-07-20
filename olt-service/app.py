@@ -338,24 +338,28 @@ def build_zte_provision_commands(data: dict[str, Any]) -> list[str]:
     onu_if = f'gpon-onu_1/{slot}/{pon_port}:{onu_id}'
     name = str(data.get('name') or data.get('pppoe_login') or '').strip()
     vlan = data['vlan']
-    onu_if_cmds: list[str] = [f'interface {onu_if}']
+    gpon_onu_cmds: list[str] = [f'interface {onu_if}']
     if name:
-        onu_if_cmds.append(f'name {name}')
-    onu_if_cmds.extend([
+        gpon_onu_cmds.append(f'name {name}')
+    gpon_onu_cmds.extend([
         f'tcont {ZTE_TCONT_ID} profile {ZTE_TCONT_PROFILE}',
         f'gemport 1 tcont {ZTE_TCONT_ID}',
         f'service-port 1 vport 1 user-vlan {vlan} vlan {vlan}',
+        'exit',
+    ])
+    # pon-onu-mng so aceita em (config)# — NAO dentro de interface gpon-onu (%Error 20200).
+    mng_cmds = [
         f'pon-onu-mng {onu_if}',
         f'service 1 gemport 1 vlan {vlan}',
         'exit',
-        'exit',
-    ])
+    ]
     return [
         'configure terminal',
         f'interface gpon-olt_1/{slot}/{pon_port}',
         f'onu {onu_id} type {data["onu_type"]} sn {data["serial_number"]}',
         'exit',
-        *onu_if_cmds,
+        *gpon_onu_cmds,
+        *mng_cmds,
         'end',
     ]
 
