@@ -201,7 +201,7 @@ def validate_parks_connection(data: dict[str, Any]) -> dict[str, Any]:
 
 
 def validate_2flex_connection(data: dict[str, Any]) -> dict[str, Any]:
-    """Validacao minima de conexao Telnet 2Flex (apenas test-connection por enquanto)."""
+    """Validacao minima de conexao Telnet 2Flex."""
     vendor = str(data.get('vendor', '')).strip().lower()
     if vendor != '2flex':
         raise ValueError('vendor deve ser "2flex" nesta rota')
@@ -216,19 +216,64 @@ def validate_2flex_connection(data: dict[str, Any]) -> dict[str, Any]:
         'port': int(data['port']),
         'username': str(data['username']).strip(),
         'password': str(data['password']),
+        'enable_password': str(data['enable_password']) if data.get('enable_password') not in (None, '') else None,
     }
 
 
-def test_2flex_connection(host: str, port: int, username: str, password: str) -> str:
-    """Login Telnet generico na 2Flex — sem comandos de provisionamento ainda."""
+def login_2flex(session: 'TelnetSession', username: str, password: str, enable_password: str | None = None) -> None:
+    """
+    Login 2Flex ALL-OS (homologado ao vivo).
+
+    Banner real usa 'Login Password:' (uma linha). Apos auth o prompt e '>' (usuario);
+    comandos de autofind exigem '#' (enable) — como na sessao manual do Luiz.
+    """
+    # Aceita 'Login Password:' / 'Login:' / 'Username:' etc.
+    session._read_until(
+        ('login password:', 'login:', 'username:', 'user name:', 'user:'),
+        12.0,
+    )
+    session.write_line(username)
+    session._read_until(('password:', 'senha:'), 10.0)
+    session.write_line(password)
+    before = session._consumed_upto
+    session._read_until(('#', '>'), 20.0)
+    auth_chunk = session.output[before:].lower()
+    if any(
+        token in auth_chunk
+        for token in (
+            'invalid password',
+            'login failed',
+            'authentication failed',
+            'access denied',
+            'incorrect password',
+            'login incorrect',
+        )
+    ):
+        raise TelnetError('Falha de autenticacao Telnet na OLT 2Flex')
+
+    # Sobe para enable (#) se ainda estiver em modo usuario (>)
+    tail = session.output[-120:]
+    if '#' not in tail and '>' in tail:
+        session.write_line('enable')
+        session._read_until(('#', 'password:', 'senha:', '>'), 10.0)
+        enable_tail = session.output[-200:].lower()
+        if 'password:' in enable_tail or 'senha:' in enable_tail:
+            session.write_line(enable_password or password)
+            session._read_until(('#', '>'), 10.0)
+        if '#' not in session.output[-120:]:
+            raise TelnetError(
+                'Prompt enable (#) nao detectado na OLT 2Flex apos "enable". '
+                'Verifique senha enable se houver.'
+            )
+
+
+def test_2flex_connection(host: str, port: int, username: str, password: str, enable_password: str | None = None) -> str:
+    """Login Telnet 2Flex + enable — confirma prompt #."""
     session = TelnetSession(host, port)
     try:
         logger.info('Test Telnet 2Flex host=%s port=%s user=%s', host, port, username)
         session.connect()
-        session.login(username, password)
-        # Confirma que chegou em prompt tipico apos auth.
-        if '#' not in session.output and '>' not in session.output:
-            raise TelnetError('Prompt Telnet (# ou >) nao detectado na OLT 2Flex apos login')
+        login_2flex(session, username, password, enable_password)
         try:
             session.write_line('exit')
         except TelnetError:
@@ -265,7 +310,6 @@ _2FLEX_FIELD_RE = re.compile(
 def _parse_2flex_autofind(segment: str) -> list[dict[str, str]]:
     """Parseia saida de `show onu gpon autofind all` (formato homologado ao vivo)."""
     onus: list[dict[str, str]] = []
-    # Divide por separadores ---- ou por inicio de Number:
     chunks = re.split(r'-{5,}|\n(?=Number\s*:)', segment, flags=re.IGNORECASE)
     for chunk in chunks:
         m = _2FLEX_AUTOFIND_BLOCK_RE.search(chunk)
@@ -297,29 +341,30 @@ def run_2flex_commands(
     password: str,
     commands: list[str],
     logout: bool = True,
+    enable_password: str | None = None,
 ) -> str:
-    """Executa comandos Telnet na 2Flex apos login (prompt # homologado)."""
+    """Executa comandos Telnet na 2Flex apos login+enable (prompt #)."""
     session = TelnetSession(host, port)
     try:
         logger.info('Telnet 2Flex host=%s port=%s user=%s', host, port, username)
         session.connect()
-        session.login(username, password)
-        if '#' not in session.output and '>' not in session.output:
-            raise TelnetError('Prompt Telnet (# ou >) nao detectado na OLT 2Flex apos login')
+        login_2flex(session, username, password, enable_password)
 
         for command in commands:
             start = len(session.output)
             session.write_line(command)
-            # Aguarda retorno ao prompt privilegiado (ou paginacao --More--).
-            session._read_until(('#', '>', '--More--', '---- More ----'), 30.0)
-            # Se paginou, envia espaco ate voltar ao prompt.
+            session._read_until(('#', '>', '--More--', '---- More ----'), 45.0)
             guard = 0
             while guard < 40 and (
                 '--More--' in session.output[start:] or '---- More ----' in session.output[start:]
             ):
-                session.write_line(' ')
+                if session.sock:
+                    session.sock.sendall(b' ')
                 session._read_until(('#', '>', '--More--', '---- More ----'), 10.0)
                 guard += 1
+            segment = session.output[start:]
+            if re.search(r'% Unknown command|Unrecognized command|Invalid input', segment, re.I):
+                raise TelnetError(f'Comando rejeitado pela OLT 2Flex: "{command}"')
 
         if logout:
             try:
@@ -341,6 +386,7 @@ def get_2flex_autofind_onus(conn: dict[str, Any]) -> dict[str, Any]:
         conn['username'],
         conn['password'],
         [cmd],
+        enable_password=conn.get('enable_password'),
     )
     segment = _extract_command_output(output, cmd) or output
     onus = _parse_2flex_autofind(segment)
@@ -1184,6 +1230,7 @@ def test_connection():
                 conn['port'],
                 conn['username'],
                 conn['password'],
+                conn.get('enable_password'),
             )
         else:
             raise ValueError(
