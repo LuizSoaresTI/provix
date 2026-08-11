@@ -11,6 +11,7 @@ import {
   Clock,
   AlertTriangle,
   AlertCircle,
+  XCircle,
   UserPlus,
   FilePlus,
   Calendar,
@@ -143,7 +144,7 @@ export default function ProviderDashboard() {
         />
       </div>
 
-      <div className="mb-4 grid grid-cols-1 gap-4 md:grid-cols-3">
+      <div className="mb-4 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <DashboardMetricCard
           label="Faturas Pendentes"
           value={m.pending_invoices ?? 0}
@@ -163,6 +164,16 @@ export default function ProviderDashboard() {
           icon={AlertTriangle}
           iconBg="#fef2f2"
           iconColor="#DC2626"
+        />
+        <DashboardMetricCard
+          label="Faturas Canceladas"
+          value={m.cancelled_invoices ?? 0}
+          subtext={`${fmtCurrency(m.cancelled_amount ?? 0)} cancelados`}
+          subtextColor="#6b7280"
+          barColor="#6b7280"
+          icon={XCircle}
+          iconBg="#f3f4f6"
+          iconColor="#6b7280"
         />
         <DashboardMetricCard
           label="Ocorrencias Abertas"

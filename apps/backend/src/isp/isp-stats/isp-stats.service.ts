@@ -24,8 +24,10 @@ export class IspStatsService {
       invoices: {
         pending: metrics.pending_invoices,
         overdue: metrics.overdue_invoices,
+        cancelled: metrics.cancelled_invoices,
         pendingAmount: metrics.pending_amount,
         overdueAmount: metrics.overdue_amount,
+        cancelledAmount: metrics.cancelled_amount,
       },
       tickets: { open: metrics.open_occurrences, inProgress: 0 },
     };
@@ -45,6 +47,8 @@ export class IspStatsService {
         (SELECT COALESCE(SUM(total), 0) FROM \`${schema}\`.\`invoices\` WHERE status = 'pending') AS pending_amount,
         (SELECT COUNT(*) FROM \`${schema}\`.\`invoices\` WHERE status = 'overdue') AS overdue_invoices,
         (SELECT COALESCE(SUM(total), 0) FROM \`${schema}\`.\`invoices\` WHERE status = 'overdue') AS overdue_amount,
+        (SELECT COUNT(*) FROM \`${schema}\`.\`invoices\` WHERE status = 'cancelled') AS cancelled_invoices,
+        (SELECT COALESCE(SUM(total), 0) FROM \`${schema}\`.\`invoices\` WHERE status = 'cancelled') AS cancelled_amount,
         (SELECT COALESCE(SUM(total), 0) FROM \`${schema}\`.\`invoices\`
           WHERE status = 'paid' AND paid_at IS NOT NULL
             AND MONTH(paid_at) = MONTH(NOW()) AND YEAR(paid_at) = YEAR(NOW())) AS monthly_revenue,
@@ -71,6 +75,8 @@ export class IspStatsService {
       pending_amount: +row.pending_amount || 0,
       overdue_invoices: +row.overdue_invoices || 0,
       overdue_amount: +row.overdue_amount || 0,
+      cancelled_invoices: +row.cancelled_invoices || 0,
+      cancelled_amount: +row.cancelled_amount || 0,
       monthly_revenue: +row.monthly_revenue || 0,
       payments_received: +row.payments_received || 0,
       open_occurrences: +row.open_occurrences || 0,
@@ -103,14 +109,25 @@ export class IspStatsService {
       SELECT
         n.id AS nas_id,
         n.name AS nas_name,
-        COUNT(DISTINCT ct.id) AS total_active,
-        COUNT(DISTINCT CASE WHEN ps_open.id IS NOT NULL THEN ct.id END) AS online
+        COUNT(DISTINCT CASE
+          WHEN ct.status = 'active'
+            AND ct.pppoe_username IS NOT NULL
+            AND TRIM(ct.pppoe_username) != ''
+          THEN ct.id
+        END) AS total_active,
+        COUNT(DISTINCT CASE
+          WHEN ct.status = 'active'
+            AND ct.pppoe_username IS NOT NULL
+            AND TRIM(ct.pppoe_username) != ''
+            AND ps_open.id IS NOT NULL
+          THEN ct.id
+        END) AS online,
+        COUNT(DISTINCT CASE WHEN ct.status = 'suspended' THEN ct.id END) AS suspended,
+        COUNT(DISTINCT CASE WHEN ct.status = 'cancelled' THEN ct.id END) AS cancelled
       FROM \`${schema}\`.\`nas\` n
       LEFT JOIN \`${schema}\`.\`contracts\` ct
         ON ct.nas_id = n.id
-        AND ct.status = 'active'
-        AND ct.pppoe_username IS NOT NULL
-        AND TRIM(ct.pppoe_username) != ''
+        AND ct.status IN ('active', 'suspended', 'cancelled')
       LEFT JOIN \`${schema}\`.\`pppoe_sessions\` ps_open
         ON ps_open.contract_id = ct.id
         AND ps_open.disconnected_at IS NULL
@@ -123,12 +140,16 @@ export class IspStatsService {
     const nas = rows.map((row: Record<string, unknown>) => {
       const totalActive = Number(row.total_active) || 0;
       const online = Number(row.online) || 0;
+      const suspended = Number(row.suspended) || 0;
+      const cancelled = Number(row.cancelled) || 0;
       return {
         nas_id: Number(row.nas_id),
         nas_name: String(row.nas_name || ''),
         total_active: totalActive,
         online,
         offline: Math.max(0, totalActive - online),
+        suspended,
+        cancelled,
       };
     });
 
@@ -137,8 +158,10 @@ export class IspStatsService {
         total_active: acc.total_active + item.total_active,
         online: acc.online + item.online,
         offline: acc.offline + item.offline,
+        suspended: acc.suspended + item.suspended,
+        cancelled: acc.cancelled + item.cancelled,
       }),
-      { total_active: 0, online: 0, offline: 0 },
+      { total_active: 0, online: 0, offline: 0, suspended: 0, cancelled: 0 },
     );
 
     return { nas, totals };

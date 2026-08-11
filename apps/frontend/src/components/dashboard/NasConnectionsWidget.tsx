@@ -11,11 +11,27 @@ type NasRow = {
   total_active: number;
   online: number;
   offline: number;
+  suspended: number;
+  cancelled: number;
 };
 
 type NasConnectionsData = {
   nas: NasRow[];
-  totals: { total_active: number; online: number; offline: number };
+  totals: {
+    total_active: number;
+    online: number;
+    offline: number;
+    suspended: number;
+    cancelled: number;
+  };
+};
+
+const emptyTotals = {
+  total_active: 0,
+  online: 0,
+  offline: 0,
+  suspended: 0,
+  cancelled: 0,
 };
 
 export function NasConnectionsWidget() {
@@ -29,7 +45,7 @@ export function NasConnectionsWidget() {
       .finally(() => setLoading(false));
   }, []);
 
-  const totals = data?.totals ?? { total_active: 0, online: 0, offline: 0 };
+  const totals = data?.totals ?? emptyTotals;
   const rows = data?.nas ?? [];
   const hasClients = totals.total_active > 0;
 
@@ -40,8 +56,11 @@ export function NasConnectionsWidget() {
           <Wifi size={16} className="text-[#F97316]" />
           Clientes por NAS
         </div>
-        <Link href="/relatorios/tecnico/clientes-conectados" className="provix-panel-link">
-          Ver conectados
+        <Link
+          href="/relatorios/tecnico/clientes-conectados"
+          className="provix-panel-link"
+        >
+          Ver relatorio
         </Link>
       </div>
 
@@ -53,7 +72,7 @@ export function NasConnectionsWidget() {
         <p className="py-4 text-center text-sm provix-label">Nenhum NAS ativo cadastrado</p>
       ) : (
         <>
-          <div className="mb-4 grid grid-cols-3 gap-3">
+          <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
             <div className="rounded-lg border border-border bg-muted/30 px-3 py-2 text-center">
               <div className="text-xs provix-label">Online</div>
               <div className="text-xl font-bold text-green-600">{totals.online}</div>
@@ -68,6 +87,14 @@ export function NasConnectionsWidget() {
                 {totals.total_active}
               </div>
             </div>
+            <div className="rounded-lg border border-border bg-muted/30 px-3 py-2 text-center">
+              <div className="text-xs provix-label">Suspensos</div>
+              <div className="text-xl font-bold text-[#F97316]">{totals.suspended}</div>
+            </div>
+            <div className="rounded-lg border border-border bg-muted/30 px-3 py-2 text-center">
+              <div className="text-xs provix-label">Cancelados</div>
+              <div className="text-xl font-bold text-muted-foreground">{totals.cancelled}</div>
+            </div>
           </div>
 
           <div className="space-y-2">
@@ -79,23 +106,25 @@ export function NasConnectionsWidget() {
                 <span className="font-medium truncate" style={{ color: 'var(--foreground)' }}>
                   {row.nas_name}
                 </span>
-                <div className="flex items-center gap-3 text-xs">
-                  <span className="text-green-600">
-                    {row.online} online
-                  </span>
-                  <span className="text-red-600">
-                    {row.offline} offline
-                  </span>
-                  {!hasClients && row.total_active === 0 && (
-                    <span className="provix-label">sem contratos</span>
-                  )}
+                <div className="flex flex-wrap items-center gap-3 text-xs">
+                  <span className="text-green-600">{row.online} online</span>
+                  <span className="text-red-600">{row.offline} offline</span>
+                  <span className="text-[#F97316]">{row.suspended} suspensos</span>
+                  <span className="text-muted-foreground">{row.cancelled} cancelados</span>
+                  {!hasClients &&
+                    row.total_active === 0 &&
+                    row.suspended === 0 &&
+                    row.cancelled === 0 && (
+                      <span className="provix-label">sem contratos</span>
+                    )}
                 </div>
               </div>
             ))}
           </div>
 
           <p className="mt-3 text-xs provix-label">
-            Baseado em sessoes PPPoE registradas no sistema. Online: sessao aberta no banco.
+            Ativos: contratos ativos com PPPoE. Online: sessao aberta no banco. Suspensos e
+            cancelados: contratos vinculados ao NAS.
           </p>
         </>
       )}
