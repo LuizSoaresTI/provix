@@ -238,6 +238,115 @@ def test_2flex_connection(host: str, port: int, username: str, password: str) ->
         session.close()
 
 
+# ---------------------------------------------------------------------------
+# 2Flex — autofind (homologado ao vivo em OLT-2FLEX-RIO-DO-FOGO)
+# Comando: show onu gpon autofind all
+# ---------------------------------------------------------------------------
+
+# Bloco tipico (saida real):
+# Number              : 1
+# S/P                 : 0/1
+# Onu SN              : NV21B2C1C654
+# VenderID            : NV21
+# Onu EquipmentID     : MONUH113
+_2FLEX_AUTOFIND_BLOCK_RE = re.compile(
+    r'Number\s*:\s*(?P<number>\d+)\s*'
+    r'S/P\s*:\s*(?P<sp>\d+\s*/\s*\d+)\s*'
+    r'Onu\s+SN\s*:\s*(?P<sn>\S+)',
+    re.IGNORECASE,
+)
+_2FLEX_FIELD_RE = re.compile(
+    r'^(?P<key>VenderID|VendorID|Onu\s+EquipmentID|Onu\s+Equipment\s+ID|'
+    r'Onu\s+Version|Onu\s+SoftwareVersion|Onu\s+autofind\s+time)\s*:\s*(?P<val>.*?)\s*$',
+    re.IGNORECASE | re.MULTILINE,
+)
+
+
+def _parse_2flex_autofind(segment: str) -> list[dict[str, str]]:
+    """Parseia saida de `show onu gpon autofind all` (formato homologado ao vivo)."""
+    onus: list[dict[str, str]] = []
+    # Divide por separadores ---- ou por inicio de Number:
+    chunks = re.split(r'-{5,}|\n(?=Number\s*:)', segment, flags=re.IGNORECASE)
+    for chunk in chunks:
+        m = _2FLEX_AUTOFIND_BLOCK_RE.search(chunk)
+        if not m:
+            continue
+        sp = re.sub(r'\s+', '', m.group('sp'))
+        fields: dict[str, str] = {
+            'number': m.group('number').strip(),
+            'oltIndex': sp,
+            'sn': m.group('sn').strip(),
+            'model': '',
+            'vendor_id': '',
+        }
+        for fm in _2FLEX_FIELD_RE.finditer(chunk):
+            key = re.sub(r'\s+', ' ', fm.group('key')).strip().lower()
+            val = fm.group('val').strip()
+            if key in ('venderid', 'vendorid'):
+                fields['vendor_id'] = val
+            elif 'equipment' in key:
+                fields['model'] = val
+        onus.append(fields)
+    return onus
+
+
+def run_2flex_commands(
+    host: str,
+    port: int,
+    username: str,
+    password: str,
+    commands: list[str],
+    logout: bool = True,
+) -> str:
+    """Executa comandos Telnet na 2Flex apos login (prompt # homologado)."""
+    session = TelnetSession(host, port)
+    try:
+        logger.info('Telnet 2Flex host=%s port=%s user=%s', host, port, username)
+        session.connect()
+        session.login(username, password)
+        if '#' not in session.output and '>' not in session.output:
+            raise TelnetError('Prompt Telnet (# ou >) nao detectado na OLT 2Flex apos login')
+
+        for command in commands:
+            start = len(session.output)
+            session.write_line(command)
+            # Aguarda retorno ao prompt privilegiado (ou paginacao --More--).
+            session._read_until(('#', '>', '--More--', '---- More ----'), 30.0)
+            # Se paginou, envia espaco ate voltar ao prompt.
+            guard = 0
+            while guard < 40 and (
+                '--More--' in session.output[start:] or '---- More ----' in session.output[start:]
+            ):
+                session.write_line(' ')
+                session._read_until(('#', '>', '--More--', '---- More ----'), 10.0)
+                guard += 1
+
+        if logout:
+            try:
+                session.write_line('exit')
+                session._read_until(('#', '>'), 4.0)
+            except TelnetError:
+                pass
+        return session.output
+    finally:
+        session.close()
+
+
+def get_2flex_autofind_onus(conn: dict[str, Any]) -> dict[str, Any]:
+    """Lista ONUs no indice auto-find da 2Flex (equivalente ao uncfg ZTE)."""
+    cmd = 'show onu gpon autofind all'
+    output = run_2flex_commands(
+        conn['host'],
+        int(conn['port']),
+        conn['username'],
+        conn['password'],
+        [cmd],
+    )
+    segment = _extract_command_output(output, cmd) or output
+    onus = _parse_2flex_autofind(segment)
+    return {'onus': onus, 'output': output}
+
+
 def test_parks_connection(host: str, port: int, username: str, password: str) -> str:
     session = TelnetSession(host, port)
     try:
@@ -1211,13 +1320,17 @@ def uncfg_onus():
     try:
         payload = require_json()
         vendor = str(payload.get('vendor', '')).strip().lower()
-        if vendor != 'zte':
+        if vendor == 'zte':
+            conn = validate_zte_connection(payload)
+            result = get_zte_uncfg_onus(conn)
+        elif vendor == '2flex':
+            conn = validate_2flex_connection(payload)
+            result = get_2flex_autofind_onus(conn)
+        else:
             return jsonify({
                 'success': False,
                 'error': f'/uncfg-onus nao implementado para vendor "{vendor}"',
             }), 400
-        conn = validate_zte_connection(payload)
-        result = get_zte_uncfg_onus(conn)
         return jsonify({'success': True, 'error': None, **result})
     except ValueError as exc:
         logger.warning('uncfg-onus rejeitado: %s', exc)

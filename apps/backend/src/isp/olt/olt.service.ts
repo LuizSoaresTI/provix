@@ -205,14 +205,8 @@ export class OltService {
       return this.getZteAutofindOnus(oltId, olt);
     }
 
-    // 2Flex: Telnet ok no test-connection, mas autofind/provisionamento ainda
-    // aguardam reconhecimento CLI + ONU de teste. Nao cair no SSH Huawei.
     if ((olt.vendor || 'huawei') === '2flex') {
-      throw new BadRequestException(
-        'Busca de ONUs (autofind) ainda nao implementada para OLT 2Flex. ' +
-          'O teste de conexao Telnet ja funciona; liberacao/provisionamento ' +
-          'sera homologado apos reconhecimento da CLI com ONU de teste.',
-      );
+      return this.get2flexAutofindOnus(oltId, olt);
     }
 
     const result = await this.sshExecutor.executeScript(
@@ -311,6 +305,62 @@ export class OltService {
         equipment_id: item.model || null, // modelo detectado pela OLT
         autofind_time: null,
         status: 'uncfg',
+      };
+    });
+
+    return {
+      olt_id: oltId,
+      olt_name: olt.name,
+      onus,
+      total: onus.length,
+    };
+  }
+
+  private async get2flexAutofindOnus(oltId: number, olt: Record<string, unknown>) {
+    const payload = {
+      vendor: '2flex',
+      host: olt.ip_address,
+      port: olt.ssh_port || 23,
+      username: olt.username,
+      password: olt.password,
+    };
+
+    let serviceResult: {
+      success?: boolean;
+      onus?: {
+        oltIndex?: string;
+        model?: string;
+        sn?: string;
+        vendor_id?: string;
+        number?: string;
+      }[];
+      error?: string;
+    };
+    try {
+      serviceResult = await this.postOltService('/uncfg-onus', payload, 150000);
+    } catch (error: any) {
+      throw new BadRequestException(
+        `Erro ao buscar ONUs 2Flex: ${error?.message || 'falha de comunicacao com o microservico'}`,
+      );
+    }
+
+    const onus = (serviceResult.onus || []).map((item) => {
+      // S/P 2Flex: "0/1" -> slot 0, port 1
+      const sp = String(item.oltIndex || '').replace(/\s+/g, '');
+      const parts = sp.split('/');
+      const slot = parts[0] || '0';
+      const port = parts[1] || '0';
+      return {
+        serial_number: String(item.sn || '').trim(),
+        serial_display: String(item.sn || '').trim(),
+        fsp: sp,
+        slot,
+        port,
+        ont_id: null,
+        vendor_id: item.vendor_id || null,
+        equipment_id: item.model || null,
+        autofind_time: null,
+        status: 'autofind',
       };
     });
 
