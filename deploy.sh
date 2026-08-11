@@ -89,12 +89,14 @@ deploy_backend() {
 }
 
 deploy_frontend() {
-  echo "→ [FRONTEND] Limpando build anterior..."
   cd "$FRONTEND_DIR"
-  rm -rf .next
 
   echo "→ [FRONTEND] Instalando dependências..."
   npm install --legacy-peer-deps
+
+  # Build em diretório temporário — o .next anterior continua servindo chunks até o swap
+  BUILD_DIR=".next-build-$$"
+  rm -rf "$BUILD_DIR"
 
   echo "→ [FRONTEND] Buildando..."
 
@@ -119,7 +121,19 @@ deploy_frontend() {
 
   echo "OK: NEXT_PUBLIC_API_URL validado: $CURRENT_URL"
 
-  npm run build
+  if ! NEXT_DIST_DIR="$BUILD_DIR" npm run build; then
+    rm -rf "$BUILD_DIR"
+    echo "ERRO: build do frontend falhou"
+    exit 1
+  fi
+
+  echo "→ [FRONTEND] Ativando novo build..."
+  rm -rf .next.old 2>/dev/null || true
+  if [ -d .next ]; then
+    mv .next .next.old
+  fi
+  mv "$BUILD_DIR" .next
+  rm -rf .next.old
 
   echo "→ [FRONTEND] Reiniciando PM2..."
   pm2 restart provix-frontend
