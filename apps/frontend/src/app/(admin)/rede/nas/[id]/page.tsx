@@ -1,8 +1,8 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
-import { Wifi, RefreshCw } from 'lucide-react';
-import { getNas, testNasConnection, syncNasPlans, syncNasProfiles, getNasSessions } from '@/lib/network-api';
+import { Wifi, RefreshCw, Pencil, Trash2 } from 'lucide-react';
+import { getNas, testNasConnection, syncNasPlans, syncNasProfiles, getNasSessions, deleteNas } from '@/lib/network-api';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import { VpnConnectivitySection } from '@/components/rede/VpnConnectivitySection';
 import NasFixedIpPoolCard from '@/components/rede/NasFixedIpPoolCard';
@@ -55,6 +55,16 @@ export default function NasDetailPage() {
     catch { setSessions([]); }
   };
 
+  const handleDelete = async () => {
+    if (!confirm(`Excluir o NAS "${nas.name}"?\n\nEsta ação não pode ser desfeita.`)) return;
+    try {
+      await deleteNas(id as string);
+      router.push('/rede/nas');
+    } catch (e: any) {
+      alert(e.response?.data?.message || 'Erro ao excluir NAS');
+    }
+  };
+
   if (!nas) return <div className="flex justify-center py-12">
     <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
   </div>;
@@ -72,6 +82,8 @@ export default function NasDetailPage() {
             <button onClick={handleSync} className="flex items-center gap-2 px-3 py-2 border border-gray-200 dark:border-gray-700 rounded-lg text-sm hover:bg-gray-50 dark:hover:bg-gray-800"><RefreshCw size={14} />Sincronizar planos</button>
             <button onClick={handleSyncProfiles} className="flex items-center gap-2 px-3 py-2 border border-orange-500 text-orange-600 rounded-lg text-sm hover:bg-orange-50 dark:hover:bg-orange-900/20"><RefreshCw size={14} />Sincronizar perfis Mikrotik</button>
           </>}
+          <button onClick={() => router.push(`/rede/nas/${id}/editar`)} className="flex items-center gap-2 px-3 py-2 border border-gray-200 dark:border-gray-700 rounded-lg text-sm hover:bg-gray-50 dark:hover:bg-gray-800"><Pencil size={14} />Editar</button>
+          <button onClick={handleDelete} className="flex items-center gap-2 px-3 py-2 border border-red-200 text-red-600 hover:bg-red-50 dark:border-red-900 dark:hover:bg-red-950/40 rounded-lg text-sm"><Trash2 size={14} />Excluir</button>
           <button onClick={() => router.push('/rede/nas')} className="px-3 py-2 border border-gray-200 dark:border-gray-700 rounded-lg text-sm hover:bg-gray-50 dark:hover:bg-gray-800">Voltar</button>
         </div>
       </div>

@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Patch, Param, Body, UseGuards } from '@nestjs/common';
+import { Controller, Get, Post, Patch, Delete, Param, Body, UseGuards } from '@nestjs/common';
 import { NasService } from './nas.service';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { ProviderSlug } from '../../common/decorators/provider-slug.decorator';
@@ -34,6 +34,9 @@ export class NasController {
 
   @Patch(':id')
   update(@ProviderSlug() slug: string, @Param('id') id: string, @Body() dto: UpdateNasDto) { return this.service.update(slug, id, dto); }
+
+  @Delete(':id')
+  remove(@ProviderSlug() slug: string, @Param('id') id: string) { return this.service.remove(slug, id); }
 
   @Patch(':id/toggle')
   toggle(@ProviderSlug() slug: string, @Param('id') id: string) { return this.service.toggleStatus(slug, id); }

@@ -110,6 +110,29 @@ export class NasService {
     return this.findOne(providerSlug, id);
   }
 
+  async remove(providerSlug: string, id: string) {
+    const schema = `provix_isp_${providerSlug}`;
+    await this.findOne(providerSlug, id);
+
+    const [active] = await this.dataSource.query(
+      `SELECT COUNT(*) as total FROM \`${schema}\`.\`contracts\`
+       WHERE nas_id = ? AND status IN ('active', 'suspended')`,
+      [id],
+    );
+    if (Number(active?.total || 0) > 0) {
+      throw new BadRequestException(
+        `Não é possível excluir: existem ${active.total} contrato(s) ativo(s)/suspenso(s) vinculados a este NAS. Reatribua os contratos antes.`,
+      );
+    }
+
+    await this.dataSource.query(
+      `UPDATE \`${schema}\`.\`contracts\` SET nas_id = NULL WHERE nas_id = ?`,
+      [id],
+    );
+    await this.dataSource.query(`DELETE FROM \`${schema}\`.\`nas\` WHERE id = ?`, [id]);
+    return { message: 'NAS excluído com sucesso' };
+  }
+
   private async getUsedFixedIpsOnNas(
     providerSlug: string,
     nasId: number | string,

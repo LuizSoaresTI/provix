@@ -1,8 +1,8 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Plus, Server, RefreshCw, Wifi } from 'lucide-react';
-import { getNasList, testNasConnection, syncNasPlans } from '@/lib/network-api';
+import { Plus, Server, RefreshCw, Wifi, Pencil, Trash2 } from 'lucide-react';
+import { getNasList, testNasConnection, syncNasPlans, deleteNas } from '@/lib/network-api';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 
 const typeLabels: Record<string, string> = { mikrotik_api: 'Mikrotik API', mikrotik_radius: 'Mikrotik RADIUS', huawei: 'Huawei', cisco: 'Cisco', juniper: 'Juniper' };
@@ -11,12 +11,26 @@ export default function NasListPage() {
   const router = useRouter();
   const [nasList, setNasList] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const fetch = () => { setLoading(true); getNasList().then(r => setNasList(r.data)).catch(() => {}).finally(() => setLoading(false)); };
   useEffect(fetch, []);
 
   const handleTest = async (id: string) => { const r = await testNasConnection(id); alert(r.data.success ? `✅ ${r.data.message} — ${r.data.identity}` : `❌ ${r.data.message}`); fetch(); };
   const handleSync = async (id: string) => { const r = await syncNasPlans(id); alert(`${r.data.synced} plano(s) sincronizado(s)`); fetch(); };
+
+  const handleDelete = async (nas: { id: string; name: string }) => {
+    if (!confirm(`Excluir o NAS "${nas.name}"?\n\nEsta ação não pode ser desfeita.`)) return;
+    setDeletingId(nas.id);
+    try {
+      await deleteNas(nas.id);
+      fetch();
+    } catch (err: any) {
+      alert(err.response?.data?.message || 'Erro ao excluir NAS');
+    } finally {
+      setDeletingId(null);
+    }
+  };
 
   return (
     <div>
@@ -47,6 +61,8 @@ export default function NasListPage() {
                 <td className="p-3 flex gap-1">
                   {nas.type === 'mikrotik_api' && <button onClick={() => handleTest(nas.id)} className="p-1 hover:bg-gray-100 dark:hover:bg-gray-700 rounded" title="Testar"><Wifi size={14} /></button>}
                   {nas.type === 'mikrotik_api' && <button onClick={() => handleSync(nas.id)} className="p-1 hover:bg-gray-100 dark:hover:bg-gray-700 rounded" title="Sincronizar"><RefreshCw size={14} /></button>}
+                  <button onClick={() => router.push(`/rede/nas/${nas.id}/editar`)} className="p-1 hover:bg-gray-100 dark:hover:bg-gray-700 rounded" title="Editar"><Pencil size={14} /></button>
+                  <button onClick={() => handleDelete(nas)} disabled={deletingId === nas.id} className="p-1 hover:bg-red-50 dark:hover:bg-red-950/40 text-red-600 rounded disabled:opacity-50" title="Excluir"><Trash2 size={14} /></button>
                 </td>
               </tr>
             ))}

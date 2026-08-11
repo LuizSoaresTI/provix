@@ -21,6 +21,7 @@ export type UpdateNasPayload = {
 };
 
 export const updateNas = (id: string, data: UpdateNasPayload) => api.patch(`/isp/nas/${id}`, data);
+export const deleteNas = (id: string) => api.delete(`/isp/nas/${id}`);
 export const toggleNas = (id: string) => api.patch(`/isp/nas/${id}/toggle`);
 export const testNasConnection = (id: string) => api.post(`/isp/nas/${id}/test`);
 export const syncNasPlans = (id: string) => api.post(`/isp/nas/${id}/sync-plans`);
