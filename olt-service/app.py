@@ -224,17 +224,26 @@ def login_2flex(session: 'TelnetSession', username: str, password: str, enable_p
     """
     Login 2Flex ALL-OS (homologado ao vivo).
 
-    Banner real usa 'Login Password:' (uma linha). Apos auth o prompt e '>' (usuario);
-    comandos de autofind exigem '#' (enable) — como na sessao manual do Luiz.
+    Banner real: 'Login Password:' — um unico prompt de senha (nao Login:/Password: separados).
+    Apos auth o prompt e '>' (usuario). Autofind exige '#' via:
+      enable
+      Enable Password: <senha>
     """
-    # Aceita 'Login Password:' / 'Login:' / 'Username:' etc.
     session._read_until(
-        ('login password:', 'login:', 'username:', 'user name:', 'user:'),
+        ('login password:', 'password:', 'login:', 'username:', 'user name:', 'user:'),
         12.0,
     )
-    session.write_line(username)
-    session._read_until(('password:', 'senha:'), 10.0)
-    session.write_line(password)
+    # Em 'Login Password:' enviamos a senha. Se o prompt for username separado, username vai primeiro.
+    prompt_tail = session.output[-80:].lower()
+    if 'login password:' in prompt_tail or (
+        'password:' in prompt_tail and 'username:' not in prompt_tail and 'login:' not in prompt_tail.replace('login password:', '')
+    ):
+        session.write_line(password)
+    else:
+        session.write_line(username)
+        session._read_until(('password:', 'senha:', 'login password:'), 10.0)
+        session.write_line(password)
+
     before = session._consumed_upto
     session._read_until(('#', '>'), 20.0)
     auth_chunk = session.output[before:].lower()
@@ -247,23 +256,24 @@ def login_2flex(session: 'TelnetSession', username: str, password: str, enable_p
             'access denied',
             'incorrect password',
             'login incorrect',
+            'bad password',
         )
     ):
         raise TelnetError('Falha de autenticacao Telnet na OLT 2Flex')
 
-    # Sobe para enable (#) se ainda estiver em modo usuario (>)
+    # Sobe para enable (#)
     tail = session.output[-120:]
     if '#' not in tail and '>' in tail:
         session.write_line('enable')
-        session._read_until(('#', 'password:', 'senha:', '>'), 10.0)
-        enable_tail = session.output[-200:].lower()
-        if 'password:' in enable_tail or 'senha:' in enable_tail:
+        session._read_until(('enable password:', 'password:', 'senha:', '#'), 10.0)
+        enable_tail = session.output[-220:].lower()
+        if 'password:' in enable_tail and '#' not in session.output[-40:]:
             session.write_line(enable_password or password)
             session._read_until(('#', '>'), 10.0)
         if '#' not in session.output[-120:]:
             raise TelnetError(
                 'Prompt enable (#) nao detectado na OLT 2Flex apos "enable". '
-                'Verifique senha enable se houver.'
+                'Verifique a senha enable no cadastro da OLT.'
             )
 
 

@@ -324,6 +324,7 @@ export class OltService {
       port: olt.ssh_port || 23,
       username: olt.username,
       password: olt.password,
+      enable_password: olt.enable_password || undefined,
     };
 
     let serviceResult: {
