@@ -205,6 +205,16 @@ export class OltService {
       return this.getZteAutofindOnus(oltId, olt);
     }
 
+    // 2Flex: Telnet ok no test-connection, mas autofind/provisionamento ainda
+    // aguardam reconhecimento CLI + ONU de teste. Nao cair no SSH Huawei.
+    if ((olt.vendor || 'huawei') === '2flex') {
+      throw new BadRequestException(
+        'Busca de ONUs (autofind) ainda nao implementada para OLT 2Flex. ' +
+          'O teste de conexao Telnet ja funciona; liberacao/provisionamento ' +
+          'sera homologado apos reconhecimento da CLI com ONU de teste.',
+      );
+    }
+
     const result = await this.sshExecutor.executeScript(
       olt.ip_address,
       olt.ssh_port,
