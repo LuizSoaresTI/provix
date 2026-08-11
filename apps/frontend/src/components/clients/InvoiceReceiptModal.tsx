@@ -47,8 +47,15 @@ export function InvoiceReceiptModal({ data, onClose }: Props) {
   const formatMoney = (v: number) =>
     `R$ ${parseFloat(String(v)).toFixed(2).replace('.', ',')}`;
 
+  const paymentMethodLabels: Record<string, string> = {
+    pix: 'PIX',
+    dinheiro: 'Dinheiro/Loja',
+    cartao: 'Cartao',
+    boleto: 'Boleto Bancario',
+  };
   const paymentMethodLabel =
-    data.payment_method === 'pix' ? 'PIX' : 'Boleto Bancario';
+    paymentMethodLabels[String(data.payment_method || '').toLowerCase()] ||
+    (data.payment_method ? String(data.payment_method) : '—');
 
   const logoUrl = data.provider_logo
     ? String(data.provider_logo).startsWith('http')
@@ -57,7 +64,7 @@ export function InvoiceReceiptModal({ data, onClose }: Props) {
     : '';
 
   const paymentRows = [
-    { label: 'Fatura', value: `#${String(data.invoice_id).slice(0, 8)}` },
+    { label: 'Fatura', value: String(data.invoice_id).slice(0, 8) },
     { label: 'Status', value: 'PAGO', highlight: true },
     { label: 'Valor pago', value: formatMoney(data.amount), big: true },
     { label: 'Vencimento', value: formatDate(data.due_date) },
@@ -70,7 +77,7 @@ export function InvoiceReceiptModal({ data, onClose }: Props) {
     { label: 'Cliente', value: data.client_name },
     { label: 'CPF/CNPJ', value: data.client_document || '—' },
     { label: 'Plano', value: data.plan_name },
-    { label: 'Contrato', value: `#${String(data.contract_id).slice(0, 8)}` },
+    { label: 'Contrato', value: String(data.contract_id).slice(0, 8) },
   ];
 
   return (
