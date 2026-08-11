@@ -38,7 +38,7 @@ export default function ClientStockTab({
   const [loading, setLoading] = useState(true);
 
   const contractLabel = (contract: ContractOption) => {
-    const parts = [`#${contract.id}`];
+    const parts = [String(contract.id)];
     if (contract.plan_name) parts.push(contract.plan_name);
     if (contract.pppoe_username) parts.push(contract.pppoe_username);
     return parts.join(' — ');

@@ -1,7 +1,7 @@
 'use client';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
-import { Info, Loader2 } from 'lucide-react';
+import { Info, Loader2, Search, X } from 'lucide-react';
 import { generateInvoice, generateBatch } from '@/lib/invoices-api';
 import { getContracts } from '@/lib/isp-api';
 import { GATEWAY_TYPE_LABELS, type GatewayAccountType } from '@/lib/gateway-accounts';
@@ -11,18 +11,20 @@ const fmtContractGateway = (gateway?: string | null) => {
   return GATEWAY_TYPE_LABELS[gateway as GatewayAccountType] || gateway.toUpperCase();
 };
 
-const fmtContractOption = (c: {
+type ContractOption = {
   id: number | string;
   client_name?: string;
   plan_name?: string;
   price?: number | string;
   gateway?: string | null;
-}) =>
+  cpf_cnpj?: string;
+};
+
+const fmtContractOption = (c: ContractOption) =>
   `#${c.id} — ${c.client_name || 'Cliente'} — ${c.plan_name || 'Plano'} — R$ ${c.price} — ${fmtContractGateway(c.gateway)}`;
 
 export default function GerarFaturaPage() {
   const router = useRouter();
-  const [contracts, setContracts] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
   const [mode, setMode] = useState<'individual' | 'batch'>('individual');
   const [form, setForm] = useState({ contractId: '', referenceMonth: '', discount: 0, notes: '' });
@@ -32,10 +34,75 @@ export default function GerarFaturaPage() {
   const [batchMonth, setBatchMonth] = useState('');
   const [result, setResult] = useState<any>(null);
 
-  useEffect(() => { getContracts({ status: 'active', limit: 200 }).then(r => setContracts(r.data.data)).catch(() => {}); }, []);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchResults, setSearchResults] = useState<ContractOption[]>([]);
+  const [searchLoading, setSearchLoading] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [selectedContract, setSelectedContract] = useState<ContractOption | null>(null);
+  const debounceRef = useRef<ReturnType<typeof setTimeout>>();
+  const searchBoxRef = useRef<HTMLDivElement>(null);
+
+  const runSearch = useCallback((value: string) => {
+    setSearchQuery(value);
+    clearTimeout(debounceRef.current);
+
+    if (value.trim().length < 2) {
+      setSearchResults([]);
+      setSearchLoading(false);
+      setSearchOpen(value.trim().length > 0);
+      return;
+    }
+
+    setSearchLoading(true);
+    setSearchOpen(true);
+    debounceRef.current = setTimeout(async () => {
+      try {
+        const { data } = await getContracts({
+          status: 'active',
+          search: value.trim(),
+          limit: 20,
+        });
+        setSearchResults(data?.data || []);
+      } catch {
+        setSearchResults([]);
+      } finally {
+        setSearchLoading(false);
+      }
+    }, 300);
+  }, []);
+
+  useEffect(() => {
+    const onClickOutside = (e: MouseEvent) => {
+      if (searchBoxRef.current && !searchBoxRef.current.contains(e.target as Node)) {
+        setSearchOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onClickOutside);
+    return () => document.removeEventListener('mousedown', onClickOutside);
+  }, []);
+
+  const selectContract = (c: ContractOption) => {
+    setSelectedContract(c);
+    setForm((prev) => ({ ...prev, contractId: String(c.id) }));
+    setSearchQuery('');
+    setSearchResults([]);
+    setSearchOpen(false);
+  };
+
+  const clearContract = () => {
+    setSelectedContract(null);
+    setForm((prev) => ({ ...prev, contractId: '' }));
+    setSearchQuery('');
+    setSearchResults([]);
+  };
 
   const handleGenerate = async (e: React.FormEvent) => {
     e.preventDefault();
+
+    if (!form.contractId) {
+      alert('Selecione um contrato pela busca de cliente.');
+      return;
+    }
 
     if (manualBilling) {
       const amountValue = Number(manualAmount);
@@ -87,26 +154,84 @@ export default function GerarFaturaPage() {
 
       {mode === 'individual' ? (
         <form onSubmit={handleGenerate} className="max-w-xl space-y-4">
-          <div><label className="block text-sm font-medium mb-1">Contrato *</label>
-            <select required value={form.contractId} onChange={e => setForm({...form, contractId: e.target.value})} className="w-full px-3 py-2 rounded-md border border-border bg-background text-sm">
-              <option value="">Selecione...</option>
-              {contracts.map(c => <option key={c.id} value={c.id}>{fmtContractOption(c)}</option>)}
-            </select>
-            {form.contractId && (() => {
-              const selected = contracts.find((c) => String(c.id) === String(form.contractId));
-              if (!selected?.gateway) return null;
-              return (
-                <p className="mt-1 text-xs text-gray-500">
-                  Portador deste contrato: <strong>{fmtContractGateway(selected.gateway)}</strong>
-                  {selected.gateway === 'internal' && manualBilling && (
-                    <span className="text-amber-600 dark:text-amber-400">
-                      {' '}
-                      — boleto avulso bancario (Sicoob/Efi/Asaas) exige contrato com portador bancario, nao Cobranca Interna.
-                    </span>
+          <div ref={searchBoxRef} className="relative">
+            <label className="block text-sm font-medium mb-1">Cliente / Contrato *</label>
+
+            {selectedContract ? (
+              <div className="flex items-start gap-2 rounded-md border border-border bg-background px-3 py-2 text-sm">
+                <div className="flex-1 min-w-0">
+                  <p className="font-medium truncate">{selectedContract.client_name || 'Cliente'}</p>
+                  <p className="text-xs text-gray-500 mt-0.5 break-words">{fmtContractOption(selectedContract)}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={clearContract}
+                  className="p-1 rounded hover:bg-accent text-gray-500 shrink-0"
+                  title="Trocar cliente"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+            ) : (
+              <>
+                <div className="relative">
+                  <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => runSearch(e.target.value)}
+                    onFocus={() => {
+                      if (searchQuery.trim().length >= 2 || searchResults.length > 0) setSearchOpen(true);
+                    }}
+                    placeholder="Buscar por nome, CPF/CNPJ ou N do contrato..."
+                    className="w-full pl-9 pr-3 py-2 rounded-md border border-border bg-background text-sm"
+                    autoComplete="off"
+                  />
+                  {searchLoading && (
+                    <Loader2 size={14} className="absolute right-3 top-1/2 -translate-y-1/2 animate-spin text-gray-400" />
                   )}
-                </p>
-              );
-            })()}
+                </div>
+                {searchOpen && (
+                  <div className="absolute z-20 mt-1 w-full max-h-64 overflow-y-auto rounded-md border border-border bg-white dark:bg-[#111111] shadow-lg">
+                    {searchQuery.trim().length < 2 ? (
+                      <p className="px-3 py-2 text-xs text-gray-500">Digite ao menos 2 caracteres</p>
+                    ) : searchLoading ? (
+                      <p className="px-3 py-2 text-xs text-gray-500">Buscando...</p>
+                    ) : searchResults.length === 0 ? (
+                      <p className="px-3 py-2 text-xs text-gray-500">Nenhum contrato ativo encontrado</p>
+                    ) : (
+                      searchResults.map((c) => (
+                        <button
+                          key={c.id}
+                          type="button"
+                          onClick={() => selectContract(c)}
+                          className="w-full text-left px-3 py-2 text-sm hover:bg-gray-50 dark:hover:bg-gray-800/60 border-b border-gray-100 dark:border-gray-800 last:border-0"
+                        >
+                          <span className="font-medium">{c.client_name || 'Cliente'}</span>
+                          <span className="block text-xs text-gray-500 mt-0.5">
+                            #{c.id} — {c.plan_name || 'Plano'} — R$ {c.price} — {fmtContractGateway(c.gateway)}
+                          </span>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                )}
+              </>
+            )}
+
+            <input type="hidden" required value={form.contractId} readOnly />
+
+            {selectedContract?.gateway && (
+              <p className="mt-1 text-xs text-gray-500">
+                Portador deste contrato: <strong>{fmtContractGateway(selectedContract.gateway)}</strong>
+                {selectedContract.gateway === 'internal' && manualBilling && (
+                  <span className="text-amber-600 dark:text-amber-400">
+                    {' '}
+                    — boleto avulso bancario (Sicoob/Efi/Asaas) exige contrato com portador bancario, nao Cobranca Interna.
+                  </span>
+                )}
+              </p>
+            )}
           </div>
           <div><label className="block text-sm font-medium mb-1">Mês de referência *</label><input type="month" required value={form.referenceMonth} onChange={e => setForm({...form, referenceMonth: e.target.value})} className="w-full px-3 py-2 rounded-md border border-border bg-background text-sm" /></div>
           <div className="flex items-start gap-2">
@@ -165,7 +290,7 @@ export default function GerarFaturaPage() {
           <div><label className="block text-sm font-medium mb-1">Observações</label><textarea value={form.notes} onChange={e => setForm({...form, notes: e.target.value})} rows={2} className="w-full px-3 py-2 rounded-md border border-border bg-background text-sm" /></div>
           <div className="flex gap-3 pt-2">
             <button type="button" onClick={() => router.push('/financeiro')} className="px-4 py-2 border border-border rounded-md text-sm hover:bg-accent">Cancelar</button>
-            <button type="submit" disabled={loading} className="px-4 py-2 bg-primary hover:bg-primary-hover text-white rounded-md text-sm font-medium disabled:opacity-50 flex items-center gap-2">{loading && <Loader2 size={14} className="animate-spin" />}Gerar Fatura</button>
+            <button type="submit" disabled={loading || !form.contractId} className="px-4 py-2 bg-primary hover:bg-primary-hover text-white rounded-md text-sm font-medium disabled:opacity-50 flex items-center gap-2">{loading && <Loader2 size={14} className="animate-spin" />}Gerar Fatura</button>
           </div>
         </form>
       ) : (

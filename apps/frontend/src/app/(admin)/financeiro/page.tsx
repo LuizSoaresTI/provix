@@ -86,7 +86,7 @@ export default function FinanceiroPage() {
   const handleCancel = async (inv: InvoiceRow) => {
     const reason = prompt('Motivo do cancelamento do titulo:');
     if (!reason?.trim()) return;
-    if (!confirm(`Cancelar titulo #${inv.id} de ${inv.client_name}?`)) return;
+    if (!confirm(`Cancelar titulo ${inv.id} de ${inv.client_name}?`)) return;
     try {
       const result = await cancelTitulo(inv.client_id, inv.id, reason.trim());
       if (result.data?.gateway_warning) {
