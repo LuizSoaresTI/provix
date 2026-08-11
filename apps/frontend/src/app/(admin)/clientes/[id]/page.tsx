@@ -11,6 +11,7 @@ import {
   StickyNote,
   History,
   Package,
+  Activity,
 } from 'lucide-react';
 import { getClient } from '@/lib/isp-api';
 import { StatusBadge } from '@/components/ui/StatusBadge';
@@ -22,6 +23,7 @@ import ClientHistoryTab from '@/components/clients/ClientHistoryTab';
 import ClientBillingTab from '@/components/clients/ClientBillingTab';
 import ClientOccurrencesTab from '@/components/clients/ClientOccurrencesTab';
 import ClientStockTab from '@/components/clients/ClientStockTab';
+import ClientTrafficTab from '@/components/clients/ClientTrafficTab';
 import PaymentPromiseBadge from '@/components/clients/PaymentPromiseBadge';
 import { useAuth } from '@/hooks/useAuth';
 import { hasModulePermission } from '@/lib/permissions';
@@ -32,6 +34,7 @@ const CLIENT_TABS = [
   { id: 'contratos', label: 'Contratos', icon: FileText },
   { id: 'equipamentos', label: 'Equipamentos', icon: Package },
   { id: 'financeiro', label: 'Titulos', icon: DollarSign },
+  { id: 'trafego', label: 'Extrato de Trafego', icon: Activity },
   { id: 'ocorrencias', label: 'Ocorrencias', icon: AlertCircle },
   { id: 'documentos', label: 'Documentos', icon: Paperclip },
   { id: 'anotacoes', label: 'Anotacoes', icon: StickyNote },
@@ -195,7 +198,7 @@ export default function ClienteDetailPage() {
                 ) : (
                   contracts.map((c: any) => (
                     <tr key={c.id} className="cursor-pointer" onClick={() => router.push(`/clientes/${id}/contratos/${c.id}`)}>
-                      <td className="font-mono text-xs text-gray-500">#{c.id}</td>
+                      <td className="font-mono text-xs text-gray-500">{c.id}</td>
                       <td className="font-medium">{c.plan_name || '-'}</td>
                       <td className="font-mono text-xs">{c.pppoe_username || '-'}</td>
                       <td>R$ {(+c.price).toFixed(2)}</td>
@@ -225,6 +228,10 @@ export default function ClienteDetailPage() {
 
       {tab === 'financeiro' && (
         <ClientBillingTab clientId={id as string} clientName={client.name} contracts={contracts} />
+      )}
+
+      {tab === 'trafego' && (
+        <ClientTrafficTab clientId={id as string} clientName={client.name} contracts={contracts} />
       )}
 
       {tab === 'ocorrencias' && (

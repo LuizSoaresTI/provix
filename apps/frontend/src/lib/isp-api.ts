@@ -51,6 +51,24 @@ export const getPppoeHistory = (contractId: string, limit = 50) =>
 export const syncPppoeLogs = (contractId: string) =>
   api.post(`/isp/contracts/${contractId}/pppoe/sync-logs`);
 
+export const getClientTrafficStatement = (
+  clientId: string | number,
+  params: {
+    contract_id?: string | number;
+    date_from?: string;
+    date_to?: string;
+    starttime_only?: boolean;
+    show_offline?: boolean;
+  },
+) =>
+  api.get(`/isp/clients/${clientId}/traffic/statement`, {
+    params: {
+      ...params,
+      starttime_only: params.starttime_only ? '1' : '0',
+      show_offline: params.show_offline ? '1' : '0',
+    },
+  });
+
 // --- Acesso remoto ao equipamento ---
 export const getRemoteAccessData = (contractId: string | number) =>
   api.get(`/isp/contracts/${contractId}/remote-access`);
