@@ -9,6 +9,7 @@ import {
   checkOnuStatus,
   getContractOnu,
   getOlts,
+  getOltPonOnus,
   getOltProvisionContext,
   getTemplates,
   previewTemplate,
@@ -47,7 +48,7 @@ type OltRow = {
   model?: string;
   ip_address: string;
   active: number;
-  vendor?: 'huawei' | 'parks' | 'zte';
+  vendor?: 'huawei' | 'parks' | 'zte' | '2flex';
   default_vlan?: number | null;
   default_lineprofile?: string | null;
   default_srvprofile?: string | null;
@@ -103,6 +104,8 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
   const [occupiedOnuIds, setOccupiedOnuIds] = useState<number[]>([]);
 
   const isZteOlt = autofindOlt?.vendor === 'zte';
+  const is2flexOlt = autofindOlt?.vendor === '2flex';
+  const autoOntIdVendor = isZteOlt || is2flexOlt;
 
   const loadOlts = useCallback(async () => {
     try {
@@ -253,6 +256,31 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
           setOnuTypesLoading(false);
           setPonIdsLoading(false);
         });
+    } else if (autofindOlt.vendor === '2flex') {
+      // 2Flex: ONU ID e atribuido automaticamente (proximo livre na porta).
+      setPonIdsLoading(true);
+      getOltPonOnus(autofindOlt.id, slot, port)
+        .then(({ data }) => {
+          const occupied: number[] = Array.isArray(data?.occupied_ids) ? data.occupied_ids : [];
+          const nextFree =
+            data?.next_free_id != null && Number(data.next_free_id) > 0
+              ? Number(data.next_free_id)
+              : null;
+          setOccupiedOnuIds(occupied);
+          setNextFreeOnuId(nextFree);
+          setPonIdsError(false);
+          if (nextFree) {
+            setProvForm((f) => ({ ...f, ont_id: nextFree }));
+          }
+        })
+        .catch(() => {
+          setOccupiedOnuIds([]);
+          setNextFreeOnuId(null);
+          setPonIdsError(true);
+        })
+        .finally(() => {
+          setPonIdsLoading(false);
+        });
     }
     setProvisionOpen(true);
   };
@@ -304,6 +332,18 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
     }
     if (isZteOlt && (!provForm.ont_id || provForm.ont_id < 1)) {
       alert('ONU ID e obrigatorio para ZTE. Informe um ID livre (1-128) desta porta PON.');
+      return;
+    }
+    if (is2flexOlt && (!provForm.ont_id || provForm.ont_id < 1)) {
+      alert(
+        ponIdsLoading
+          ? 'Aguarde: o sistema ainda esta consultando o proximo ONU ID livre na porta.'
+          : 'Nao foi possivel obter ONU ID automatico nesta porta. Tente novamente.',
+      );
+      return;
+    }
+    if (is2flexOlt && ponIdsLoading) {
+      alert('Aguarde a consulta do ONU ID automatico na OLT...');
       return;
     }
     if (isZteOlt && occupiedOnuIds.includes(provForm.ont_id)) {
@@ -657,16 +697,29 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
                 <input type="number" className="w-full border rounded px-2 py-1 dark:bg-[#0a0a0a] dark:border-gray-700" value={provForm.port} onChange={(e) => setProvForm({ ...provForm, port: +e.target.value })} />
               </div>
               <div>
-                <span className="text-gray-500 block">{isZteOlt ? 'ONU ID *' : 'ONT ID'}</span>
+                <span className="text-gray-500 block">
+                  {isZteOlt || is2flexOlt ? 'ONU ID *' : 'ONT ID'}
+                </span>
                 <input
                   type="number"
-                  min={isZteOlt ? 1 : 0}
-                  className="w-full border rounded px-2 py-1 dark:bg-[#0a0a0a] dark:border-gray-700"
+                  min={autoOntIdVendor ? 1 : 0}
+                  readOnly={is2flexOlt}
+                  disabled={is2flexOlt && ponIdsLoading}
+                  className={`w-full border rounded px-2 py-1 dark:bg-[#0a0a0a] dark:border-gray-700 ${
+                    is2flexOlt ? 'opacity-80 cursor-not-allowed' : ''
+                  }`}
                   value={provForm.ont_id || ''}
-                  placeholder={isZteOlt ? (ponIdsLoading ? 'Consultando IDs...' : 'ID livre') : undefined}
-                  onChange={(e) =>
-                    setProvForm({ ...provForm, ont_id: e.target.value === '' ? 0 : +e.target.value })
+                  placeholder={
+                    autoOntIdVendor
+                      ? ponIdsLoading
+                        ? 'Consultando IDs...'
+                        : 'ID livre'
+                      : undefined
                   }
+                  onChange={(e) => {
+                    if (is2flexOlt) return;
+                    setProvForm({ ...provForm, ont_id: e.target.value === '' ? 0 : +e.target.value });
+                  }}
                 />
                 {isZteOlt && (
                   <p className="text-xs text-gray-400 mt-1">
@@ -683,6 +736,17 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
                                 : ''
                             }. Nao use ID ocupado.`
                           : 'Defina um ID livre (1-128) para esta ONU nesta porta PON.'}
+                  </p>
+                )}
+                {is2flexOlt && (
+                  <p className="text-xs text-gray-400 mt-1">
+                    {ponIdsLoading
+                      ? 'Consultando proximo ONU ID livre na OLT (automatico)...'
+                      : ponIdsError
+                        ? 'Falha ao consultar IDs da porta. Feche e abra o provisionamento novamente.'
+                        : nextFreeOnuId
+                          ? `ONU ID atribuido automaticamente: ${nextFreeOnuId} (proximo livre nesta porta).`
+                          : 'Aguardando ONU ID automatico...'}
                   </p>
                 )}
               </div>

@@ -415,6 +415,58 @@ def get_2flex_autofind_onus(conn: dict[str, Any]) -> dict[str, Any]:
     return {'onus': onus, 'output': output}
 
 
+# Linha tipica: " 0/12/73         EG8145V5-V2          HWTC9E5C46AB         active ..."
+_2FLEX_ONUINFO_LINE_RE = re.compile(
+    r'^\s*(?P<slot>\d+)\s*/\s*(?P<port>\d+)\s*/\s*(?P<onu_id>\d+)\s+'
+    r'(?P<onu_type>\S+)\s+(?P<sn>\S+)',
+    re.MULTILINE,
+)
+
+
+def _parse_2flex_onuinfo(segment: str, slot: int, pon_port: int) -> list[dict[str, Any]]:
+    onus: list[dict[str, Any]] = []
+    for m in _2FLEX_ONUINFO_LINE_RE.finditer(segment):
+        if int(m.group('slot')) != int(slot) or int(m.group('port')) != int(pon_port):
+            continue
+        onus.append({
+            'onu_id': int(m.group('onu_id')),
+            'onu_type': m.group('onu_type').strip(),
+            'serial_number': m.group('sn').strip(),
+        })
+    onus.sort(key=lambda item: item['onu_id'])
+    return onus
+
+
+def _2flex_next_free_id(occupied: set[int], max_id: int = 128) -> int | None:
+    for candidate in range(1, max_id + 1):
+        if candidate not in occupied:
+            return candidate
+    return None
+
+
+def get_2flex_port_onus(conn: dict[str, Any], slot: int, pon_port: int) -> dict[str, Any]:
+    """Lista ONUs ja autorizadas na porta (para escolher proximo ONU ID livre)."""
+    cmd = f'show onuinfo gpon all slot {int(slot)}'
+    output = run_2flex_commands(
+        conn['host'],
+        int(conn['port']),
+        conn['username'],
+        conn['password'],
+        [cmd],
+        enable_password=conn.get('enable_password'),
+    )
+    segment = _extract_command_output(output, cmd) or output
+    onus = _parse_2flex_onuinfo(segment, slot, pon_port)
+    occupied = {int(item['onu_id']) for item in onus}
+    next_free = _2flex_next_free_id(occupied)
+    return {
+        'onus': onus,
+        'occupied_ids': sorted(occupied),
+        'next_free_id': next_free,
+        'output': output,
+    }
+
+
 def test_parks_connection(host: str, port: int, username: str, password: str) -> str:
     session = TelnetSession(host, port)
     try:
@@ -1414,21 +1466,25 @@ def uncfg_onus():
 
 @app.route('/pon-onus', methods=['POST'])
 def pon_onus():
-    """Lista ONUs autorizadas em uma porta PON ZTE + proximo ID livre."""
+    """Lista ONUs autorizadas em uma porta PON + proximo ID livre (ZTE / 2Flex)."""
     try:
         payload = require_json()
         vendor = str(payload.get('vendor', '')).strip().lower()
-        if vendor != 'zte':
-            return jsonify({
-                'success': False,
-                'error': f'/pon-onus nao implementado para vendor "{vendor}"',
-            }), 400
-        conn = validate_zte_connection(payload)
         if payload.get('slot') in (None, '') or payload.get('pon_port') in (None, ''):
             raise ValueError('Campos obrigatorios ausentes: slot, pon_port')
         slot = int(payload['slot'])
         pon_port = int(payload['pon_port'])
-        result = get_zte_port_onus(conn, slot, pon_port)
+        if vendor == 'zte':
+            conn = validate_zte_connection(payload)
+            result = get_zte_port_onus(conn, slot, pon_port)
+        elif vendor == '2flex':
+            conn = validate_2flex_connection(payload)
+            result = get_2flex_port_onus(conn, slot, pon_port)
+        else:
+            return jsonify({
+                'success': False,
+                'error': f'/pon-onus nao implementado para vendor "{vendor}"',
+            }), 400
         return jsonify({'success': True, 'error': None, **result})
     except ValueError as exc:
         logger.warning('pon-onus rejeitado: %s', exc)

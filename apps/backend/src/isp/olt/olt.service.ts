@@ -416,10 +416,11 @@ export class OltService {
 
   async getPonOnus(slug: string, id: number, slot: number, ponPort: number) {
     const olt = await this.findOne(slug, id);
+    const vendor = String(olt.vendor || 'huawei');
 
-    if ((olt.vendor || 'huawei') !== 'zte') {
+    if (vendor !== 'zte' && vendor !== '2flex') {
       throw new BadRequestException(
-        `Listagem de ONUs por porta disponivel apenas para OLT ZTE (vendor atual: ${olt.vendor || 'huawei'})`,
+        `Listagem de ONUs por porta disponivel apenas para OLT ZTE/2Flex (vendor atual: ${vendor})`,
       );
     }
 
@@ -430,8 +431,8 @@ export class OltService {
       throw new BadRequestException('porta PON invalida');
     }
 
-    const payload = {
-      vendor: 'zte',
+    const payload: Record<string, unknown> = {
+      vendor,
       host: olt.ip_address,
       port: olt.ssh_port || 23,
       username: olt.username,
@@ -439,6 +440,9 @@ export class OltService {
       slot,
       pon_port: ponPort,
     };
+    if (vendor === '2flex' && olt.enable_password) {
+      payload.enable_password = olt.enable_password;
+    }
 
     const serviceResult = await this.postOltService<{
       success?: boolean;
@@ -451,7 +455,7 @@ export class OltService {
     return {
       olt_id: id,
       olt_name: olt.name,
-      vendor: 'zte',
+      vendor,
       slot,
       port: ponPort,
       onus: serviceResult.onus || [],
