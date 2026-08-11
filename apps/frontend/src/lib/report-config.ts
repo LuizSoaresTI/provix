@@ -16,8 +16,14 @@ export type ReportDef = {
   type: string;
   dateRange?: boolean;
   dateParams?: { start: string; end: string };
+  /** Busca por IP/data/hora (estilo SGP) — nao lista todos os clientes */
+  authSearchForm?: boolean;
   statusOptions?: ReportStatusOption[];
   defaultStatus?: string;
+  /** Label do filtro statusOptions (padrao: Status) */
+  statusLabel?: string;
+  /** Query param do filtro statusOptions (padrao: status) */
+  statusParam?: string;
   nasFilter?: boolean;
   oltFilter?: boolean;
   formalHeader?: boolean;
@@ -65,6 +71,37 @@ const reports: Record<string, ReportDef> = {
       { key: 'amount', label: 'Valor', format: 'money' },
       { key: 'paid_at', label: 'Baixa em', format: 'datetime' },
       { key: 'paid_by', label: 'Baixado por' },
+    ],
+  },
+  'financeiro/baixas-por-nas': {
+    title: 'Baixas / Recebimentos por NAS',
+    endpoint: '/isp/reports/financeiro/baixas-por-nas',
+    type: 'financeiro_baixas_por_nas',
+    dateRange: true,
+    nasFilter: true,
+    statusLabel: 'Forma',
+    statusParam: 'payment_method',
+    statusOptions: [
+      { value: '', label: 'Todas' },
+      { value: 'pix', label: 'PIX' },
+      { value: 'dinheiro', label: 'Dinheiro/Loja' },
+      { value: 'cartao', label: 'Cartao' },
+      { value: 'boleto', label: 'Boleto' },
+    ],
+    defaultStatus: '',
+    columns: [
+      { key: 'nas_name', label: 'NAS' },
+      { key: 'client_name', label: 'Cliente' },
+      { key: 'cpf_cnpj', label: 'CPF/CNPJ' },
+      { key: 'plan_name', label: 'Plano' },
+      { key: 'pppoe_username', label: 'Login PPPoE' },
+      { key: 'amount', label: 'Valor', format: 'money' },
+      { key: 'due_date', label: 'Vencimento', format: 'date' },
+      { key: 'paid_at', label: 'Pago em', format: 'datetime' },
+      { key: 'payment_method_label', label: 'Forma' },
+      { key: 'gateway', label: 'Portador' },
+      { key: 'paid_by', label: 'Baixado por' },
+      { key: 'origin', label: 'Origem' },
     ],
   },
   'financeiro/promessas-pagamento': {
@@ -151,13 +188,17 @@ const reports: Record<string, ReportDef> = {
     endpoint: '/isp/reports/tecnico/logs-autenticacao',
     type: 'tecnico_logs_autenticacao',
     dateRange: true,
+    authSearchForm: true,
     nasFilter: true,
     formalHeader: true,
     columns: [
       { key: 'username', label: 'Usuario PPPoE' },
+      { key: 'client_name', label: 'Cliente' },
       { key: 'event_at', label: 'Data/Hora', format: 'datetime' },
       { key: 'event_type', label: 'Evento' },
       { key: 'ip_address', label: 'IP Atribuido' },
+      { key: 'ipv6_prefix', label: 'IPv6 Prefix' },
+      { key: 'ipv6_pd', label: 'IPv6 PD' },
       { key: 'caller_id', label: 'MAC' },
       { key: 'nas_name', label: 'NAS' },
       { key: 'failure_reason', label: 'Motivo Falha' },
@@ -172,6 +213,8 @@ const reports: Record<string, ReportDef> = {
     statusOptions: [
       { value: 'online', label: 'Online' },
       { value: 'offline', label: 'Offline' },
+      { value: 'suspended', label: 'Suspensos' },
+      { value: 'cancelled', label: 'Cancelados' },
       { value: 'todos', label: 'Todos' },
     ],
     columns: [
@@ -181,7 +224,11 @@ const reports: Record<string, ReportDef> = {
       { key: 'ip_address', label: 'IP' },
       { key: 'interface_name', label: 'Interface' },
       { key: 'connected_at', label: 'Conectado em', format: 'datetime' },
-      { key: 'connection_status', label: 'Status', showWhenStatus: 'todos' },
+      {
+        key: 'connection_status',
+        label: 'Status',
+        showWhenStatus: 'todos,suspended,cancelled',
+      },
     ],
   },
   'tecnico/ip-fixo': {
@@ -302,6 +349,7 @@ export const REPORT_MENU = [
       { href: '/relatorios/financeiro/boletos-recebidos', label: 'Boletos Recebidos' },
       { href: '/relatorios/financeiro/boletos-cancelados', label: 'Boletos Cancelados' },
       { href: '/relatorios/financeiro/boletos-baixados', label: 'Boletos Baixados' },
+      { href: '/relatorios/financeiro/baixas-por-nas', label: 'Baixas / Recebimentos por NAS' },
       { href: '/relatorios/financeiro/faturas-por-nas', label: 'Faturas por NAS' },
       { href: '/relatorios/financeiro/promessas-pagamento', label: 'Promessas de Pagamento' },
     ],

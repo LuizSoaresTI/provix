@@ -25,6 +25,23 @@ function defaultDates() {
   };
 }
 
+function toDateTimeLocal(d: Date) {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function defaultDateTimes() {
+  const end = new Date();
+  const start = new Date();
+  start.setDate(start.getDate() - 7);
+  start.setHours(0, 0, 0, 0);
+  end.setHours(23, 59, 0, 0);
+  return {
+    start: toDateTimeLocal(start),
+    end: toDateTimeLocal(end),
+  };
+}
+
 function formatCell(value: unknown, format?: string) {
   if (value == null || value === '') return '—';
   if (format === 'money') {
@@ -62,11 +79,18 @@ export default function ReportView({ def }: Props) {
   const { user } = useAuth();
   const printRef = useRef<HTMLDivElement>(null);
   const dates = defaultDates();
-  const [startDate, setStartDate] = useState(dates.start);
-  const [endDate, setEndDate] = useState(dates.end);
+  const dateTimes = defaultDateTimes();
+  const [startDate, setStartDate] = useState(def.authSearchForm ? dateTimes.start : dates.start);
+  const [endDate, setEndDate] = useState(def.authSearchForm ? dateTimes.end : dates.end);
   const [status, setStatus] = useState(def.defaultStatus ?? '');
   const [nasId, setNasId] = useState('');
   const [oltId, setOltId] = useState('');
+  const [authOnline, setAuthOnline] = useState(false);
+  const [authIp, setAuthIp] = useState('');
+  const [authIpv6Pd, setAuthIpv6Pd] = useState('');
+  const [authIpv6Prefix, setAuthIpv6Prefix] = useState('');
+  const [authUsername, setAuthUsername] = useState('');
+  const [authUserDetail, setAuthUserDetail] = useState(false);
   const [nasList, setNasList] = useState<any[]>([]);
   const [oltList, setOltList] = useState<any[]>([]);
   const [company, setCompany] = useState<any>(null);
@@ -98,7 +122,27 @@ export default function ReportView({ def }: Props) {
         params[startKey] = startDate;
         params[endKey] = endDate;
       }
-      if (def.statusOptions) params.status = status || def.defaultStatus || 'online';
+      if (def.authSearchForm) {
+        if (!authIp.trim() && !authIpv6Pd.trim() && !authIpv6Prefix.trim() && !authUsername.trim()) {
+          setError('Informe ao menos um criterio: Endereco IP, IPv6 PD, IPv6 Prefix ou Login PPPoE');
+          setLoading(false);
+          return;
+        }
+        if (authIp.trim()) params.ip = authIp.trim();
+        if (authIpv6Pd.trim()) params.ipv6_pd = authIpv6Pd.trim();
+        if (authIpv6Prefix.trim()) params.ipv6_prefix = authIpv6Prefix.trim();
+        if (authUsername.trim()) params.username = authUsername.trim();
+        if (authOnline) params.online = '1';
+        if (authUserDetail) params.user_detail = '1';
+      }
+      if (def.statusOptions) {
+        const key = def.statusParam ?? 'status';
+        if (def.statusParam) {
+          if (status) params[key] = status;
+        } else {
+          params.status = status || def.defaultStatus || 'online';
+        }
+      }
       if (def.nasFilter && nasId) params.nas_id = nasId;
       if (def.oltFilter && oltId) params.olt_id = oltId;
 
@@ -117,7 +161,10 @@ export default function ReportView({ def }: Props) {
       const flat = result.rows.map((row: Record<string, unknown>) => {
         const out: Record<string, string> = {};
         def.columns.forEach((col) => {
-          if (col.showWhenStatus && col.showWhenStatus !== status) return;
+          if (col.showWhenStatus) {
+            const allowed = col.showWhenStatus.split(',').map((s) => s.trim());
+            if (!allowed.includes(status)) return;
+          }
           out[col.label] = formatCell(row[col.key], col.format);
         });
         return out;
@@ -130,9 +177,14 @@ export default function ReportView({ def }: Props) {
   }, [result, def, startDate, endDate, status]);
 
   const rows = result?.rows || [];
-  const visibleColumns = def.columns.filter(
-    (col) => !col.showWhenStatus || col.showWhenStatus === status,
-  );
+  const visibleColumns = def.columns.filter((col) => {
+    if (def.authSearchForm && col.key === 'client_name' && !authUserDetail && !result?.user_detail) {
+      return false;
+    }
+    if (!col.showWhenStatus) return true;
+    const allowed = col.showWhenStatus.split(',').map((s) => s.trim());
+    return allowed.includes(status);
+  });
   const providerName = user?.provider?.name || company?.trade_name || company?.company_name || 'Provedor';
 
   return (
@@ -140,80 +192,204 @@ export default function ReportView({ def }: Props) {
       <h1 className="mb-6 text-2xl font-bold">{def.title}</h1>
 
       <div className="provix-card mb-6 space-y-4">
-        <div className="flex flex-wrap gap-4">
-          {def.dateRange && (
-            <>
+        {def.authSearchForm ? (
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            <div className="flex items-center gap-2 md:col-span-2">
+              <input
+                id="auth-online"
+                type="checkbox"
+                checked={authOnline}
+                onChange={(e) => setAuthOnline(e.target.checked)}
+                className="rounded border-gray-300"
+              />
+              <label htmlFor="auth-online" className="text-sm">
+                Online
+              </label>
+            </div>
+
+            <div>
+              <label className="provix-label mb-1 block">
+                Data Inicial <span className="text-red-500">*</span>
+              </label>
+              <input
+                type="datetime-local"
+                value={startDate}
+                onChange={(e) => setStartDate(e.target.value)}
+                required
+                className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm dark:border-gray-700 dark:bg-gray-900"
+              />
+              <span className="mt-1 block text-xs text-gray-500">DD/MM/AAAA HH:mm</span>
+            </div>
+
+            <div>
+              <label className="provix-label mb-1 block">
+                Data Final <span className="text-red-500">*</span>
+              </label>
+              <input
+                type="datetime-local"
+                value={endDate}
+                onChange={(e) => setEndDate(e.target.value)}
+                required
+                className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm dark:border-gray-700 dark:bg-gray-900"
+              />
+              <span className="mt-1 block text-xs text-gray-500">DD/MM/AAAA HH:mm</span>
+            </div>
+
+            <div className="md:col-span-2">
+              <label className="provix-label mb-1 block">Endereco IP</label>
+              <textarea
+                value={authIp}
+                onChange={(e) => setAuthIp(e.target.value)}
+                rows={4}
+                placeholder={"Um IP por linha, ex:\n100.65.11.48\n100.66.0.142"}
+                className="w-full rounded-lg border border-gray-200 px-3 py-2 font-mono text-sm dark:border-gray-700 dark:bg-gray-900"
+              />
+            </div>
+
+            {def.nasFilter && (
               <div>
-                <label className="provix-label mb-1 block">Data inicio</label>
-                <input
-                  type="date"
-                  value={startDate}
-                  onChange={(e) => setStartDate(e.target.value)}
-                  className="rounded-lg border border-gray-200 px-3 py-2 text-sm dark:border-gray-700 dark:bg-gray-900"
-                />
+                <label className="provix-label mb-1 block">NAS</label>
+                <select
+                  value={nasId}
+                  onChange={(e) => setNasId(e.target.value)}
+                  className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm dark:border-gray-700 dark:bg-gray-900"
+                >
+                  <option value="">Todos</option>
+                  {nasList.map((n) => (
+                    <option key={n.id} value={n.id}>
+                      {n.name}
+                    </option>
+                  ))}
+                </select>
               </div>
+            )}
+
+            <div>
+              <label className="provix-label mb-1 block">IPv6 Delegated (PD)</label>
+              <input
+                type="text"
+                value={authIpv6Pd}
+                onChange={(e) => setAuthIpv6Pd(e.target.value)}
+                placeholder="2804:3278:148:a300::/58"
+                className="w-full rounded-lg border border-gray-200 px-3 py-2 font-mono text-sm dark:border-gray-700 dark:bg-gray-900"
+              />
+            </div>
+
+            <div>
+              <label className="provix-label mb-1 block">IPv6 Prefix</label>
+              <input
+                type="text"
+                value={authIpv6Prefix}
+                onChange={(e) => setAuthIpv6Prefix(e.target.value)}
+                placeholder="2804:3278:148:633::/64"
+                className="w-full rounded-lg border border-gray-200 px-3 py-2 font-mono text-sm dark:border-gray-700 dark:bg-gray-900"
+              />
+            </div>
+
+            <div>
+              <label className="provix-label mb-1 block">Login PPPoE</label>
+              <input
+                type="text"
+                value={authUsername}
+                onChange={(e) => setAuthUsername(e.target.value)}
+                placeholder="usuario@provedor ou CPF"
+                className="w-full rounded-lg border border-gray-200 px-3 py-2 font-mono text-sm dark:border-gray-700 dark:bg-gray-900"
+              />
+            </div>
+
+            <div className="flex items-center gap-2 md:col-span-2">
+              <input
+                id="auth-user-detail"
+                type="checkbox"
+                checked={authUserDetail}
+                onChange={(e) => setAuthUserDetail(e.target.checked)}
+                className="rounded border-gray-300"
+              />
+              <label htmlFor="auth-user-detail" className="text-sm">
+                Detalhar Login (exibe nome do cliente)
+              </label>
+            </div>
+
+            <p className="text-xs text-gray-500 md:col-span-2">
+              Obrigatorios: periodo + ao menos um criterio (IP, IPv6 ou Login). Nao lista todos os clientes.
+            </p>
+          </div>
+        ) : (
+          <div className="flex flex-wrap gap-4">
+            {def.dateRange && (
+              <>
+                <div>
+                  <label className="provix-label mb-1 block">Data inicio</label>
+                  <input
+                    type="date"
+                    value={startDate}
+                    onChange={(e) => setStartDate(e.target.value)}
+                    className="rounded-lg border border-gray-200 px-3 py-2 text-sm dark:border-gray-700 dark:bg-gray-900"
+                  />
+                </div>
+                <div>
+                  <label className="provix-label mb-1 block">Data fim</label>
+                  <input
+                    type="date"
+                    value={endDate}
+                    onChange={(e) => setEndDate(e.target.value)}
+                    className="rounded-lg border border-gray-200 px-3 py-2 text-sm dark:border-gray-700 dark:bg-gray-900"
+                  />
+                </div>
+              </>
+            )}
+            {def.statusOptions && (
               <div>
-                <label className="provix-label mb-1 block">Data fim</label>
-                <input
-                  type="date"
-                  value={endDate}
-                  onChange={(e) => setEndDate(e.target.value)}
+                <label className="provix-label mb-1 block">{def.statusLabel || 'Status'}</label>
+                <select
+                  value={status}
+                  onChange={(e) => setStatus(e.target.value)}
                   className="rounded-lg border border-gray-200 px-3 py-2 text-sm dark:border-gray-700 dark:bg-gray-900"
-                />
+                >
+                  {def.statusOptions.map((opt) => (
+                    <option key={opt.value || 'all'} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
               </div>
-            </>
-          )}
-          {def.statusOptions && (
-            <div>
-              <label className="provix-label mb-1 block">Status</label>
-              <select
-                value={status}
-                onChange={(e) => setStatus(e.target.value)}
-                className="rounded-lg border border-gray-200 px-3 py-2 text-sm dark:border-gray-700 dark:bg-gray-900"
-              >
-                {def.statusOptions.map((opt) => (
-                  <option key={opt.value || 'all'} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
-          {def.nasFilter && (
-            <div>
-              <label className="provix-label mb-1 block">NAS</label>
-              <select
-                value={nasId}
-                onChange={(e) => setNasId(e.target.value)}
-                className="rounded-lg border border-gray-200 px-3 py-2 text-sm dark:border-gray-700 dark:bg-gray-900"
-              >
-                <option value="">Todos</option>
-                {nasList.map((n) => (
-                  <option key={n.id} value={n.id}>
-                    {n.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
-          {def.oltFilter && (
-            <div>
-              <label className="provix-label mb-1 block">OLT</label>
-              <select
-                value={oltId}
-                onChange={(e) => setOltId(e.target.value)}
-                className="rounded-lg border border-gray-200 px-3 py-2 text-sm dark:border-gray-700 dark:bg-gray-900"
-              >
-                <option value="">Todas</option>
-                {oltList.map((o) => (
-                  <option key={o.id} value={o.id}>
-                    {o.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
-        </div>
+            )}
+            {def.nasFilter && (
+              <div>
+                <label className="provix-label mb-1 block">NAS</label>
+                <select
+                  value={nasId}
+                  onChange={(e) => setNasId(e.target.value)}
+                  className="rounded-lg border border-gray-200 px-3 py-2 text-sm dark:border-gray-700 dark:bg-gray-900"
+                >
+                  <option value="">Todos</option>
+                  {nasList.map((n) => (
+                    <option key={n.id} value={n.id}>
+                      {n.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+            {def.oltFilter && (
+              <div>
+                <label className="provix-label mb-1 block">OLT</label>
+                <select
+                  value={oltId}
+                  onChange={(e) => setOltId(e.target.value)}
+                  className="rounded-lg border border-gray-200 px-3 py-2 text-sm dark:border-gray-700 dark:bg-gray-900"
+                >
+                  <option value="">Todas</option>
+                  {oltList.map((o) => (
+                    <option key={o.id} value={o.id}>
+                      {o.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+          </div>
+        )}
 
         <button
           type="button"
@@ -221,7 +397,7 @@ export default function ReportView({ def }: Props) {
           disabled={loading}
           className="btn-primary disabled:opacity-50"
         >
-          {loading ? <Loader2 size={16} className="animate-spin" /> : 'Gerar Relatorio'}
+          {loading ? <Loader2 size={16} className="animate-spin" /> : def.authSearchForm ? 'Pesquisar' : 'Gerar Relatorio'}
         </button>
 
         {error && <p className="text-sm text-red-600">{error}</p>}
@@ -241,6 +417,34 @@ export default function ReportView({ def }: Props) {
                     style: 'currency',
                     currency: 'BRL',
                   })}
+                </p>
+              )}
+              {Array.isArray(result.totals_by_method) && result.totals_by_method.length > 0 && (
+                <p className="mt-1 text-xs text-gray-500">
+                  Por forma:{' '}
+                  {result.totals_by_method
+                    .map(
+                      (t: { label: string; count: number; total: number }) =>
+                        `${t.label} (${t.count} — ${Number(t.total).toLocaleString('pt-BR', {
+                          style: 'currency',
+                          currency: 'BRL',
+                        })})`,
+                    )
+                    .join(' | ')}
+                </p>
+              )}
+              {Array.isArray(result.totals_by_nas) && result.totals_by_nas.length > 0 && (
+                <p className="mt-1 text-xs text-gray-500">
+                  Por NAS:{' '}
+                  {result.totals_by_nas
+                    .map(
+                      (t: { nas_name: string; count: number; total: number }) =>
+                        `${t.nas_name} (${t.count} — ${Number(t.total).toLocaleString('pt-BR', {
+                          style: 'currency',
+                          currency: 'BRL',
+                        })})`,
+                    )
+                    .join(' | ')}
                 </p>
               )}
               {result.source === 'pppoe_sessions' && (

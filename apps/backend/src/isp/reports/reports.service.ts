@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { contractNasNameExpr } from '../common/contract-nas-name.sql';
@@ -138,6 +138,128 @@ export class ReportsService {
     );
 
     return { rows, total: rows.length };
+  }
+
+  async baixasPorNas(
+    slug: string,
+    startDate: string,
+    endDate: string,
+    nasId?: number,
+    paymentMethod?: string,
+    userId?: number | string,
+  ) {
+    const s = this.schema(slug);
+    const nasName = contractNasNameExpr(s, 'ct');
+    const methodLabels: Record<string, string> = {
+      pix: 'PIX',
+      dinheiro: 'Dinheiro/Loja',
+      cartao: 'Cartao',
+      boleto: 'Boleto',
+    };
+
+    const params: unknown[] = [startDate, endDate];
+    let whereExtra = '';
+
+    if (nasId != null && !Number.isNaN(nasId)) {
+      whereExtra += ` AND COALESCE(
+        ct.nas_id,
+        (SELECT n2.id FROM \`${s}\`.\`nas\` n2
+          WHERE n2.pop_id = ct.pop_id AND n2.is_active = 1
+          ORDER BY n2.id LIMIT 1)
+      ) = ?`;
+      params.push(nasId);
+    }
+
+    const method = String(paymentMethod || '')
+      .trim()
+      .toLowerCase();
+    if (method) {
+      whereExtra += ' AND LOWER(COALESCE(i.payment_method, \'\')) = ?';
+      params.push(method);
+    }
+
+    const rowsRaw = await this.dataSource.query(
+      `
+      SELECT
+        i.id,
+        COALESCE(i.total, i.amount) AS amount,
+        i.due_date,
+        i.paid_at,
+        i.payment_method,
+        i.gateway,
+        i.paid_by,
+        cl.name AS client_name,
+        cl.cpf_cnpj,
+        sp.name AS plan_name,
+        ct.pppoe_username,
+        ct.nas_id,
+        ${nasName} AS nas_name,
+        CASE WHEN i.paid_by IS NOT NULL AND i.paid_by != '' THEN 'Manual' ELSE 'Gateway' END AS origin
+      FROM \`${s}\`.invoices i
+      JOIN \`${s}\`.contracts ct ON ct.id = i.contract_id
+      JOIN \`${s}\`.clients cl ON cl.id = ct.client_id
+      JOIN \`${s}\`.service_plans sp ON sp.id = ct.service_plan_id
+      LEFT JOIN \`${s}\`.nas n ON n.id = ct.nas_id
+      WHERE i.status = 'paid'
+        AND DATE(i.paid_at) BETWEEN ? AND ?
+        ${whereExtra}
+      ORDER BY COALESCE(${nasName}, 'Sem NAS'), i.paid_at DESC
+    `,
+      params,
+    );
+
+    const rows = rowsRaw.map((r: Record<string, unknown>) => {
+      const pm = String(r.payment_method || '').toLowerCase();
+      return {
+        ...r,
+        nas_name: r.nas_name || 'Sem NAS',
+        payment_method_label: methodLabels[pm] || (r.payment_method ? String(r.payment_method) : '—'),
+        gateway: r.gateway || '—',
+        paid_by: r.paid_by || '—',
+      };
+    });
+
+    const totalValue = rows.reduce(
+      (sum: number, r: { amount: string | number }) => sum + parseFloat(String(r.amount)),
+      0,
+    );
+
+    const byMethodMap = new Map<string, { method: string; label: string; count: number; total: number }>();
+    const byNasMap = new Map<string, { nas_name: string; count: number; total: number }>();
+
+    for (const r of rows) {
+      const pm = String(r.payment_method || '').toLowerCase() || 'outro';
+      const label = methodLabels[pm] || (r.payment_method ? String(r.payment_method) : 'Sem forma');
+      const amount = parseFloat(String(r.amount));
+
+      const m = byMethodMap.get(pm) || { method: pm, label, count: 0, total: 0 };
+      m.count += 1;
+      m.total += amount;
+      byMethodMap.set(pm, m);
+
+      const nasKey = String(r.nas_name || 'Sem NAS');
+      const n = byNasMap.get(nasKey) || { nas_name: nasKey, count: 0, total: 0 };
+      n.count += 1;
+      n.total += amount;
+      byNasMap.set(nasKey, n);
+    }
+
+    await this.saveReport(
+      slug,
+      'financeiro_baixas_por_nas',
+      `Baixas/Recebimentos por NAS — ${startDate} a ${endDate}`,
+      { startDate, endDate, nasId: nasId ?? null, paymentMethod: method || null },
+      rows.length,
+      userId,
+    );
+
+    return {
+      rows,
+      total: rows.length,
+      total_value: totalValue,
+      totals_by_method: Array.from(byMethodMap.values()),
+      totals_by_nas: Array.from(byNasMap.values()),
+    };
   }
 
   async contratoAtivacoes(slug: string, startDate: string, endDate: string, userId?: number | string) {
@@ -285,17 +407,93 @@ export class ReportsService {
     return { rows, total: rows.length };
   }
 
+  private parseIpList(raw?: string): string[] {
+    if (!raw?.trim()) return [];
+    return [
+      ...new Set(
+        raw
+          .split(/[\s,;]+/)
+          .map((v) => v.trim())
+          .filter(Boolean),
+      ),
+    ];
+  }
+
+  private toSqlDateTime(value: string, endOfDay = false): string {
+    const trimmed = String(value || '').trim();
+    if (!trimmed) return trimmed;
+    // datetime-local: 2026-08-05T12:00 ou 2026-08-05T12:00:00
+    if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(trimmed)) {
+      const normalized = trimmed.replace('T', ' ');
+      return normalized.length === 16 ? `${normalized}:00` : normalized.slice(0, 19);
+    }
+    // so data: 2026-08-05
+    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+      return endOfDay ? `${trimmed} 23:59:59` : `${trimmed} 00:00:00`;
+    }
+    return trimmed;
+  }
+
   async logsAutenticacao(
     slug: string,
-    startDate: string,
-    endDate: string,
-    nasId?: number,
-    userId?: number | string,
+    filters: {
+      startDate: string;
+      endDate: string;
+      nasId?: number;
+      ip?: string;
+      ipv6Pd?: string;
+      ipv6Prefix?: string;
+      username?: string;
+      onlineOnly?: boolean;
+      userDetail?: boolean;
+      userId?: number | string;
+    },
   ) {
+    const startDate = this.toSqlDateTime(filters.startDate, false);
+    const endDate = this.toSqlDateTime(filters.endDate, true);
+    if (!startDate || !endDate) {
+      throw new BadRequestException('Informe data/hora inicial e final');
+    }
+
+    const ips = this.parseIpList(filters.ip);
+    const ipv6Pd = filters.ipv6Pd?.trim() || '';
+    const ipv6Prefix = filters.ipv6Prefix?.trim() || '';
+    const username = filters.username?.trim() || '';
+    const hasSearchKey = ips.length > 0 || !!ipv6Pd || !!ipv6Prefix || !!username;
+
+    if (!hasSearchKey) {
+      throw new BadRequestException(
+        'Informe ao menos um criterio de busca: Endereco IP, IPv6 PD, IPv6 Prefix ou Login PPPoE',
+      );
+    }
+
     const s = this.schema(slug);
-    const whereNas = nasId ? 'AND pal.nas_id = ?' : '';
-    const params: (string | number)[] = [startDate, endDate];
-    if (nasId) params.push(nasId);
+    const authWhere: string[] = ['pal.event_at >= ?', 'pal.event_at <= ?'];
+    const authParams: (string | number)[] = [startDate, endDate];
+
+    if (filters.nasId) {
+      authWhere.push('pal.nas_id = ?');
+      authParams.push(filters.nasId);
+    }
+    if (ips.length) {
+      authWhere.push(`pal.ip_address IN (${ips.map(() => '?').join(',')})`);
+      authParams.push(...ips);
+    }
+    if (ipv6Pd) {
+      authWhere.push('pal.ipv6_pd LIKE ?');
+      authParams.push(`%${ipv6Pd}%`);
+    }
+    if (ipv6Prefix) {
+      authWhere.push('pal.ipv6_prefix LIKE ?');
+      authParams.push(`%${ipv6Prefix}%`);
+    }
+    if (username) {
+      authWhere.push('pal.username LIKE ?');
+      authParams.push(`%${username}%`);
+    }
+    if (filters.onlineOnly) {
+      authWhere.push(`pal.event_type = 'login'`);
+    }
 
     let rows = await this.dataSource.query(
       `
@@ -305,6 +503,8 @@ export class ReportsService {
         pal.client_name,
         pal.event_type,
         pal.ip_address,
+        pal.ipv6_prefix,
+        pal.ipv6_pd,
         pal.caller_id,
         pal.failure_reason,
         pal.duration_seconds,
@@ -313,19 +513,44 @@ export class ReportsService {
         pal.nas_name,
         pal.event_at
       FROM \`${s}\`.pppoe_auth_logs pal
-      WHERE DATE(pal.event_at) BETWEEN ? AND ?
-        ${whereNas}
+      WHERE ${authWhere.join(' AND ')}
       ORDER BY pal.event_at DESC
+      LIMIT 2000
     `,
-      params,
+      authParams,
     );
 
     let source = 'pppoe_auth_logs';
 
     if (rows.length === 0) {
-      const sessionNas = nasId ? 'AND ps.nas_id = ?' : '';
+      const sessionWhere: string[] = [
+        '((ps.connected_at >= ? AND ps.connected_at <= ?) OR (ps.disconnected_at IS NOT NULL AND ps.disconnected_at >= ? AND ps.disconnected_at <= ?))',
+      ];
       const sessionParams: (string | number)[] = [startDate, endDate, startDate, endDate];
-      if (nasId) sessionParams.push(nasId);
+
+      if (filters.nasId) {
+        sessionWhere.push('ps.nas_id = ?');
+        sessionParams.push(filters.nasId);
+      }
+      if (ips.length) {
+        sessionWhere.push(`ps.ip_address IN (${ips.map(() => '?').join(',')})`);
+        sessionParams.push(...ips);
+      }
+      if (ipv6Pd) {
+        sessionWhere.push('ps.ipv6_pd LIKE ?');
+        sessionParams.push(`%${ipv6Pd}%`);
+      }
+      if (ipv6Prefix) {
+        sessionWhere.push('ps.ipv6_prefix LIKE ?');
+        sessionParams.push(`%${ipv6Prefix}%`);
+      }
+      if (username) {
+        sessionWhere.push('ps.pppoe_username LIKE ?');
+        sessionParams.push(`%${username}%`);
+      }
+      if (filters.onlineOnly) {
+        sessionWhere.push('ps.disconnected_at IS NULL');
+      }
 
       rows = await this.dataSource.query(
         `
@@ -335,6 +560,8 @@ export class ReportsService {
           cl.name AS client_name,
           IF(ps.disconnected_at IS NULL, 'login', 'logout') AS event_type,
           ps.ip_address,
+          ps.ipv6_prefix,
+          ps.ipv6_pd,
           ps.interface AS caller_id,
           NULL AS failure_reason,
           ps.duration_seconds,
@@ -346,12 +573,9 @@ export class ReportsService {
         JOIN \`${s}\`.contracts ct ON ct.id = ps.contract_id
         JOIN \`${s}\`.clients cl ON cl.id = ct.client_id
         LEFT JOIN \`${s}\`.nas n ON n.id = ps.nas_id
-        WHERE (
-          DATE(ps.connected_at) BETWEEN ? AND ?
-          OR DATE(ps.disconnected_at) BETWEEN ? AND ?
-        )
-        ${sessionNas}
+        WHERE ${sessionWhere.join(' AND ')}
         ORDER BY event_at DESC
+        LIMIT 2000
       `,
         sessionParams,
       );
@@ -362,18 +586,37 @@ export class ReportsService {
       slug,
       'tecnico_logs_autenticacao',
       `Logs de Autenticacao PPPoE — ${startDate} a ${endDate}`,
-      { startDate, endDate, nasId },
+      {
+        startDate,
+        endDate,
+        nasId: filters.nasId,
+        ip: filters.ip,
+        ipv6Pd,
+        ipv6Prefix,
+        username,
+        onlineOnly: !!filters.onlineOnly,
+      },
       rows.length,
-      userId,
+      filters.userId,
     );
 
-    return { rows, total: rows.length, source };
+    return {
+      rows,
+      total: rows.length,
+      source,
+      user_detail: !!filters.userDetail,
+    };
   }
 
   async clientesConectadosPorNas(
     slug: string,
     nasId?: number,
-    connectionStatus: 'online' | 'offline' | 'todos' = 'online',
+    connectionStatus:
+      | 'online'
+      | 'offline'
+      | 'suspended'
+      | 'cancelled'
+      | 'todos' = 'online',
   ) {
     const s = this.schema(slug);
     const whereNas = nasId ? 'AND n.id = ?' : '';
@@ -439,6 +682,35 @@ export class ReportsService {
       return { rows, total: rows.length, filter: connectionStatus };
     }
 
+    if (connectionStatus === 'suspended' || connectionStatus === 'cancelled') {
+      const label = connectionStatus === 'suspended' ? 'Suspenso' : 'Cancelado';
+      const rows = await this.dataSource.query(
+        `
+        SELECT
+          ct.pppoe_username,
+          ps.ip_address,
+          ps.connected_at,
+          ps.interface_name,
+          n.name AS nas_name,
+          cl.name AS client_name,
+          cl.phone,
+          sp.name AS plan_name,
+          ? AS connection_status
+        FROM \`${s}\`.\`contracts\` ct
+        JOIN \`${s}\`.\`clients\` cl ON cl.id = ct.client_id
+        JOIN \`${s}\`.\`service_plans\` sp ON sp.id = ct.service_plan_id
+        JOIN \`${s}\`.\`nas\` n ON n.id = ct.nas_id
+        LEFT JOIN \`${s}\`.\`pppoe_sessions\` ps
+          ON ps.contract_id = ct.id AND ps.disconnected_at IS NULL
+        WHERE ct.status = ?
+          ${whereNas}
+        ORDER BY n.name, cl.name ASC
+      `,
+        nasId ? [label, connectionStatus, nasId] : [label, connectionStatus],
+      );
+      return { rows, total: rows.length, filter: connectionStatus };
+    }
+
     const rows = await this.dataSource.query(
       `
       SELECT
@@ -450,18 +722,39 @@ export class ReportsService {
         cl.name AS client_name,
         cl.phone,
         sp.name AS plan_name,
-        CASE WHEN ps.id IS NOT NULL THEN 'Online' ELSE 'Offline' END AS connection_status
+        CASE
+          WHEN ct.status = 'suspended' THEN 'Suspenso'
+          WHEN ct.status = 'cancelled' THEN 'Cancelado'
+          WHEN ps.id IS NOT NULL THEN 'Online'
+          ELSE 'Offline'
+        END AS connection_status
       FROM \`${s}\`.\`contracts\` ct
       JOIN \`${s}\`.\`clients\` cl ON cl.id = ct.client_id
       JOIN \`${s}\`.\`service_plans\` sp ON sp.id = ct.service_plan_id
       JOIN \`${s}\`.\`nas\` n ON n.id = ct.nas_id
       LEFT JOIN \`${s}\`.\`pppoe_sessions\` ps
         ON ps.contract_id = ct.id AND ps.disconnected_at IS NULL
-      WHERE ct.status = 'active'
-        AND ct.pppoe_username IS NOT NULL
-        AND TRIM(ct.pppoe_username) != ''
+      WHERE (
+          (
+            ct.status = 'active'
+            AND ct.pppoe_username IS NOT NULL
+            AND TRIM(ct.pppoe_username) != ''
+          )
+          OR ct.status IN ('suspended', 'cancelled')
+        )
         ${whereNas}
-      ORDER BY connection_status DESC, n.name, cl.name ASC
+      ORDER BY
+        FIELD(
+          CASE
+            WHEN ct.status = 'suspended' THEN 'Suspenso'
+            WHEN ct.status = 'cancelled' THEN 'Cancelado'
+            WHEN ps.id IS NOT NULL THEN 'Online'
+            ELSE 'Offline'
+          END,
+          'Online', 'Offline', 'Suspenso', 'Cancelado'
+        ),
+        n.name,
+        cl.name ASC
     `,
       params,
     );

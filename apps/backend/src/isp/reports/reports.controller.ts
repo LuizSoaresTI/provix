@@ -38,6 +38,25 @@ export class ReportsController {
     return this.reportsService.boletosBaixados(slug, start, end, req.user?.id);
   }
 
+  @Get('financeiro/baixas-por-nas')
+  baixasPorNas(
+    @ProviderSlug() slug: string,
+    @Query('start') start: string,
+    @Query('end') end: string,
+    @Query('nas_id') nasId?: string,
+    @Query('payment_method') paymentMethod?: string,
+    @Request() req?: any,
+  ) {
+    return this.reportsService.baixasPorNas(
+      slug,
+      start,
+      end,
+      nasId ? parseInt(nasId, 10) : undefined,
+      paymentMethod,
+      req?.user?.id,
+    );
+  }
+
   @Get('contratos/ativacoes')
   ativacoes(
     @ProviderSlug() slug: string,
@@ -84,15 +103,26 @@ export class ReportsController {
     @Query('start') start: string,
     @Query('end') end: string,
     @Query('nas_id') nasId?: string,
+    @Query('ip') ip?: string,
+    @Query('ipv6_pd') ipv6Pd?: string,
+    @Query('ipv6_prefix') ipv6Prefix?: string,
+    @Query('username') username?: string,
+    @Query('online') online?: string,
+    @Query('user_detail') userDetail?: string,
     @Request() req?: any,
   ) {
-    return this.reportsService.logsAutenticacao(
-      slug,
-      start,
-      end,
-      nasId ? parseInt(nasId, 10) : undefined,
-      req?.user?.id,
-    );
+    return this.reportsService.logsAutenticacao(slug, {
+      startDate: start,
+      endDate: end,
+      nasId: nasId ? parseInt(nasId, 10) : undefined,
+      ip,
+      ipv6Pd,
+      ipv6Prefix,
+      username,
+      onlineOnly: online === '1' || online === 'true',
+      userDetail: userDetail === '1' || userDetail === 'true',
+      userId: req?.user?.id,
+    });
   }
 
   @Get('tecnico/clientes-conectados')
@@ -101,7 +131,7 @@ export class ReportsController {
     @Query('nas_id') nasId?: string,
     @Query('status') status?: string,
   ) {
-    const allowed = ['online', 'offline', 'todos'] as const;
+    const allowed = ['online', 'offline', 'suspended', 'cancelled', 'todos'] as const;
     const connectionStatus = allowed.includes(status as (typeof allowed)[number])
       ? (status as (typeof allowed)[number])
       : 'online';
