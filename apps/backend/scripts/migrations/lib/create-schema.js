@@ -254,6 +254,8 @@ async function createSchema(conn, slug) {
       \`pppoe_username\` VARCHAR(100) NOT NULL,
       \`nas_id\` INT UNSIGNED NULL,
       \`ip_address\` VARCHAR(45) NULL,
+      \`ipv6_prefix\` VARCHAR(80) NULL,
+      \`ipv6_pd\` VARCHAR(80) NULL,
       \`interface\` VARCHAR(100) NULL,
       \`interface_name\` VARCHAR(100) NULL,
       \`service\` VARCHAR(100) NULL,

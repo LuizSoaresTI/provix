@@ -26,6 +26,8 @@ async function applyToSchema(conn, slug) {
       \`client_name\`      VARCHAR(150) NULL,
       \`event_type\`       ENUM('login','logout','failed') NOT NULL,
       \`ip_address\`       VARCHAR(45) NULL,
+      \`ipv6_prefix\`      VARCHAR(80) NULL,
+      \`ipv6_pd\`          VARCHAR(80) NULL,
       \`caller_id\`        VARCHAR(50) NULL,
       \`failure_reason\`   VARCHAR(255) NULL,
       \`session_id\`       VARCHAR(100) NULL,
