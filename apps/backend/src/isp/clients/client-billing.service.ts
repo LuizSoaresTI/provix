@@ -4,6 +4,7 @@ import {
   ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
+import { ModuleRef } from '@nestjs/core';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { EfiService } from '../gateways/efi/efi.service';
@@ -14,6 +15,8 @@ import { HybridBoletoService } from '../gateways/internal/hybrid-boleto.service'
 import { HybridBoletoPdfService } from '../gateways/internal/hybrid-boleto-pdf.service';
 import { IspCompanyService } from '../company/isp-company.service';
 import { ActivityLogsService } from './activity-logs/activity-logs.service';
+import { ContractsService } from '../contracts/contracts.service';
+import { PaymentPromisesService } from '../payment-promises/payment-promises.service';
 import {
   assertPaymentAccountActive,
   assertSingleActiveAccountOrThrow,
@@ -33,6 +36,7 @@ export class ClientBillingService {
     private hybridBoletoPdfService: HybridBoletoPdfService,
     private ispCompanyService: IspCompanyService,
     private activityLogsService: ActivityLogsService,
+    private moduleRef: ModuleRef,
   ) {}
 
   private assertFinancialRole(role?: string) {
@@ -215,8 +219,26 @@ export class ClientBillingService {
     userRole?: string,
     userId?: string,
     ipAddress?: string,
+    paymentMethod?: string,
   ) {
     this.assertFinancialRole(userRole);
+
+    const allowedMethods = ['pix', 'dinheiro', 'cartao', 'boleto'] as const;
+    const method = String(paymentMethod || '')
+      .trim()
+      .toLowerCase();
+    if (!allowedMethods.includes(method as (typeof allowedMethods)[number])) {
+      throw new BadRequestException(
+        'Informe a forma de pagamento: pix, dinheiro, cartao ou boleto',
+      );
+    }
+
+    const methodLabels: Record<string, string> = {
+      pix: 'PIX',
+      dinheiro: 'Dinheiro/Loja',
+      cartao: 'Cartao',
+      boleto: 'Boleto',
+    };
 
     const [invoice] = await this.dataSource.query(
       `
@@ -250,10 +272,11 @@ export class ClientBillingService {
         paid_at = ?,
         paid_by = ?,
         paid_by_id = ?,
+        payment_method = ?,
         updated_at = NOW()
       WHERE id = ?
     `,
-      [paidValue, userName, userId || null, invoiceId],
+      [paidValue, userName, userId || null, method, invoiceId],
     );
 
     await this.activityLogsService.log(slug, {
@@ -263,11 +286,42 @@ export class ClientBillingService {
       userId,
       userName,
       relatedObject: `Fatura #${invoiceId.slice(0, 8)}`,
-      action: `Baixa manual realizada por ${userName} — Fatura #${invoiceId.slice(0, 8)}`,
+      action: `Baixa manual (${methodLabels[method] || method}) realizada por ${userName} — Fatura #${invoiceId.slice(0, 8)}`,
       ipAddress,
     });
 
-    return { message: 'Baixa realizada com sucesso', paid_by: userName };
+    try {
+      const promises = this.moduleRef.get(PaymentPromisesService, { strict: false });
+      await promises.fulfillByInvoice(slug, invoiceId);
+    } catch {
+      /* promessa opcional */
+    }
+
+    let contractReleased = false;
+    let mikrotikWarning: string | undefined;
+    try {
+      const contracts = this.moduleRef.get(ContractsService, { strict: false });
+      const unlock = await contracts.reactivateIfNoOverdueDebt(slug, invoice.contract_id, {
+        userId,
+        userName,
+        ipAddress,
+        action: `Contrato reativado apos baixa manual da fatura #${String(invoiceId).slice(0, 8)}`,
+      });
+      contractReleased = unlock.released;
+      mikrotikWarning = unlock.mikrotikWarning;
+    } catch (e: any) {
+      mikrotikWarning = e?.message;
+    }
+
+    return {
+      message: contractReleased
+        ? 'Baixa realizada com sucesso — contrato desbloqueado'
+        : 'Baixa realizada com sucesso',
+      paid_by: userName,
+      payment_method: method,
+      contract_released: contractReleased,
+      mikrotikWarning,
+    };
   }
 
   async generateHybridBoleto(slug: string, invoiceId: string) {
@@ -468,6 +522,110 @@ export class ClientBillingService {
     return {
       message: 'Titulo cancelado com sucesso',
       gateway_warning: gatewayWarning,
+    };
+  }
+
+  /**
+   * Desfaz cancelamento local do titulo (volta para pending/overdue).
+   * Nao recria cobranca no gateway — operador deve gerar boleto novamente se necessario.
+   */
+  async uncancelTitulo(
+    slug: string,
+    invoiceId: string | number,
+    userRole?: string,
+    userId?: string,
+    ipAddress?: string,
+  ) {
+    this.assertFinancialRole(userRole);
+
+    const [invoice] = await this.dataSource.query(
+      `
+      SELECT
+        i.id,
+        i.status,
+        i.contract_id,
+        i.reference_month,
+        i.due_date,
+        i.gateway,
+        i.gateway_charge_id,
+        i.cancellation_reason,
+        ct.client_id
+      FROM \`provix_isp_${slug}\`.invoices i
+      JOIN \`provix_isp_${slug}\`.contracts ct ON ct.id = i.contract_id
+      WHERE i.id = ?
+    `,
+      [invoiceId],
+    );
+
+    if (!invoice) throw new NotFoundException('Titulo nao encontrado');
+    if (invoice.status !== 'cancelled') {
+      throw new BadRequestException('Apenas titulos cancelados podem ter o cancelamento desfeito');
+    }
+
+    if (invoice.reference_month) {
+      const [dup] = await this.dataSource.query(
+        `
+        SELECT id FROM \`provix_isp_${slug}\`.invoices
+        WHERE contract_id = ?
+          AND reference_month = ?
+          AND status != 'cancelled'
+          AND id != ?
+        LIMIT 1
+      `,
+        [invoice.contract_id, invoice.reference_month, invoiceId],
+      );
+      if (dup) {
+        throw new BadRequestException(
+          `Ja existe o titulo #${dup.id} ativo para o mesmo mes de referencia. Cancele ou exclua o outro antes de desfazer.`,
+        );
+      }
+    }
+
+    const today = new Date().toISOString().slice(0, 10);
+    const dueRaw = invoice.due_date
+      ? String(invoice.due_date).slice(0, 10)
+      : today;
+    const nextStatus = dueRaw < today ? 'overdue' : 'pending';
+
+    await this.dataSource.query(
+      `
+      UPDATE \`provix_isp_${slug}\`.invoices SET
+        status = ?,
+        cancelled_at = NULL,
+        cancelled_by = NULL,
+        cancelled_by_id = NULL,
+        cancellation_reason = NULL,
+        updated_at = NOW()
+      WHERE id = ?
+    `,
+      [nextStatus, invoiceId],
+    );
+
+    const userName = await this.resolveUserName(slug, userId);
+    const prevReason = invoice.cancellation_reason
+      ? ` (motivo anterior: ${invoice.cancellation_reason})`
+      : '';
+
+    await this.activityLogsService.log(slug, {
+      clientId: invoice.client_id,
+      contractId: invoice.contract_id,
+      application: 'provix',
+      userId,
+      userName,
+      relatedObject: `Titulo #${String(invoiceId).slice(0, 8)}`,
+      action: `Cancelamento desfeito — titulo voltou como ${nextStatus === 'overdue' ? 'vencido' : 'pendente'}${prevReason}`,
+      ipAddress,
+    });
+
+    return {
+      message:
+        nextStatus === 'overdue'
+          ? 'Cancelamento desfeito. Titulo restaurado como vencido.'
+          : 'Cancelamento desfeito. Titulo restaurado como pendente.',
+      status: nextStatus,
+      gateway_note: invoice.gateway_charge_id
+        ? 'Se a cobranca foi cancelada no portador, gere o boleto novamente.'
+        : null,
     };
   }
 

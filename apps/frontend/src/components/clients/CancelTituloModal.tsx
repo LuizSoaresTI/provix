@@ -53,13 +53,13 @@ export default function CancelTituloModal({ open, tituloLabel, onClose, onConfir
       }}
     >
       <div className="w-full max-w-md rounded-xl border border-gray-200 bg-white p-5 dark:border-gray-800 dark:bg-[#111111]">
-        <h3 className="text-lg font-semibold">Cancelar Titulo</h3>
+        <h3 className="text-lg font-semibold">Cancelar Titulo(s)</h3>
         <p className="mt-2 text-sm text-gray-500">
           {tituloLabel}
         </p>
         <p className="mt-1 text-xs text-gray-400">
-          O titulo sera cancelado no sistema. Se houver cobranca no portador (Sicoob, Efi, etc.),
-          o cancelamento no banco sera solicitado automaticamente.
+          O(s) titulo(s) sera(ao) cancelado(s) no sistema. Se houver cobranca no portador
+          (Sicoob, Efi, etc.), o cancelamento no banco sera solicitado automaticamente.
         </p>
 
         <div className="mt-4 space-y-2">

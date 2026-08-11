@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { FileText, Loader2, Receipt } from 'lucide-react';
 import InvoiceStatusBadge from '@/components/invoices/InvoiceStatusBadge';
 import CancelTituloModal from '@/components/clients/CancelTituloModal';
+import ManualPayModal, { type ManualPayMethod } from '@/components/clients/ManualPayModal';
 import PaymentPromiseModal from '@/components/clients/PaymentPromiseModal';
 import PaymentPromiseBadge from '@/components/clients/PaymentPromiseBadge';
 import { BoletoPdfModal } from '@/components/clients/BoletoPdfModal';
@@ -14,6 +15,7 @@ import { CarneModal } from '@/components/clients/CarneModal';
 import { PdfViewerModal } from '@/components/common/PdfViewerModal';
 import {
   cancelTitulo,
+  uncancelTitulo,
   deleteInvoice,
   generateClientBoleto,
   generateClientPix,
@@ -36,7 +38,9 @@ import {
 } from '@/lib/api';
 import { pickGatewayForContract } from '@/lib/gateway-utils';
 import { blobFromApiResponse, createPdfObjectUrl, revokePdfObjectUrl } from '@/lib/pdf-blob-response';
+import { downloadPdfFromSource } from '@/lib/pdf-blob';
 import { useToast } from '@/components/ui/Toast';
+import { generateInvoice } from '@/lib/invoices-api';
 
 type Contract = {
   id: string | number;
@@ -44,6 +48,8 @@ type Contract = {
   status?: string;
   pppoe_username?: string;
   gateway?: string | null;
+  payment_type?: string | null;
+  payment_method?: string | null;
 };
 
 type Invoice = {
@@ -152,15 +158,30 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
     error: string;
   } | null>(null);
   const [carneOpen, setCarneOpen] = useState(false);
-  const [cancelTarget, setCancelTarget] = useState<Invoice | null>(null);
+  const [cancelTargets, setCancelTargets] = useState<Invoice[]>([]);
+  const [manualPayTarget, setManualPayTarget] = useState<Invoice | null>(null);
   const [boletoTarget, setBoletoTarget] = useState<Invoice | null>(null);
   const [pixTarget, setPixTarget] = useState<Invoice | null>(null);
   const [promiseTarget, setPromiseTarget] = useState<Invoice | null>(null);
   const [activePromises, setActivePromises] = useState<Record<string, ActivePromise>>({});
   const [promiseMaxDays, setPromiseMaxDays] = useState(5);
   const [selectedInvoiceId, setSelectedInvoiceId] = useState<string | number | null>(null);
+  const [checkedIds, setCheckedIds] = useState<Set<string>>(new Set());
   const [nfcomStatus, setNfcomStatus] = useState<Record<number, NfcomInvoiceRow | null>>({});
   const [nfcomBusyId, setNfcomBusyId] = useState<number | null>(null);
+  const [avulsoOpen, setAvulsoOpen] = useState(false);
+  const [avulsoSaving, setAvulsoSaving] = useState(false);
+  const [avulsoForm, setAvulsoForm] = useState({
+    contractId: '',
+    amount: '',
+    dueDate: '',
+    notes: '',
+  });
+
+  const billableContracts = useMemo(
+    () => contracts.filter((c) => c.status !== 'cancelled'),
+    [contracts],
+  );
 
   const gatewayFlags = useMemo(
     () => ({ internal: internalOk, efi: efiOk, asaas: asaasOk, sicoob: sicoobOk }),
@@ -275,6 +296,44 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
 
   const chargeableInvoices = filteredInvoices.filter((i) => isOpenInvoice(i.status));
 
+  const selectableInvoices = useMemo(
+    () => (section === 'aberto' ? filteredInvoices.filter((i) => isOpenInvoice(i.status)) : []),
+    [filteredInvoices, section],
+  );
+
+  const checkedInvoices = useMemo(
+    () => selectableInvoices.filter((i) => checkedIds.has(String(i.id))),
+    [selectableInvoices, checkedIds],
+  );
+
+  const allSelectableChecked =
+    selectableInvoices.length > 0 &&
+    selectableInvoices.every((i) => checkedIds.has(String(i.id)));
+
+  const someSelectableChecked = checkedInvoices.length > 0 && !allSelectableChecked;
+
+  useEffect(() => {
+    setCheckedIds(new Set());
+  }, [section, contractFilter]);
+
+  const toggleCheck = (id: string | number) => {
+    const key = String(id);
+    setCheckedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
+  const toggleCheckAll = () => {
+    if (allSelectableChecked) {
+      setCheckedIds(new Set());
+      return;
+    }
+    setCheckedIds(new Set(selectableInvoices.map((i) => String(i.id))));
+  };
+
   const selectedInvoice =
     chargeableInvoices.find((i) => String(i.id) === String(selectedInvoiceId)) ||
     chargeableInvoices[0] ||
@@ -321,9 +380,24 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
     setGateway(gw);
   }, [selectedInvoice, contractFilter, contracts, gatewayFlags]);
 
+  const isCarneContract = (c: Contract) => {
+    const type = String(c.payment_type || c.payment_method || '').toLowerCase();
+    return type === 'carne';
+  };
+
   const resolveCarneContractId = () => {
+    // Filtro de contrato selecionado na aba Titulos
     if (contractFilter) return String(contractFilter);
+    // Titulo selecionado define o contrato
+    if (selectedInvoice?.contract_id) return String(selectedInvoice.contract_id);
+    // Cliente com um unico contrato tipo carne
+    const carneContracts = contracts.filter(isCarneContract);
+    if (carneContracts.length === 1) return String(carneContracts[0].id);
+    // Cliente com um unico contrato (qualquer tipo)
     if (contracts.length === 1) return String(contracts[0].id);
+    // Varios contratos: prioriza o primeiro ativo do tipo carne
+    const activeCarne = carneContracts.find((c) => c.status === 'active') || carneContracts[0];
+    if (activeCarne) return String(activeCarne.id);
     return '';
   };
 
@@ -413,7 +487,7 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
       await generateHybridBoleto(clientId, target.id);
       if (pdfViewer?.url) revokePdfObjectUrl(pdfViewer.url);
       setPdfViewer({
-        title: `Boleto PIX #${target.id}`,
+        title: `Boleto PIX ${target.id}`,
         filename: `boleto-pix-${String(target.id).slice(0, 8)}.pdf`,
         url: null,
         loading: true,
@@ -421,7 +495,7 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
       });
       const blob = await blobFromApiResponse(await getHybridBoletoPdf(clientId, target.id));
       setPdfViewer({
-        title: `Boleto PIX #${target.id}`,
+        title: `Boleto PIX ${target.id}`,
         filename: `boleto-pix-${String(target.id).slice(0, 8)}.pdf`,
         url: createPdfObjectUrl(blob),
         loading: false,
@@ -435,7 +509,7 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
         error.response?.data?.message ||
         'Erro ao gerar boleto interno';
       setPdfViewer({
-        title: `Boleto PIX #${target.id}`,
+        title: `Boleto PIX ${target.id}`,
         filename: `boleto-pix-${String(target.id).slice(0, 8)}.pdf`,
         url: null,
         loading: false,
@@ -446,15 +520,16 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
     }
   };
 
-  const handleManualPay = async (invoice: Invoice) => {
-    if (!confirm(`Confirmar baixa manual do titulo #${invoice.id}?`)) return;
+  const handleManualPay = (invoice: Invoice) => {
+    setManualPayTarget(invoice);
+  };
+
+  const confirmManualPay = async (paymentMethod: ManualPayMethod) => {
+    if (!manualPayTarget) return;
     setBusy(true);
     try {
-      await manualPayInvoice(clientId, invoice.id);
+      await manualPayInvoice(clientId, manualPayTarget.id, { payment_method: paymentMethod });
       refreshAll();
-    } catch (err: unknown) {
-      const error = err as { response?: { data?: { message?: string } } };
-      alert(error.response?.data?.message || 'Erro na baixa manual');
     } finally {
       setBusy(false);
     }
@@ -476,15 +551,182 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
   };
 
   const handleCancelTitulo = async (reason: string) => {
-    if (!cancelTarget) return;
-    const result = await cancelTitulo(clientId, cancelTarget.id, reason);
-    if (result.data?.gateway_warning) {
-      alert(
-        `Titulo cancelado no sistema.\n\nAviso do portador: ${result.data.gateway_warning}`,
-      );
+    if (!cancelTargets.length) return;
+    const warnings: string[] = [];
+    let ok = 0;
+    let fail = 0;
+    for (const inv of cancelTargets) {
+      try {
+        const result = await cancelTitulo(clientId, inv.id, reason);
+        ok += 1;
+        if (result.data?.gateway_warning) {
+          warnings.push(`#${inv.id}: ${result.data.gateway_warning}`);
+        }
+      } catch {
+        fail += 1;
+      }
     }
-    setCancelTarget(null);
+    setCancelTargets([]);
+    setCheckedIds(new Set());
     refreshAll();
+    if (warnings.length || fail) {
+      alert(
+        `Cancelados: ${ok}. Falhas: ${fail}.${
+          warnings.length ? `\n\nAvisos do portador:\n${warnings.join('\n')}` : ''
+        }`,
+      );
+    } else if (ok > 1) {
+      toast.success(`${ok} titulos cancelados`);
+    }
+  };
+
+  const handleBulkUpdateDueDate = async () => {
+    if (!checkedInvoices.length) {
+      alert('Selecione ao menos um titulo');
+      return;
+    }
+    const sample = checkedInvoices[0].due_date?.slice(0, 10) || '';
+    const newDate = prompt(
+      `Novo vencimento para ${checkedInvoices.length} titulo(s) (AAAA-MM-DD):`,
+      sample,
+    );
+    if (!newDate) return;
+    setBusy(true);
+    let ok = 0;
+    let fail = 0;
+    try {
+      for (const inv of checkedInvoices) {
+        try {
+          await updateInvoiceDueDate(clientId, inv.id, newDate);
+          ok += 1;
+        } catch {
+          fail += 1;
+        }
+      }
+      setCheckedIds(new Set());
+      refreshAll();
+      if (fail) alert(`Vencimento atualizado em ${ok}. Falhas: ${fail}.`);
+      else toast.success(`Vencimento atualizado em ${ok} titulo(s)`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleBulkGenerateBoletos = async () => {
+    if (!checkedInvoices.length) {
+      alert('Selecione ao menos um titulo');
+      return;
+    }
+    setBusy(true);
+    let ok = 0;
+    let fail = 0;
+    const errors: string[] = [];
+    try {
+      for (const inv of checkedInvoices) {
+        const gw = pickGatewayForContract(
+          inv.contract_id,
+          contracts,
+          gatewayFlags,
+          inv.contract_gateway,
+        );
+        try {
+          if (gw === 'internal') {
+            await generateHybridBoleto(clientId, inv.id);
+          } else {
+            await generateClientBoleto(clientId, { invoice_id: inv.id, gateway: gw });
+          }
+          ok += 1;
+        } catch (err: unknown) {
+          fail += 1;
+          const error = err as { response?: { data?: { message?: string } } };
+          errors.push(`#${inv.id}: ${error.response?.data?.message || 'erro'}`);
+        }
+      }
+      setCheckedIds(new Set());
+      refreshAll();
+      if (fail) {
+        alert(`Boletos gerados/atualizados: ${ok}. Falhas: ${fail}.\n\n${errors.slice(0, 8).join('\n')}`);
+      } else {
+        toast.success(`${ok} boleto(s) gerado(s)/atualizado(s)`);
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleBulkPrintBoletos = async () => {
+    if (!checkedInvoices.length) {
+      alert('Selecione ao menos um titulo');
+      return;
+    }
+    setBusy(true);
+    let printed = 0;
+    let fail = 0;
+    try {
+      for (const inv of checkedInvoices) {
+        try {
+          const gw = pickGatewayForContract(
+            inv.contract_id,
+            contracts,
+            gatewayFlags,
+            inv.contract_gateway,
+          );
+          if (gw === 'internal') {
+            const blob = await blobFromApiResponse(await getHybridBoletoPdf(clientId, inv.id));
+            const url = createPdfObjectUrl(blob);
+            window.open(url, '_blank', 'noopener,noreferrer');
+            printed += 1;
+            continue;
+          }
+          let pdfSource = inv.boleto_pdf || inv.boleto_link || '';
+          if (!pdfSource) {
+            const detail = await getClientBillingInvoice(clientId, inv.id);
+            pdfSource = detail.data?.boleto_pdf || detail.data?.boleto_link || '';
+          }
+          if (!pdfSource) {
+            fail += 1;
+            continue;
+          }
+          if (pdfSource.startsWith('http://') || pdfSource.startsWith('https://')) {
+            window.open(pdfSource, '_blank', 'noopener,noreferrer');
+            printed += 1;
+          } else if (downloadPdfFromSource(pdfSource, `boleto-titulo-${inv.id}.pdf`)) {
+            printed += 1;
+          } else {
+            fail += 1;
+          }
+        } catch {
+          fail += 1;
+        }
+      }
+      if (fail) alert(`Impressao/download: ${printed} ok. Falhas: ${fail} (sem PDF ou erro).`);
+      else if (printed) toast.success(`${printed} boleto(s) aberto(s)/baixado(s)`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleUncancelTitulo = async (inv: Invoice) => {
+    if (
+      !confirm(
+        `Desfazer cancelamento do titulo ${inv.id}?\n\nO titulo voltara como pendente ou vencido. Se a cobranca no portador foi cancelada, sera necessario gerar o boleto novamente.`,
+      )
+    ) {
+      return;
+    }
+    setBusy(true);
+    try {
+      const result = await uncancelTitulo(clientId, inv.id);
+      if (result.data?.gateway_note) {
+        alert(`${result.data.message}\n\n${result.data.gateway_note}`);
+      }
+      refreshAll();
+    } catch (err: unknown) {
+      const error = err as { response?: { data?: { message?: string } } };
+      alert(error.response?.data?.message || 'Erro ao desfazer cancelamento');
+    } finally {
+      setBusy(false);
+    }
   };
 
   const handleCreatePromise = async (promisedDate: string) => {
@@ -512,7 +754,7 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
   };
 
   const handleDeleteDraft = async (invoice: Invoice) => {
-    if (!confirm(`Excluir titulo #${invoice.id} (sem cobranca gerada)?`)) return;
+    if (!confirm(`Excluir titulo ${invoice.id} (sem cobranca gerada)?`)) return;
     setBusy(true);
     try {
       await deleteInvoice(clientId, invoice.id);
@@ -581,6 +823,61 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
 
   const carneContractId = resolveCarneContractId();
 
+  const openAvulsoModal = () => {
+    const defaultContract =
+      contractFilter ||
+      (billableContracts[0] ? String(billableContracts[0].id) : '');
+    setAvulsoForm({
+      contractId: defaultContract,
+      amount: '',
+      dueDate: '',
+      notes: '',
+    });
+    setAvulsoOpen(true);
+  };
+
+  const handleGenerateAvulso = async () => {
+    const amountValue = Number(avulsoForm.amount);
+    if (!avulsoForm.contractId) {
+      alert('Selecione o contrato.');
+      return;
+    }
+    if (!avulsoForm.amount || Number.isNaN(amountValue) || amountValue <= 0) {
+      alert('Informe o valor (R$) do boleto avulso.');
+      return;
+    }
+    if (!avulsoForm.dueDate) {
+      alert('Informe o vencimento.');
+      return;
+    }
+
+    const referenceMonth = avulsoForm.dueDate.slice(0, 7);
+
+    setAvulsoSaving(true);
+    try {
+      const res = await generateInvoice({
+        contractId: Number(avulsoForm.contractId),
+        referenceMonth,
+        amount: amountValue,
+        dueDate: avulsoForm.dueDate,
+        notes: avulsoForm.notes || undefined,
+        discount: 0,
+      });
+      const invoiceId = res.data?.id;
+      setAvulsoOpen(false);
+      toast.success('Boleto avulso gerado com sucesso');
+      refreshAll();
+      if (invoiceId) {
+        router.push(`/financeiro/${invoiceId}`);
+      }
+    } catch (err: unknown) {
+      const error = err as { response?: { data?: { message?: string } } };
+      alert(error.response?.data?.message || 'Erro ao gerar boleto avulso');
+    } finally {
+      setAvulsoSaving(false);
+    }
+  };
+
   return (
     <div>
       <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -593,12 +890,12 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
         <select
           value={contractFilter}
           onChange={(e) => setContractFilter(e.target.value)}
-          className="rounded-lg border border-gray-200 bg-transparent px-3 py-2 text-sm dark:border-gray-700"
+          className="rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm text-gray-900 dark:border-gray-700 dark:bg-[#1a1a1a] dark:text-gray-100"
         >
           <option value="">Todos os contratos</option>
           {contracts.map((c) => (
             <option key={c.id} value={String(c.id)}>
-              #{c.id} — {c.plan_name || 'Plano'}
+              {c.id} — {c.plan_name || 'Plano'}
             </option>
           ))}
         </select>
@@ -627,7 +924,7 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
           <select
             value={gateway}
             onChange={(e) => setGateway(e.target.value)}
-            className="rounded-lg border border-gray-200 bg-transparent px-3 py-2 text-sm dark:border-gray-700"
+            className="rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm text-gray-900 dark:border-gray-700 dark:bg-[#1a1a1a] dark:text-gray-100"
           >
             {internalOk && <option value="internal">Cobranca Interna</option>}
             {efiOk && <option value="efi">Efi (Gerencianet)</option>}
@@ -668,6 +965,14 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
                 Portador {selectedContractGateway.toUpperCase()} nao configurado em Configuracoes → Gateway
               </span>
             )}
+          <button
+            type="button"
+            onClick={openAvulsoModal}
+            disabled={busy || billableContracts.length === 0}
+            className="rounded-lg border border-[#DC2626] px-3 py-2 text-sm font-medium text-[#DC2626] hover:bg-red-50 dark:hover:bg-red-950/30 disabled:opacity-50"
+          >
+            Boleto Avulso
+          </button>
           {carneContractId && (
             <>
               <button
@@ -690,6 +995,54 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
         </div>
       )}
 
+      {section === 'aberto' && checkedInvoices.length > 0 && (
+        <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-[#F97316]/40 bg-orange-50/60 px-3 py-2 dark:border-orange-800/50 dark:bg-orange-950/30">
+          <span className="text-sm font-medium text-gray-700 dark:text-gray-200">
+            {checkedInvoices.length} selecionado(s)
+          </span>
+          <button
+            type="button"
+            onClick={handleBulkPrintBoletos}
+            disabled={busy}
+            className="rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-sm dark:border-gray-700 dark:bg-[#111111] disabled:opacity-50"
+          >
+            Imprimir
+          </button>
+          <button
+            type="button"
+            onClick={handleBulkGenerateBoletos}
+            disabled={busy}
+            className="rounded-lg border border-[#DC2626] px-3 py-1.5 text-sm font-medium text-[#DC2626] disabled:opacity-50"
+          >
+            Gerar / Atualizar boleto
+          </button>
+          <button
+            type="button"
+            onClick={handleBulkUpdateDueDate}
+            disabled={busy}
+            className="rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-sm dark:border-gray-700 dark:bg-[#111111] disabled:opacity-50"
+          >
+            Alterar venc.
+          </button>
+          <button
+            type="button"
+            onClick={() => setCancelTargets(checkedInvoices)}
+            disabled={busy}
+            className="rounded-lg bg-[#DC2626] px-3 py-1.5 text-sm font-medium text-white hover:bg-[#B91C1C] disabled:opacity-50"
+          >
+            Cancelar
+          </button>
+          <button
+            type="button"
+            onClick={() => setCheckedIds(new Set())}
+            disabled={busy}
+            className="rounded-lg px-2 py-1.5 text-sm text-gray-500 hover:text-gray-800 dark:hover:text-gray-200"
+          >
+            Limpar
+          </button>
+        </div>
+      )}
+
       {loading ? (
         <div className="flex justify-center py-12">
           <Loader2 className="animate-spin text-gray-400" size={24} />
@@ -703,6 +1056,21 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
           <table className="w-full min-w-[900px] text-sm">
             <thead>
               <tr className="border-b border-gray-200 dark:border-gray-800">
+                {section === 'aberto' && (
+                  <th className="w-10 p-3 text-left">
+                    <input
+                      type="checkbox"
+                      checked={allSelectableChecked}
+                      ref={(el) => {
+                        if (el) el.indeterminate = someSelectableChecked;
+                      }}
+                      onChange={toggleCheckAll}
+                      className="h-4 w-4 rounded border-gray-300 text-[#DC2626] focus:ring-[#DC2626]"
+                      title="Selecionar todos"
+                      aria-label="Selecionar todos"
+                    />
+                  </th>
+                )}
                 <th className="p-3 text-left font-medium text-gray-500">Titulo</th>
                 <th className="p-3 text-left font-medium text-gray-500">Contrato</th>
                 <th className="p-3 text-left font-medium text-gray-500">Vencimento</th>
@@ -729,14 +1097,29 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
                     selectedInvoice && String(selectedInvoice.id) === String(inv.id)
                       ? 'bg-orange-50/50 dark:bg-orange-950/20'
                       : ''
+                  } ${
+                    checkedIds.has(String(inv.id))
+                      ? 'bg-red-50/40 dark:bg-red-950/20'
+                      : ''
                   }`}
                   onClick={() => {
                     if (section === 'aberto') setSelectedInvoiceId(inv.id);
                   }}
                 >
-                  <td className="p-3 font-medium">#{inv.id}</td>
+                  {section === 'aberto' && (
+                    <td className="p-3" onClick={(e) => e.stopPropagation()}>
+                      <input
+                        type="checkbox"
+                        checked={checkedIds.has(String(inv.id))}
+                        onChange={() => toggleCheck(inv.id)}
+                        className="h-4 w-4 rounded border-gray-300 text-[#DC2626] focus:ring-[#DC2626]"
+                        aria-label={`Selecionar titulo ${inv.id}`}
+                      />
+                    </td>
+                  )}
+                  <td className="p-3 font-medium">{inv.id}</td>
                   <td className="p-3 text-gray-600">
-                    #{inv.contract_id}
+                    {inv.contract_id}
                     {inv.plan_name ? ` · ${inv.plan_name}` : ''}
                   </td>
                   <td className="p-3">{fmtDate(inv.due_date)}</td>
@@ -856,7 +1239,7 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
-                              setCancelTarget(inv);
+                              setCancelTargets([inv]);
                             }}
                             disabled={busy}
                             className="rounded px-2 py-1 text-xs text-red-600 hover:bg-red-50"
@@ -992,8 +1375,21 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
                           Comprovante
                         </button>
                       )}
-                      {section === 'cancelados' && inv.cancelled_by && (
-                        <span className="text-xs text-gray-400">por {inv.cancelled_by}</span>
+                      {section === 'cancelados' && (
+                        <div className="flex flex-col items-end gap-1">
+                          {inv.cancelled_by && (
+                            <span className="text-xs text-gray-400">por {inv.cancelled_by}</span>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => handleUncancelTitulo(inv)}
+                            disabled={busy}
+                            className="rounded px-2 py-1 text-xs font-medium text-[#DC2626] hover:bg-red-50 disabled:opacity-50 dark:hover:bg-red-950/30"
+                            title="Desfazer cancelamento"
+                          >
+                            Desfazer
+                          </button>
+                        </div>
                       )}
                     </div>
                   </td>
@@ -1013,14 +1409,29 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
       />
 
       <CancelTituloModal
-        open={Boolean(cancelTarget)}
+        open={cancelTargets.length > 0}
         tituloLabel={
-          cancelTarget
-            ? `Titulo #${cancelTarget.id} — ${fmt(cancelTarget.total || cancelTarget.amount)} — venc. ${fmtDate(cancelTarget.due_date)}`
+          cancelTargets.length === 1
+            ? `Titulo ${cancelTargets[0].id} — ${fmt(cancelTargets[0].total || cancelTargets[0].amount)} — venc. ${fmtDate(cancelTargets[0].due_date)}`
+            : cancelTargets.length > 1
+              ? `${cancelTargets.length} titulos selecionados (total ${fmt(
+                  cancelTargets.reduce((s, i) => s + Number(i.total || i.amount || 0), 0),
+                )})`
+              : ''
+        }
+        onClose={() => setCancelTargets([])}
+        onConfirm={handleCancelTitulo}
+      />
+
+      <ManualPayModal
+        open={Boolean(manualPayTarget)}
+        tituloLabel={
+          manualPayTarget
+            ? `Titulo ${manualPayTarget.id} — ${fmt(manualPayTarget.total || manualPayTarget.amount)} — venc. ${fmtDate(manualPayTarget.due_date)}`
             : ''
         }
-        onClose={() => setCancelTarget(null)}
-        onConfirm={handleCancelTitulo}
+        onClose={() => setManualPayTarget(null)}
+        onConfirm={confirmManualPay}
       />
 
       {boletoTarget && (
@@ -1068,6 +1479,95 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
           mode="manual"
           onSuccess={load}
         />
+      )}
+
+      {avulsoOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+          onClick={() => !avulsoSaving && setAvulsoOpen(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-xl border border-gray-200 bg-white p-6 shadow-xl dark:border-gray-800 dark:bg-[#111111]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="mb-1 text-lg font-semibold">Boleto Avulso</h3>
+            <p className="mb-4 text-xs text-gray-500">
+              Gera uma cobranca com valor e vencimento definidos manualmente (mesma logica de
+              Financeiro → Gerar Faturas).
+            </p>
+            <div className="space-y-3">
+              <div>
+                <label className="mb-1 block text-sm font-medium">Contrato *</label>
+                <select
+                  value={avulsoForm.contractId}
+                  onChange={(e) => setAvulsoForm({ ...avulsoForm, contractId: e.target.value })}
+                  className="w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm dark:border-gray-700 dark:bg-gray-800"
+                >
+                  <option value="">Selecione...</option>
+                  {billableContracts.map((c) => (
+                    <option key={c.id} value={String(c.id)}>
+                      {c.id} — {c.plan_name || 'Plano'}
+                      {c.gateway ? ` — ${String(c.gateway).toUpperCase()}` : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block text-sm font-medium">Valor (R$) *</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0.01"
+                  value={avulsoForm.amount}
+                  onChange={(e) => setAvulsoForm({ ...avulsoForm, amount: e.target.value })}
+                  className="w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm dark:border-gray-700 dark:bg-gray-800"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-sm font-medium">Vencimento *</label>
+                <input
+                  type="date"
+                  value={avulsoForm.dueDate}
+                  onChange={(e) => setAvulsoForm({ ...avulsoForm, dueDate: e.target.value })}
+                  className="w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm dark:border-gray-700 dark:bg-gray-800"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-sm font-medium">Observacoes</label>
+                <textarea
+                  rows={2}
+                  value={avulsoForm.notes}
+                  onChange={(e) => setAvulsoForm({ ...avulsoForm, notes: e.target.value })}
+                  className="w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm dark:border-gray-700 dark:bg-gray-800"
+                  placeholder="Opcional — ex.: taxa de adesao, servico avulso..."
+                />
+              </div>
+              <p className="rounded-lg border border-amber-200 bg-amber-50 p-2 text-xs text-amber-700 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-400">
+                O valor e o vencimento serao usados exatamente como informados. Pode gerar mesmo se ja
+                existir fatura no mesmo mes de referencia.
+              </p>
+            </div>
+            <div className="mt-5 flex gap-3">
+              <button
+                type="button"
+                disabled={avulsoSaving}
+                onClick={() => setAvulsoOpen(false)}
+                className="rounded-lg border border-gray-200 px-4 py-2 text-sm hover:bg-gray-50 dark:border-gray-700 dark:hover:bg-gray-800"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={avulsoSaving}
+                onClick={handleGenerateAvulso}
+                className="flex items-center gap-2 rounded-lg bg-[#DC2626] px-4 py-2 text-sm font-medium text-white hover:bg-[#B91C1C] disabled:opacity-50"
+              >
+                {avulsoSaving && <Loader2 size={14} className="animate-spin" />}
+                Gerar Titulo
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

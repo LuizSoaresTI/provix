@@ -1,4 +1,5 @@
 import { Injectable, NotFoundException, ConflictException, BadRequestException } from '@nestjs/common';
+import { ModuleRef } from '@nestjs/core';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { GenerateInvoiceDto } from './dto/generate-invoice.dto';
@@ -8,6 +9,7 @@ import { ServicePlansService } from '../service-plans/service-plans.service';
 import { ActivityLogsService } from '../clients/activity-logs/activity-logs.service';
 import { ClientBillingService } from '../clients/client-billing.service';
 import { PaymentPromisesService } from '../payment-promises/payment-promises.service';
+import { ContractsService } from '../contracts/contracts.service';
 
 interface LogContext {
   userId?: string;
@@ -23,6 +25,7 @@ export class InvoicesService {
     private activityLogsService: ActivityLogsService,
     private clientBillingService: ClientBillingService,
     private paymentPromisesService: PaymentPromisesService,
+    private moduleRef: ModuleRef,
   ) {}
 
   private async getSettings(schema: string) {
@@ -74,14 +77,18 @@ export class InvoicesService {
     const [contract] = await this.dataSource.query(`SELECT * FROM \`${schema}\`.\`contracts\` WHERE id = ? AND status != 'cancelled'`, [dto.contractId]);
     if (!contract) throw new NotFoundException('Contrato não encontrado ou cancelado');
 
-    const [existing] = await this.dataSource.query(
-      `SELECT id FROM \`${schema}\`.\`invoices\` WHERE contract_id = ? AND reference_month = ? AND status != 'cancelled'`,
-      [dto.contractId, dto.referenceMonth],
-    );
-    if (existing) throw new ConflictException('Fatura já gerada para este mês');
-
     const manualAmount = dto.amount !== undefined && dto.amount !== null;
     const manualDueDate = dto.dueDate !== undefined && dto.dueDate !== null && dto.dueDate !== '';
+    // Boleto avulso (valor + vencimento manuais): permite multiplas cobrancas no mesmo mes
+    const isManualAvulso = manualAmount && manualDueDate;
+
+    if (!isManualAvulso) {
+      const [existing] = await this.dataSource.query(
+        `SELECT id FROM \`${schema}\`.\`invoices\` WHERE contract_id = ? AND reference_month = ? AND status != 'cancelled'`,
+        [dto.contractId, dto.referenceMonth],
+      );
+      if (existing) throw new ConflictException('Fatura já gerada para este mês');
+    }
 
     let amount: number;
     if (manualAmount) {
@@ -214,6 +221,18 @@ export class InvoicesService {
       await this.paymentPromisesService.fulfillByInvoice(providerSlug, id);
     } catch {
       // Falha no encerramento da promessa nao bloqueia o pagamento
+    }
+
+    try {
+      const contracts = this.moduleRef.get(ContractsService, { strict: false });
+      await contracts.reactivateIfNoOverdueDebt(providerSlug, inv.contract_id, {
+        userId: logContext?.userId,
+        userName: logContext?.userName,
+        ipAddress: logContext?.ipAddress,
+        action: `Contrato reativado apos pagamento da fatura #${String(id).slice(0, 8)}`,
+      });
+    } catch {
+      // Falha no desbloqueio nao reverte o pagamento
     }
 
     return this.findOne(providerSlug, id);

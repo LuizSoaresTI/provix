@@ -96,6 +96,7 @@ export class ClientBillingController {
     @ProviderSlug() slug: string,
     @Param('invoiceId') invoiceId: string,
     @Body('paid_at') paidAt: string | undefined,
+    @Body('payment_method') paymentMethod: string | undefined,
     @Request() req: any,
   ) {
     return this.clientBillingService.manualPay(
@@ -105,6 +106,7 @@ export class ClientBillingController {
       req.user?.role,
       req.user?.id,
       getClientIp(req) || undefined,
+      paymentMethod,
     );
   }
 
@@ -129,6 +131,21 @@ export class ClientBillingController {
       slug,
       invoiceId,
       reason,
+      req.user?.role,
+      req.user?.id,
+      getClientIp(req) || undefined,
+    );
+  }
+
+  @Patch(':invoiceId/uncancel')
+  uncancelTitulo(
+    @ProviderSlug() slug: string,
+    @Param('invoiceId') invoiceId: string,
+    @Request() req: any,
+  ) {
+    return this.clientBillingService.uncancelTitulo(
+      slug,
+      invoiceId,
       req.user?.role,
       req.user?.id,
       getClientIp(req) || undefined,

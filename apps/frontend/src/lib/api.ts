@@ -116,8 +116,11 @@ export const generateClientBoleto = (
   data: { invoice_id: string | number; gateway: string },
 ) => api.post(`/isp/clients/${clientId}/billing/boleto`, data);
 
-export const manualPayInvoice = (clientId: string, invoiceId: string | number, paidAt?: string) =>
-  api.patch(`/isp/clients/${clientId}/billing/${invoiceId}/manual-pay`, { paid_at: paidAt });
+export const manualPayInvoice = (
+  clientId: string,
+  invoiceId: string | number,
+  data?: { paid_at?: string; payment_method: string },
+) => api.patch(`/isp/clients/${clientId}/billing/${invoiceId}/manual-pay`, data || {});
 
 export const getInvoiceReceipt = (clientId: string, invoiceId: string | number) =>
   api.get(`/isp/clients/${clientId}/billing/${invoiceId}/receipt`);
@@ -147,6 +150,11 @@ export const cancelTitulo = (
   invoiceId: string | number,
   reason: string,
 ) => api.patch(`/isp/clients/${clientId}/billing/${invoiceId}/cancel`, { reason });
+
+export const uncancelTitulo = (
+  clientId: string | number,
+  invoiceId: string | number,
+) => api.patch(`/isp/clients/${clientId}/billing/${invoiceId}/uncancel`);
 
 export const deleteInvoice = (clientId: string | number, invoiceId: string | number) =>
   api.delete(`/isp/clients/${clientId}/billing/${invoiceId}`);
