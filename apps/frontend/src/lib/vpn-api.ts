@@ -16,16 +16,23 @@ export interface CreateVpnPeerResponse {
   routerosVersion: '6' | '7';
 }
 
-export const createVpnPeer = (providerSlug: string, routerosVersion: '6' | '7' = '7') =>
-  api.post<CreateVpnPeerResponse>(`/vpn/providers/${providerSlug}/peers`, {
+const nasVpnBase = (providerSlug: string, nasId: string | number) =>
+  `/vpn/providers/${providerSlug}/nas/${nasId}`;
+
+export const createVpnPeer = (
+  providerSlug: string,
+  nasId: string | number,
+  routerosVersion: '6' | '7' = '7',
+) =>
+  api.post<CreateVpnPeerResponse>(`${nasVpnBase(providerSlug, nasId)}/peers`, {
     routerosVersion,
   });
 
-export const reissueVpnToken = (providerSlug: string) =>
-  api.post<CreateVpnPeerResponse>(`/vpn/providers/${providerSlug}/peers/reissue-token`);
+export const reissueVpnToken = (providerSlug: string, nasId: string | number) =>
+  api.post<CreateVpnPeerResponse>(`${nasVpnBase(providerSlug, nasId)}/peers/reissue-token`);
 
-export const getVpnStatus = (providerSlug: string) =>
-  api.get<VpnPeerStatus>(`/vpn/providers/${providerSlug}/status`);
+export const getVpnStatus = (providerSlug: string, nasId: string | number) =>
+  api.get<VpnPeerStatus>(`${nasVpnBase(providerSlug, nasId)}/status`);
 
-export const getVpnScript = (providerSlug: string) =>
-  api.get<string>(`/vpn/providers/${providerSlug}/script`, { responseType: 'text' });
+export const getVpnScript = (providerSlug: string, nasId: string | number) =>
+  api.get<string>(`${nasVpnBase(providerSlug, nasId)}/script`, { responseType: 'text' });

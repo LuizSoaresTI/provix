@@ -221,9 +221,17 @@ export class VpnService {
     }
   }
 
+  /** Identidade OpenVPN unica por NAS (evita conflito entre varios NAS do mesmo provedor). */
+  private ovpnPeerIdentity(peer: VpnPeer): string {
+    if (peer.nas_id != null) {
+      return `${peer.provider_slug}__nas${peer.nas_id}`;
+    }
+    return peer.provider_slug;
+  }
+
   private async unregisterPeerFromHub(peer: VpnPeer): Promise<void> {
     if (this.isOpenVpnPeer(peer)) {
-      await this.removeOvpnPeer(peer.provider_slug);
+      await this.removeOvpnPeer(this.ovpnPeerIdentity(peer));
       return;
     }
     await this.removeHubPeer(peer.public_key, peer.tunnel_ip);
@@ -238,7 +246,7 @@ export class VpnService {
         throw new InternalServerErrorException('Senha OpenVPN ausente');
       }
       await this.registerOvpnPeer(
-        peer.provider_slug,
+        this.ovpnPeerIdentity(peer),
         peer.tunnel_ip,
         credentials.ovpnPassword,
       );
@@ -277,7 +285,8 @@ export class VpnService {
       `add dst-address=${TUNNEL_NETWORK} gateway=wg-provix comment=provix-vpn`,
       '',
       '/ip service',
-      'set api disabled=no',
+      // address=0.0.0.0/0 garante que a API aceite conexoes pelo IP do tunel (10.50.x.x)
+      'set api disabled=no address=0.0.0.0/0',
       '',
       '/ip firewall filter',
       'remove [find comment="provix-vpn-in"]',
@@ -298,14 +307,14 @@ export class VpnService {
       '# Provix VPN — RouterOS 6.x (OpenVPN)',
       '/interface ovpn-client',
       'remove [find name="provix-vpn"]',
-      `add name=provix-vpn connect-to=${HUB_ENDPOINT} port=${OVPN_PORT} mode=ip protocol=udp user=${peer.provider_slug} password="${ovpnPassword}" cipher=aes256 auth=sha1 add-default-route=no disabled=no`,
+      `add name=provix-vpn connect-to=${HUB_ENDPOINT} port=${OVPN_PORT} mode=ip protocol=udp user=${this.ovpnPeerIdentity(peer)} password="${ovpnPassword}" cipher=aes256 auth=sha1 add-default-route=no disabled=no`,
       '',
       '/ip route',
       'remove [find comment="provix-vpn"]',
       `add dst-address=10.51.0.0/16 gateway=provix-vpn comment=provix-vpn`,
       '',
       '/ip service',
-      'set api disabled=no',
+      'set api disabled=no address=0.0.0.0/0',
       '',
       '/ip firewall filter',
       'remove [find comment="provix-vpn-in"]',
@@ -351,13 +360,26 @@ export class VpnService {
     }
   }
 
+  private async assertNasExists(providerSlug: string, nasId: number): Promise<void> {
+    const schema = this.providerSchema(providerSlug);
+    const rows = await this.dataSource.query(
+      `SELECT id FROM \`${schema}\`.\`nas\` WHERE id = ? AND type = 'mikrotik_api' LIMIT 1`,
+      [nasId],
+    );
+    if (!rows?.length) {
+      throw new NotFoundException(`NAS ${nasId} nao encontrado`);
+    }
+  }
+
   async gerarPeer(
     providerSlug: string,
+    nasId: number,
     routerosVersionInput?: string,
   ): Promise<GerarPeerResult> {
+    await this.assertNasExists(providerSlug, nasId);
     const routerosVersion = this.normalizeRouterOsVersion(routerosVersionInput);
     const existing = await this.vpnPeerRepository.findOne({
-      where: { provider_slug: providerSlug },
+      where: { provider_slug: providerSlug, nas_id: nasId },
     });
     const backup = existing ? ({ ...existing } as VpnPeer) : null;
 
@@ -393,6 +415,7 @@ export class VpnService {
       }
 
       const peerData: Partial<VpnPeer> = {
+        nas_id: nasId,
         tunnel_ip: tunnelIp,
         public_key: publicKey,
         routeros_version: routerosVersion,
@@ -412,6 +435,7 @@ export class VpnService {
         peer = await this.vpnPeerRepository.save(
           this.vpnPeerRepository.create({
             provider_slug: providerSlug,
+            nas_id: nasId,
             ...peerData,
           }),
         );
@@ -468,6 +492,7 @@ export class VpnService {
 
   private async syncNasVpnTunnel(
     providerSlug: string,
+    nasId: number,
     tunnelIp: string,
     queryRunner: ReturnType<DataSource['createQueryRunner']>,
   ): Promise<void> {
@@ -476,24 +501,27 @@ export class VpnService {
       `
       UPDATE \`${schema}\`.\`nas\`
       SET connection_type = 'vpn', vpn_tunnel_ip = ?, updated_at = NOW()
-      WHERE type = 'mikrotik_api' AND is_active = 1
+      WHERE id = ? AND type = 'mikrotik_api'
     `,
-      [tunnelIp],
+      [tunnelIp, nasId],
     );
     const affected = result?.affectedRows ?? 0;
     if (affected === 0) {
       throw new Error(
-        `Nenhum NAS Mikrotik API ativo em ${schema} para vincular ao tunel ${tunnelIp}`,
+        `NAS ${nasId} nao encontrado em ${schema} para vincular ao tunel ${tunnelIp}`,
       );
     }
     this.logger.log(
-      `NAS atualizado para VPN em ${schema}: ${affected} registro(s), vpn_tunnel_ip=${tunnelIp}`,
+      `NAS ${nasId} atualizado para VPN em ${schema}: vpn_tunnel_ip=${tunnelIp}`,
     );
   }
 
-  async reemitirTokenProvisionamento(providerSlug: string): Promise<GerarPeerResult> {
+  async reemitirTokenProvisionamento(
+    providerSlug: string,
+    nasId: number,
+  ): Promise<GerarPeerResult> {
     const peer = await this.vpnPeerRepository.findOne({
-      where: { provider_slug: providerSlug },
+      where: { provider_slug: providerSlug, nas_id: nasId },
     });
 
     if (
@@ -517,9 +545,9 @@ export class VpnService {
     };
   }
 
-  async obterScriptAtivo(providerSlug: string): Promise<string> {
+  async obterScriptAtivo(providerSlug: string, nasId: number): Promise<string> {
     const peer = await this.vpnPeerRepository.findOne({
-      where: { provider_slug: providerSlug },
+      where: { provider_slug: providerSlug, nas_id: nasId },
     });
 
     if (
@@ -540,6 +568,7 @@ export class VpnService {
 
     if (
       !peer ||
+      peer.nas_id == null ||
       !peer.provisioning_token_expires_at ||
       peer.provisioning_token_used_at ||
       peer.provisioning_token_expires_at.getTime() < Date.now() ||
@@ -554,7 +583,12 @@ export class VpnService {
     await queryRunner.connect();
     await queryRunner.startTransaction();
     try {
-      await this.syncNasVpnTunnel(peer.provider_slug, peer.tunnel_ip, queryRunner);
+      await this.syncNasVpnTunnel(
+        peer.provider_slug,
+        peer.nas_id,
+        peer.tunnel_ip,
+        queryRunner,
+      );
 
       peer.provisioning_token_used_at = new Date();
       peer.status = 'active';
@@ -564,7 +598,7 @@ export class VpnService {
     } catch (err) {
       await queryRunner.rollbackTransaction();
       this.logger.error(
-        `Falha ao concluir provisionamento VPN (peer ${peer.id}, slug ${peer.provider_slug}): ${(err as Error).message}`,
+        `Falha ao concluir provisionamento VPN (peer ${peer.id}, slug ${peer.provider_slug}, nas ${peer.nas_id}): ${(err as Error).message}`,
       );
       throw new NotFoundException();
     } finally {
@@ -577,11 +611,54 @@ export class VpnService {
   async atualizarUltimoHandshake(
     providerSlug: string,
     timestamp: Date,
+    nasId?: number,
   ): Promise<void> {
-    await this.vpnPeerRepository.update(
-      { provider_slug: providerSlug, status: 'active' },
-      { last_handshake_at: timestamp },
-    );
+    const where: { provider_slug: string; status: 'active'; nas_id?: number } = {
+      provider_slug: providerSlug,
+      status: 'active',
+    };
+    if (nasId != null) where.nas_id = nasId;
+    await this.vpnPeerRepository.update(where, { last_handshake_at: timestamp });
+  }
+
+  /**
+   * Le o handshake real do hub WireGuard (`wg show wg0 dump`) e sincroniza no banco.
+   * Formato dump (peer): public-key, psk, endpoint, allowed-ips, latest-handshake, rx, tx, keepalive
+   */
+  private async syncWireGuardHandshake(peer: VpnPeer): Promise<Date | null> {
+    if (this.isOpenVpnPeer(peer) || !peer.public_key) return peer.last_handshake_at;
+
+    try {
+      const { stdout } = await execFileAsync('wg', ['show', 'wg0', 'dump'], {
+        timeout: 5000,
+      });
+      const lines = stdout.trim().split('\n').slice(1);
+      for (const line of lines) {
+        const cols = line.split('\t');
+        if (cols[0] !== peer.public_key) continue;
+        const ts = Number.parseInt(cols[4] || '0', 10);
+        if (!Number.isFinite(ts) || ts <= 0) {
+          return null;
+        }
+        const handshakeAt = new Date(ts * 1000);
+        if (
+          !peer.last_handshake_at ||
+          peer.last_handshake_at.getTime() !== handshakeAt.getTime()
+        ) {
+          peer.last_handshake_at = handshakeAt;
+          await this.vpnPeerRepository.update(
+            { id: peer.id },
+            { last_handshake_at: handshakeAt },
+          );
+        }
+        return handshakeAt;
+      }
+    } catch (err) {
+      this.logger.warn(
+        `Falha ao ler handshake WireGuard (peer ${peer.id}): ${(err as Error).message}`,
+      );
+    }
+    return peer.last_handshake_at;
   }
 
   private tokenDisponivel(peer: VpnPeer): boolean {
@@ -593,9 +670,12 @@ export class VpnService {
     );
   }
 
-  async getProviderStatus(providerSlug: string): Promise<VpnPeerStatusResult> {
+  async getNasStatus(
+    providerSlug: string,
+    nasId: number,
+  ): Promise<VpnPeerStatusResult> {
     const peer = await this.vpnPeerRepository.findOne({
-      where: { provider_slug: providerSlug },
+      where: { provider_slug: providerSlug, nas_id: nasId },
     });
 
     if (!peer || peer.status === 'revoked') {
@@ -627,15 +707,15 @@ export class VpnService {
       };
     }
 
+    const lastHandshake = await this.syncWireGuardHandshake(peer);
     const connected =
-      peer.last_handshake_at != null &&
-      Date.now() - peer.last_handshake_at.getTime() <=
-        HANDSHAKE_CONNECTED_SECONDS * 1000;
+      lastHandshake != null &&
+      Date.now() - lastHandshake.getTime() <= HANDSHAKE_CONNECTED_SECONDS * 1000;
 
     return {
       ...base,
       status: connected ? 'connected' : 'disconnected',
-      last_handshake_at: peer.last_handshake_at,
+      last_handshake_at: lastHandshake,
       peer_status: peer.status,
     };
   }

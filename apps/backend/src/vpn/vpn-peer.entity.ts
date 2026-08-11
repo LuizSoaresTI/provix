@@ -14,8 +14,12 @@ export class VpnPeer {
   @PrimaryGeneratedColumn({ type: 'int', unsigned: true })
   id: number;
 
-  @Column({ name: 'provider_slug', type: 'varchar', length: 100, unique: true })
+  @Column({ name: 'provider_slug', type: 'varchar', length: 100 })
   provider_slug: string;
+
+  /** NAS ao qual este peer VPN pertence (unico por provedor+NAS). */
+  @Column({ name: 'nas_id', type: 'int', unsigned: true, nullable: true })
+  nas_id: number | null;
 
   @Column({ name: 'tunnel_ip', type: 'varchar', length: 15, unique: true })
   tunnel_ip: string;

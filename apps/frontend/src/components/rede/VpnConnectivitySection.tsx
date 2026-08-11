@@ -50,10 +50,10 @@ export function VpnConnectivitySection({
   const [copiedField, setCopiedField] = useState<string | null>(null);
 
   const loadStatus = useCallback(async () => {
-    if (!providerSlug) return;
+    if (!providerSlug || !nasId) return;
     setStatusLoading(true);
     try {
-      const r = await getVpnStatus(providerSlug);
+      const r = await getVpnStatus(providerSlug, nasId);
       setVpnStatus(r.data);
       if (r.data.routeros_version) {
         setRouterOsVersion(r.data.routeros_version);
@@ -63,7 +63,7 @@ export function VpnConnectivitySection({
     } finally {
       setStatusLoading(false);
     }
-  }, [providerSlug]);
+  }, [providerSlug, nasId]);
 
   useEffect(() => {
     if (vpnEnabled) {
@@ -110,7 +110,7 @@ export function VpnConnectivitySection({
     setGenerateLoading(true);
     setError(null);
     try {
-      const r = await createVpnPeer(providerSlug, routerOsVersion);
+      const r = await createVpnPeer(providerSlug, nasId, routerOsVersion);
       applyDownloadUrl(r.data.downloadUrl);
       await loadStatus();
       onUpdated();
@@ -129,7 +129,7 @@ export function VpnConnectivitySection({
     setReissueLoading(true);
     setError(null);
     try {
-      const r = await reissueVpnToken(providerSlug);
+      const r = await reissueVpnToken(providerSlug, nasId);
       applyDownloadUrl(r.data.downloadUrl);
       await loadStatus();
     } catch (e: unknown) {
@@ -155,7 +155,7 @@ export function VpnConnectivitySection({
     setScriptLoading(true);
     setError(null);
     try {
-      const r = await getVpnScript(providerSlug);
+      const r = await getVpnScript(providerSlug, nasId);
       setScriptContent(typeof r.data === 'string' ? r.data : String(r.data));
     } catch (e: unknown) {
       const msg =
@@ -172,7 +172,7 @@ export function VpnConnectivitySection({
     setScriptLoading(true);
     setError(null);
     try {
-      const r = await getVpnScript(providerSlug);
+      const r = await getVpnScript(providerSlug, nasId);
       const content = typeof r.data === 'string' ? r.data : String(r.data);
       const blob = new Blob([content], { type: 'text/plain' });
       const url = URL.createObjectURL(blob);
