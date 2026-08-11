@@ -12,5 +12,5 @@ export class UpdateOltDto {
   @IsOptional() @IsInt() @Min(1) default_vlan?: number;
   @IsOptional() @IsString() @MaxLength(50) default_lineprofile?: string;
   @IsOptional() @IsString() @MaxLength(50) default_srvprofile?: string;
-  @IsOptional() @IsEnum(['huawei', 'parks', 'zte']) vendor?: 'huawei' | 'parks' | 'zte';
+  @IsOptional() @IsEnum(['huawei', 'parks', 'zte', '2flex']) vendor?: 'huawei' | 'parks' | 'zte' | '2flex';
 }

@@ -15,7 +15,7 @@ type OltRow = {
   ssh_port: number;
   username: string;
   active: number;
-  vendor?: 'huawei' | 'parks' | 'zte';
+  vendor?: 'huawei' | 'parks' | 'zte' | '2flex';
   template_count?: number;
   default_vlan?: number | null;
   default_lineprofile?: string | null;
@@ -49,7 +49,7 @@ function OltsPageContent() {
   const [form, setForm] = useState({
     name: '',
     model: '',
-    vendor: 'huawei' as 'huawei' | 'parks' | 'zte',
+    vendor: 'huawei' as 'huawei' | 'parks' | 'zte' | '2flex',
     ip_address: '',
     ssh_port: 22,
     username: '',
@@ -144,7 +144,14 @@ function OltsPageContent() {
       setForm({
         name: data.name || '',
         model: data.model || '',
-        vendor: data.vendor === 'parks' ? 'parks' : data.vendor === 'zte' ? 'zte' : 'huawei',
+        vendor:
+          data.vendor === 'parks'
+            ? 'parks'
+            : data.vendor === 'zte'
+              ? 'zte'
+              : data.vendor === '2flex'
+                ? '2flex'
+                : 'huawei',
         ip_address: data.ip_address || '',
         ssh_port: data.ssh_port || 22,
         username: data.username || '',
@@ -297,7 +304,9 @@ function OltsPageContent() {
               ? 'Integracao Parks GPON via Telnet'
               : formOpen && form.vendor === 'zte'
                 ? 'Integracao ZTE C300/C600 via Telnet'
-                : 'Integracao Huawei GPON via SSH'}
+                : formOpen && form.vendor === '2flex'
+                  ? 'Integracao 2Flex via Telnet (provisionamento pendente)'
+                  : 'Integracao Huawei GPON via SSH'}
           </p>
         </div>
         <div className="flex gap-2">
@@ -474,12 +483,16 @@ function OltsPageContent() {
                   className="w-full border rounded-lg px-3 py-2 dark:bg-[#0a0a0a] dark:border-gray-700"
                   value={form.vendor}
                   onChange={(e) =>
-                    setForm({ ...form, vendor: e.target.value as 'huawei' | 'parks' | 'zte' })
+                    setForm({
+                      ...form,
+                      vendor: e.target.value as 'huawei' | 'parks' | 'zte' | '2flex',
+                    })
                   }
                 >
                   <option value="huawei">Huawei</option>
                   <option value="parks">Parks</option>
                   <option value="zte">ZTE</option>
+                  <option value="2flex">2Flex</option>
                 </select>
               </div>
               <div>
