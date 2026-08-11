@@ -38,8 +38,21 @@ export class ContractsController {
   ) {}
 
   @Get()
-  findAll(@ProviderSlug() slug: string, @Query('clientId') clientId?: string, @Query('status') status?: string, @Query('page') page?: string, @Query('limit') limit?: string) {
-    return this.service.findAll(slug, { clientId, status, page: page ? +page : 1, limit: limit ? +limit : 15 });
+  findAll(
+    @ProviderSlug() slug: string,
+    @Query('clientId') clientId?: string,
+    @Query('status') status?: string,
+    @Query('search') search?: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.service.findAll(slug, {
+      clientId,
+      status,
+      search,
+      page: page ? +page : 1,
+      limit: limit ? +limit : 15,
+    });
   }
 
   @Get('client/:clientId')

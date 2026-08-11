@@ -34,11 +34,13 @@ import {
   isValidAnatelDiciAccessMedium,
   isValidAnatelDiciAccessTechnology,
 } from '../anatel/anatel-dici-access.constants';
+import { normalizeMacAddress } from '../../common/utils/normalize-mac.util';
 
 interface LogContext {
   userId?: string;
   userName?: string;
   ipAddress?: string;
+  action?: string;
 }
 
 @Injectable()
@@ -242,6 +244,19 @@ export class ContractsService {
     return !!authorizedOnu;
   }
 
+  private normalizeMacAddressOrThrow(value?: string | null): string | null {
+    if (value === undefined || value === null || String(value).trim() === '') {
+      return null;
+    }
+    const normalized = normalizeMacAddress(value);
+    if (!normalized) {
+      throw new BadRequestException(
+        'MAC Address invalido. Use o formato AA:BB:CC:DD:EE:FF ou 12 caracteres hexadecimais.',
+      );
+    }
+    return normalized;
+  }
+
   private validateDiciAccessFields(accessMedium?: string, accessTechnology?: string) {
     if (!accessMedium && !accessTechnology) return;
 
@@ -297,7 +312,16 @@ export class ContractsService {
     return contract;
   }
 
-  async findAll(providerSlug: string, filters?: { clientId?: string; status?: string; page?: number; limit?: number }) {
+  async findAll(
+    providerSlug: string,
+    filters?: {
+      clientId?: string;
+      status?: string;
+      search?: string;
+      page?: number;
+      limit?: number;
+    },
+  ) {
     const schema = `provix_isp_${providerSlug}`;
     const page = filters?.page || 1;
     const limit = filters?.limit || 15;
@@ -306,12 +330,23 @@ export class ContractsService {
     const params: any[] = [];
     if (filters?.clientId) { where += ' AND co.client_id = ?'; params.push(filters.clientId); }
     if (filters?.status) { where += ' AND co.status = ?'; params.push(filters.status); }
+    const search = filters?.search?.trim();
+    if (search) {
+      const like = `%${search}%`;
+      where +=
+        ' AND (cl.name LIKE ? OR cl.cpf_cnpj LIKE ? OR CAST(co.id AS CHAR) LIKE ? OR co.pppoe_username LIKE ?)';
+      params.push(like, like, like, like);
+    }
 
-    const [cnt] = await this.dataSource.query(`SELECT COUNT(*) as total FROM \`${schema}\`.\`contracts\` co ${where}`, params);
+    const joinClients = 'LEFT JOIN `' + schema + '`.`clients` cl ON co.client_id = cl.id';
+    const [cnt] = await this.dataSource.query(
+      `SELECT COUNT(*) as total FROM \`${schema}\`.\`contracts\` co ${joinClients} ${where}`,
+      params,
+    );
     const extras = this.contractSelectExtras(schema);
     const data = await this.dataSource.query(
-      `SELECT co.*, ${extras} FROM \`${schema}\`.\`contracts\` co LEFT JOIN \`${schema}\`.\`clients\` cl ON co.client_id = cl.id LEFT JOIN \`${schema}\`.\`service_plans\` sp ON co.service_plan_id = sp.id LEFT JOIN \`${schema}\`.\`pops\` p ON co.pop_id = p.id LEFT JOIN \`${schema}\`.\`nas\` n ON co.nas_id = n.id ${where} ORDER BY co.created_at DESC LIMIT ? OFFSET ?`,
-      [...params, limit, offset]
+      `SELECT co.*, ${extras} FROM \`${schema}\`.\`contracts\` co ${joinClients} LEFT JOIN \`${schema}\`.\`service_plans\` sp ON co.service_plan_id = sp.id LEFT JOIN \`${schema}\`.\`pops\` p ON co.pop_id = p.id LEFT JOIN \`${schema}\`.\`nas\` n ON co.nas_id = n.id ${where} ORDER BY cl.name ASC, co.id DESC LIMIT ? OFFSET ?`,
+      [...params, limit, offset],
     );
     return { data, total: +cnt.total, page, limit, totalPages: Math.ceil(+cnt.total / limit) };
   }
@@ -417,7 +452,7 @@ export class ContractsService {
           dto.nasId || null,
           dto.pppoeUsername || null,
           dto.pppoePassword || null,
-          dto.macAddress || null,
+          this.normalizeMacAddressOrThrow(dto.macAddress),
           dto.price,
           dto.portador || null,
           gateway,
@@ -528,8 +563,22 @@ export class ContractsService {
 
     const fields: string[] = [];
     const values: any[] = [];
+    if (dto.type !== undefined) { fields.push('type = ?'); values.push(dto.type); }
     if (dto.price !== undefined) { fields.push('price = ?'); values.push(dto.price); }
     if (dto.dueDay !== undefined) { fields.push('due_day = ?'); values.push(dto.dueDay); }
+    if (dto.startDate !== undefined) {
+      if (!dto.startDate) {
+        throw new BadRequestException('Data de inicio e obrigatoria');
+      }
+      fields.push('start_date = ?');
+      values.push(dto.startDate);
+    }
+    if (dto.endDate !== undefined) { fields.push('end_date = ?'); values.push(dto.endDate || null); }
+    if (dto.macAddress !== undefined) {
+      fields.push('mac_address = ?');
+      values.push(this.normalizeMacAddressOrThrow(dto.macAddress));
+    }
+    if (dto.ipAddress !== undefined) { fields.push('ip_address = ?'); values.push(dto.ipAddress || null); }
     if (dto.pppoeUsername !== undefined) { fields.push('pppoe_username = ?'); values.push(dto.pppoeUsername); }
     if (dto.pppoePassword !== undefined) { fields.push('pppoe_password = ?'); values.push(dto.pppoePassword); }
     if (dto.notes !== undefined) { fields.push('notes = ?'); values.push(dto.notes); }
@@ -652,7 +701,9 @@ export class ContractsService {
         userId: logContext?.userId,
         userName: logContext?.userName,
         relatedObject: `Contrato #${String(contractId).slice(0, 8)}`,
-        action: 'Contrato suspenso — profile PPPoE alterado para suspenso no Mikrotik',
+        action:
+          logContext?.action ||
+          'Contrato suspenso — profile PPPoE alterado para suspenso no Mikrotik',
         ipAddress: logContext?.ipAddress,
       });
     } catch (logError: any) {
@@ -668,6 +719,47 @@ export class ContractsService {
       mikrotikWarning,
       ...updated,
     };
+  }
+
+  /**
+   * Apos pagamento/baixa: se contrato suspenso e nao restar fatura vencida em aberto,
+   * reativa PPPoE. Usado por baixa manual e payInvoice.
+   */
+  async reactivateIfNoOverdueDebt(
+    providerSlug: string,
+    contractId: number | string,
+    logContext?: LogContext,
+  ): Promise<{ released: boolean; mikrotikWarning?: string }> {
+    const schema = `provix_isp_${providerSlug}`;
+    const [contract] = await this.dataSource.query(
+      `SELECT id, status FROM \`${schema}\`.\`contracts\` WHERE id = ? LIMIT 1`,
+      [contractId],
+    );
+    if (!contract || contract.status !== 'suspended') {
+      return { released: false };
+    }
+
+    const [overdue] = await this.dataSource.query(
+      `
+      SELECT COUNT(*) AS cnt
+      FROM \`${schema}\`.\`invoices\`
+      WHERE contract_id = ?
+        AND status IN ('pending', 'overdue', 'open')
+        AND (status = 'overdue' OR due_date < CURDATE())
+    `,
+      [contractId],
+    );
+    if (Number(overdue?.cnt || 0) > 0) {
+      return { released: false };
+    }
+
+    const result = await this.reactivateContract(providerSlug, contractId, {
+      ...logContext,
+      action:
+        logContext?.action ||
+        'Contrato reativado apos quitacao das faturas em atraso — perfil PPPoE restaurado no Mikrotik',
+    });
+    return { released: true, mikrotikWarning: result?.mikrotikWarning };
   }
 
   async reactivateContract(providerSlug: string, contractId: number | string, logContext?: LogContext) {
@@ -721,7 +813,7 @@ export class ContractsService {
         userId: logContext?.userId,
         userName: logContext?.userName,
         relatedObject: `Contrato #${String(contractId).slice(0, 8)}`,
-        action: 'Contrato reativado',
+        action: logContext?.action || 'Contrato reativado',
         ipAddress: logContext?.ipAddress,
       });
     } catch (logError: any) {
@@ -1380,6 +1472,49 @@ export class ContractsService {
         [id],
       );
 
+      let mikrotikWarning: string | undefined;
+      // Idempotente: sempre tenta remover secret/derrubar sessao ao cancelar
+      // (cobre contratos cancelados antes desta correcao).
+      if (contract.pppoe_username?.trim()) {
+        try {
+          const result = await this.applyMikrotik(providerSlug, contract, async (nas, password) => {
+            const vpnOpts = mikrotikVpnOptionsFromNas(nas);
+            await this.mikrotikService.removePppoeSecret(
+              nas.host,
+              nas.port,
+              nas.username,
+              password,
+              contract.pppoe_username,
+              vpnOpts,
+            );
+          });
+          if (!result.applied) {
+            mikrotikWarning = result.warning;
+            await this.dataSource.query(
+              `UPDATE \`${schema}\`.\`contracts\` SET mikrotik_synced = 0, mikrotik_sync_error = ? WHERE id = ?`,
+              [result.warning, id],
+            );
+          } else {
+            await this.dataSource.query(
+              `UPDATE \`${schema}\`.\`contracts\` SET mikrotik_synced = 0, mikrotik_sync_error = NULL WHERE id = ?`,
+              [id],
+            );
+          }
+        } catch (e: any) {
+          mikrotikWarning = e.message;
+          await this.dataSource.query(
+            `UPDATE \`${schema}\`.\`contracts\` SET mikrotik_synced = 0, mikrotik_sync_error = ? WHERE id = ?`,
+            [e.message, id],
+          );
+        }
+
+        try {
+          await this.pppoeService.closeOpenSessionsOnCancel(providerSlug, id);
+        } catch (sessErr: any) {
+          console.error(`[Cancelamento] Erro ao fechar sessoes PPPoE: ${sessErr.message}`);
+        }
+      }
+
       try {
         const onu = await this.onuService.findByContract(providerSlug, id);
         if (onu && onu.status === 'provisioned') {
@@ -1395,7 +1530,35 @@ export class ContractsService {
         } catch (e: any) {
           console.error(`Erro ao gerar ocorrencia/OS de recolhimento contrato ${id}: ${e.message}`);
         }
+
+        try {
+          await this.activityLogsService.log(providerSlug, {
+            clientId: contract.client_id,
+            contractId: id,
+            application: 'provix',
+            userId: logContext?.userId,
+            userName: logContext?.userName,
+            relatedObject: `Contrato #${String(id).slice(0, 8)}`,
+            action: mikrotikWarning
+              ? `Contrato cancelado — aviso Mikrotik: ${mikrotikWarning}`
+              : 'Contrato cancelado — secret PPPoE removido e sessao derrubada no Mikrotik',
+            ipAddress: logContext?.ipAddress,
+          });
+        } catch (logError: any) {
+          console.error('[ActivityLog] Falha ao registrar log de cancelamento:', logError?.message);
+        }
       }
+
+      const updated = await this.findOne(providerSlug, id);
+      return {
+        ...updated,
+        ...(mikrotikWarning
+          ? {
+              message: 'Contrato cancelado no sistema, mas houve problema no Mikrotik',
+              mikrotikWarning,
+            }
+          : { message: 'Contrato cancelado com sucesso' }),
+      };
     }
 
     return this.findOne(providerSlug, id);
