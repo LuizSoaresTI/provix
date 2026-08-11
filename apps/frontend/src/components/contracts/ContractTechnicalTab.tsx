@@ -29,6 +29,14 @@ function formatBitsPerSecond(bps: number) {
 }
 
 function getConnectionBadge(contractStatus: string, online: boolean) {
+  if (contractStatus === 'cancelled') {
+    return (
+      <span className="flex items-center gap-2 text-red-500 font-semibold">
+        <span className="w-2.5 h-2.5 rounded-full bg-red-500" />
+        CANCELADO
+      </span>
+    );
+  }
   if (contractStatus === 'suspended') {
     return (
       <span className="flex items-center gap-2 text-[#F97316] font-semibold">
@@ -77,12 +85,28 @@ export default function ContractTechnicalTab({
   const [showRemoteAccessModal, setShowRemoteAccessModal] = useState(false);
   const [trafficRates, setTrafficRates] = useState({ downloadBps: 0, uploadBps: 0 });
   const trafficSampleRef = useRef<{ bytesIn: number; bytesOut: number; at: number } | null>(null);
+  const onContractUpdatedRef = useRef(onContractUpdated);
+  const lastMacNotifiedRef = useRef<string | null>(null);
+  const sessionReqIdRef = useRef(0);
+
+  useEffect(() => {
+    onContractUpdatedRef.current = onContractUpdated;
+  }, [onContractUpdated]);
+
+  useEffect(() => {
+    lastMacNotifiedRef.current = null;
+    trafficSampleRef.current = null;
+    sessionReqIdRef.current += 1;
+  }, [contractId]);
 
   const loadSession = useCallback(async () => {
+    const reqId = ++sessionReqIdRef.current;
     setLoadingSession(true);
     setSessionError('');
     try {
       const { data } = await getPppoeSession(contractId);
+      if (reqId !== sessionReqIdRef.current) return;
+
       const now = Date.now();
       const sample = trafficSampleRef.current;
       if (data.online && sample) {
@@ -112,11 +136,22 @@ export default function ContractTechnicalTab({
         setTrafficRates({ downloadBps: 0, uploadBps: 0 });
       }
       setSession(data);
+
+      // Notifica o pai so quando o MAC muda — evita loop de reload
+      // (onContractUpdated instavel recriava loadSession e o useEffect reconsultava forever).
+      const mac = data?.online && data?.caller_id ? String(data.caller_id) : null;
+      if (mac && mac !== lastMacNotifiedRef.current) {
+        lastMacNotifiedRef.current = mac;
+        onContractUpdatedRef.current?.();
+      }
     } catch (e: any) {
+      if (reqId !== sessionReqIdRef.current) return;
       setSessionError(e.response?.data?.message || 'Erro ao consultar sessão');
       setSession(null);
     } finally {
-      setLoadingSession(false);
+      if (reqId === sessionReqIdRef.current) {
+        setLoadingSession(false);
+      }
     }
   }, [contractId]);
 
@@ -232,8 +267,12 @@ export default function ContractTechnicalTab({
                 )}
               </div>
               <div>
-                <span className="text-gray-500 block">IPv6</span>
-                <span className="font-mono text-xs">{session.ipv6_address || '—'}</span>
+                <span className="text-gray-500 block">IPv6 Prefix</span>
+                <span className="font-mono text-xs">{session.ipv6_prefix || session.ipv6_address || '—'}</span>
+              </div>
+              <div>
+                <span className="text-gray-500 block">IPv6 PD</span>
+                <span className="font-mono text-xs">{session.ipv6_pd || '—'}</span>
               </div>
               <div><span className="text-gray-500 block">Uptime</span><span>{session.uptime || (isSuspended && !session.online ? '—' : '—')}</span></div>
               <div>
@@ -323,6 +362,8 @@ export default function ContractTechnicalTab({
                       <th>Desconexao</th>
                       <th>Duracao</th>
                       <th>IP</th>
+                      <th>IPv6 Prefix</th>
+                      <th>IPv6 PD</th>
                       <th>Download</th>
                       <th>Upload</th>
                       <th>Motivo</th>
@@ -342,6 +383,8 @@ export default function ContractTechnicalTab({
                         </td>
                         <td className="p-2">{row.duration_formatted || '—'}</td>
                         <td className="p-2 font-mono text-xs">{row.ip_address || '—'}</td>
+                        <td className="p-2 font-mono text-xs">{row.ipv6_prefix || '—'}</td>
+                        <td className="p-2 font-mono text-xs">{row.ipv6_pd || '—'}</td>
                         <td className="p-2">{row.bytes_in_formatted}</td>
                         <td className="p-2">{row.bytes_out_formatted}</td>
                         <td className="p-2 text-xs max-w-[160px] truncate" title={row.disconnect_reason || ''}>

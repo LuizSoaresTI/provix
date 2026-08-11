@@ -1,10 +1,11 @@
 import '../nas/mikrotik-routeros-patch';
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import * as crypto from 'crypto';
 import { RouterOSAPI } from 'node-routeros';
 import { MikrotikService, mikrotikVpnOptionsFromNas } from '../nas/mikrotik.service';
+import { normalizeMacAddress } from '../../common/utils/normalize-mac.util';
 
 @Injectable()
 export class PppoeService {
@@ -121,7 +122,9 @@ export class PppoeService {
             ...base,
             profile: last.profile || 'suspenso',
             ip_address: last.ip_address,
-            ipv6_address: last.ipv6_address,
+            ipv6_address: last.ipv6_address || null,
+            ipv6_prefix: last.ipv6_prefix || null,
+            ipv6_pd: last.ipv6_pd || null,
             service: last.service,
             interface: last.interface_name || last.interface,
             interface_name: last.interface_name,
@@ -143,6 +146,8 @@ export class PppoeService {
       contract_status: contract.status,
       ip_address: activeSession.address || null,
       ipv6_address: activeSession.ipv6Address || null,
+      ipv6_prefix: activeSession.ipv6Prefix || null,
+      ipv6_pd: activeSession.ipv6Pd || null,
       uptime: activeSession.uptime || null,
       caller_id: activeSession.macAddress || null,
       interface: activeSession.interfaceName || activeSession.serverInterface || null,
@@ -171,7 +176,9 @@ export class PppoeService {
     username: string,
     session: {
       address?: string;
-      ipv6Address?: string;
+      ipv6Address?: string | null;
+      ipv6Prefix?: string | null;
+      ipv6Pd?: string | null;
       macAddress?: string;
       interfaceName?: string;
       serverInterface?: string;
@@ -192,18 +199,22 @@ export class PppoeService {
 
     const bytesIn = this.parseTrafficBytes(session.download);
     const bytesOut = this.parseTrafficBytes(session.upload);
+    const ipv6Prefix = session.ipv6Prefix || null;
+    const ipv6Pd = session.ipv6Pd || null;
 
     if (!existing) {
       await this.dataSource.query(
         `INSERT INTO \`${s}\`.\`pppoe_sessions\`
-          (contract_id, pppoe_username, nas_id, ip_address, interface, interface_name, service, profile,
+          (contract_id, pppoe_username, nas_id, ip_address, ipv6_prefix, ipv6_pd, interface, interface_name, service, profile,
            connected_at, bytes_in, bytes_out)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, NOW(), ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), ?, ?)`,
         [
           contractId,
           username,
           nasId,
           session.address || null,
+          ipv6Prefix,
+          ipv6Pd,
           session.macAddress || null,
           session.interfaceName || null,
           session.service || null,
@@ -215,7 +226,10 @@ export class PppoeService {
     } else {
       await this.dataSource.query(
         `UPDATE \`${s}\`.\`pppoe_sessions\`
-         SET bytes_in = ?, bytes_out = ?, ip_address = ?, interface = COALESCE(?, interface),
+         SET bytes_in = ?, bytes_out = ?, ip_address = ?,
+             ipv6_prefix = COALESCE(?, ipv6_prefix),
+             ipv6_pd = COALESCE(?, ipv6_pd),
+             interface = COALESCE(?, interface),
              interface_name = COALESCE(?, interface_name),
              service = COALESCE(?, service), profile = COALESCE(?, profile)
          WHERE id = ?`,
@@ -223,12 +237,41 @@ export class PppoeService {
           bytesIn,
           bytesOut,
           session.address || null,
+          ipv6Prefix,
+          ipv6Pd,
           session.macAddress || null,
           session.interfaceName || null,
           session.service || null,
           session.profile || null,
           existing.id,
         ],
+      );
+    }
+
+    // Persiste caller-id da sessao PPPoE ativa no contrato (fonte: Mikrotik)
+    await this.syncContractMacFromMikrotik(slug, contractId, session.macAddress);
+  }
+
+  /** Grava contracts.mac_address a partir do caller-id do /ppp/active. */
+  private async syncContractMacFromMikrotik(
+    slug: string,
+    contractId: number | string,
+    macFromMikrotik?: string | null,
+  ) {
+    const mac = normalizeMacAddress(macFromMikrotik);
+    if (!mac) return;
+    const s = this.schema(slug);
+    try {
+      await this.dataSource.query(
+        `UPDATE \`${s}\`.\`contracts\`
+         SET mac_address = ?
+         WHERE id = ?
+           AND (mac_address IS NULL OR mac_address = '' OR mac_address != ?)`,
+        [mac, contractId, mac],
+      );
+    } catch (e: any) {
+      console.error(
+        `[pppoe] Falha ao gravar MAC do Mikrotik no contrato ${contractId}: ${e?.message || e}`,
       );
     }
   }
@@ -424,7 +467,8 @@ export class PppoeService {
 
   private async getLastOpenSession(slug: string, contractId: number | string) {
     const [row] = await this.dataSource.query(
-      `SELECT ip_address, interface, interface_name, service, profile FROM \`${this.schema(slug)}\`.\`pppoe_sessions\`
+      `SELECT ip_address, ipv6_prefix, ipv6_pd, interface, interface_name, service, profile
+       FROM \`${this.schema(slug)}\`.\`pppoe_sessions\`
        WHERE contract_id = ? AND disconnected_at IS NULL
        ORDER BY connected_at DESC LIMIT 1`,
       [contractId],
@@ -454,6 +498,19 @@ export class PppoeService {
        WHERE id = ? AND disconnected_at IS NULL`,
       [durationSeconds, reason, sessionId],
     );
+  }
+
+  /** Fecha sessoes PPPoE abertas no banco apos cancelamento do contrato. */
+  async closeOpenSessionsOnCancel(slug: string, contractId: number | string) {
+    const s = this.schema(slug);
+    const openSessions = await this.dataSource.query(
+      `SELECT id FROM \`${s}\`.\`pppoe_sessions\`
+       WHERE contract_id = ? AND disconnected_at IS NULL`,
+      [contractId],
+    );
+    for (const row of openSessions) {
+      await this.closeOpenSession(slug, row.id, 'Contrato cancelado');
+    }
   }
 
   /**
@@ -541,6 +598,9 @@ export class PppoeService {
           contract.pppoe_username,
           {
             address: mikrotikSession.address,
+            ipv6Address: mikrotikSession.ipv6Address,
+            ipv6Prefix: mikrotikSession.ipv6Prefix,
+            ipv6Pd: mikrotikSession.ipv6Pd,
             macAddress: mikrotikSession.macAddress,
             interfaceName: mikrotikSession.interfaceName,
             service: mikrotikSession.service,
@@ -615,7 +675,7 @@ export class PppoeService {
   async getSessionHistory(slug: string, contractId: number | string, limit = 50) {
     await this.getContract(slug, contractId);
     const sessions = await this.dataSource.query(
-      `SELECT id, ip_address, interface, service, profile, connected_at, disconnected_at,
+      `SELECT id, ip_address, ipv6_prefix, ipv6_pd, interface, service, profile, connected_at, disconnected_at,
               duration_seconds, bytes_in, bytes_out, disconnect_reason
        FROM \`${this.schema(slug)}\`.\`pppoe_sessions\`
        WHERE contract_id = ?
@@ -634,6 +694,271 @@ export class PppoeService {
       bytes_in_formatted: this.formatBytes(s.bytes_in),
       bytes_out_formatted: this.formatBytes(s.bytes_out),
     }));
+  }
+
+  /**
+   * Extrato de trafego do cliente (sessoes PPPoE no periodo).
+   * Dados em pppoe_sessions — bytes preenchidos via API Mikrotik quando disponiveis.
+   */
+  async getTrafficStatement(
+    slug: string,
+    clientId: number | string,
+    filters: {
+      contractId?: number | string;
+      dateFrom: string;
+      dateTo: string;
+      starttimeOnly?: boolean;
+      showOffline?: boolean;
+    },
+  ) {
+    const s = this.schema(slug);
+    const [client] = await this.dataSource.query(
+      `SELECT id, name FROM \`${s}\`.\`clients\` WHERE id = ? LIMIT 1`,
+      [clientId],
+    );
+    if (!client) throw new NotFoundException('Cliente nao encontrado');
+
+    const dateFrom = this.parseStatementDate(filters.dateFrom, false);
+    const dateTo = this.parseStatementDate(filters.dateTo, true);
+    if (!dateFrom || !dateTo) {
+      throw new BadRequestException('Informe data inicial e data final validas');
+    }
+    if (dateFrom.getTime() > dateTo.getTime()) {
+      throw new BadRequestException('Data inicial nao pode ser maior que a data final');
+    }
+
+    const contracts = await this.dataSource.query(
+      `
+      SELECT ct.id, ct.pppoe_username, ct.status, ct.mac_address, ct.ip_address, sp.name AS plan_name
+      FROM \`${s}\`.\`contracts\` ct
+      LEFT JOIN \`${s}\`.\`service_plans\` sp ON sp.id = ct.service_plan_id
+      WHERE ct.client_id = ?
+      ORDER BY ct.id ASC
+    `,
+      [clientId],
+    );
+
+    if (!contracts.length) {
+      return {
+        client: { id: client.id, name: client.name },
+        contracts: [],
+        filters: {
+          contract_id: null,
+          date_from: this.toSqlDateTime(dateFrom),
+          date_to: this.toSqlDateTime(dateTo),
+          starttime_only: !!filters.starttimeOnly,
+          show_offline: !!filters.showOffline,
+        },
+        totals: {
+          connected_seconds: 0,
+          disconnected_seconds: 0,
+          connected_formatted: this.formatDurationLong(0),
+          disconnected_formatted: this.formatDurationLong(0),
+          bytes_in: 0,
+          bytes_out: 0,
+          bytes_total: 0,
+          bytes_in_formatted: '0 B',
+          bytes_out_formatted: '0 B',
+          bytes_total_formatted: '0 B',
+        },
+        sessions: [],
+      };
+    }
+
+    let contractId = filters.contractId != null && filters.contractId !== ''
+      ? Number(filters.contractId)
+      : Number(contracts[0].id);
+    if (!contracts.some((c: any) => Number(c.id) === contractId)) {
+      throw new BadRequestException('Contrato nao pertence a este cliente');
+    }
+
+    const starttimeOnly = filters.starttimeOnly !== false;
+    const showOffline = !!filters.showOffline;
+    const params: any[] = [contractId, this.toSqlDateTime(dateFrom), this.toSqlDateTime(dateTo)];
+
+    let dateSql: string;
+    if (starttimeOnly) {
+      dateSql = 'ps.connected_at >= ? AND ps.connected_at <= ?';
+    } else {
+      dateSql = `ps.connected_at <= ? AND (ps.disconnected_at IS NULL OR ps.disconnected_at >= ?)`;
+      // order: dateTo, dateFrom for overlap
+      params[1] = this.toSqlDateTime(dateTo);
+      params[2] = this.toSqlDateTime(dateFrom);
+    }
+
+    const offlineSql = showOffline ? '' : ' AND ps.disconnected_at IS NULL';
+
+    const rows = await this.dataSource.query(
+      `
+      SELECT
+        ps.id,
+        ps.contract_id,
+        ps.pppoe_username,
+        ps.ip_address,
+        ps.ipv6_prefix,
+        ps.ipv6_pd,
+        ps.interface,
+        ps.interface_name,
+        ps.connected_at,
+        ps.disconnected_at,
+        ps.duration_seconds,
+        ps.bytes_in,
+        ps.bytes_out,
+        ps.disconnect_reason,
+        ps.profile
+      FROM \`${s}\`.\`pppoe_sessions\` ps
+      WHERE ps.contract_id = ?
+        AND ${dateSql}
+        ${offlineSql}
+      ORDER BY ps.connected_at DESC
+      LIMIT 2000
+    `,
+      params,
+    );
+
+    const selectedContract = contracts.find((c: any) => Number(c.id) === contractId);
+    const contractMac = normalizeMacAddress(selectedContract?.mac_address) || null;
+
+    const now = Date.now();
+    let connectedSeconds = 0;
+    let bytesIn = 0;
+    let bytesOut = 0;
+
+    const sessions = rows.map((row: any) => {
+      const connectedAt = new Date(row.connected_at);
+      const disconnectedAt = row.disconnected_at ? new Date(row.disconnected_at) : null;
+      let durationSec = Number(row.duration_seconds || 0);
+      if (!disconnectedAt) {
+        durationSec = Math.max(0, Math.floor((now - connectedAt.getTime()) / 1000));
+      } else if (!durationSec) {
+        durationSec = Math.max(
+          0,
+          Math.floor((disconnectedAt.getTime() - connectedAt.getTime()) / 1000),
+        );
+      }
+      const bIn = Number(row.bytes_in || 0);
+      const bOut = Number(row.bytes_out || 0);
+      connectedSeconds += durationSec;
+      bytesIn += bIn;
+      bytesOut += bOut;
+
+      const mac =
+        normalizeMacAddress(row.interface) ||
+        normalizeMacAddress(row.interface_name) ||
+        contractMac;
+
+      return {
+        id: row.id,
+        date: connectedAt.toLocaleDateString('pt-BR'),
+        ip_address: row.ip_address || null,
+        ipv6_prefix: row.ipv6_prefix || null,
+        ipv6_pd: row.ipv6_pd || null,
+        mac_address: mac,
+        connected_at: row.connected_at,
+        disconnected_at: row.disconnected_at,
+        connected_display: connectedAt.toLocaleString('pt-BR'),
+        disconnected_display: disconnectedAt
+          ? disconnectedAt.toLocaleString('pt-BR')
+          : '',
+        duration_seconds: durationSec,
+        duration_formatted: this.formatDurationLong(durationSec),
+        bytes_in: bIn,
+        bytes_out: bOut,
+        bytes_total: bIn + bOut,
+        bytes_in_formatted: this.formatBytes(bIn),
+        bytes_out_formatted: this.formatBytes(bOut),
+        bytes_total_formatted: this.formatBytes(bIn + bOut),
+        is_active: !disconnectedAt,
+        profile: row.profile || null,
+        pppoe_username: row.pppoe_username || null,
+      };
+    });
+
+    const periodSeconds = Math.max(
+      0,
+      Math.floor((dateTo.getTime() - dateFrom.getTime()) / 1000),
+    );
+    const disconnectedSeconds = Math.max(0, periodSeconds - connectedSeconds);
+
+    return {
+      client: { id: client.id, name: client.name },
+      contracts: contracts.map((c: any) => ({
+        id: c.id,
+        label: `Contrato: ${c.id}, Login: ${c.pppoe_username || '—'}, MAC: ${c.mac_address || ''}, IP: ${c.ip_address || ''}`,
+        plan_name: c.plan_name || null,
+        status: c.status,
+        pppoe_username: c.pppoe_username || null,
+      })),
+      filters: {
+        contract_id: contractId,
+        date_from: this.toSqlDateTime(dateFrom),
+        date_to: this.toSqlDateTime(dateTo),
+        starttime_only: starttimeOnly,
+        show_offline: showOffline,
+      },
+      totals: {
+        connected_seconds: connectedSeconds,
+        disconnected_seconds: disconnectedSeconds,
+        connected_formatted: this.formatDurationLong(connectedSeconds),
+        disconnected_formatted: this.formatDurationLong(disconnectedSeconds),
+        bytes_in: bytesIn,
+        bytes_out: bytesOut,
+        bytes_total: bytesIn + bytesOut,
+        bytes_in_formatted: this.formatBytes(bytesIn),
+        bytes_out_formatted: this.formatBytes(bytesOut),
+        bytes_total_formatted: this.formatBytes(bytesIn + bytesOut),
+      },
+      sessions,
+    };
+  }
+
+  private parseStatementDate(value: string, endOfDayFallback: boolean): Date | null {
+    if (!value?.trim()) return null;
+    const raw = value.trim();
+    // YYYY-MM-DD or YYYY-MM-DDTHH:mm or YYYY-MM-DD HH:mm:ss
+    const iso = raw.includes('T') ? raw : raw.replace(' ', 'T');
+    let d = new Date(iso);
+    if (Number.isNaN(d.getTime()) && /^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+      d = new Date(endOfDayFallback ? `${raw}T23:59:59` : `${raw}T00:00:00`);
+    }
+    // DD/MM/YYYY[ HH:mm:ss]
+    if (Number.isNaN(d.getTime())) {
+      const m = raw.match(
+        /^(\d{2})\/(\d{2})\/(\d{4})(?:\s+(\d{2}):(\d{2})(?::(\d{2}))?)?$/,
+      );
+      if (m) {
+        const [, dd, mm, yyyy, hh, mi, ss] = m;
+        d = new Date(
+          Number(yyyy),
+          Number(mm) - 1,
+          Number(dd),
+          hh != null ? Number(hh) : endOfDayFallback ? 23 : 0,
+          mi != null ? Number(mi) : endOfDayFallback ? 59 : 0,
+          ss != null ? Number(ss) : endOfDayFallback ? 59 : 0,
+        );
+      }
+    }
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+
+  private toSqlDateTime(d: Date): string {
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    const hh = String(d.getHours()).padStart(2, '0');
+    const mi = String(d.getMinutes()).padStart(2, '0');
+    const ss = String(d.getSeconds()).padStart(2, '0');
+    return `${y}-${m}-${day} ${hh}:${mi}:${ss}`;
+  }
+
+  private formatDurationLong(seconds: number | null): string {
+    const total = Math.max(0, Number(seconds || 0));
+    const days = Math.floor(total / 86400);
+    const h = Math.floor((total % 86400) / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    const s = total % 60;
+    if (days > 0) return `${days} days, ${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+    return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
   }
 
   private parseMikrotikTime(timeStr: string): Date | null {
