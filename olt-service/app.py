@@ -363,15 +363,27 @@ def run_2flex_commands(
         for command in commands:
             start = len(session.output)
             session.write_line(command)
-            session._read_until(('#', '>', '--More--', '---- More ----'), 45.0)
-            guard = 0
-            while guard < 40 and (
-                '--More--' in session.output[start:] or '---- More ----' in session.output[start:]
-            ):
-                if session.sock:
-                    session.sock.sendall(b' ')
-                session._read_until(('#', '>', '--More--', '---- More ----'), 10.0)
-                guard += 1
+            # O echo do comando ja traz '#' na mesma linha
+            # ("HOSTNAME# show ..."), o que engana _read_until('#')
+            # e corta a tabela. Drena ate silencio (~2s sem bytes novos).
+            deadline = time.time() + 45.0
+            last_len = len(session.output)
+            stable_since = time.time()
+            while time.time() < deadline:
+                session._drain_available(0.6)
+                now_len = len(session.output)
+                if now_len > last_len:
+                    last_len = now_len
+                    stable_since = time.time()
+                    # Paginacao
+                    tail = session.output[start:]
+                    if '--More--' in tail or '---- More ----' in tail:
+                        if session.sock:
+                            session.sock.sendall(b' ')
+                        stable_since = time.time()
+                elif time.time() - stable_since >= 2.0:
+                    break
+
             segment = session.output[start:]
             if re.search(r'% Unknown command|Unrecognized command|Invalid input', segment, re.I):
                 raise TelnetError(f'Comando rejeitado pela OLT 2Flex: "{command}"')
@@ -379,7 +391,7 @@ def run_2flex_commands(
         if logout:
             try:
                 session.write_line('exit')
-                session._read_until(('#', '>'), 4.0)
+                session._drain_available(1.5)
             except TelnetError:
                 pass
         return session.output
