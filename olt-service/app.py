@@ -46,7 +46,19 @@ class TelnetSession:
         self.output_chunks.append(text)
 
     def connect(self) -> None:
-        self.sock = socket.create_connection((self.host, self.port), timeout=self.timeout)
+        try:
+            self.sock = socket.create_connection((self.host, self.port), timeout=self.timeout)
+        except TimeoutError as exc:
+            raise TelnetError(
+                f'Timeout ao conectar via Telnet em {self.host}:{self.port}. '
+                'Verifique se o campo IP e um endereco valido (ex: 192.168.1.1) '
+                'e se a porta Telnet esta correta.'
+            ) from exc
+        except OSError as exc:
+            raise TelnetError(
+                f'Falha ao conectar via Telnet em {self.host}:{self.port}: {exc}. '
+                'Verifique IP, porta e conectividade de rede.'
+            ) from exc
         # Timeout curto: detecta silencio rapido sem engolir 1.5s por recv ocioso.
         self.sock.settimeout(0.35)
         # Drena o banner inicial SEM avancar _consumed_upto — o login ainda precisa

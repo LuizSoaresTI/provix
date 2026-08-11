@@ -240,6 +240,16 @@ function OltsPageContent() {
       alert('Preencha nome, IP, usuario e senha');
       return;
     }
+    // IP deve ser IPv4/IPv6 — evita cadastrar a porta no campo IP (ex: 23101:23101).
+    const ipOk =
+      /^(?:\d{1,3}\.){3}\d{1,3}$/.test(form.ip_address.trim()) ||
+      form.ip_address.trim().includes(':');
+    if (!ipOk) {
+      alert(
+        'IP invalido. Informe o endereco da OLT (ex: 192.168.1.10) no campo IP e a porta Telnet/SSH no campo Porta.',
+      );
+      return;
+    }
     setSaving(true);
     try {
       const payload: Record<string, unknown> = {
