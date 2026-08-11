@@ -6,6 +6,9 @@ const emptyToUndefined = ({ value }: { value: unknown }) =>
 
 export class UpdateContractDto {
   @IsOptional() @IsInt() @Type(() => Number) clientId?: number;
+  @IsOptional()
+  @IsEnum(['residencial', 'residencial_comodato', 'empresarial'])
+  type?: string;
   @IsOptional() @IsInt() @Type(() => Number) servicePlanId?: number;
   @IsOptional() @IsInt() @Type(() => Number) popId?: number;
   @IsOptional() @IsInt() @Type(() => Number) nasId?: number;
@@ -14,12 +17,16 @@ export class UpdateContractDto {
   @IsOptional() @IsEnum(['boleto', 'carne']) paymentType?: string;
   @IsOptional() @IsNumber() @Min(0) @Type(() => Number) price?: number;
   @IsOptional() @IsNumber() @Min(1) @Max(31) @Type(() => Number) dueDay?: number;
-  @IsOptional() @IsDateString() startDate?: string;
+  @IsOptional()
+  @Transform(emptyToUndefined)
+  @IsDateString()
+  startDate?: string;
   @IsOptional() @IsDateString() endDate?: string;
   @IsOptional() @IsString() pppoeUsername?: string;
   @IsOptional() @IsString() pppoePassword?: string;
   @IsOptional() @IsString() ipAddress?: string;
-  @IsOptional() @IsString() macAddress?: string;
+  /** String vazia limpa o MAC; null/undefined nao altera quando omitido apos transform. */
+  @IsOptional() @IsString() macAddress?: string | null;
   @IsOptional() @IsString() notes?: string;
   @IsOptional()
   @IsEnum(['ont_huawei', 'router_mikrotik', 'router_tplink', 'router_other'])

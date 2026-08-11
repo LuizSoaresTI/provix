@@ -1,8 +1,14 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { Loader2, FileText, Settings, Wifi, Activity, History, Package } from 'lucide-react';
-import { updateContractStatus, syncContractMikrotik, reactivateContract } from '@/lib/isp-api';
+import {
+  updateContractStatus,
+  syncContractMikrotik,
+  reactivateContract,
+  getPppoeSession,
+  updateContract,
+} from '@/lib/isp-api';
 import { getPlanTemplate, openContractPreview } from '@/lib/contract-templates-api';
 import {
   extractComodatoApiMessage,
@@ -25,6 +31,7 @@ import ContractGrupoFiscalField from '@/components/contracts/ContractGrupoFiscal
 import ContractPppoeCredentials from '@/components/contracts/ContractPppoeCredentials';
 import { CarneModal } from '@/components/clients/CarneModal';
 import ChangePlanModal from '@/components/contracts/ChangePlanModal';
+import EditContractModal from '@/components/contracts/EditContractModal';
 import { getInternalConfig, getPaymentPromisesByContract } from '@/lib/api';
 import PaymentPromiseBadge from '@/components/clients/PaymentPromiseBadge';
 
@@ -51,10 +58,12 @@ export default function ContractDetailPage() {
   const [reactivateLoading, setReactivateLoading] = useState(false);
   const [carneModal, setCarneModal] = useState(false);
   const [changePlanModal, setChangePlanModal] = useState(false);
+  const [editContractModal, setEditContractModal] = useState(false);
   const [internalOk, setInternalOk] = useState(false);
   const [activePromise, setActivePromise] = useState<{ promised_date: string } | null>(null);
+  const [clearingMac, setClearingMac] = useState(false);
 
-  const load = () => {
+  const load = useCallback(() => {
     if (!contractId) return;
     api.get(`/isp/contracts/${contractId}`).then(r => setContract(r.data)).catch(() => {});
     getPaymentPromisesByContract(contractId as string)
@@ -64,8 +73,26 @@ export default function ContractDetailPage() {
         setActivePromise(active ? { promised_date: active.promised_date } : null);
       })
       .catch(() => setActivePromise(null));
-  };
-  useEffect(load, [contractId]);
+  }, [contractId]);
+
+  /** Consulta sessao PPPoE no Mikrotik e atualiza MAC (caller-id) no contrato. */
+  const syncMacFromMikrotik = useCallback(() => {
+    if (!contractId) return;
+    getPppoeSession(contractId as string)
+      .then((r) => {
+        if (r.data?.online && r.data?.caller_id) {
+          api.get(`/isp/contracts/${contractId}`).then((cr) => setContract(cr.data)).catch(() => {});
+        }
+      })
+      .catch(() => {});
+  }, [contractId]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+  useEffect(() => {
+    syncMacFromMikrotik();
+  }, [syncMacFromMikrotik]);
 
   useEffect(() => {
     getInternalConfig()
@@ -137,6 +164,25 @@ export default function ContractDetailPage() {
       alert(e.response?.data?.message || 'Erro ao sincronizar Mikrotik');
     }
     setSyncLoading(false);
+  };
+
+  const handleClearMac = async () => {
+    if (
+      !confirm(
+        'Remover o MAC Address?\n\nUse ao trocar de equipamento. O novo MAC sera capturado automaticamente quando o cliente reconectar no PPPoE.',
+      )
+    ) {
+      return;
+    }
+    setClearingMac(true);
+    try {
+      await updateContract(contractId as string, { macAddress: '' });
+      load();
+    } catch (e: any) {
+      alert(e?.response?.data?.message || 'Erro ao remover MAC');
+    } finally {
+      setClearingMac(false);
+    }
   };
 
   const handleReactivate = async () => {
@@ -231,6 +277,13 @@ export default function ContractDetailPage() {
           <div className="flex flex-wrap gap-2">
             <button type="button" onClick={() => router.push(`/clientes/${id}`)} className="btn-neutral text-sm">
               Voltar ao cliente
+            </button>
+            <button
+              type="button"
+              onClick={() => setEditContractModal(true)}
+              className="btn-neutral text-sm"
+            >
+              Alterar Contrato
             </button>
             <button type="button" onClick={handleGenerateContract} disabled={generating} className="btn-neutral">
               {generating ? <Loader2 size={14} className="animate-spin" /> : <FileText size={14} />}
@@ -346,7 +399,28 @@ export default function ContractDetailPage() {
             </div>
             <div><span className="provix-label block">Tipo de Pagamento</span><span className="provix-value">{(contract.payment_type || contract.payment_method) ? (PAYMENT_TYPE_LABELS[contract.payment_type || contract.payment_method] || contract.payment_type || contract.payment_method) : '—'}</span></div>
             <div><span className="provix-label block">Vencimento</span><span className="provix-value">Dia {contract.due_day}</span></div>
-            <div><span className="provix-label block">MAC Address</span><span className="provix-value font-mono">{contract.mac_address || '-'}</span></div>
+            <div>
+              <span className="provix-label block">MAC Address (Mikrotik)</span>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="provix-value font-mono">{contract.mac_address || '-'}</span>
+                {contract.mac_address && (
+                  <button
+                    type="button"
+                    onClick={handleClearMac}
+                    disabled={clearingMac}
+                    title="Remover MAC (troca de equipamento)"
+                    className="text-xs text-red-600 underline disabled:opacity-50 dark:text-red-400"
+                  >
+                    {clearingMac ? 'Removendo...' : 'Remover'}
+                  </button>
+                )}
+              </div>
+              {!contract.mac_address && (
+                <span className="mt-0.5 block text-xs text-gray-500">
+                  Preenchido automaticamente quando o cliente estiver online no PPPoE
+                </span>
+              )}
+            </div>
             <div><span className="provix-label block">Inicio</span><span className="provix-value">{contract.start_date ? new Date(contract.start_date).toLocaleDateString('pt-BR') : '-'}</span></div>
             <div><span className="provix-label block">Mikrotik</span><span className="provix-value">{contract.mikrotik_synced ? 'Sincronizado' : 'Nao sincronizado'}</span></div>
             {contract.mikrotik_sync_error && (
@@ -464,6 +538,16 @@ export default function ContractDetailPage() {
           currentPlanName={contract.plan_name}
           currentPrice={contract.price}
           onSuccess={load}
+        />
+      )}
+
+      {editContractModal && contract && (
+        <EditContractModal
+          open={editContractModal}
+          onClose={() => setEditContractModal(false)}
+          contractId={contractId as string}
+          contract={contract}
+          onSaved={load}
         />
       )}
 
