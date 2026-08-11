@@ -347,6 +347,100 @@ export class OltService {
     };
   }
 
+  async getPonOnus(slug: string, id: number, slot: number, ponPort: number) {
+    const olt = await this.findOne(slug, id);
+
+    if ((olt.vendor || 'huawei') !== 'zte') {
+      throw new BadRequestException(
+        `Listagem de ONUs por porta disponivel apenas para OLT ZTE (vendor atual: ${olt.vendor || 'huawei'})`,
+      );
+    }
+
+    if (!Number.isInteger(slot) || slot < 0) {
+      throw new BadRequestException('slot invalido');
+    }
+    if (!Number.isInteger(ponPort) || ponPort < 1) {
+      throw new BadRequestException('porta PON invalida');
+    }
+
+    const payload = {
+      vendor: 'zte',
+      host: olt.ip_address,
+      port: olt.ssh_port || 23,
+      username: olt.username,
+      password: olt.password,
+      slot,
+      pon_port: ponPort,
+    };
+
+    const serviceResult = await this.postOltService<{
+      success?: boolean;
+      onus?: { onu_id: number; onu_type: string; serial_number: string }[];
+      occupied_ids?: number[];
+      next_free_id?: number | null;
+      error?: string;
+    }>('/pon-onus', payload, 150000);
+
+    return {
+      olt_id: id,
+      olt_name: olt.name,
+      vendor: 'zte',
+      slot,
+      port: ponPort,
+      onus: serviceResult.onus || [],
+      occupied_ids: serviceResult.occupied_ids || [],
+      next_free_id: serviceResult.next_free_id ?? null,
+    };
+  }
+
+  async getProvisionContext(slug: string, id: number, slot: number, ponPort: number) {
+    const olt = await this.findOne(slug, id);
+
+    if ((olt.vendor || 'huawei') !== 'zte') {
+      throw new BadRequestException(
+        `Contexto de provisionamento disponivel apenas para OLT ZTE (vendor atual: ${olt.vendor || 'huawei'})`,
+      );
+    }
+
+    if (!Number.isInteger(slot) || slot < 0) {
+      throw new BadRequestException('slot invalido');
+    }
+    if (!Number.isInteger(ponPort) || ponPort < 1) {
+      throw new BadRequestException('porta PON invalida');
+    }
+
+    const payload = {
+      vendor: 'zte',
+      host: olt.ip_address,
+      port: olt.ssh_port || 23,
+      username: olt.username,
+      password: olt.password,
+      slot,
+      pon_port: ponPort,
+    };
+
+    const serviceResult = await this.postOltService<{
+      success?: boolean;
+      onu_types?: { onu_type: string; description?: string }[];
+      onus?: { onu_id: number; onu_type: string; serial_number: string }[];
+      occupied_ids?: number[];
+      next_free_id?: number | null;
+      error?: string;
+    }>('/provision-context', payload, 150000);
+
+    return {
+      olt_id: id,
+      olt_name: olt.name,
+      vendor: 'zte',
+      slot,
+      port: ponPort,
+      onu_types: serviceResult.onu_types || [],
+      onus: serviceResult.onus || [],
+      occupied_ids: serviceResult.occupied_ids || [],
+      next_free_id: serviceResult.next_free_id ?? null,
+    };
+  }
+
   private parseAutofindOutput(output: string): Record<string, unknown>[] {
     const onus: Record<string, unknown>[] = [];
     const blocks = output.split(/Number\s*:/);

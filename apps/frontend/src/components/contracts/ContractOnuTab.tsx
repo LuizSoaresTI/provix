@@ -9,7 +9,7 @@ import {
   checkOnuStatus,
   getContractOnu,
   getOlts,
-  getOltOnuTypes,
+  getOltProvisionContext,
   getTemplates,
   previewTemplate,
   provisionOnu,
@@ -97,6 +97,10 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
   const [onuTypesLoading, setOnuTypesLoading] = useState(false);
   const [onuTypesError, setOnuTypesError] = useState(false);
   const [detectedModel, setDetectedModel] = useState('');
+  const [ponIdsLoading, setPonIdsLoading] = useState(false);
+  const [ponIdsError, setPonIdsError] = useState(false);
+  const [nextFreeOnuId, setNextFreeOnuId] = useState<number | null>(null);
+  const [occupiedOnuIds, setOccupiedOnuIds] = useState<number[]>([]);
 
   const isZteOlt = autofindOlt?.vendor === 'zte';
 
@@ -176,15 +180,17 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
   const openProvision = async (selected: AutofindOnu) => {
     if (!autofindOlt) return;
     setAutofindOpen(false);
+    const slot = parseInt(selected.slot, 10) || 0;
+    const port = parseInt(selected.port, 10) || 0;
     setProvForm({
       olt_id: autofindOlt.id,
       serial_number: selected.serial_number,
       fsp: selected.fsp,
-      slot: parseInt(selected.slot, 10) || 0,
-      port: parseInt(selected.port, 10) || 0,
-      // ZTE nao atribui onu_id na descoberta (uncfg) — o operador define um ID livre da porta.
-      // Default 1 (caso comum: 1a ONU da porta); editavel e obrigatorio para ZTE.
-      ont_id: parseInt(selected.ont_id || '0', 10) || (autofindOlt.vendor === 'zte' ? 1 : 0),
+      slot,
+      port,
+      // ZTE: NAO defaultar para 1 — ID 1 frequentemente ja esta ocupado e a OLT
+      // sobrescreve a ONU existente. Preenchemos o proximo livre apos consultar a porta.
+      ont_id: parseInt(selected.ont_id || '0', 10) || 0,
       lineprofile: autofindOlt.default_lineprofile || '',
       srvprofile: autofindOlt.default_srvprofile || '',
       vlan: autofindOlt.default_vlan ?? 0,
@@ -198,35 +204,55 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
       template_id: 0,
     });
     setDetectedModel(autofindOlt.vendor === 'zte' ? selected.equipment_id || '' : '');
+    setNextFreeOnuId(null);
+    setOccupiedOnuIds([]);
+    setPonIdsError(false);
+    setPonIdsLoading(false);
     try {
       const { data } = await getTemplates(autofindOlt.id);
       setTemplates(Array.isArray(data) ? data : []);
     } catch {
       setTemplates([]);
     }
-    // Tipos de ONU REGISTRADOS na OLT (select) apenas para ZTE; falha nao trava o form.
-    // O login Telnet da ZTE e lento (~60-90s): mantemos estado de "carregando" para
-    // NAO exibir a mensagem de "offline" durante a espera normal.
+    // Tipos de ONU + IDs ocupados em UMA sessao Telnet (evita 2 logins).
     setOnuTypes([]);
     setOnuTypesError(false);
     setOnuTypesLoading(false);
     if (autofindOlt.vendor === 'zte') {
       const model = selected.equipment_id || '';
       setOnuTypesLoading(true);
-      getOltOnuTypes(autofindOlt.id)
+      setPonIdsLoading(true);
+      getOltProvisionContext(autofindOlt.id, slot, port)
         .then(({ data }) => {
           const list: ZteOnuType[] = Array.isArray(data?.onu_types) ? data.onu_types : [];
           setOnuTypes(list);
           setOnuTypesError(list.length === 0);
-          // Auto-preenche SOMENTE se o modelo detectado for um tipo realmente registrado.
           const match = list.find((t) => t.onu_type.toLowerCase() === model.toLowerCase());
           if (match) setProvForm((f) => ({ ...f, onu_type: match.onu_type }));
+
+          const occupied: number[] = Array.isArray(data?.occupied_ids) ? data.occupied_ids : [];
+          const nextFree =
+            data?.next_free_id != null && Number(data.next_free_id) > 0
+              ? Number(data.next_free_id)
+              : null;
+          setOccupiedOnuIds(occupied);
+          setNextFreeOnuId(nextFree);
+          setPonIdsError(false);
+          if (nextFree) {
+            setProvForm((f) => (f.ont_id > 0 ? f : { ...f, ont_id: nextFree }));
+          }
         })
         .catch(() => {
           setOnuTypes([]);
           setOnuTypesError(true);
+          setOccupiedOnuIds([]);
+          setNextFreeOnuId(null);
+          setPonIdsError(true);
         })
-        .finally(() => setOnuTypesLoading(false));
+        .finally(() => {
+          setOnuTypesLoading(false);
+          setPonIdsLoading(false);
+        });
     }
     setProvisionOpen(true);
   };
@@ -278,6 +304,17 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
     }
     if (isZteOlt && (!provForm.ont_id || provForm.ont_id < 1)) {
       alert('ONU ID e obrigatorio para ZTE. Informe um ID livre (1-128) desta porta PON.');
+      return;
+    }
+    if (isZteOlt && occupiedOnuIds.includes(provForm.ont_id)) {
+      alert(
+        `ONU ID ${provForm.ont_id} ja esta ocupado nesta porta.` +
+          (nextFreeOnuId ? ` Use o ID livre ${nextFreeOnuId}.` : ' Escolha outro ID livre.'),
+      );
+      return;
+    }
+    if (isZteOlt && ponIdsLoading) {
+      alert('Aguarde a consulta dos IDs ocupados na porta antes de liberar.');
       return;
     }
     setProvisionLoading(true);
@@ -621,10 +658,31 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
               </div>
               <div>
                 <span className="text-gray-500 block">{isZteOlt ? 'ONU ID *' : 'ONT ID'}</span>
-                <input type="number" min={isZteOlt ? 1 : 0} className="w-full border rounded px-2 py-1 dark:bg-[#0a0a0a] dark:border-gray-700" value={provForm.ont_id} onChange={(e) => setProvForm({ ...provForm, ont_id: +e.target.value })} />
+                <input
+                  type="number"
+                  min={isZteOlt ? 1 : 0}
+                  className="w-full border rounded px-2 py-1 dark:bg-[#0a0a0a] dark:border-gray-700"
+                  value={provForm.ont_id || ''}
+                  placeholder={isZteOlt ? (ponIdsLoading ? 'Consultando IDs...' : 'ID livre') : undefined}
+                  onChange={(e) =>
+                    setProvForm({ ...provForm, ont_id: e.target.value === '' ? 0 : +e.target.value })
+                  }
+                />
                 {isZteOlt && (
                   <p className="text-xs text-gray-400 mt-1">
-                    Defina um ID livre (1-128) para esta ONU nesta porta PON.
+                    {ponIdsLoading
+                      ? 'Consultando IDs e tipos na OLT...'
+                      : ponIdsError
+                        ? 'Nao foi possivel listar IDs da porta. Informe manualmente um ID livre (1-128). NUNCA use um ID ja ocupado — a OLT sobrescreve a outra ONU.'
+                        : nextFreeOnuId
+                          ? `Proximo ID livre sugerido: ${nextFreeOnuId}${
+                              occupiedOnuIds.length
+                                ? ` (ocupados: ${occupiedOnuIds.slice(0, 12).join(', ')}${
+                                    occupiedOnuIds.length > 12 ? '...' : ''
+                                  })`
+                                : ''
+                            }. Nao use ID ocupado.`
+                          : 'Defina um ID livre (1-128) para esta ONU nesta porta PON.'}
                   </p>
                 )}
               </div>

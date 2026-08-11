@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, ParseIntPipe, Patch, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, ParseIntPipe, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { ProviderSlug } from '../../common/decorators/provider-slug.decorator';
 import { CreateOltDto } from './dto/create-olt.dto';
@@ -87,5 +87,25 @@ export class OltController {
   @Get(':id/onu-types')
   onuTypes(@ProviderSlug() slug: string, @Param('id', ParseIntPipe) id: number) {
     return this.oltService.getOnuTypes(slug, id);
+  }
+
+  @Get(':id/pon-onus')
+  ponOnus(
+    @ProviderSlug() slug: string,
+    @Param('id', ParseIntPipe) id: number,
+    @Query('slot', ParseIntPipe) slot: number,
+    @Query('port', ParseIntPipe) port: number,
+  ) {
+    return this.oltService.getPonOnus(slug, id, slot, port);
+  }
+
+  @Get(':id/provision-context')
+  provisionContext(
+    @ProviderSlug() slug: string,
+    @Param('id', ParseIntPipe) id: number,
+    @Query('slot', ParseIntPipe) slot: number,
+    @Query('port', ParseIntPipe) port: number,
+  ) {
+    return this.oltService.getProvisionContext(slug, id, slot, port);
   }
 }

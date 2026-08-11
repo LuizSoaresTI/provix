@@ -813,6 +813,11 @@ export class OnuService {
       throw new BadRequestException('ONU ID (ont_id) nao informado — impossivel remover da OLT ZTE');
     }
 
+    const serial = String(onu.serial_number || '').trim();
+    if (!serial) {
+      throw new BadRequestException('Serial da ONU nao informado — impossivel validar remocao ZTE');
+    }
+
     const payload = {
       vendor: 'zte',
       host: olt.ip_address,
@@ -822,12 +827,16 @@ export class OnuService {
       slot: Number(onu.slot ?? 0),
       pon_port: ponPort,
       onu_id: Number(onu.ont_id),
+      // Guarda anti-colisao: olt-service confere se este ID na porta tem este serial.
+      serial_number: serial,
     };
 
     const serviceResult = await this.callOltService<{
       success: boolean;
       output: string;
       error?: string;
+      removed?: boolean;
+      already_absent?: boolean;
     }>('/remove', payload, 200000);
 
     const removedFromOlt = serviceResult.success === true;
@@ -848,10 +857,12 @@ export class OnuService {
         contractId,
         application: 'provix',
         userId,
-        relatedObject: `ONU ${onu.serial_number}`,
+        relatedObject: `ONU ${serial}`,
         action: removedFromOlt
-          ? `ONU ${onu.serial_number} removida da OLT ZTE ${olt.name}`
-          : `Erro ao remover ONU ${onu.serial_number} na OLT ZTE: ${serviceResult.error || 'falha no microservico'}`,
+          ? serviceResult.already_absent
+            ? `ONU ${serial} ja ausente na OLT ZTE ${olt.name} (remocao idempotente)`
+            : `ONU ${serial} removida da OLT ZTE ${olt.name}`
+          : `Erro ao remover ONU ${serial} na OLT ZTE: ${serviceResult.error || 'falha no microservico'}`,
         ipAddress,
       });
     } catch (logErr) {
@@ -864,7 +875,7 @@ export class OnuService {
         SELECT id FROM \`provix_isp_${slug}\`.authorized_onus
         WHERE sn_onu = ? AND status = 'active' LIMIT 1
       `,
-        [onu.serial_number],
+        [serial],
       );
 
       if (authOnu) {
@@ -876,9 +887,12 @@ export class OnuService {
       success: removedFromOlt,
       status: newStatus,
       removed_from_olt: removedFromOlt,
+      already_absent: serviceResult.already_absent === true,
       message: removedFromOlt
-        ? `ONU ${onu.serial_number} removida com sucesso da OLT ZTE ${olt.name}.`
-        : `Falha ao remover ONU ${onu.serial_number} da OLT ZTE. ${serviceResult.error || 'Verifique o log.'}`,
+        ? serviceResult.already_absent
+          ? `ONU ${serial} ja nao estava na OLT (ID reutilizado ou ja removida). Contrato sincronizado como removida — nenhuma ONU de outro cliente foi apagada.`
+          : `ONU ${serial} removida com sucesso da OLT ZTE ${olt.name}.`
+        : `Falha ao remover ONU ${serial} da OLT ZTE. ${serviceResult.error || 'Verifique o log.'}`,
       output: serviceResult.output,
       error: removedFromOlt ? undefined : serviceResult.error,
     };

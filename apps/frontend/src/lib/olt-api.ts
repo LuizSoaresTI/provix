@@ -8,6 +8,16 @@ export const updateOlt = (id: number, data: Record<string, unknown>) =>
 export const testOltConnection = (id: number) => api.post(`/isp/olts/${id}/test-connection`);
 export const autofindOnus = (oltId: number) => api.post(`/isp/olts/${oltId}/autofind`);
 export const getOltOnuTypes = (oltId: number) => api.get(`/isp/olts/${oltId}/onu-types`);
+export const getOltPonOnus = (oltId: number, slot: number, port: number) =>
+  api.get(`/isp/olts/${oltId}/pon-onus`, {
+    params: { slot, port },
+    timeout: 150000,
+  });
+export const getOltProvisionContext = (oltId: number, slot: number, port: number) =>
+  api.get(`/isp/olts/${oltId}/provision-context`, {
+    params: { slot, port },
+    timeout: 150000,
+  });
 
 export const listParksPortProfiles = (oltId: string | number) =>
   api.get(`/isp/olts/${oltId}/parks-profiles`);

@@ -47,12 +47,16 @@ class TelnetSession:
 
     def connect(self) -> None:
         self.sock = socket.create_connection((self.host, self.port), timeout=self.timeout)
-        self.sock.settimeout(1.5)
-        self._drain_initial(3.0)
+        # Timeout curto: detecta silencio rapido sem engolir 1.5s por recv ocioso.
+        self.sock.settimeout(0.35)
+        # Drena o banner inicial SEM avancar _consumed_upto — o login ainda precisa
+        # enxergar "Username:" / "Password:" ja recebidos. Avancar o cursor aqui
+        # fazia o login esperar o timeout inteiro (~10s) por um prompt ja consumido.
+        self._drain_available(2.0)
         lowered = self.output.lower()
         if 'press' in lowered and 'return' in lowered:
             self.sock.sendall(b'\r\n')
-            self._drain_initial(2.0)
+            self._drain_available(1.0)
 
     def close(self) -> None:
         if self.sock:
@@ -62,8 +66,9 @@ class TelnetSession:
                 pass
             self.sock = None
 
-    def _drain_initial(self, seconds: float) -> None:
-        end = time.time() + seconds
+    def _drain_available(self, max_seconds: float) -> None:
+        """Le dados pendentes ate silencio, sem marcar o buffer como consumido."""
+        end = time.time() + max_seconds
         while time.time() < end and self.sock:
             try:
                 chunk = self.sock.recv(4096)
@@ -72,8 +77,6 @@ class TelnetSession:
                 self._append(chunk)
             except socket.timeout:
                 break
-
-        self._consumed_upto = len(self.output)
 
     def _read_until(self, markers: tuple[str, ...], max_wait: float = 12.0) -> str:
         if not self.sock:
@@ -112,20 +115,32 @@ class TelnetSession:
 
         payload = line if line.endswith('\r\n') else f'{line}\r\n'
         self.sock.sendall(payload.encode('utf-8'))
-        self.output_chunks.append(f'\n>> {line}\n')
-        time.sleep(0.25)
-        self._drain_initial(1.0)
+        # Marcador SEM '>' nem '#' — o echo antigo ">> cmd" era confundido com o
+        # prompt Telnet '>' e encerrava o _read_until antes da OLT responder.
+        self.output_chunks.append(f'\n[[CMD]] {line}\n')
 
     def login(self, username: str, password: str) -> None:
-        self._read_until(('login:', 'username:', 'user name:', 'user:'), 10.0)
+        self._read_until(('login:', 'username:', 'user name:', 'user:'), 8.0)
         self.write_line(username)
-        self._read_until(('password:', 'senha:'), 10.0)
+        self._read_until(('password:', 'senha:'), 8.0)
         self.write_line(password)
-        self._read_until(('>', '#', 'parks', 'olt', 'welcome', 'invalid', 'failed'), 8.0)
-
-        tail = self.output.lower()
-        if any(token in tail for token in ('invalid', 'failed', 'denied', 'incorrect')):
-            raise TelnetError('Falha de autenticacao Telnet na OLT Parks')
+        # So prompt real (# ou >). Nao usar 'failed'/'invalid' como marker de _read_until
+        # (falsos positivos). A checagem de auth e feita depois no trecho novo.
+        before = self._consumed_upto
+        self._read_until(('#', '>'), 15.0)
+        auth_chunk = self.output[before:].lower()
+        if any(
+            token in auth_chunk
+            for token in (
+                'invalid password',
+                'login failed',
+                'authentication failed',
+                'access denied',
+                'incorrect password',
+                'login incorrect',
+            )
+        ):
+            raise TelnetError('Falha de autenticacao Telnet')
 
 
 def require_json() -> dict[str, Any]:
@@ -179,10 +194,6 @@ def test_parks_connection(host: str, port: int, username: str, password: str) ->
         logger.info('Test Telnet Parks host=%s port=%s user=%s', host, port, username)
         session.connect()
         session.login(username, password)
-        session._read_until(('#', '>'), 8.0)
-        tail = session.output.lower()
-        if any(token in tail for token in ('invalid', 'failed', 'denied', 'incorrect')):
-            raise TelnetError('Falha de autenticacao Telnet na OLT Parks')
         return session.output
     finally:
         session.close()
@@ -262,6 +273,11 @@ def build_remove_commands(data: dict[str, Any]) -> list[str]:
 # Parks). A porta PON usa 'pon_port' para evitar colisao de nomes.
 
 ZTE_SERIAL_RE = re.compile(r'^[A-Za-z]{4}[0-9A-Fa-f]{8}$')
+# Linha tipica do running-config: "onu 1 type ZTE-F600 sn FHTT6A9DD578"
+ZTE_PORT_ONU_RE = re.compile(
+    r'^onu\s+(\d+)\s+type\s+(\S+)\s+sn\s+(\S+)',
+    re.IGNORECASE,
+)
 
 ZTE_ERROR_CODES = {
     '%error 20202': '%Error 20202: Invalid input detected — comando/sintaxe invalida',
@@ -448,12 +464,19 @@ def test_zte_connection(host: str, port: int, username: str, password: str) -> s
 
 
 def _extract_command_output(full: str, command: str) -> str:
-    marker = f'>> {command}\n'
+    marker = f'[[CMD]] {command}\n'
     idx = full.find(marker)
     if idx == -1:
-        return ''
+        # Compat com sessoes/logs antigos que usavam ">> cmd"
+        legacy = f'>> {command}\n'
+        idx = full.find(legacy)
+        if idx == -1:
+            return ''
+        marker = legacy
     start = idx + len(marker)
-    nxt = full.find('\n>> ', start)
+    nxt = full.find('\n[[CMD]] ', start)
+    if nxt == -1:
+        nxt = full.find('\n>> ', start)
     return full[start:nxt] if nxt != -1 else full[start:]
 
 
@@ -486,7 +509,7 @@ def _parse_zte_uncfg(segment: str) -> list[dict[str, str]]:
     results: list[dict[str, str]] = []
     for line in segment.splitlines():
         stripped = line.strip()
-        if not stripped or stripped.startswith(('>>', '%', '-')):
+        if not stripped or stripped.startswith(('>>', '[[CMD]]', '%', '-')):
             continue
         if stripped.lower().startswith('oltindex'):
             continue
@@ -494,6 +517,209 @@ def _parse_zte_uncfg(segment: str) -> list[dict[str, str]]:
         if len(parts) >= 3 and parts[0].startswith('gpon-olt_'):
             results.append({'oltIndex': parts[0], 'model': parts[1], 'sn': parts[2]})
     return results
+
+
+def _parse_zte_port_onus(segment: str) -> list[dict[str, Any]]:
+    """Extrai ONUs autorizadas de 'show running-config interface gpon-olt_...'."""
+    results: list[dict[str, Any]] = []
+    for line in segment.splitlines():
+        match = ZTE_PORT_ONU_RE.match(line.strip())
+        if not match:
+            continue
+        results.append({
+            'onu_id': int(match.group(1)),
+            'onu_type': match.group(2),
+            'serial_number': match.group(3).upper(),
+        })
+    return results
+
+
+def _zte_next_free_id(occupied: set[int]) -> int | None:
+    for candidate in range(1, 129):
+        if candidate not in occupied:
+            return candidate
+    return None
+
+
+def _zte_find_by_id(onus: list[dict[str, Any]], onu_id: int) -> dict[str, Any] | None:
+    for item in onus:
+        if int(item['onu_id']) == int(onu_id):
+            return item
+    return None
+
+
+def _zte_find_by_serial(onus: list[dict[str, Any]], serial: str) -> dict[str, Any] | None:
+    wanted = serial.strip().upper()
+    for item in onus:
+        if str(item['serial_number']).upper() == wanted:
+            return item
+    return None
+
+
+def get_zte_port_onus(conn: dict[str, Any], slot: int, pon_port: int) -> dict[str, Any]:
+    cmd = f'show running-config interface gpon-olt_1/{slot}/{pon_port}'
+    output = run_zte_commands(
+        conn['host'],
+        conn['port'],
+        conn['username'],
+        conn['password'],
+        [cmd],
+    )
+    onus = _parse_zte_port_onus(_extract_command_output(output, cmd))
+    occupied = {int(item['onu_id']) for item in onus}
+    next_free = _zte_next_free_id(occupied)
+    return {
+        'slot': slot,
+        'pon_port': pon_port,
+        'onus': onus,
+        'occupied_ids': sorted(occupied),
+        'next_free_id': next_free,
+        'output': output,
+    }
+
+
+def _zte_read_port_onus_in_session(
+    session: TelnetSession,
+    slot: int,
+    pon_port: int,
+) -> tuple[list[dict[str, Any]], str]:
+    """Roda show running-config da porta na sessao aberta e devolve (onus, segmento)."""
+    cmd = f'show running-config interface gpon-olt_1/{slot}/{pon_port}'
+    session.write_line(cmd)
+    session._read_until(('#', '>'), 20.0)
+    segment = _extract_command_output(session.output, cmd)
+    return _parse_zte_port_onus(segment), segment
+
+
+def run_zte_provision_guarded(base: dict[str, Any]) -> str:
+    """Provisiona ONU ZTE so apos validar que o onu_id nao sobrescreve outro serial."""
+    slot = int(base['slot'])
+    pon_port = int(base['pon_port'])
+    onu_id = int(base['onu_id'])
+    serial = str(base['serial_number']).strip().upper()
+
+    session = TelnetSession(base['host'], int(base['port']))
+    try:
+        logger.info(
+            'Telnet ZTE provision-guarded host=%s port=%s user=%s onu=%s/%s:%s sn=%s',
+            base['host'], base['port'], base['username'], slot, pon_port, onu_id, serial,
+        )
+        session.connect()
+        session.login(base['username'], base['password'])
+        session.write_line('terminal length 0')
+        session._read_until(('#', '>'), 12.0)
+
+        onus, _ = _zte_read_port_onus_in_session(session, slot, pon_port)
+        occupied = {int(item['onu_id']) for item in onus}
+        next_free = _zte_next_free_id(occupied)
+        by_id = _zte_find_by_id(onus, onu_id)
+        by_sn = _zte_find_by_serial(onus, serial)
+
+        if by_sn is not None and int(by_sn['onu_id']) != onu_id:
+            raise TelnetError(
+                f'Serial {serial} ja esta autorizado nesta porta como ONU ID {by_sn["onu_id"]}. '
+                f'Use esse ID ou remova a ONU antes de liberar em outro ID.'
+            )
+        if by_id is not None and str(by_id['serial_number']).upper() != serial:
+            hint = f' Proximo ID livre: {next_free}.' if next_free else ''
+            raise TelnetError(
+                f'ONU ID {onu_id} na porta 1/{slot}/{pon_port} ja esta ocupado pelo serial '
+                f'{by_id["serial_number"]} (tipo {by_id["onu_type"]}). '
+                f'Liberacao bloqueada para nao remover outra ONU.{hint}'
+            )
+
+        commands = build_zte_provision_commands(base)
+        for command in commands:
+            start = len(session.output)
+            session.write_line(command)
+            session._read_until(
+                ('(gpon-onu-mng)#', '(config-if)#', '(config)#', '#', '>'),
+                12.0,
+            )
+            segment = session.output[start:]
+            error = _detect_zte_error(segment)
+            if error:
+                raise TelnetError(f'{error} (comando: "{command}")')
+
+        session.write_line('disable')
+        session._read_until(('>',), 5.0)
+        session.write_line('exit')
+        return session.output
+    finally:
+        session.close()
+
+
+def run_zte_remove_guarded(target: dict[str, Any], expected_serial: str) -> tuple[str, bool]:
+    """
+    Remove ONU ZTE somente se o onu_id na porta tiver o serial esperado.
+    Retorna (output, removed) — removed=False quando a ONU ja nao existia (idempotente).
+    """
+    slot = int(target['slot'])
+    pon_port = int(target['pon_port'])
+    onu_id = int(target['onu_id'])
+    serial = validate_zte_serial(expected_serial)
+
+    session = TelnetSession(target['host'], int(target['port']))
+    try:
+        logger.info(
+            'Telnet ZTE remove-guarded host=%s port=%s user=%s onu=%s/%s:%s sn=%s',
+            target['host'], target['port'], target['username'], slot, pon_port, onu_id, serial,
+        )
+        session.connect()
+        session.login(target['username'], target['password'])
+        session.write_line('terminal length 0')
+        session._read_until(('#', '>'), 12.0)
+
+        onus, _ = _zte_read_port_onus_in_session(session, slot, pon_port)
+        by_id = _zte_find_by_id(onus, onu_id)
+        by_sn = _zte_find_by_serial(onus, serial)
+
+        def _logout_and_return(removed: bool) -> tuple[str, bool]:
+            session.write_line('disable')
+            session._read_until(('>',), 5.0)
+            session.write_line('exit')
+            return session.output, removed
+
+        if by_sn is not None and int(by_sn['onu_id']) != onu_id:
+            # Serial existe na porta, mas sob outro ID — nao apagar o ID errado.
+            raise TelnetError(
+                f'Serial {serial} esta autorizado nesta porta como ONU ID {by_sn["onu_id"]}, '
+                f'nao como ID {onu_id}. Remocao bloqueada — corrija o ONU ID no contrato.'
+            )
+
+        if by_id is None:
+            # ID livre e serial ausente: ja removida na OLT — idempotente.
+            logger.info(
+                'Remove ZTE idempotente: ONU %s/%s:%s sn=%s ja ausente na OLT',
+                slot, pon_port, onu_id, serial,
+            )
+            return _logout_and_return(False)
+
+        if str(by_id['serial_number']).upper() != serial:
+            # ID reutilizado por outra ONU; o serial do contrato JA NAO esta na OLT.
+            # Nao executar "no onu" (apagaria o cliente atual). Sincroniza como ausente.
+            logger.info(
+                'Remove ZTE sync-only: contrato sn=%s ausente; ID %s/%s:%s agora e %s',
+                serial, slot, pon_port, onu_id, by_id['serial_number'],
+            )
+            return _logout_and_return(False)
+
+        commands = build_zte_remove_commands(target)
+        for command in commands:
+            start = len(session.output)
+            session.write_line(command)
+            session._read_until(
+                ('(gpon-onu-mng)#', '(config-if)#', '(config)#', '#', '>'),
+                12.0,
+            )
+            segment = session.output[start:]
+            error = _detect_zte_error(segment)
+            if error:
+                raise TelnetError(f'{error} (comando: "{command}")')
+
+        return _logout_and_return(True)
+    finally:
+        session.close()
 
 
 def _parse_zte_onu_types(segment: str) -> list[dict[str, str]]:
@@ -522,7 +748,23 @@ def build_zte_onu_types_command() -> str:
     return 'show onu-type gpon'
 
 
-def get_zte_onu_types(conn: dict[str, Any]) -> dict[str, Any]:
+# Cache simples de onu-types (mudam raro na OLT). Chave: host:port
+_ZTE_ONU_TYPES_CACHE: dict[str, tuple[float, list[dict[str, str]]]] = {}
+_ZTE_ONU_TYPES_TTL_SEC = 900  # 15 min
+
+
+def _zte_onu_types_cache_key(conn: dict[str, Any]) -> str:
+    return f"{conn['host']}:{conn['port']}"
+
+
+def get_zte_onu_types(conn: dict[str, Any], *, use_cache: bool = True) -> dict[str, Any]:
+    cache_key = _zte_onu_types_cache_key(conn)
+    now = time.time()
+    if use_cache and cache_key in _ZTE_ONU_TYPES_CACHE:
+        cached_at, cached_types = _ZTE_ONU_TYPES_CACHE[cache_key]
+        if now - cached_at < _ZTE_ONU_TYPES_TTL_SEC:
+            return {'onu_types': cached_types, 'output': '', 'cached': True}
+
     cmd = build_zte_onu_types_command()
     output = run_zte_commands(
         conn['host'],
@@ -532,7 +774,58 @@ def get_zte_onu_types(conn: dict[str, Any]) -> dict[str, Any]:
         [cmd],
     )
     onu_types = _parse_zte_onu_types(_extract_command_output(output, cmd))
-    return {'onu_types': onu_types, 'output': output}
+    _ZTE_ONU_TYPES_CACHE[cache_key] = (now, onu_types)
+    return {'onu_types': onu_types, 'output': output, 'cached': False}
+
+
+def get_zte_provision_context(conn: dict[str, Any], slot: int, pon_port: int) -> dict[str, Any]:
+    """
+    Uma unica sessao Telnet: tipos de ONU + ONUs autorizadas da porta.
+    Usado pelo formulario de liberacao para evitar 2 logins (~2x o tempo).
+    """
+    cache_key = _zte_onu_types_cache_key(conn)
+    now = time.time()
+    cached_types: list[dict[str, str]] | None = None
+    if cache_key in _ZTE_ONU_TYPES_CACHE:
+        cached_at, types = _ZTE_ONU_TYPES_CACHE[cache_key]
+        if now - cached_at < _ZTE_ONU_TYPES_TTL_SEC:
+            cached_types = types
+
+    cmd_port = f'show running-config interface gpon-olt_1/{slot}/{pon_port}'
+    commands = [cmd_port]
+    cmd_types = build_zte_onu_types_command()
+    if cached_types is None:
+        commands.insert(0, cmd_types)
+
+    output = run_zte_commands(
+        conn['host'],
+        conn['port'],
+        conn['username'],
+        conn['password'],
+        commands,
+    )
+
+    if cached_types is None:
+        onu_types = _parse_zte_onu_types(_extract_command_output(output, cmd_types))
+        _ZTE_ONU_TYPES_CACHE[cache_key] = (now, onu_types)
+        types_cached = False
+    else:
+        onu_types = cached_types
+        types_cached = True
+
+    onus = _parse_zte_port_onus(_extract_command_output(output, cmd_port))
+    occupied = {int(item['onu_id']) for item in onus}
+    next_free = _zte_next_free_id(occupied)
+    return {
+        'slot': slot,
+        'pon_port': pon_port,
+        'onu_types': onu_types,
+        'onu_types_cached': types_cached,
+        'onus': onus,
+        'occupied_ids': sorted(occupied),
+        'next_free_id': next_free,
+        'output': output,
+    }
 
 
 def build_zte_tcont_profiles_command() -> str:
@@ -758,19 +1051,8 @@ def provision():
             return jsonify({'success': True, 'output': output, 'error': None})
         elif vendor == 'zte':
             base = validate_zte_base(payload)
-            commands = build_zte_provision_commands(base)
-            output = run_zte_commands(
-                base['host'],
-                base['port'],
-                base['username'],
-                base['password'],
-                commands,
-            )
-            # C300/C600 nao emitem '.[Successful]' nos comandos de config de ONU — o
-            # marcador nunca aparece. run_zte_commands ja levanta TelnetError nos codigos
-            # fatais (ZTE_ERROR_CODES); se chegou aqui, os comandos foram aceitos. Codigos
-            # benignos ('%Code 62391 ... re-create', '%Code 66661 ... already existed') sao
-            # reprovisionamento idempotente e contam como sucesso.
+            # Guard na mesma sessao Telnet: bloqueia sobrescrita de outro serial no mesmo onu_id.
+            output = run_zte_provision_guarded(base)
             hard_error = _detect_zte_error(output)
             succeeded = hard_error is None
             return jsonify({
@@ -812,22 +1094,20 @@ def remove_onu():
             return jsonify({'success': True, 'output': output, 'error': None})
         elif vendor == 'zte':
             base = validate_zte_onu_target(payload)
-            commands = build_zte_remove_commands(base)
-            output = run_zte_commands(
-                base['host'],
-                base['port'],
-                base['username'],
-                base['password'],
-                commands,
-            )
-            # 'no onu {id}' no C300/C600 nao emite '.[Successful]'. Erros fatais ja teriam
-            # levantado TelnetError em run_zte_commands; chegar aqui = comando aceito.
+            expected_serial = payload.get('serial_number')
+            if expected_serial in (None, ''):
+                raise ValueError(
+                    'serial_number e obrigatorio na remocao ZTE (guarda anti-colisao de ONU ID)'
+                )
+            output, removed = run_zte_remove_guarded(base, str(expected_serial))
             hard_error = _detect_zte_error(output)
             succeeded = hard_error is None
             return jsonify({
                 'success': succeeded,
                 'output': output,
                 'error': hard_error,
+                'removed': removed if succeeded else False,
+                'already_absent': succeeded and not removed,
             })
         else:
             raise ValueError(f'vendor nao suportado: "{vendor}". Use "parks" ou "zte".')
@@ -887,6 +1167,64 @@ def uncfg_onus():
         return jsonify({'success': False, 'error': str(exc)}), 502
     except Exception as exc:
         logger.exception('uncfg-onus erro inesperado')
+        return jsonify({'success': False, 'error': str(exc)}), 500
+
+
+@app.route('/pon-onus', methods=['POST'])
+def pon_onus():
+    """Lista ONUs autorizadas em uma porta PON ZTE + proximo ID livre."""
+    try:
+        payload = require_json()
+        vendor = str(payload.get('vendor', '')).strip().lower()
+        if vendor != 'zte':
+            return jsonify({
+                'success': False,
+                'error': f'/pon-onus nao implementado para vendor "{vendor}"',
+            }), 400
+        conn = validate_zte_connection(payload)
+        if payload.get('slot') in (None, '') or payload.get('pon_port') in (None, ''):
+            raise ValueError('Campos obrigatorios ausentes: slot, pon_port')
+        slot = int(payload['slot'])
+        pon_port = int(payload['pon_port'])
+        result = get_zte_port_onus(conn, slot, pon_port)
+        return jsonify({'success': True, 'error': None, **result})
+    except ValueError as exc:
+        logger.warning('pon-onus rejeitado: %s', exc)
+        return jsonify({'success': False, 'error': str(exc)}), 400
+    except TelnetError as exc:
+        logger.error('pon-onus Telnet: %s', exc)
+        return jsonify({'success': False, 'error': str(exc)}), 502
+    except Exception as exc:
+        logger.exception('pon-onus erro inesperado')
+        return jsonify({'success': False, 'error': str(exc)}), 500
+
+
+@app.route('/provision-context', methods=['POST'])
+def provision_context():
+    """Uma sessao: onu-types + IDs ocupados da porta (formulario de liberacao ZTE)."""
+    try:
+        payload = require_json()
+        vendor = str(payload.get('vendor', '')).strip().lower()
+        if vendor != 'zte':
+            return jsonify({
+                'success': False,
+                'error': f'/provision-context nao implementado para vendor "{vendor}"',
+            }), 400
+        conn = validate_zte_connection(payload)
+        if payload.get('slot') in (None, '') or payload.get('pon_port') in (None, ''):
+            raise ValueError('Campos obrigatorios ausentes: slot, pon_port')
+        slot = int(payload['slot'])
+        pon_port = int(payload['pon_port'])
+        result = get_zte_provision_context(conn, slot, pon_port)
+        return jsonify({'success': True, 'error': None, **result})
+    except ValueError as exc:
+        logger.warning('provision-context rejeitado: %s', exc)
+        return jsonify({'success': False, 'error': str(exc)}), 400
+    except TelnetError as exc:
+        logger.error('provision-context Telnet: %s', exc)
+        return jsonify({'success': False, 'error': str(exc)}), 502
+    except Exception as exc:
+        logger.exception('provision-context erro inesperado')
         return jsonify({'success': False, 'error': str(exc)}), 500
 
 
