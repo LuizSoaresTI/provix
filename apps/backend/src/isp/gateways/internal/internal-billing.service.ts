@@ -42,6 +42,23 @@ export class InternalBillingService {
   }
 
   async getConfig(slug: string) {
+    // Preferencia: conta Internal ativa em gateway_configs (modelo atual)
+    const fromGateway = await this.getDefaultInternalGatewayConfig(slug);
+    if (fromGateway) {
+      return {
+        id: fromGateway.id,
+        pix_key: fromGateway.pix_key,
+        pix_key_type: fromGateway.pix_key_type,
+        merchant_name: fromGateway.pix_holder_name || null,
+        merchant_city: fromGateway.merchant_city,
+        fine_percent: fromGateway.fine_percent,
+        daily_interest_percent: fromGateway.daily_interest_percent,
+        active: fromGateway.active,
+        updated_at: null,
+      };
+    }
+
+    // Fallback legado
     const [config] = await this.dataSource.query(
       `SELECT id, pix_key, pix_key_type, merchant_name, merchant_city,
               fine_percent, daily_interest_percent, active, updated_at

@@ -4,7 +4,7 @@ import { useParams, useRouter } from 'next/navigation';
 import { Copy, Loader2 } from 'lucide-react';
 import { getInvoice, payInvoice, cancelInvoice } from '@/lib/invoices-api';
 import InvoiceStatusBadge from '@/components/invoices/InvoiceStatusBadge';
-import api, { getInternalConfig } from '@/lib/api';
+import api, { getConfiguredGateways, getInternalConfig } from '@/lib/api';
 import { pickGatewayForContract } from '@/lib/gateway-utils';
 import { downloadPdfFromSource, usePdfDisplayUrl } from '@/lib/pdf-blob';
 
@@ -54,16 +54,23 @@ export default function InvoiceDetailPage() {
 
   const openChargeModal = async () => {
     try {
-      const [efiRes, asaasRes, sicoobRes, internalRes] = await Promise.all([
+      const [efiRes, asaasRes, sicoobRes, internalRes, configuredRes] = await Promise.all([
         api.get('/isp/gateways/efi/config').catch(() => ({ data: null })),
         api.get('/isp/gateways/asaas/config').catch(() => ({ data: null })),
         api.get('/isp/gateways/sicoob/config').catch(() => ({ data: null })),
         getInternalConfig().catch(() => ({ data: null })),
+        getConfiguredGateways().catch(() => ({ data: [] })),
       ]);
-      const hasEfi = !!efiRes.data;
-      const hasAsaas = !!asaasRes.data;
-      const hasSicoob = !!sicoobRes.data;
-      const hasInternal = !!internalRes.data;
+      const configuredValues = new Set(
+        (Array.isArray(configuredRes.data) ? configuredRes.data : []).map(
+          (g: { value?: string }) => g.value,
+        ),
+      );
+      const hasEfi = !!efiRes.data || configuredValues.has('efi');
+      const hasAsaas = !!asaasRes.data || configuredValues.has('asaas');
+      const hasSicoob = !!sicoobRes.data || configuredValues.has('sicoob');
+      // Internal vive em gateway_configs (modelo atual); getInternalConfig sozinho lia so a tabela legada
+      const hasInternal = !!internalRes.data || configuredValues.has('internal');
       setEfiConfigured(hasEfi);
       setAsaasConfigured(hasAsaas);
       setSicoobConfigured(hasSicoob);
@@ -230,7 +237,7 @@ export default function InvoiceDetailPage() {
       {showCharge && (
         <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50" onClick={() => setShowCharge(false)}>
           <div className="bg-white dark:bg-[#111111] border border-gray-200 dark:border-gray-800 rounded-xl p-6 w-full max-w-sm shadow-xl" onClick={e => e.stopPropagation()}>
-            <h3 className="text-lg font-semibold mb-4">Gerar Cobranca — Fatura #{id}</h3>
+            <h3 className="text-lg font-semibold mb-4">Gerar Cobranca — Fatura {id}</h3>
             <div className="mb-4">
               <p className="text-sm font-medium mb-2">Gateway:</p>
               <div className="space-y-2">

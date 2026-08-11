@@ -41,6 +41,7 @@ export interface SicoobBoletoResult {
   codigo_barras: string;
   pdf: string | null;
   qr_code: string | null;
+  qr_code_image: string | null;
   valor: string;
 }
 
@@ -673,6 +674,13 @@ export class SicoobService {
       resultado?.qr_code ||
       resultado?.codigoQrCode ||
       null;
+    const qrDataUrl = qrCode
+      ? await QRCode.toDataURL(qrCode, {
+          errorCorrectionLevel: 'M',
+          margin: 2,
+          width: 256,
+        })
+      : null;
 
     await this.dataSource.query(
       `
@@ -685,6 +693,7 @@ export class SicoobService {
         boleto_link = ?,
         boleto_pdf = ?,
         pix_qrcode = ?,
+        pix_qrcode_image = ?,
         updated_at = NOW()
       WHERE id = ?
     `,
@@ -695,6 +704,7 @@ export class SicoobService {
         null,
         pdfStored,
         qrCode,
+        qrDataUrl,
         invoiceId,
       ],
     );
@@ -705,6 +715,7 @@ export class SicoobService {
       codigo_barras: codigoBarras,
       pdf: pdfStored,
       qr_code: qrCode,
+      qr_code_image: qrDataUrl,
       valor: valor.toFixed(2),
     };
   }
