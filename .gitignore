@@ -60,3 +60,6 @@ __pycache__/
 
 # Dumps de banco (nunca versionar; .sql de fixtures/seeds podem existir)
 *.sql.gz
+
+# Patches avulsos ja aplicados (arquivo historico local)
+patches/
