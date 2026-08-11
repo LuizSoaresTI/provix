@@ -57,3 +57,6 @@ backups/
 
 __pycache__/
 *.pyc
+
+# Dumps de banco (nunca versionar; .sql de fixtures/seeds podem existir)
+*.sql.gz
