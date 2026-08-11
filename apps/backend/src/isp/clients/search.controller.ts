@@ -10,7 +10,11 @@ export class SearchController {
 
   @Get()
   globalSearch(@ProviderSlug() slug: string, @Query('q') query?: string) {
-    if (!query || query.trim().length < 2) return [];
+    if (!query || !query.trim()) return [];
+    const q = query.trim().replace(/^#+/, '');
+    const isNumeric = /^\d+$/.test(q);
+    // ID de contrato/cliente: 1+ digitos; demais termos: minimo 2 caracteres
+    if (isNumeric ? q.length < 1 : q.length < 2) return [];
     return this.clientsService.globalSearch(slug, query.trim());
   }
 }

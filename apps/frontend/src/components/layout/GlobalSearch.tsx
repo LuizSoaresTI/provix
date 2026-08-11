@@ -2,33 +2,58 @@
 
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
-import { Loader2, Phone, Search, User, X } from 'lucide-react';
+import { Loader2, Search, X } from 'lucide-react';
 import { globalSearch } from '@/lib/api';
+import { formatCpfCnpj } from '@/lib/portal-utils';
 
 type SearchResult = {
   client_id: number;
   client_name: string;
   phone?: string | null;
   cpf_cnpj?: string | null;
+  address_street?: string | null;
+  address_number?: string | null;
+  address_complement?: string | null;
+  address_neighborhood?: string | null;
+  address_city?: string | null;
+  address_state?: string | null;
+  address_zip?: string | null;
   contract_id?: number | null;
   pppoe_username?: string | null;
   contract_status?: string | null;
-  plan_name?: string | null;
 };
 
-const statusColors: Record<string, string> = {
+const loginColors: Record<string, string> = {
   active: '#16a34a',
   inactive: '#6b7280',
   suspended: '#F97316',
   cancelled: '#DC2626',
 };
 
-const statusLabels: Record<string, string> = {
-  active: 'Ativo',
-  inactive: 'Inativo',
-  suspended: 'Suspenso',
-  cancelled: 'Cancelado',
-};
+function formatAddress(result: SearchResult): string {
+  const parts = [
+    result.address_street,
+    result.address_number,
+    result.address_complement,
+    result.address_neighborhood,
+    result.address_city,
+    result.address_state,
+  ]
+    .map((p) => (p || '').trim())
+    .filter(Boolean);
+
+  const zip = (result.address_zip || '').trim();
+  if (zip) parts.push(`CEP: ${zip}`);
+
+  return parts.join(', ');
+}
+
+function formatDoc(cpfCnpj?: string | null): string {
+  if (!cpfCnpj) return '';
+  const digits = cpfCnpj.replace(/\D/g, '');
+  if (!digits) return cpfCnpj;
+  return formatCpfCnpj(digits);
+}
 
 export function GlobalSearch() {
   const router = useRouter();
@@ -54,7 +79,11 @@ export function GlobalSearch() {
     setQuery(value);
     clearTimeout(debounceRef.current);
 
-    if (value.trim().length < 2) {
+    const trimmed = value.trim().replace(/^#+/, '');
+    const isNumeric = /^\d+$/.test(trimmed);
+    const tooShort = isNumeric ? trimmed.length < 1 : trimmed.length < 2;
+
+    if (tooShort) {
       setResults([]);
       setOpen(false);
       return;
@@ -110,9 +139,13 @@ export function GlobalSearch() {
           type="text"
           value={query}
           onChange={(e) => handleSearch(e.target.value)}
-          onFocus={() => query.length >= 2 && setOpen(true)}
+          onFocus={() => {
+            const t = query.trim().replace(/^#+/, '');
+            const ok = /^\d+$/.test(t) ? t.length >= 1 : t.length >= 2;
+            if (ok) setOpen(true);
+          }}
           onKeyDown={handleKeyDown}
-          placeholder="Pesquisar..."
+          placeholder="Contrato, CPF, nome, login..."
           style={{
             background: 'none',
             border: 'none',
@@ -151,7 +184,8 @@ export function GlobalSearch() {
             position: 'absolute',
             top: 0,
             left: 'calc(100% + 8px)',
-            width: '300px',
+            width: '600px',
+            maxWidth: 'calc(100vw - 280px)',
             background: '#1a1d24',
             border: '0.5px solid rgba(255,255,255,0.12)',
             borderRadius: '10px',
@@ -183,82 +217,72 @@ export function GlobalSearch() {
           )}
 
           {!loading &&
-            results.map((result, index) => (
-              <button
-                key={`${result.client_id}-${result.contract_id ?? index}`}
-                type="button"
-                onClick={() => handleSelect(result)}
-                style={{
-                  width: '100%',
-                  textAlign: 'left',
-                  background: 'none',
-                  border: 'none',
-                  borderBottom:
-                    index < results.length - 1 ? '0.5px solid rgba(255,255,255,0.06)' : 'none',
-                  padding: '10px 14px',
-                  cursor: 'pointer',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '3px',
-                }}
-                onMouseEnter={(e) => {
-                  e.currentTarget.style.background = 'rgba(249,115,22,0.08)';
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.background = 'none';
-                }}
-              >
-                <div
-                  style={{
-                    color: '#fff',
-                    fontSize: '13px',
-                    fontWeight: 500,
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '6px',
-                  }}
-                >
-                  <User size={12} style={{ color: '#F97316', flexShrink: 0 }} aria-hidden="true" />
-                  {result.client_name}
-                </div>
+            results.map((result, index) => {
+              const doc = formatDoc(result.cpf_cnpj);
+              const login = result.pppoe_username || '';
+              const address = formatAddress(result);
+              const loginColor = loginColors[result.contract_status || ''] || '#fff';
 
-                <div
+              return (
+                <button
+                  key={result.client_id}
+                  type="button"
+                  onClick={() => handleSelect(result)}
                   style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '8px',
-                    fontSize: '11px',
-                    color: 'rgba(255,255,255,0.4)',
-                    flexWrap: 'wrap',
+                    width: '100%',
+                    textAlign: 'left',
+                    background: 'none',
+                    border: 'none',
+                    borderBottom:
+                      index < results.length - 1 ? '0.5px solid rgba(255,255,255,0.06)' : 'none',
+                    padding: '10px 14px',
+                    cursor: 'pointer',
+                    display: 'block',
+                  }}
+                  onMouseEnter={(e) => {
+                    e.currentTarget.style.background = 'rgba(249,115,22,0.08)';
+                  }}
+                  onMouseLeave={(e) => {
+                    e.currentTarget.style.background = 'none';
                   }}
                 >
-                  {result.contract_id != null && (
-                    <span style={{ color: '#F97316' }}>#{result.contract_id}</span>
-                  )}
-                  {result.pppoe_username && (
-                    <span style={{ fontFamily: 'monospace' }}>{result.pppoe_username}</span>
-                  )}
-                  {result.plan_name && <span>{result.plan_name}</span>}
-                  {result.contract_status && (
-                    <span
+                  <div
+                    style={{
+                      color: '#fff',
+                      fontSize: '13px',
+                      fontWeight: 600,
+                      lineHeight: 1.35,
+                      wordBreak: 'break-word',
+                    }}
+                  >
+                    {result.client_name}
+                    {doc ? ` - ${doc}` : ''}
+                    {` - Cliente ID:${result.client_id}`}
+                    {login ? (
+                      <>
+                        {' - Login: '}
+                        <span style={{ color: loginColor }}>{login}</span>
+                      </>
+                    ) : null}
+                    {result.contract_id != null ? ` Contrato ID: ${result.contract_id}` : ''}
+                    {login ? ` - Login: ${login}` : ''}
+                  </div>
+
+                  {address && (
+                    <div
                       style={{
-                        color: statusColors[result.contract_status] || '#6b7280',
+                        marginTop: '2px',
                         fontSize: '10px',
+                        color: 'rgba(255,255,255,0.4)',
+                        lineHeight: 1.3,
                       }}
                     >
-                      {statusLabels[result.contract_status] || result.contract_status}
-                    </span>
+                      {address}
+                    </div>
                   )}
-                </div>
-
-                {result.phone && (
-                  <div style={{ fontSize: '11px', color: 'rgba(255,255,255,0.3)', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                    <Phone size={10} aria-hidden="true" />
-                    {result.phone}
-                  </div>
-                )}
-              </button>
-            ))}
+                </button>
+              );
+            })}
         </div>
       )}
     </div>

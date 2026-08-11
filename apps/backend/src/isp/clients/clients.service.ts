@@ -363,45 +363,164 @@ export class ClientsService {
     `);
   }
 
+  private globalSearchSelectSql(schema: string, preferContractId?: number | null): string {
+    const preferSql =
+      preferContractId != null
+        ? `WHEN c2.id = ? THEN 0`
+        : `WHEN c2.pppoe_username LIKE ? THEN 0`;
+
+    return `
+      SELECT
+        cl.id                    AS client_id,
+        cl.name                  AS client_name,
+        cl.phone,
+        cl.email,
+        cl.cpf_cnpj,
+        cl.address_street,
+        cl.address_number,
+        cl.address_complement,
+        cl.address_neighborhood,
+        cl.address_city,
+        cl.address_state,
+        cl.address_zip,
+        ct.id                    AS contract_id,
+        ct.pppoe_username,
+        ct.status                AS contract_status
+      FROM \`${schema}\`.clients cl
+      LEFT JOIN \`${schema}\`.contracts ct ON ct.id = (
+        SELECT c2.id
+        FROM \`${schema}\`.contracts c2
+        WHERE c2.client_id = cl.id
+        ORDER BY
+          CASE
+            ${preferSql}
+            WHEN c2.status = 'active' THEN 1
+            WHEN c2.status = 'suspended' THEN 2
+            WHEN c2.status = 'inactive' THEN 3
+            ELSE 4
+          END,
+          c2.id DESC
+        LIMIT 1
+      )
+    `;
+  }
+
   async globalSearch(providerSlug: string, query: string) {
     const schema = `provix_isp_${providerSlug}`;
-    const q = query.replace(/[#%_]/g, '').trim();
-    if (q.length < 2) return [];
-
+    // Permite #230; nao remove _ (comum em login PPPoE)
+    const q = query.trim().replace(/^#+/, '');
+    const digits = q.replace(/\D/g, '');
     const isNumeric = /^\d+$/.test(q);
-    const like = `%${q}%`;
-    const prefix = `${q}%`;
 
+    if (isNumeric ? q.length < 1 : q.length < 2) return [];
+
+    const escapeLike = (value: string) => value.replace(/[\\%_]/g, '\\$&');
+    const like = `%${escapeLike(q)}%`;
+    const prefix = `${escapeLike(q)}%`;
+    const numericId = isNumeric ? parseInt(q, 10) : NaN;
+
+    // 1) ID puro (ex.: 230 / #230): match EXATO de contrato — sem LIKE parcial
+    if (isNumeric && !Number.isNaN(numericId)) {
+      const byContract = await this.dataSource.query(
+        `
+        ${this.globalSearchSelectSql(schema, numericId)}
+        WHERE cl.status != 'cancelled'
+          AND EXISTS (
+            SELECT 1
+            FROM \`${schema}\`.contracts cx
+            WHERE cx.client_id = cl.id
+              AND cx.id = ?
+          )
+        LIMIT 1
+        `,
+        [numericId, numericId],
+      );
+      if (byContract.length) return byContract;
+
+      // 2) Sem contrato com esse ID → tenta ID do cliente (exato)
+      const byClient = await this.dataSource.query(
+        `
+        ${this.globalSearchSelectSql(schema, null)}
+        WHERE cl.status != 'cancelled'
+          AND cl.id = ?
+        LIMIT 1
+        `,
+        [like, numericId],
+      );
+      if (byClient.length) return byClient;
+
+      // 3) Login / CPF / telefone com igualdade (nao substring)
+      const byExactContact = await this.dataSource.query(
+        `
+        ${this.globalSearchSelectSql(schema, null)}
+        WHERE cl.status != 'cancelled'
+          AND (
+            EXISTS (
+              SELECT 1 FROM \`${schema}\`.contracts cx
+              WHERE cx.client_id = cl.id
+                AND (
+                  cx.pppoe_username = ?
+                  OR IFNULL(cx.mac_address, '') = ?
+                  OR IFNULL(cx.ip_address, '') = ?
+                )
+            )
+            OR REPLACE(REPLACE(REPLACE(REPLACE(IFNULL(cl.cpf_cnpj,''), '.', ''), '-', ''), '/', ''), ' ', '') = ?
+            OR REPLACE(REPLACE(REPLACE(REPLACE(IFNULL(cl.phone,''), '(', ''), ')', ''), '-', ''), ' ', '') = ?
+            OR REPLACE(REPLACE(REPLACE(REPLACE(IFNULL(cl.whatsapp,''), '(', ''), ')', ''), '-', ''), ' ', '') = ?
+            OR cl.email = ?
+          )
+        ORDER BY cl.name ASC
+        LIMIT 5
+        `,
+        [like, q, q, q, digits, digits, digits, q],
+      );
+      if (byExactContact.length) return byExactContact;
+
+      return [];
+    }
+
+    // Texto / CPF mascarado / login: busca ampla, um resultado por cliente
     const sql = `
-      SELECT DISTINCT
-        cl.id           AS client_id,
-        cl.name         AS client_name,
-        cl.phone,
-        cl.cpf_cnpj,
-        ct.id           AS contract_id,
-        ct.pppoe_username,
-        ct.status       AS contract_status,
-        sp.name         AS plan_name
-      FROM \`${schema}\`.clients cl
-      LEFT JOIN \`${schema}\`.contracts ct ON ct.client_id = cl.id
-      LEFT JOIN \`${schema}\`.service_plans sp ON sp.id = ct.service_plan_id
+      ${this.globalSearchSelectSql(schema, null)}
       WHERE cl.status != 'cancelled'
         AND (
           cl.name LIKE ?
+          OR cl.email LIKE ?
           OR cl.phone LIKE ?
+          OR cl.whatsapp LIKE ?
           OR cl.cpf_cnpj LIKE ?
-          OR ct.pppoe_username LIKE ?
-          ${isNumeric ? 'OR ct.id = ?' : ''}
+          OR EXISTS (
+            SELECT 1
+            FROM \`${schema}\`.contracts cx
+            WHERE cx.client_id = cl.id
+              AND (
+                cx.pppoe_username LIKE ?
+                OR IFNULL(cx.mac_address, '') LIKE ?
+                OR IFNULL(cx.ip_address, '') LIKE ?
+              )
+          )
+          ${digits.length >= 8 ? `OR REPLACE(REPLACE(REPLACE(REPLACE(IFNULL(cl.cpf_cnpj,''), '.', ''), '-', ''), '/', ''), ' ', '') = ?
+            OR REPLACE(REPLACE(REPLACE(REPLACE(IFNULL(cl.phone,''), '(', ''), ')', ''), '-', ''), ' ', '') LIKE ?
+            OR REPLACE(REPLACE(REPLACE(REPLACE(IFNULL(cl.whatsapp,''), '(', ''), ')', ''), '-', ''), ' ', '') LIKE ?` : ''}
         )
       ORDER BY
-        CASE WHEN cl.name LIKE ? THEN 0 ELSE 1 END,
+        CASE
+          WHEN cl.name LIKE ? THEN 0
+          WHEN EXISTS (
+            SELECT 1 FROM \`${schema}\`.contracts cx
+            WHERE cx.client_id = cl.id AND cx.pppoe_username LIKE ?
+          ) THEN 1
+          ELSE 2
+        END,
         cl.name ASC
-      LIMIT 8
+      LIMIT 10
     `;
 
-    const params = isNumeric
-      ? [like, like, like, like, parseInt(q, 10), prefix]
-      : [like, like, like, like, prefix];
+    const params: Array<string | number> = [like, like, like, like, like, like, like, like, like];
+    if (digits.length >= 8) {
+      params.push(digits, `%${digits}%`, `%${digits}%`);
+    }
+    params.push(prefix, like);
 
     return this.dataSource.query(sql, params);
   }
