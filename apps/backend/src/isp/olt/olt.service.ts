@@ -111,6 +111,11 @@ export class OltService {
       return this.testMicroserviceConnection(olt, 'zte');
     }
 
+    // 2Flex: Telnet via microservico (sem provisionamento ainda — so test-connection).
+    if ((olt.vendor || 'huawei') === '2flex') {
+      return this.testMicroserviceConnection(olt, '2flex');
+    }
+
     const scriptOpts = {
       enablePassword: olt.enable_password || undefined,
       needConfig: false,
@@ -147,7 +152,7 @@ export class OltService {
 
   private async testMicroserviceConnection(
     olt: Record<string, unknown>,
-    vendor: 'parks' | 'zte',
+    vendor: 'parks' | 'zte' | '2flex',
   ) {
     try {
       const response = await firstValueFrom(

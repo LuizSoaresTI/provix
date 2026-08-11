@@ -188,6 +188,44 @@ def validate_parks_connection(data: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def validate_2flex_connection(data: dict[str, Any]) -> dict[str, Any]:
+    """Validacao minima de conexao Telnet 2Flex (apenas test-connection por enquanto)."""
+    vendor = str(data.get('vendor', '')).strip().lower()
+    if vendor != '2flex':
+        raise ValueError('vendor deve ser "2flex" nesta rota')
+
+    required = ['host', 'port', 'username', 'password']
+    missing = [field for field in required if data.get(field) in (None, '')]
+    if missing:
+        raise ValueError(f'Campos obrigatorios ausentes: {", ".join(missing)}')
+
+    return {
+        'host': str(data['host']).strip(),
+        'port': int(data['port']),
+        'username': str(data['username']).strip(),
+        'password': str(data['password']),
+    }
+
+
+def test_2flex_connection(host: str, port: int, username: str, password: str) -> str:
+    """Login Telnet generico na 2Flex — sem comandos de provisionamento ainda."""
+    session = TelnetSession(host, port)
+    try:
+        logger.info('Test Telnet 2Flex host=%s port=%s user=%s', host, port, username)
+        session.connect()
+        session.login(username, password)
+        # Confirma que chegou em prompt tipico apos auth.
+        if '#' not in session.output and '>' not in session.output:
+            raise TelnetError('Prompt Telnet (# ou >) nao detectado na OLT 2Flex apos login')
+        try:
+            session.write_line('exit')
+        except TelnetError:
+            pass
+        return session.output
+    finally:
+        session.close()
+
+
 def test_parks_connection(host: str, port: int, username: str, password: str) -> str:
     session = TelnetSession(host, port)
     try:
@@ -1018,8 +1056,18 @@ def test_connection():
                 conn['username'],
                 conn['password'],
             )
+        elif vendor == '2flex':
+            conn = validate_2flex_connection(payload)
+            output = test_2flex_connection(
+                conn['host'],
+                conn['port'],
+                conn['username'],
+                conn['password'],
+            )
         else:
-            raise ValueError(f'vendor nao suportado: "{vendor}". Use "parks" ou "zte".')
+            raise ValueError(
+                f'vendor nao suportado: "{vendor}". Use "parks", "zte" ou "2flex".'
+            )
         trimmed = output[-2000:] if len(output) > 2000 else output
         return jsonify({'success': True, 'output': trimmed, 'error': None})
     except ValueError as exc:
