@@ -4,9 +4,10 @@ import { PaymentPromise } from './payment-promise.entity';
 import { ProviderSettings } from './provider-settings.entity';
 import { PaymentPromisesService } from './payment-promises.service';
 import { PaymentPromisesController } from './payment-promises.controller';
+import { ContractsModule } from '../contracts/contracts.module';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([PaymentPromise, ProviderSettings])],
+  imports: [TypeOrmModule.forFeature([PaymentPromise, ProviderSettings]), ContractsModule],
   controllers: [PaymentPromisesController],
   providers: [PaymentPromisesService],
   exports: [PaymentPromisesService],

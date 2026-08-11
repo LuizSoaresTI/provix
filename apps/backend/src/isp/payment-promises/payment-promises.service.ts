@@ -1,5 +1,6 @@
 import {
   Injectable,
+  Logger,
   NotFoundException,
   BadRequestException,
   ConflictException,
@@ -7,6 +8,7 @@ import {
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { CreatePaymentPromiseDto } from './dto/create-payment-promise.dto';
+import { ContractsService } from '../contracts/contracts.service';
 
 export interface PaymentPromiseUser {
   id?: number | string;
@@ -21,7 +23,12 @@ export interface ProviderPromiseSettings {
 
 @Injectable()
 export class PaymentPromisesService {
-  constructor(@InjectDataSource() private dataSource: DataSource) {}
+  private readonly logger = new Logger(PaymentPromisesService.name);
+
+  constructor(
+    @InjectDataSource() private dataSource: DataSource,
+    private contractsService: ContractsService,
+  ) {}
 
   private schema(slug: string) {
     return `provix_isp_${slug}`;
@@ -176,7 +183,26 @@ export class PaymentPromisesService {
         ],
       );
 
-      return this.findOneById(providerSlug, result.insertId);
+      const promise = await this.findOneById(providerSlug, result.insertId);
+      const release = await this.releaseContractIfSuspended(
+        providerSlug,
+        invoice.contract_id,
+        {
+          userId: user?.id != null ? String(user.id) : undefined,
+          userName: createdByName || undefined,
+        },
+        `Liberacao por promessa de pagamento ate ${dto.promised_date}`,
+      );
+
+      return {
+        ...promise,
+        ...(release.released
+          ? {
+              contract_released: true,
+              mikrotikWarning: release.mikrotikWarning,
+            }
+          : { contract_released: false }),
+      };
     } catch (err) {
       if (
         err instanceof NotFoundException ||
@@ -187,6 +213,82 @@ export class PaymentPromisesService {
       }
       throw new BadRequestException('Erro ao criar promessa de pagamento');
     }
+  }
+
+  /**
+   * Promessa ativa libera contrato suspenso (reativa PPPoE no Mikrotik).
+   * Usado na criacao da promessa e na remediacao de casos antigos.
+   */
+  async releaseContractIfSuspended(
+    providerSlug: string,
+    contractId: number | string,
+    logContext?: { userId?: string; userName?: string; ipAddress?: string },
+    actionNote?: string,
+  ): Promise<{ released: boolean; mikrotikWarning?: string }> {
+    const schema = this.schema(providerSlug);
+    const [contract] = await this.dataSource.query(
+      `SELECT id, status FROM \`${schema}\`.contracts WHERE id = ? LIMIT 1`,
+      [contractId],
+    );
+    if (!contract || contract.status !== 'suspended') {
+      return { released: false };
+    }
+
+    try {
+      const result = await this.contractsService.reactivateContract(providerSlug, contractId, {
+        ...logContext,
+        action:
+          actionNote ||
+          'Contrato reativado por promessa de pagamento — perfil PPPoE restaurado no Mikrotik',
+      });
+      this.logger.log(
+        `${providerSlug}: contrato ${contractId} liberado por promessa${
+          result?.mikrotikWarning ? ` (aviso: ${result.mikrotikWarning})` : ''
+        }`,
+      );
+      return {
+        released: true,
+        mikrotikWarning: result?.mikrotikWarning,
+      };
+    } catch (e: any) {
+      this.logger.error(
+        `Erro ao liberar contrato ${contractId} por promessa (${providerSlug}): ${e.message}`,
+      );
+      return { released: false, mikrotikWarning: e.message };
+    }
+  }
+
+  /** Remedia contratos suspensos que ja possuem promessa ativa. */
+  async releaseAllSuspendedWithActivePromises(providerSlug: string) {
+    const rows = await this.dataSource.query(
+      `
+      SELECT DISTINCT pp.contract_id
+      FROM \`${this.schema(providerSlug)}\`.payment_promises pp
+      JOIN \`${this.schema(providerSlug)}\`.contracts ct ON ct.id = pp.contract_id
+      WHERE pp.status = 'active'
+        AND pp.promised_date >= CURDATE()
+        AND ct.status = 'suspended'
+    `,
+    );
+    const results: Array<{
+      contract_id: number;
+      released: boolean;
+      mikrotikWarning?: string;
+    }> = [];
+    for (const row of rows) {
+      const release = await this.releaseContractIfSuspended(
+        providerSlug,
+        row.contract_id,
+        { userName: 'Sistema' },
+        'Liberacao retroativa — contrato suspenso com promessa de pagamento ativa',
+      );
+      results.push({
+        contract_id: Number(row.contract_id),
+        released: release.released,
+        mikrotikWarning: release.mikrotikWarning,
+      });
+    }
+    return { count: results.length, results };
   }
 
   async findByContract(providerSlug: string, contractId: number | string) {
@@ -273,10 +375,113 @@ export class PaymentPromisesService {
         [cancelledById, cancelledByName, id],
       );
 
-      return this.findOneById(providerSlug, id);
+      const reblock = await this.reblockContractIfStillOverdue(
+        providerSlug,
+        promise.contract_id,
+        {
+          userId: user?.id != null ? String(user.id) : undefined,
+          userName: cancelledByName || undefined,
+        },
+        'Bloqueio apos cancelamento da promessa de pagamento',
+        promise.invoice_id,
+      );
+
+      const updated = await this.findOneById(providerSlug, id);
+      return {
+        ...updated,
+        contract_reblocked: reblock.reblocked,
+        mikrotikWarning: reblock.mikrotikWarning,
+      };
     } catch (err) {
       if (err instanceof NotFoundException || err instanceof BadRequestException) throw err;
       throw new BadRequestException('Erro ao cancelar promessa de pagamento');
+    }
+  }
+
+  /**
+   * Ao encerrar promessa (cancelar/expirar): se a fatura da promessa (ou outra
+   * em aberto vencida) ainda nao foi paga, suspende na hora.
+   * Nao usa block_days_after_due — a promessa JA era a tolerancia temporaria.
+   */
+  async reblockContractIfStillOverdue(
+    providerSlug: string,
+    contractId: number | string,
+    logContext?: { userId?: string; userName?: string; ipAddress?: string },
+    actionNote?: string,
+    invoiceId?: number | string,
+  ): Promise<{ reblocked: boolean; mikrotikWarning?: string }> {
+    if (await this.hasActivePromise(providerSlug, contractId)) {
+      return { reblocked: false };
+    }
+
+    const schema = this.schema(providerSlug);
+    const [contract] = await this.dataSource.query(
+      `SELECT id, status, pppoe_username FROM \`${schema}\`.contracts WHERE id = ? LIMIT 1`,
+      [contractId],
+    );
+    if (!contract || contract.status !== 'active' || !contract.pppoe_username) {
+      return { reblocked: false };
+    }
+
+    let unpaid = false;
+    if (invoiceId != null) {
+      const [inv] = await this.dataSource.query(
+        `
+        SELECT id
+        FROM \`${schema}\`.invoices
+        WHERE id = ?
+          AND contract_id = ?
+          AND status IN ('pending', 'overdue', 'open')
+          AND (status = 'overdue' OR due_date < CURDATE())
+        LIMIT 1
+      `,
+        [invoiceId, contractId],
+      );
+      unpaid = !!inv;
+    }
+
+    if (!unpaid) {
+      const [overdue] = await this.dataSource.query(
+        `
+        SELECT COUNT(*) AS cnt
+        FROM \`${schema}\`.invoices
+        WHERE contract_id = ?
+          AND status IN ('pending', 'overdue', 'open')
+          AND (status = 'overdue' OR due_date < CURDATE())
+      `,
+        [contractId],
+      );
+      unpaid = Number(overdue?.cnt || 0) > 0;
+    }
+
+    if (!unpaid) {
+      this.logger.log(
+        `${providerSlug}: contrato ${contractId} sem fatura em atraso apos fim da promessa — nao rebloqueado`,
+      );
+      return { reblocked: false };
+    }
+
+    try {
+      const result = await this.contractsService.suspendContract(providerSlug, contractId, {
+        ...logContext,
+        action:
+          actionNote ||
+          'Contrato suspenso — promessa de pagamento encerrada com fatura ainda em atraso',
+      });
+      this.logger.log(
+        `${providerSlug}: contrato ${contractId} rebloqueado apos fim da promessa${
+          result?.mikrotikWarning ? ` (aviso: ${result.mikrotikWarning})` : ''
+        }`,
+      );
+      return {
+        reblocked: true,
+        mikrotikWarning: result?.mikrotikWarning,
+      };
+    } catch (e: any) {
+      this.logger.error(
+        `Erro ao rebloquear contrato ${contractId} apos promessa (${providerSlug}): ${e.message}`,
+      );
+      return { reblocked: false, mikrotikWarning: e.message };
     }
   }
 
@@ -297,6 +502,14 @@ export class PaymentPromisesService {
 
   async expireOverdue(providerSlug: string) {
     try {
+      const toExpire = await this.dataSource.query(
+        `
+        SELECT id, contract_id, invoice_id
+        FROM \`${this.schema(providerSlug)}\`.payment_promises
+        WHERE status = 'active' AND promised_date < CURDATE()
+      `,
+      );
+
       const result = await this.dataSource.query(
         `
         UPDATE \`${this.schema(providerSlug)}\`.payment_promises
@@ -304,7 +517,18 @@ export class PaymentPromisesService {
         WHERE status = 'active' AND promised_date < CURDATE()
       `,
       );
-      return { expired: result.affectedRows ?? 0 };
+
+      for (const row of toExpire) {
+        await this.reblockContractIfStillOverdue(
+          providerSlug,
+          row.contract_id,
+          { userName: 'Sistema' },
+          'Bloqueio automatico — promessa de pagamento expirada',
+          row.invoice_id,
+        );
+      }
+
+      return { expired: result.affectedRows ?? toExpire.length };
     } catch {
       return { expired: 0 };
     }
@@ -316,7 +540,9 @@ export class PaymentPromisesService {
         `
         SELECT id
         FROM \`${this.schema(providerSlug)}\`.payment_promises
-        WHERE contract_id = ? AND status = 'active'
+        WHERE contract_id = ?
+          AND status = 'active'
+          AND promised_date >= CURDATE()
         LIMIT 1
       `,
         [contractId],
