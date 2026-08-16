@@ -1,0 +1,507 @@
+import { Injectable, Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { InjectDataSource } from '@nestjs/typeorm';
+import { DataSource, EntityManager } from 'typeorm';
+import * as dgram from 'dgram';
+import * as radius from 'radius';
+import {
+  FRAMED_POOL,
+  RADIUS_BLOCKED_POOL,
+  RADIUS_SUSPENDED_PROFILE_MBPS,
+  buildHuaweiBandwidthAttributes,
+  buildRadiusUsername,
+} from './huawei-vsa.util';
+
+@Injectable()
+export class RadiusService {
+  private readonly logger = new Logger(RadiusService.name);
+  private readonly RADIUS_SCHEMA = 'provix_radius';
+
+  constructor(
+    @InjectDataSource() private dataSource: DataSource,
+    private configService: ConfigService,
+  ) {}
+
+  /**
+   * Espelha syncPppoeSecret do MikrotikService: DELETE+INSERT (transacao)
+   * em radcheck (Cleartext-Password) + radreply (banda Huawei).
+   * Sem conceito de "desabilitado" — so escreve credencial ativa.
+   */
+  async syncRadiusCredential(
+    providerSlug: string,
+    nasHost: string,
+    pppoeUsername: string,
+    pppoePassword: string,
+    downloadMbps: number,
+    uploadMbps: number,
+  ): Promise<void> {
+    const username = buildRadiusUsername(pppoeUsername, providerSlug);
+    const s = this.RADIUS_SCHEMA;
+    const attrs = buildHuaweiBandwidthAttributes(downloadMbps, uploadMbps);
+
+    await this.dataSource.transaction(async (manager: EntityManager) => {
+      await manager.query(`DELETE FROM \`${s}\`.\`radcheck\` WHERE username = ?`, [
+        username,
+      ]);
+      await manager.query(
+        `INSERT INTO \`${s}\`.\`radcheck\`
+          (provider_slug, username, attribute, op, value, is_active)
+         VALUES (?, ?, 'Cleartext-Password', ':=', ?, 1)`,
+        [providerSlug, username, pppoePassword],
+      );
+
+      await manager.query(`DELETE FROM \`${s}\`.\`radreply\` WHERE username = ?`, [
+        username,
+      ]);
+      for (const attr of attrs) {
+        await manager.query(
+          `INSERT INTO \`${s}\`.\`radreply\`
+            (provider_slug, username, attribute, op, value)
+           VALUES (?, ?, ?, ?, ?)`,
+          [providerSlug, username, attr.attribute, attr.op, attr.value],
+        );
+      }
+    });
+
+    this.logger.log(
+      `RADIUS sync OK user=${username} nasHost=${nasHost || '-'} down=${downloadMbps} up=${uploadMbps}`,
+    );
+  }
+
+  /** Espelha changePppoeProfile — suspender (1/1) ou restaurar banda do plano. */
+  async updateRadiusBandwidth(
+    providerSlug: string,
+    pppoeUsername: string,
+    downloadMbps: number,
+    uploadMbps: number,
+  ): Promise<void> {
+    const username = buildRadiusUsername(pppoeUsername, providerSlug);
+    const s = this.RADIUS_SCHEMA;
+    const attrs = buildHuaweiBandwidthAttributes(downloadMbps, uploadMbps);
+
+    await this.dataSource.transaction(async (manager: EntityManager) => {
+      await manager.query(`DELETE FROM \`${s}\`.\`radreply\` WHERE username = ?`, [
+        username,
+      ]);
+      for (const attr of attrs) {
+        await manager.query(
+          `INSERT INTO \`${s}\`.\`radreply\`
+            (provider_slug, username, attribute, op, value)
+           VALUES (?, ?, ?, ?, ?)`,
+          [providerSlug, username, attr.attribute, attr.op, attr.value],
+        );
+      }
+    });
+
+    this.logger.log(
+      `RADIUS bandwidth OK user=${username} down=${downloadMbps} up=${uploadMbps}`,
+    );
+  }
+
+  /**
+   * Suspende/reativa no radreply: banda + Framed-Pool 'bloqueio' (so em suspensao).
+   * Troca de pool exige Disconnect-Request depois (sessao precisa cair e renegociar).
+   */
+  async setRadiusSuspendedState(
+    providerSlug: string,
+    pppoeUsername: string,
+    suspended: boolean,
+    downloadMbps?: number,
+    uploadMbps?: number,
+  ): Promise<void> {
+    const username = buildRadiusUsername(pppoeUsername, providerSlug);
+    const s = this.RADIUS_SCHEMA;
+
+    const down = suspended
+      ? RADIUS_SUSPENDED_PROFILE_MBPS.download
+      : Number(downloadMbps);
+    const up = suspended
+      ? RADIUS_SUSPENDED_PROFILE_MBPS.upload
+      : Number(uploadMbps);
+
+    if (!Number.isFinite(down) || !Number.isFinite(up)) {
+      throw new Error(
+        'downloadMbps/uploadMbps obrigatorios ao reativar RADIUS (suspended=false)',
+      );
+    }
+
+    const attrs = buildHuaweiBandwidthAttributes(down, up);
+
+    await this.dataSource.transaction(async (manager: EntityManager) => {
+      await manager.query(`DELETE FROM \`${s}\`.\`radreply\` WHERE username = ?`, [
+        username,
+      ]);
+      for (const attr of attrs) {
+        await manager.query(
+          `INSERT INTO \`${s}\`.\`radreply\`
+            (provider_slug, username, attribute, op, value)
+           VALUES (?, ?, ?, ?, ?)`,
+          [providerSlug, username, attr.attribute, attr.op, attr.value],
+        );
+      }
+      if (suspended) {
+        await manager.query(
+          `INSERT INTO \`${s}\`.\`radreply\`
+            (provider_slug, username, attribute, op, value)
+           VALUES (?, ?, ?, ':=', ?)`,
+          [providerSlug, username, FRAMED_POOL, RADIUS_BLOCKED_POOL],
+        );
+      }
+    });
+
+    this.logger.log(
+      `RADIUS suspended=${suspended} user=${username} down=${down} up=${up}` +
+        (suspended ? ` pool=${RADIUS_BLOCKED_POOL}` : ' (sem Framed-Pool)'),
+    );
+  }
+
+  /** Espelha removePppoeSecret. */
+  async removeRadiusCredential(providerSlug: string, pppoeUsername: string): Promise<void> {
+    const username = buildRadiusUsername(pppoeUsername, providerSlug);
+    const s = this.RADIUS_SCHEMA;
+
+    await this.dataSource.query(
+      `DELETE FROM \`${s}\`.\`radcheck\` WHERE username = ? AND provider_slug = ?`,
+      [username, providerSlug],
+    );
+    await this.dataSource.query(
+      `DELETE FROM \`${s}\`.\`radreply\` WHERE username = ? AND provider_slug = ?`,
+      [username, providerSlug],
+    );
+
+    this.logger.log(`RADIUS credential removida user=${username}`);
+  }
+
+  /**
+   * Tentativas de autenticacao (radpostauth / FreeRADIUS) — senha, MAC, Accept/Reject.
+   */
+  async getAuthLogs(providerSlug: string, pppoeUsername: string, limit = 100) {
+    const username = buildRadiusUsername(pppoeUsername, providerSlug);
+    const safeLimit = Math.min(Math.max(1, Number(limit) || 100), 500);
+    const rows = await this.dataSource.query(
+      `SELECT authdate, reply, pass, username, callingstationid
+       FROM \`${this.RADIUS_SCHEMA}\`.\`radpostauth\`
+       WHERE username = ?
+       ORDER BY authdate DESC
+       LIMIT ${safeLimit}`,
+      [username],
+    );
+    return rows;
+  }
+
+  async getBoundMac(
+    providerSlug: string,
+    pppoeUsername: string,
+  ): Promise<string | null> {
+    const username = buildRadiusUsername(pppoeUsername, providerSlug);
+    const [row] = await this.dataSource.query(
+      `SELECT value FROM \`${this.RADIUS_SCHEMA}\`.\`radcheck\`
+       WHERE username = ? AND attribute = 'Calling-Station-Id' LIMIT 1`,
+      [username],
+    );
+    return row?.value ? String(row.value) : null;
+  }
+
+  /**
+   * Auto-bind: grava Calling-Station-Id no radcheck na primeira sessao online.
+   * Se ja existir bind, nao sobrescreve (retorna alreadyBound).
+   */
+  async ensureMacBound(
+    providerSlug: string,
+    pppoeUsername: string,
+    callingStationId: string,
+  ): Promise<{ bound: boolean; alreadyBound?: string }> {
+    if (!callingStationId) return { bound: false };
+    const username = buildRadiusUsername(pppoeUsername, providerSlug);
+    const s = this.RADIUS_SCHEMA;
+
+    const [existing] = await this.dataSource.query(
+      `SELECT value FROM \`${s}\`.\`radcheck\`
+       WHERE username = ? AND attribute = 'Calling-Station-Id' LIMIT 1`,
+      [username],
+    );
+
+    if (existing) {
+      return { bound: false, alreadyBound: existing.value };
+    }
+
+    await this.dataSource.query(
+      `INSERT INTO \`${s}\`.\`radcheck\`
+        (provider_slug, username, attribute, op, value, is_active)
+       VALUES (?, ?, 'Calling-Station-Id', '==', ?, 1)`,
+      [providerSlug, username, callingStationId],
+    );
+    this.logger.log(
+      `MAC ${callingStationId} vinculado automaticamente ao usuario ${username}`,
+    );
+    return { bound: true };
+  }
+
+  async unbindMac(providerSlug: string, pppoeUsername: string): Promise<void> {
+    const username = buildRadiusUsername(pppoeUsername, providerSlug);
+    const s = this.RADIUS_SCHEMA;
+    await this.dataSource.query(
+      `DELETE FROM \`${s}\`.\`radcheck\`
+       WHERE username = ? AND attribute = 'Calling-Station-Id'`,
+      [username],
+    );
+    this.logger.log(`MAC desvinculado do usuario ${username}`);
+  }
+
+  /**
+   * Sessao RADIUS ainda aberta (acctstoptime IS NULL) para montar Disconnect preciso.
+   *
+   * Limitacao NAT: nas.host no Provix deve ser o NAS-IP-Address do accounting
+   * (ex. 10.200.30.2). O destino UDP do Disconnect usa radius_incoming_host
+   * (ex. 170.233.122.142 DNAT) via fallback nos call sites:
+   *   coaHost = nas.radius_incoming_host || nas.host
+   * Aqui o filtro por nasHost continua no host principal (IP do accounting).
+   */
+  async getActiveSessionForDisconnect(
+    providerSlug: string,
+    pppoeUsername: string,
+    nasHost?: string,
+  ): Promise<{ acctsessionid: string; nasipaddress: string } | null> {
+    const username = buildRadiusUsername(pppoeUsername, providerSlug);
+    const host = String(nasHost || '').trim();
+    const s = this.RADIUS_SCHEMA;
+
+    let rows: Array<{ acctsessionid: string; nasipaddress: string }> = [];
+    if (host) {
+      rows = await this.dataSource.query(
+        `SELECT acctsessionid, nasipaddress FROM \`${s}\`.\`radacct\`
+         WHERE username = ? AND acctstoptime IS NULL AND nasipaddress = ?
+         ORDER BY radacctid DESC LIMIT 1`,
+        [username, host],
+      );
+    }
+
+    if (!rows?.[0]?.acctsessionid) {
+      if (host) {
+        this.logger.warn(
+          `Nenhuma sessao ativa em radacct para ${username} com nasipaddress=${host} -- tentando fallback sem filtro de NAS (NAT pode divergir de nas.host)`,
+        );
+      }
+      rows = await this.dataSource.query(
+        `SELECT acctsessionid, nasipaddress FROM \`${s}\`.\`radacct\`
+         WHERE username = ? AND acctstoptime IS NULL
+         ORDER BY radacctid DESC LIMIT 1`,
+        [username],
+      );
+    }
+
+    const row = rows?.[0];
+    if (!row?.acctsessionid) {
+      this.logger.warn(
+        `Nenhuma sessao ativa encontrada em radacct para ${username} -- Disconnect pode falhar ou nao ser necessario`,
+      );
+      return null;
+    }
+    return {
+      acctsessionid: String(row.acctsessionid),
+      nasipaddress: row.nasipaddress != null ? String(row.nasipaddress) : '',
+    };
+  }
+
+  /**
+   * CoA-Request (porta 3799) para o NAS forcar reaplicacao de atributos.
+   * Nao lanca excecao — loga falha (mesmo espirito do terminateSession Mikrotik).
+   */
+  async sendCoaRequest(
+    nasHost: string,
+    nasRadiusSecret: string,
+    pppoeUsername: string,
+    providerSlug: string,
+  ): Promise<void> {
+    await this.sendDynamicAuthRequest(
+      'CoA-Request',
+      nasHost,
+      nasRadiusSecret,
+      pppoeUsername,
+      providerSlug,
+    );
+  }
+
+  /**
+   * Disconnect-Request (RFC 3576/5176, code 40, porta 3799).
+   * Inclui Acct-Session-Id / NAS-IP-Address quando disponiveis (radacct).
+   * Nao lanca excecao — loga falha.
+   */
+  async sendDisconnectRequest(
+    nasHost: string,
+    nasRadiusSecret: string,
+    pppoeUsername: string,
+    providerSlug: string,
+    session?: { acctSessionId?: string | null; nasIpAddress?: string | null },
+  ): Promise<void> {
+    const host = String(nasHost || '').trim();
+    const secret = String(nasRadiusSecret || '').trim();
+    if (!host || !secret) {
+      this.logger.warn(
+        `Disconnect ignorado: nasHost ou radius_secret ausente (host=${host || '-'})`,
+      );
+      return;
+    }
+
+    const username = buildRadiusUsername(pppoeUsername, providerSlug);
+    const dynAuthPort = 3799;
+    const acctSessionId = String(session?.acctSessionId || '').trim();
+    const nasIpAddress = String(session?.nasIpAddress || host || '').trim();
+
+    const attributes: Array<[string, string]> = [['User-Name', username]];
+    if (nasIpAddress) {
+      attributes.push(['NAS-IP-Address', nasIpAddress]);
+    }
+    if (acctSessionId) {
+      attributes.push(['Acct-Session-Id', acctSessionId]);
+    }
+
+    try {
+      const encoded = radius.encode({
+        code: 'Disconnect-Request',
+        secret,
+        attributes,
+      });
+
+      const result = await this.sendUdpAndWait(host, dynAuthPort, encoded, secret, 4000);
+      this.logger.log(
+        `Disconnect ${result.code} user=${username} nas=${host}:${dynAuthPort}` +
+          ` session=${acctSessionId || '-'} nasIp=${nasIpAddress || '-'} rtt=${result.rttMs}ms`,
+      );
+    } catch (err: any) {
+      this.logger.warn(
+        `Disconnect falhou user=${username} nas=${host}:${dynAuthPort}` +
+          ` session=${acctSessionId || '-'}: ${err?.message || err}`,
+      );
+    }
+  }
+
+  private async sendDynamicAuthRequest(
+    code: 'CoA-Request',
+    nasHost: string,
+    nasRadiusSecret: string,
+    pppoeUsername: string,
+    providerSlug: string,
+  ): Promise<void> {
+    const host = String(nasHost || '').trim();
+    const secret = String(nasRadiusSecret || '').trim();
+    if (!host || !secret) {
+      this.logger.warn(
+        `CoA ignorado: nasHost ou radius_secret ausente (host=${host || '-'})`,
+      );
+      return;
+    }
+
+    const username = buildRadiusUsername(pppoeUsername, providerSlug);
+    const dynAuthPort = 3799;
+
+    try {
+      const encoded = radius.encode({
+        code,
+        secret,
+        attributes: [['User-Name', username]],
+      });
+
+      const result = await this.sendUdpAndWait(host, dynAuthPort, encoded, secret, 4000);
+      this.logger.log(
+        `CoA ${result.code} user=${username} nas=${host}:${dynAuthPort} rtt=${result.rttMs}ms`,
+      );
+    } catch (err: any) {
+      this.logger.warn(
+        `CoA falhou user=${username} nas=${host}:${dynAuthPort}: ${err?.message || err}`,
+      );
+    }
+  }
+
+  /** Status-Server (RFC 5997) contra o FreeRADIUS — health check. */
+  async testFreeradiusStatus(): Promise<{
+    success: boolean;
+    message: string;
+    rttMs?: number;
+  }> {
+    const host = String(this.configService.get<string>('FREERADIUS_HOST') || '').trim();
+    const port = Number(this.configService.get<string>('FREERADIUS_STATUS_PORT') || 1812);
+    const secret = String(
+      this.configService.get<string>('FREERADIUS_STATUS_SECRET') || '',
+    ).trim();
+
+    if (!host || !secret) {
+      return {
+        success: false,
+        message:
+          'FREERADIUS_HOST / FREERADIUS_STATUS_SECRET nao configurados no ambiente',
+      };
+    }
+
+    try {
+      const encoded = radius.encode({
+        code: 'Status-Server',
+        secret,
+        attributes: [['NAS-Identifier', 'provix-status']],
+      });
+
+      const result = await this.sendUdpAndWait(host, port, encoded, secret, 4000);
+      const ok = result.code === 'Access-Accept' || result.code === 'Access-Challenge';
+      return {
+        success: ok,
+        message: ok
+          ? `FreeRADIUS respondeu ${result.code}`
+          : `Resposta inesperada: ${result.code}`,
+        rttMs: result.rttMs,
+      };
+    } catch (err: any) {
+      return {
+        success: false,
+        message: err?.message || 'Falha ao consultar Status-Server',
+      };
+    }
+  }
+
+  private sendUdpAndWait(
+    host: string,
+    port: number,
+    packet: Buffer,
+    secret: string,
+    timeoutMs: number,
+  ): Promise<{ code: string; rttMs: number }> {
+    return new Promise((resolve, reject) => {
+      const socket = dgram.createSocket('udp4');
+      const started = Date.now();
+      let settled = false;
+
+      const finish = (err?: Error, code?: string) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        try {
+          socket.close();
+        } catch {
+          /* ignore */
+        }
+        if (err) reject(err);
+        else resolve({ code: code || 'Unknown', rttMs: Date.now() - started });
+      };
+
+      const timer = setTimeout(() => {
+        finish(new Error(`Timeout RADIUS UDP ${host}:${port} apos ${timeoutMs}ms`));
+      }, timeoutMs);
+
+      socket.on('message', (msg) => {
+        try {
+          const decoded = radius.decode({ packet: msg, secret });
+          finish(undefined, String(decoded.code || 'Unknown'));
+        } catch (e: any) {
+          finish(e instanceof Error ? e : new Error(String(e)));
+        }
+      });
+
+      socket.on('error', (err) => {
+        finish(err);
+      });
+
+      socket.send(packet, 0, packet.length, port, host, (err) => {
+        if (err) finish(err);
+      });
+    });
+  }
+}
