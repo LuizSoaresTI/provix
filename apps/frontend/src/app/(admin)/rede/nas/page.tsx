@@ -5,7 +5,7 @@ import { Plus, Server, RefreshCw, Wifi, Pencil, Trash2 } from 'lucide-react';
 import { getNasList, testNasConnection, syncNasPlans, deleteNas } from '@/lib/network-api';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 
-const typeLabels: Record<string, string> = { mikrotik_api: 'Mikrotik API', mikrotik_radius: 'Mikrotik RADIUS', huawei: 'Huawei', cisco: 'Cisco', juniper: 'Juniper' };
+const typeLabels: Record<string, string> = { mikrotik_api: 'Mikrotik API', mikrotik_radius: 'Mikrotik RADIUS', huawei: 'Huawei', cisco: 'Cisco', juniper: 'Juniper', radius_nas: 'RADIUS (BRAS/Huawei)' };
 
 export default function NasListPage() {
   const router = useRouter();

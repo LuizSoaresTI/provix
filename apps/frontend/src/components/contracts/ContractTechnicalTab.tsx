@@ -1,14 +1,43 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Loader2, RefreshCw, Activity, History, Wifi } from 'lucide-react';
-import { getPppoeSession, getPppoeHistory, syncPppoeLogs } from '@/lib/isp-api';
+import { Loader2, RefreshCw, Activity, History, Wifi, ScrollText, X, Unlink } from 'lucide-react';
+import {
+  getPppoeSession,
+  getPppoeHistory,
+  syncPppoeLogs,
+  getRadiusLogs,
+  unbindRadiusMac,
+} from '@/lib/isp-api';
 import ContractOnuTab from './ContractOnuTab';
 import ContractFixedIpSection from './ContractFixedIpSection';
 import RemoteAccessModal from './RemoteAccessModal';
 import { TabBar } from '@/components/ui/TabBar';
 
 type SubTab = 'conexao' | 'logs' | 'fttx';
+
+type RadiusAuthLog = {
+  authdate?: string;
+  reply?: string;
+  pass?: string;
+  username?: string;
+  callingstationid?: string | null;
+};
+
+/** authdate do FreeRADIUS e UTC; TIMESTAMP MySQL (session -03) desloca +3h no ISO com Z. */
+function formatRadiusAuthDate(authdate?: string | null): string {
+  if (!authdate) return '—';
+  const raw = String(authdate).trim();
+  let date: Date;
+  if (/[zZ]$|[+-]\d{2}:?\d{2}$/.test(raw)) {
+    date = new Date(new Date(raw).getTime() - 3 * 60 * 60 * 1000);
+  } else {
+    // Opcao A: string naive (sem TZ) → interpretar como UTC
+    const iso = raw.includes('T') ? raw : raw.replace(' ', 'T');
+    date = new Date(`${iso}Z`);
+  }
+  return date.toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' });
+}
 
 function formatBytesDisplay(n: number) {
   const units = ['B', 'KB', 'MB', 'GB'];
@@ -83,6 +112,12 @@ export default function ContractTechnicalTab({
   const [historyLimit, setHistoryLimit] = useState(50);
   const [sessionError, setSessionError] = useState('');
   const [showRemoteAccessModal, setShowRemoteAccessModal] = useState(false);
+  const [showRadiusLogsModal, setShowRadiusLogsModal] = useState(false);
+  const [radiusLogs, setRadiusLogs] = useState<RadiusAuthLog[]>([]);
+  const [loadingRadiusLogs, setLoadingRadiusLogs] = useState(false);
+  const [radiusLogsError, setRadiusLogsError] = useState('');
+  const [radiusLogsMode, setRadiusLogsMode] = useState<string>('');
+  const [unbindingMac, setUnbindingMac] = useState(false);
   const [trafficRates, setTrafficRates] = useState({ downloadBps: 0, uploadBps: 0 });
   const trafficSampleRef = useRef<{ bytesIn: number; bytesOut: number; at: number } | null>(null);
   const onContractUpdatedRef = useRef(onContractUpdated);
@@ -193,6 +228,48 @@ export default function ContractTechnicalTab({
     }
   };
 
+  const openRadiusLogs = async () => {
+    setShowRadiusLogsModal(true);
+    setLoadingRadiusLogs(true);
+    setRadiusLogsError('');
+    setRadiusLogs([]);
+    setRadiusLogsMode('');
+    try {
+      const { data } = await getRadiusLogs(contractId, 100);
+      setRadiusLogs(Array.isArray(data?.logs) ? data.logs : []);
+      setRadiusLogsMode(String(data?.mode || ''));
+      if (data?.applicable === false && data?.message) {
+        setRadiusLogsError(data.message);
+      }
+    } catch (e: any) {
+      setRadiusLogsError(e.response?.data?.message || 'Erro ao carregar logs RADIUS');
+    } finally {
+      setLoadingRadiusLogs(false);
+    }
+  };
+
+  const handleUnbindMac = async () => {
+    if (
+      !confirm(
+        'Remover MAC vinculado no RADIUS? O cliente podera autenticar com outro equipamento e o novo MAC sera vinculado automaticamente.',
+      )
+    ) {
+      return;
+    }
+    setUnbindingMac(true);
+    try {
+      const { data } = await unbindRadiusMac(contractId);
+      alert(data?.message || 'MAC desvinculado');
+      lastMacNotifiedRef.current = null;
+      await loadSession();
+      onContractUpdatedRef.current?.();
+    } catch (e: any) {
+      alert(e.response?.data?.message || 'Erro ao remover MAC');
+    } finally {
+      setUnbindingMac(false);
+    }
+  };
+
   const subTabs = [
     { id: 'conexao', label: 'Conexao', icon: Activity },
     { id: 'logs', label: 'Logs de Conexao', icon: History },
@@ -200,7 +277,10 @@ export default function ContractTechnicalTab({
   ];
 
   const isSuspended = session?.contract_status === 'suspended';
-  const showSessionDetails = session?.online || isSuspended;
+  const showSessionDetails =
+    session?.online ||
+    isSuspended ||
+    (session?.nas_type === 'radius_nas' && !!session?.bound_mac);
 
   return (
     <div className="space-y-4">
@@ -225,6 +305,17 @@ export default function ContractTechnicalTab({
                 {getConnectionBadge(session.contract_status, session.online)}
                 <span className="text-gray-400">•</span>
                 <span className="text-gray-300 font-mono">{session.username}</span>
+                {session.nas_type === 'radius_nas' && (
+                  <button
+                    type="button"
+                    onClick={openRadiusLogs}
+                    className="btn-neutral ml-1"
+                    title="Logs de autenticacao RADIUS"
+                  >
+                    <ScrollText size={14} />
+                    Logs RADIUS
+                  </button>
+                )}
               </span>
             ) : (
               <span className="text-gray-500">Sem dados de sessão</span>
@@ -283,7 +374,28 @@ export default function ContractTechnicalTab({
               </div>
               <div>
                 <span className="text-gray-500 block">Caller-ID (MAC)</span>
-                <span className="font-mono text-xs">{session.caller_id || '—'}</span>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="font-mono text-xs">
+                    {session.caller_id || session.bound_mac || '—'}
+                  </span>
+                  {session.nas_type === 'radius_nas' &&
+                    (session.bound_mac || session.caller_id) && (
+                      <button
+                        type="button"
+                        onClick={handleUnbindMac}
+                        disabled={unbindingMac}
+                        className="btn-neutral text-xs disabled:opacity-50"
+                        title="Remove o MAC travado no FreeRADIUS (radcheck)"
+                      >
+                        {unbindingMac ? (
+                          <Loader2 size={12} className="animate-spin" />
+                        ) : (
+                          <Unlink size={12} />
+                        )}
+                        Remover MAC
+                      </button>
+                    )}
+                </div>
               </div>
               <div><span className="text-gray-500 block">Serviço PPPoE</span><span>{session.service || '—'}</span></div>
               <div>
@@ -293,6 +405,7 @@ export default function ContractTechnicalTab({
               <div><span className="text-gray-500 block">NAS</span><span>{session.nas_name || '—'}</span></div>
               {session.online && (
                 <div className="md:col-span-2 pt-2 border-t border-gray-100 dark:border-gray-800 space-y-2">
+                  {(session.download_bps !== undefined && session.download_bps !== null) && (
                   <div>
                     <span className="text-gray-500 block mb-1">Trafego em tempo real</span>
                     <div className="flex gap-6">
@@ -300,6 +413,7 @@ export default function ContractTechnicalTab({
                       <span>↑ Upload: <strong>{formatBitsPerSecond(session.upload_bps || trafficRates.uploadBps || 0)}</strong></span>
                     </div>
                   </div>
+                  )}
                   <div>
                     <span className="text-gray-500 block mb-1">Consumo acumulado (sessao)</span>
                     <div className="flex gap-6">
@@ -422,6 +536,118 @@ export default function ContractTechnicalTab({
           clientName={clientName}
           onClose={() => setShowRemoteAccessModal(false)}
         />
+      )}
+
+      {showRadiusLogsModal && (
+        <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/60 p-4">
+          <div className="provix-card w-full max-w-4xl max-h-[85vh] flex flex-col bg-[#111] border border-gray-800">
+            <div className="flex items-center justify-between mb-4 shrink-0">
+              <h3 className="font-medium text-white flex items-center gap-2">
+                <ScrollText size={18} className="text-[#DC2626]" />
+                Logs RADIUS
+                {session?.username ? (
+                  <span className="text-gray-400 font-mono text-sm">— {session.username}</span>
+                ) : null}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowRadiusLogsModal(false)}
+                className="btn-neutral"
+                aria-label="Fechar"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="overflow-auto flex-1 min-h-0">
+              {loadingRadiusLogs ? (
+                <div className="flex justify-center py-12">
+                  <Loader2 className="animate-spin text-gray-400" />
+                </div>
+              ) : radiusLogsError && radiusLogs.length === 0 ? (
+                <p className="text-red-500 text-center py-8">{radiusLogsError}</p>
+              ) : radiusLogs.length === 0 ? (
+                <p className="text-gray-500 text-center py-8">
+                  Nenhuma tentativa de autenticacao registrada
+                </p>
+              ) : (
+                <>
+                  <p className="text-xs text-gray-500 mb-3">
+                    Fonte: FreeRADIUS (`radpostauth`)
+                    {radiusLogsMode === 'last_accept'
+                      ? ' — cliente online: exibindo apenas o ultimo Access-Accept'
+                      : ' — diagnostico: Accept/Reject com senha e MAC tentados'}
+                  </p>
+                  <table className="w-full text-sm">
+                    <thead>
+                      <tr className="border-b border-gray-700">
+                        <th className="px-3 py-2.5 text-left text-[11px] font-medium uppercase tracking-wider text-gray-400">
+                          Data/Hora
+                        </th>
+                        <th className="px-3 py-2.5 text-left text-[11px] font-medium uppercase tracking-wider text-gray-400">
+                          Usuario
+                        </th>
+                        <th className="px-3 py-2.5 text-left text-[11px] font-medium uppercase tracking-wider text-gray-400">
+                          Senha
+                        </th>
+                        <th className="px-3 py-2.5 text-left text-[11px] font-medium uppercase tracking-wider text-gray-400">
+                          MAC
+                        </th>
+                        <th className="px-3 py-2.5 text-left text-[11px] font-medium uppercase tracking-wider text-gray-400">
+                          Resultado
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {radiusLogs.map((row, idx) => {
+                        const reply = String(row.reply || '');
+                        const isAccept = /accept/i.test(reply);
+                        const isReject = /reject/i.test(reply);
+                        const rowColor = isAccept
+                          ? 'text-green-500'
+                          : isReject
+                            ? 'text-red-500'
+                            : 'text-gray-300';
+                        return (
+                          <tr
+                            key={`${row.authdate || ''}-${idx}`}
+                            className={`border-b border-gray-800 last:border-0 hover:bg-white/5 ${rowColor}`}
+                          >
+                            <td className={`px-3 py-3 whitespace-nowrap ${rowColor}`}>
+                              {formatRadiusAuthDate(row.authdate)}
+                            </td>
+                            <td className={`px-3 py-3 font-mono text-xs ${rowColor}`}>
+                              {row.username || '—'}
+                            </td>
+                            <td className={`px-3 py-3 font-mono text-xs break-all ${rowColor}`}>
+                              {row.pass || '—'}
+                            </td>
+                            <td className={`px-3 py-3 font-mono text-xs ${rowColor}`}>
+                              {row.callingstationid || '—'}
+                            </td>
+                            <td className="px-3 py-3">
+                              <span
+                                className={
+                                  isAccept
+                                    ? 'inline-flex px-2 py-0.5 rounded text-xs font-semibold bg-green-500/15 text-green-500'
+                                    : isReject
+                                      ? 'inline-flex px-2 py-0.5 rounded text-xs font-semibold bg-red-500/15 text-red-500'
+                                      : 'text-gray-400 text-xs'
+                                }
+                              >
+                                {reply || '—'}
+                              </span>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

@@ -9,7 +9,22 @@ export default function NovoNasPage() {
   const [pops, setPops] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
   const [testResult, setTestResult] = useState<any>(null);
-  const [form, setForm] = useState({ popId: '', name: '', type: 'mikrotik_api', host: '', port: 8728, username: '', password: '', radiusSecret: '', radiusPort: 1812, blockingProfile: 'bloqueio', blockingPool: '10.24.0.0/22', notes: '' });
+  const [form, setForm] = useState({
+    popId: '',
+    name: '',
+    type: 'mikrotik_api',
+    host: '',
+    port: 8728,
+    username: '',
+    password: '',
+    radiusSecret: '',
+    radiusPort: 1812,
+    radiusIncomingHost: '',
+    radiusMacCheck: false,
+    blockingProfile: 'bloqueio',
+    blockingPool: '10.24.0.0/22',
+    notes: '',
+  });
 
   useEffect(() => { getPops().then(r => setPops(r.data)).catch(() => {}); }, []);
 
@@ -20,6 +35,7 @@ export default function NovoNasPage() {
 
   const isMikrotikApi = form.type === 'mikrotik_api';
   const isMikrotikRadius = form.type === 'mikrotik_radius';
+  const isRadiusNas = form.type === 'radius_nas';
 
   return (
     <div>
@@ -28,7 +44,7 @@ export default function NovoNasPage() {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div><label className="block text-sm font-medium mb-1">Nome *</label><input required value={form.name} onChange={e => setForm({...form, name: e.target.value})} className="w-full px-3 py-2 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-sm focus:ring-2 focus:ring-primary focus:outline-none" /></div>
           <div><label className="block text-sm font-medium mb-1">POP</label><select value={form.popId} onChange={e => setForm({...form, popId: e.target.value})} className="w-full px-3 py-2 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-sm"><option value="">Nenhum</option>{pops.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></div>
-          <div><label className="block text-sm font-medium mb-1">Tipo *</label><select value={form.type} onChange={e => setForm({...form, type: e.target.value})} className="w-full px-3 py-2 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-sm"><option value="mikrotik_api">Mikrotik API</option><option value="mikrotik_radius">Mikrotik RADIUS</option><option value="huawei">Huawei</option><option value="cisco">Cisco</option><option value="juniper">Juniper</option></select></div>
+          <div><label className="block text-sm font-medium mb-1">Tipo *</label><select value={form.type} onChange={e => setForm({...form, type: e.target.value})} className="w-full px-3 py-2 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-sm"><option value="mikrotik_api">Mikrotik API</option><option value="mikrotik_radius">Mikrotik RADIUS</option><option value="huawei">Huawei</option><option value="cisco">Cisco</option><option value="juniper">Juniper</option><option value="radius_nas">RADIUS (BRAS/Huawei)</option></select></div>
           <div><label className="block text-sm font-medium mb-1">Host / IP *</label><input required value={form.host} onChange={e => setForm({...form, host: e.target.value})} className="w-full px-3 py-2 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-sm focus:ring-2 focus:ring-primary focus:outline-none" /></div>
         </div>
 
@@ -45,7 +61,34 @@ export default function NovoNasPage() {
           <div><label className="block text-sm font-medium mb-1">Porta RADIUS</label><input type="number" value={form.radiusPort} onChange={e => setForm({...form, radiusPort: +e.target.value})} className="w-full px-3 py-2 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-sm focus:ring-2 focus:ring-primary focus:outline-none" /></div>
         </div>}
 
-        {!isMikrotikApi && !isMikrotikRadius && <p className="text-sm text-amber-500 border border-amber-200 dark:border-amber-800 rounded-lg p-3 bg-amber-50 dark:bg-amber-950/30">Integração com {form.type} em desenvolvimento.</p>}
+        {isRadiusNas && <div className="grid grid-cols-1 md:grid-cols-2 gap-4 border-t border-gray-200 dark:border-gray-700 pt-4">
+          <div><label className="block text-sm font-medium mb-1">Secret RADIUS *</label><input required value={form.radiusSecret} onChange={e => setForm({...form, radiusSecret: e.target.value})} className="w-full px-3 py-2 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-sm focus:ring-2 focus:ring-primary focus:outline-none" /></div>
+          <div><label className="block text-sm font-medium mb-1">Porta RADIUS</label><input type="number" value={form.radiusPort} onChange={e => setForm({...form, radiusPort: +e.target.value})} className="w-full px-3 py-2 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-sm focus:ring-2 focus:ring-primary focus:outline-none" /></div>
+          <div className="md:col-span-2">
+            <label className="block text-sm font-medium mb-1">IP de requisicoes do NAS (CoA)</label>
+            <input
+              value={form.radiusIncomingHost}
+              onChange={e => setForm({...form, radiusIncomingHost: e.target.value})}
+              placeholder="Opcional"
+              className="w-full px-3 py-2 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-sm focus:ring-2 focus:ring-primary focus:outline-none"
+            />
+            <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">Definir apenas se diferente do Host/IP principal (cenarios com NAT)</p>
+          </div>
+          <div className="md:col-span-2 flex items-start gap-2">
+            <input
+              id="radiusMacCheck"
+              type="checkbox"
+              checked={form.radiusMacCheck}
+              onChange={e => setForm({...form, radiusMacCheck: e.target.checked})}
+              className="mt-1"
+            />
+            <label htmlFor="radiusMacCheck" className="text-sm">
+              Verificar MAC (trava automaticamente o equipamento na primeira conexao)
+            </label>
+          </div>
+        </div>}
+
+        {!isMikrotikApi && !isMikrotikRadius && !isRadiusNas && <p className="text-sm text-amber-500 border border-amber-200 dark:border-amber-800 rounded-lg p-3 bg-amber-50 dark:bg-amber-950/30">Integração com {form.type} em desenvolvimento.</p>}
 
         <div><label className="block text-sm font-medium mb-1">Observações</label><textarea value={form.notes} onChange={e => setForm({...form, notes: e.target.value})} rows={2} className="w-full px-3 py-2 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-sm focus:ring-2 focus:ring-primary focus:outline-none" /></div>
 
