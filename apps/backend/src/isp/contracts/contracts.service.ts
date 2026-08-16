@@ -1707,10 +1707,26 @@ export class ContractsService {
           const nas = await this.getNasForContract(providerSlug, contract);
 
           if (nas?.type === 'radius_nas') {
-            const result = await this.applyRadius(providerSlug, contract, async () => {
+            const result = await this.applyRadius(providerSlug, contract, async (radiusNas, radiusSecret) => {
               await this.radiusService.removeRadiusCredential(
                 providerSlug,
                 contract.pppoe_username,
+              );
+              const activeSession = await this.radiusService.getActiveSessionForDisconnect(
+                providerSlug,
+                contract.pppoe_username,
+                radiusNas.host,
+              );
+              const coaHost = String(radiusNas.radius_incoming_host || radiusNas.host || '').trim();
+              await this.radiusService.sendDisconnectRequest(
+                coaHost,
+                radiusSecret,
+                contract.pppoe_username,
+                providerSlug,
+                {
+                  acctSessionId: activeSession?.acctsessionid,
+                  nasIpAddress: activeSession?.nasipaddress || radiusNas.host,
+                },
               );
             });
             if (!result.applied) {
