@@ -36,4 +36,25 @@ export class PppoeController {
   ) {
     return this.pppoeService.syncLogs(slug, contractId);
   }
+
+  @Get('radius-logs')
+  getRadiusLogs(
+    @ProviderSlug() slug: string,
+    @Param('contractId') contractId: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.pppoeService.getRadiusLogs(
+      slug,
+      contractId,
+      limit ? parseInt(limit, 10) : 100,
+    );
+  }
+
+  @Post('unbind-mac')
+  unbindMac(
+    @ProviderSlug() slug: string,
+    @Param('contractId') contractId: string,
+  ) {
+    return this.pppoeService.unbindRadiusMac(slug, contractId);
+  }
 }

@@ -6,7 +6,7 @@ import {
   UpdateDateColumn,
 } from 'typeorm';
 
-export type NasType = 'mikrotik_api' | 'mikrotik_radius' | 'huawei' | 'cisco' | 'juniper';
+export type NasType = 'mikrotik_api' | 'mikrotik_radius' | 'huawei' | 'cisco' | 'juniper' | 'radius_nas';
 export type NasConnectionType = 'direct' | 'vpn';
 export type NasCheckStatus = 'online' | 'offline' | 'error';
 
@@ -23,13 +23,21 @@ export class Nas {
 
   @Column({
     type: 'enum',
-    enum: ['mikrotik_api', 'mikrotik_radius', 'huawei', 'cisco', 'juniper'],
+    enum: ['mikrotik_api', 'mikrotik_radius', 'huawei', 'cisco', 'juniper', 'radius_nas'],
     default: 'mikrotik_api',
   })
   type: NasType;
 
   @Column({ type: 'varchar', length: 100 })
   host: string;
+
+  /** IP para CoA/Disconnect quando diferente do host (NAT/DNAT). */
+  @Column({ name: 'radius_incoming_host', type: 'varchar', length: 100, nullable: true })
+  radius_incoming_host: string | null;
+
+  /** Se true, trava MAC (Calling-Station-Id) na primeira conexao. */
+  @Column({ name: 'radius_mac_check', type: 'boolean', default: false })
+  radius_mac_check: boolean;
 
   @Column({ type: 'smallint', unsigned: true, default: 8728 })
   port: number;

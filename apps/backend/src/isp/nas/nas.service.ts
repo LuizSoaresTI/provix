@@ -59,8 +59,23 @@ export class NasService {
     const encRadius = dto.radiusSecret ? this.encryptPassword(dto.radiusSecret) : null;
 
     const result = await this.dataSource.query(
-      `INSERT INTO \`${schema}\`.\`nas\` (pop_id, name, type, host, port, username, password_encrypted, radius_secret, radius_port, blocking_profile, blocking_pool, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [dto.popId || null, dto.name, dto.type, dto.host, dto.port || 8728, dto.username || null, encPass, encRadius, dto.radiusPort || 1812, dto.blockingProfile || 'bloqueio', dto.blockingPool || '10.24.0.0/22', dto.notes || null]
+      `INSERT INTO \`${schema}\`.\`nas\` (pop_id, name, type, host, radius_incoming_host, radius_mac_check, port, username, password_encrypted, radius_secret, radius_port, blocking_profile, blocking_pool, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        dto.popId || null,
+        dto.name,
+        dto.type,
+        dto.host,
+        dto.radiusIncomingHost?.trim() || null,
+        dto.radiusMacCheck ? 1 : 0,
+        dto.port || 8728,
+        dto.username || null,
+        encPass,
+        encRadius,
+        dto.radiusPort || 1812,
+        dto.blockingProfile || 'bloqueio',
+        dto.blockingPool || '10.24.0.0/22',
+        dto.notes || null,
+      ],
     );
     const id = result.insertId;
 
@@ -94,6 +109,14 @@ export class NasService {
     if (dto.name) { fields.push('name = ?'); values.push(dto.name); }
     if (dto.type) { fields.push('type = ?'); values.push(dto.type); }
     if (dto.host) { fields.push('host = ?'); values.push(dto.host); }
+    if (dto.radiusIncomingHost !== undefined) {
+      fields.push('radius_incoming_host = ?');
+      values.push(dto.radiusIncomingHost?.trim() || null);
+    }
+    if (dto.radiusMacCheck !== undefined) {
+      fields.push('radius_mac_check = ?');
+      values.push(dto.radiusMacCheck ? 1 : 0);
+    }
     if (dto.port !== undefined) { fields.push('port = ?'); values.push(dto.port); }
     if (dto.username !== undefined) { fields.push('username = ?'); values.push(dto.username); }
     if (dto.password) { fields.push('password_encrypted = ?'); values.push(this.encryptPassword(dto.password)); }

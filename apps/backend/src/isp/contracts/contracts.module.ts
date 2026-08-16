@@ -7,6 +7,7 @@ import { ContractsController } from './contracts.controller';
 import { ServiceOrdersModule } from '../service-orders/service-orders.module';
 import { NasModule } from '../nas/nas.module';
 import { PppoeModule } from '../pppoe/pppoe.module';
+import { RadiusModule } from '../radius/radius.module';
 import { ClientsModule } from '../clients/clients.module';
 import { ContractModelsModule } from '../contract-models/contract-models.module';
 import { TemplatesService } from './templates/templates.service';
@@ -21,7 +22,7 @@ import { FinancialModule } from '../financial/financial.module';
 import { StockModule } from '../stock/stock.module';
 
 @Module({
-  imports: [AuthModule, TypeOrmModule.forFeature([Contract]), ServiceOrdersModule, NasModule, PppoeModule, ClientsModule, ContractModelsModule, GatewaysModule, OltModule, OccurrencesModule, PortalModule, FinancialModule, StockModule],
+  imports: [AuthModule, TypeOrmModule.forFeature([Contract]), ServiceOrdersModule, NasModule, PppoeModule, RadiusModule, ClientsModule, ContractModelsModule, GatewaysModule, OltModule, OccurrencesModule, PortalModule, FinancialModule, StockModule],
   providers: [ContractsService, TemplatesService, RemoteAccessService],
   controllers: [ContractsController, TemplatesController, RemoteAccessController],
   exports: [ContractsService],

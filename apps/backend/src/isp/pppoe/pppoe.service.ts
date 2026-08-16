@@ -1,17 +1,32 @@
 import '../nas/mikrotik-routeros-patch';
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import * as crypto from 'crypto';
 import { RouterOSAPI } from 'node-routeros';
 import { MikrotikService, mikrotikVpnOptionsFromNas } from '../nas/mikrotik.service';
+import { RadiusService } from '../radius/radius.service';
 import { normalizeMacAddress } from '../../common/utils/normalize-mac.util';
+import {
+  buildRadiusUsername,
+  formatHuaweiPortId,
+  HUAWEI_INPUT_AVERAGE_RATE,
+  HUAWEI_OUTPUT_AVERAGE_RATE,
+} from '../radius/huawei-vsa.util';
 
 @Injectable()
 export class PppoeService {
+  private readonly logger = new Logger(PppoeService.name);
+
   constructor(
     @InjectDataSource() private dataSource: DataSource,
     private mikrotikService: MikrotikService,
+    private radiusService: RadiusService,
   ) {}
 
   private schema(slug: string) {
@@ -66,6 +81,240 @@ export class PppoeService {
     return fallback || null;
   }
 
+  /**
+   * Resolve NAS ativo sem filtrar por type — so para decidir branch Mikrotik vs RADIUS.
+   * Nao substitui getNasForContract (que continua exclusivo mikrotik_api).
+   */
+  private async getNasForContractAnyType(
+    slug: string,
+    contract: { nas_id?: string | number; pop_id?: string | number },
+  ) {
+    const s = this.schema(slug);
+
+    if (contract.nas_id) {
+      const [nas] = await this.dataSource.query(
+        `SELECT * FROM \`${s}\`.\`nas\` WHERE id = ? AND is_active = 1 LIMIT 1`,
+        [contract.nas_id],
+      );
+      if (nas) return nas;
+    }
+
+    if (contract.pop_id) {
+      const [nas] = await this.dataSource.query(
+        `SELECT n.* FROM \`${s}\`.\`nas\` n
+         WHERE n.pop_id = ? AND n.is_active = 1
+         LIMIT 1`,
+        [contract.pop_id],
+      );
+      if (nas) return nas;
+    }
+
+    const [fallback] = await this.dataSource.query(
+      `SELECT * FROM \`${s}\`.\`nas\` WHERE is_active = 1 LIMIT 1`,
+    );
+    return fallback || null;
+  }
+
+  /** Uptime legivel a partir de acctstarttime (ex: 2h15m, 45m, 12s). */
+  private formatRadiusUptime(acctStartTime: Date | string | null | undefined): string | undefined {
+    if (!acctStartTime) return undefined;
+    const start = new Date(acctStartTime);
+    if (Number.isNaN(start.getTime())) return undefined;
+    const totalSec = Math.max(0, Math.floor((Date.now() - start.getTime()) / 1000));
+    const h = Math.floor(totalSec / 3600);
+    const m = Math.floor((totalSec % 3600) / 60);
+    const s = totalSec % 60;
+    if (h > 0) return `${h}h${String(m).padStart(2, '0')}m`;
+    if (m > 0) return `${m}m${String(s).padStart(2, '0')}s`;
+    return `${s}s`;
+  }
+
+  /**
+   * Profile sintetico a partir de radreply Huawei:
+   * Output-Average-Rate = download (rede->cliente), Input-Average-Rate = upload (cliente->rede).
+   */
+  private async buildRadiusProfileFromReply(radiusUsername: string): Promise<string | undefined> {
+    const rows = await this.dataSource.query(
+      `SELECT attribute, value FROM \`provix_radius\`.\`radreply\`
+       WHERE username = ?
+         AND attribute IN (?, ?)
+       ORDER BY id ASC`,
+      [radiusUsername, HUAWEI_INPUT_AVERAGE_RATE, HUAWEI_OUTPUT_AVERAGE_RATE],
+    );
+    if (!rows?.length) return undefined;
+
+    let downloadMbps: number | null = null;
+    let uploadMbps: number | null = null;
+    for (const row of rows) {
+      const bps = Number(row.value);
+      if (!Number.isFinite(bps) || bps < 0) continue;
+      const mbps = bps / 1_000_000;
+      if (row.attribute === HUAWEI_OUTPUT_AVERAGE_RATE) downloadMbps = mbps;
+      if (row.attribute === HUAWEI_INPUT_AVERAGE_RATE) uploadMbps = mbps;
+    }
+    if (downloadMbps == null && uploadMbps == null) return undefined;
+
+    const fmt = (n: number) => {
+      const rounded = Math.round(n * 100) / 100;
+      return Number.isInteger(rounded) ? String(rounded) : String(rounded);
+    };
+    return `${fmt(downloadMbps ?? 0)}M / ${fmt(uploadMbps ?? 0)}M`;
+  }
+
+  /**
+   * Sessao ativa via FreeRADIUS (radacct/radreply).
+   * Bytes: acctoutputoctets -> bytes_in (download UI); acctinputoctets -> bytes_out (upload UI).
+   */
+  private async getRadiusActiveSession(
+    slug: string,
+    providerSlug: string,
+    contractId: number | string,
+    contract: { pppoe_username?: string; status?: string },
+    nas: { id?: number | string; name?: string; type?: string; radius_mac_check?: boolean | number },
+  ) {
+    const radiusUsername = buildRadiusUsername(contract.pppoe_username!, providerSlug);
+    const nasType = nas.type || 'radius_nas';
+
+    const [onlineRow] = await this.dataSource.query(
+      `SELECT
+         radacctid, username, nasipaddress, nasportid, acctstarttime, acctstoptime,
+         acctsessionid, acctsessiontime, acctinputoctets, acctoutputoctets,
+         framedipaddress, framedipv6address, framedipv6prefix, delegatedipv6prefix,
+         callingstationid, calledstationid, servicetype, framedprotocol
+       FROM \`provix_radius\`.\`radacct\`
+       WHERE username = ? AND acctstoptime IS NULL
+       ORDER BY radacctid DESC
+       LIMIT 1`,
+      [radiusUsername],
+    );
+
+    if (!onlineRow) {
+      let boundMacOffline: string | null = null;
+      try {
+        boundMacOffline = await this.radiusService.getBoundMac(
+          providerSlug,
+          contract.pppoe_username!,
+        );
+      } catch {
+        boundMacOffline = null;
+      }
+
+      const base = {
+        online: false as const,
+        username: contract.pppoe_username,
+        contract_status: contract.status,
+        nas_name: nas.name,
+        nas_type: nasType,
+        bound_mac: boundMacOffline || undefined,
+        caller_id: boundMacOffline || undefined,
+      };
+
+      if (contract.status === 'suspended') {
+        const [last] = await this.dataSource.query(
+          `SELECT
+             radacctid, nasportid, acctstarttime, acctsessionid,
+             acctinputoctets, acctoutputoctets,
+             framedipaddress, framedipv6address, framedipv6prefix, delegatedipv6prefix,
+             callingstationid, servicetype, framedprotocol
+           FROM \`provix_radius\`.\`radacct\`
+           WHERE username = ?
+           ORDER BY radacctid DESC
+           LIMIT 1`,
+          [radiusUsername],
+        );
+        if (last) {
+          const profile = await this.buildRadiusProfileFromReply(radiusUsername);
+          const portLabel = formatHuaweiPortId(last.nasportid, last.radacctid);
+          const callerId = normalizeMacAddress(last.callingstationid) || undefined;
+          if (callerId) {
+            await this.syncContractMacFromMikrotik(slug, contractId, callerId);
+          }
+          return {
+            ...base,
+            profile: profile || 'suspenso',
+            ip_address: last.framedipaddress || undefined,
+            ...(last.framedipv6address
+              ? { ipv6_address: last.framedipv6address }
+              : {}),
+            ...(last.framedipv6prefix ? { ipv6_prefix: last.framedipv6prefix } : {}),
+            ...(last.delegatedipv6prefix ? { ipv6_pd: last.delegatedipv6prefix } : {}),
+            service: last.servicetype || last.framedprotocol || undefined,
+            interface: portLabel || last.nasportid || undefined,
+            interface_name: portLabel || last.nasportid || undefined,
+            nasportid_raw: last.nasportid || undefined,
+            caller_id: callerId || boundMacOffline || undefined,
+            message: 'Aguardando reconexão PPPoE no perfil de bloqueio',
+          };
+        }
+      }
+
+      return {
+        ...base,
+        message: 'Cliente não possui sessão RADIUS ativa no momento',
+      };
+    }
+
+    const profile = await this.buildRadiusProfileFromReply(radiusUsername);
+    const portLabel = formatHuaweiPortId(onlineRow.nasportid, onlineRow.radacctid);
+    const callerId = normalizeMacAddress(onlineRow.callingstationid) || undefined;
+    if (callerId) {
+      await this.syncContractMacFromMikrotik(slug, contractId, callerId);
+    }
+
+    if (callerId && nas.radius_mac_check) {
+      try {
+        await this.radiusService.ensureMacBound(
+          slug,
+          contract.pppoe_username!,
+          callerId,
+        );
+      } catch (e: any) {
+        this.logger.warn(
+          `Falha ao tentar vincular MAC no RADIUS: ${e.message}`,
+        );
+      }
+    }
+
+    // Contadores NAS: Input = do cliente (upload UI/bytes_out); Output = para o cliente (download UI/bytes_in)
+    const bytesIn = this.parseTrafficBytes(onlineRow.acctoutputoctets);
+    const bytesOut = this.parseTrafficBytes(onlineRow.acctinputoctets);
+
+    let boundMac: string | null = null;
+    try {
+      boundMac = await this.radiusService.getBoundMac(
+        providerSlug,
+        contract.pppoe_username!,
+      );
+    } catch (e: any) {
+      this.logger.warn(`Falha ao ler MAC vinculado: ${e.message}`);
+    }
+
+    return {
+      online: true as const,
+      username: contract.pppoe_username,
+      contract_status: contract.status,
+      ip_address: onlineRow.framedipaddress || undefined,
+      ...(onlineRow.framedipv6address
+        ? { ipv6_address: onlineRow.framedipv6address }
+        : {}),
+      ...(onlineRow.framedipv6prefix ? { ipv6_prefix: onlineRow.framedipv6prefix } : {}),
+      ...(onlineRow.delegatedipv6prefix ? { ipv6_pd: onlineRow.delegatedipv6prefix } : {}),
+      uptime: this.formatRadiusUptime(onlineRow.acctstarttime),
+      caller_id: callerId,
+      bound_mac: boundMac || undefined,
+      interface: portLabel || onlineRow.nasportid || undefined,
+      interface_name: portLabel || onlineRow.nasportid || undefined,
+      nasportid_raw: onlineRow.nasportid || undefined,
+      service: onlineRow.servicetype || onlineRow.framedprotocol || undefined,
+      profile: profile || undefined,
+      bytes_in: bytesIn,
+      bytes_out: bytesOut,
+      nas_name: nas.name,
+      nas_type: nasType,
+      session_id: onlineRow.acctsessionid || undefined,
+    };
+  }
+
   private nasCredentials(nas: any) {
     return {
       host: nas.host,
@@ -87,12 +336,19 @@ export class PppoeService {
       };
     }
 
+    // Decisao de branch: Mikrotik vs RADIUS (slug do JWT = providerSlug)
+    const nasAny = await this.getNasForContractAnyType(slug, contract);
+    if (nasAny?.type === 'radius_nas') {
+      return this.getRadiusActiveSession(slug, slug, contractId, contract, nasAny);
+    }
+
     const nas = await this.getNasForContract(slug, contract);
     if (!nas?.password_encrypted) {
       return {
         online: false,
         username: contract.pppoe_username,
         contract_status: contract.status,
+        nas_type: nas?.type || 'mikrotik_api',
         message: 'NAS Mikrotik não configurado',
       };
     }
@@ -114,6 +370,7 @@ export class PppoeService {
         username: contract.pppoe_username,
         contract_status: contract.status,
         nas_name: nas.name,
+        nas_type: nas.type || 'mikrotik_api',
       };
       if (contract.status === 'suspended') {
         const last = await this.getLastOpenSession(slug, contractId);
@@ -160,7 +417,97 @@ export class PppoeService {
       download_bps: activeSession.downloadBps || 0,
       upload_bps: activeSession.uploadBps || 0,
       nas_name: nas.name,
+      nas_type: nas.type || 'mikrotik_api',
       session_id: activeSession.sessionId || null,
+    };
+  }
+
+  async getRadiusLogs(slug: string, contractId: number | string, limit = 100) {
+    const contract = await this.getContract(slug, contractId);
+    if (!contract.pppoe_username) {
+      return {
+        applicable: false,
+        message: 'Contrato sem login PPPoE configurado',
+        logs: [],
+        source: 'freeradius_radpostauth',
+      };
+    }
+    const nas = await this.getNasForContractAnyType(slug, contract);
+    if (nas?.type !== 'radius_nas') {
+      return {
+        applicable: false,
+        message: 'NAS nao e do tipo RADIUS',
+        logs: [],
+        source: 'freeradius_radpostauth',
+      };
+    }
+
+    const radiusUsername = buildRadiusUsername(contract.pppoe_username, slug);
+    const [onlineRow] = await this.dataSource.query(
+      `SELECT radacctid FROM \`provix_radius\`.\`radacct\`
+       WHERE username = ? AND acctstoptime IS NULL
+       ORDER BY radacctid DESC LIMIT 1`,
+      [radiusUsername],
+    );
+
+    const logs = await this.radiusService.getAuthLogs(
+      slug,
+      contract.pppoe_username,
+      limit,
+    );
+
+    // Cliente online: so o ultimo Access-Accept (visao limpa)
+    if (onlineRow) {
+      const lastAccept = (logs || []).find((row: any) =>
+        /accept/i.test(String(row?.reply || '')),
+      );
+      return {
+        applicable: true,
+        source: 'freeradius_radpostauth',
+        mode: 'last_accept',
+        online: true,
+        logs: lastAccept ? [lastAccept] : [],
+      };
+    }
+
+    // Offline / falhas: historico diagnostico (senha + MAC)
+    return {
+      applicable: true,
+      source: 'freeradius_radpostauth',
+      mode: 'diagnostic',
+      online: false,
+      logs: logs || [],
+    };
+  }
+
+  /**
+   * Remove Calling-Station-Id do radcheck e limpa contracts.mac_address
+   * para permitir nova autenticacao / auto-bind.
+   */
+  async unbindRadiusMac(slug: string, contractId: number | string) {
+    const contract = await this.getContract(slug, contractId);
+    if (!contract.pppoe_username) {
+      throw new BadRequestException('Contrato sem login PPPoE configurado');
+    }
+    const nas = await this.getNasForContractAnyType(slug, contract);
+    if (nas?.type !== 'radius_nas') {
+      throw new BadRequestException('NAS nao e do tipo RADIUS');
+    }
+
+    await this.radiusService.unbindMac(slug, contract.pppoe_username);
+
+    const s = this.schema(slug);
+    await this.dataSource.query(
+      `UPDATE \`${s}\`.\`contracts\`
+       SET mac_address = NULL
+       WHERE id = ?`,
+      [contractId],
+    );
+
+    return {
+      success: true,
+      message:
+        'MAC desvinculado. Reconecte o cliente PPPoE para autenticar e vincular o novo MAC.',
     };
   }
 

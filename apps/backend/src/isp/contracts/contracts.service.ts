@@ -14,6 +14,7 @@ import {
 } from '../nas/mikrotik.service';
 import { NasService } from '../nas/nas.service';
 import { PppoeService } from '../pppoe/pppoe.service';
+import { RadiusService } from '../radius/radius.service';
 import { ActivityLogsService } from '../clients/activity-logs/activity-logs.service';
 import { EfiService } from '../gateways/efi/efi.service';
 import { AsaasService } from '../gateways/asaas/asaas.service';
@@ -51,6 +52,7 @@ export class ContractsService {
     private mikrotikService: MikrotikService,
     private nasService: NasService,
     private pppoeService: PppoeService,
+    private radiusService: RadiusService,
     private activityLogsService: ActivityLogsService,
     private efiService: EfiService,
     private asaasService: AsaasService,
@@ -107,12 +109,30 @@ export class ContractsService {
     return info.profile;
   }
 
+  private async getPlanBandwidth(
+    providerSlug: string,
+    planId: number | string,
+  ): Promise<{ downloadMbps: number; uploadMbps: number }> {
+    const schema = `provix_isp_${providerSlug}`;
+    const [plan] = await this.dataSource.query(
+      `SELECT download_mbps, upload_mbps FROM \`${schema}\`.\`service_plans\` WHERE id = ?`,
+      [planId],
+    );
+    return {
+      downloadMbps: Number(plan?.download_mbps || 0),
+      uploadMbps: Number(plan?.upload_mbps || 0),
+    };
+  }
+
   private async getNasForContract(providerSlug: string, contract: { nas_id?: number | string; pop_id?: number | string }) {
     const schema = `provix_isp_${providerSlug}`;
 
+    // NAS explicitamente vinculado: aceita mikrotik_api OU radius_nas
     if (contract.nas_id) {
       const [nas] = await this.dataSource.query(
-        `SELECT * FROM \`${schema}\`.\`nas\` WHERE id = ? AND is_active = 1 AND type = 'mikrotik_api' LIMIT 1`,
+        `SELECT * FROM \`${schema}\`.\`nas\`
+         WHERE id = ? AND is_active = 1 AND type IN ('mikrotik_api', 'radius_nas')
+         LIMIT 1`,
         [contract.nas_id],
       );
       if (nas) return nas;
@@ -158,6 +178,9 @@ export class ContractsService {
     if (!nas) {
       return { applied: false, warning: 'Nenhum NAS Mikrotik ativo encontrado — vincule NAS ao contrato ou POP' };
     }
+    if (nas.type !== 'mikrotik_api') {
+      return { applied: false, warning: `NAS tipo ${nas.type} nao e Mikrotik API` };
+    }
     if (!nas.password_encrypted) {
       return { applied: false, warning: 'NAS sem senha API configurada' };
     }
@@ -172,6 +195,48 @@ export class ContractsService {
       return { applied: true };
     } catch (e: any) {
       return { applied: false, warning: e?.message || 'Erro ao sincronizar Mikrotik' };
+    }
+  }
+
+  /**
+   * Espelha applyMikrotik para NAS radius_nas: try/catch sem propagar erro.
+   * action recebe o NAS e o radius_secret ja descriptografado (quando existir).
+   */
+  private async applyRadius(
+    providerSlug: string,
+    contract: { id?: number | string; nas_id?: number | string; pop_id?: number | string; pppoe_username?: string },
+    action: (nas: any, radiusSecret: string) => Promise<void>,
+  ): Promise<{ applied: boolean; warning?: string }> {
+    if (!contract.pppoe_username?.trim()) {
+      return { applied: false, warning: 'Contrato sem login PPPoE — RADIUS nao alterado' };
+    }
+
+    const nas = await this.getNasForContract(providerSlug, contract);
+    if (!nas) {
+      return { applied: false, warning: 'Nenhum NAS RADIUS ativo encontrado — vincule o NAS radius_nas ao contrato' };
+    }
+    if (nas.type !== 'radius_nas') {
+      return { applied: false, warning: `NAS tipo ${nas.type} nao e radius_nas` };
+    }
+
+    if (contract.id) {
+      await this.persistResolvedNas(providerSlug, contract.id, nas);
+    }
+
+    let radiusSecret = '';
+    if (nas.radius_secret) {
+      try {
+        radiusSecret = this.decryptPassword(nas.radius_secret);
+      } catch {
+        radiusSecret = String(nas.radius_secret);
+      }
+    }
+
+    try {
+      await action(nas, radiusSecret);
+      return { applied: true };
+    } catch (e: any) {
+      return { applied: false, warning: e?.message || 'Erro ao sincronizar RADIUS' };
     }
   }
 
@@ -483,7 +548,7 @@ export class ContractsService {
       );
     }
 
-    // Mikrotik integration
+    // Mikrotik / RADIUS integration
     if (dto.pppoeUsername && dto.pppoePassword) {
       try {
         const nas = await this.getNasForContract(providerSlug, { nas_id: dto.nasId, pop_id: dto.popId });
@@ -508,6 +573,12 @@ export class ContractsService {
           );
           await this.dataSource.query(
             `UPDATE \`${schema}\`.\`contracts\` SET mikrotik_synced = 1, mikrotik_sync_error = NULL WHERE id = ?`,
+            [id],
+          );
+        } else if (nas && nas.type === 'radius_nas') {
+          // RADIUS nao tem "criado desabilitado" — credencial so e escrita na ativacao
+          await this.dataSource.query(
+            `UPDATE \`${schema}\`.\`contracts\` SET mikrotik_sync_error = NULL WHERE id = ?`,
             [id],
           );
         }
@@ -645,47 +716,81 @@ export class ContractsService {
 
     let mikrotikWarning: string | undefined;
     try {
-      const result = await this.applyMikrotik(providerSlug, contract, async (nas, password) => {
-        const vpnOpts = mikrotikVpnOptionsFromNas(nas);
-        await this.mikrotikService.ensureSuspensionSetup(nas.host, nas.port, nas.username, password, vpnOpts);
-        await this.mikrotikService.changePppoeProfile(
-          nas.host,
-          nas.port,
-          nas.username,
-          password,
-          contract.pppoe_username,
-          MIKROTIK_SUSPENDED_PROFILE,
-          undefined,
-          vpnOpts,
-        );
-        await this.mikrotikService.terminateSession(
-          nas.host,
-          nas.port,
-          nas.username,
-          password,
-          contract.pppoe_username,
-          vpnOpts,
-        );
-      });
-      if (!result.applied) {
-        mikrotikWarning = result.warning;
-        await this.dataSource.query(`UPDATE \`${schema}\`.\`contracts\` SET mikrotik_sync_error = ? WHERE id = ?`, [result.warning, contractId]);
+      const nas = await this.getNasForContract(providerSlug, contract);
+
+      if (nas?.type === 'radius_nas') {
+        const result = await this.applyRadius(providerSlug, contract, async (radiusNas, radiusSecret) => {
+          await this.radiusService.setRadiusSuspendedState(
+            providerSlug,
+            contract.pppoe_username,
+            true,
+          );
+          const activeSession = await this.radiusService.getActiveSessionForDisconnect(
+            providerSlug,
+            contract.pppoe_username,
+            radiusNas.host,
+          );
+          const coaHost = String(radiusNas.radius_incoming_host || radiusNas.host || '').trim();
+          await this.radiusService.sendDisconnectRequest(
+            coaHost,
+            radiusSecret,
+            contract.pppoe_username,
+            providerSlug,
+            {
+              acctSessionId: activeSession?.acctsessionid,
+              nasIpAddress: activeSession?.nasipaddress || radiusNas.host,
+            },
+          );
+        });
+        if (!result.applied) {
+          mikrotikWarning = result.warning;
+          await this.dataSource.query(`UPDATE \`${schema}\`.\`contracts\` SET mikrotik_sync_error = ? WHERE id = ?`, [result.warning, contractId]);
+        } else {
+          await this.dataSource.query(`UPDATE \`${schema}\`.\`contracts\` SET mikrotik_sync_error = NULL WHERE id = ?`, [contractId]);
+        }
       } else {
-        await this.dataSource.query(`UPDATE \`${schema}\`.\`contracts\` SET mikrotik_sync_error = NULL WHERE id = ?`, [contractId]);
-        try {
-          const nas = await this.getNasForContract(providerSlug, contract);
-          if (nas?.password_encrypted) {
-            const password = this.decryptPassword(nas.password_encrypted);
-            await this.pppoeService.recordSuspensionSession(
-              providerSlug,
-              contractId,
-              contract.pppoe_username,
-              { id: nas.id, host: nas.host, port: nas.port, username: nas.username, connection_type: nas.connection_type, vpn_tunnel_ip: nas.vpn_tunnel_ip },
-              password,
-            );
+        const result = await this.applyMikrotik(providerSlug, contract, async (mkNas, password) => {
+          const vpnOpts = mikrotikVpnOptionsFromNas(mkNas);
+          await this.mikrotikService.ensureSuspensionSetup(mkNas.host, mkNas.port, mkNas.username, password, vpnOpts);
+          await this.mikrotikService.changePppoeProfile(
+            mkNas.host,
+            mkNas.port,
+            mkNas.username,
+            password,
+            contract.pppoe_username,
+            MIKROTIK_SUSPENDED_PROFILE,
+            undefined,
+            vpnOpts,
+          );
+          await this.mikrotikService.terminateSession(
+            mkNas.host,
+            mkNas.port,
+            mkNas.username,
+            password,
+            contract.pppoe_username,
+            vpnOpts,
+          );
+        });
+        if (!result.applied) {
+          mikrotikWarning = result.warning;
+          await this.dataSource.query(`UPDATE \`${schema}\`.\`contracts\` SET mikrotik_sync_error = ? WHERE id = ?`, [result.warning, contractId]);
+        } else {
+          await this.dataSource.query(`UPDATE \`${schema}\`.\`contracts\` SET mikrotik_sync_error = NULL WHERE id = ?`, [contractId]);
+          try {
+            const mkNas = await this.getNasForContract(providerSlug, contract);
+            if (mkNas?.password_encrypted) {
+              const password = this.decryptPassword(mkNas.password_encrypted);
+              await this.pppoeService.recordSuspensionSession(
+                providerSlug,
+                contractId,
+                contract.pppoe_username,
+                { id: mkNas.id, host: mkNas.host, port: mkNas.port, username: mkNas.username, connection_type: mkNas.connection_type, vpn_tunnel_ip: mkNas.vpn_tunnel_ip },
+                password,
+              );
+            }
+          } catch (logErr: any) {
+            console.error('[Suspensão] Erro ao registrar log PPPoE:', logErr.message);
           }
-        } catch (logErr: any) {
-          console.error('[Suspensão] Erro ao registrar log PPPoE:', logErr.message);
         }
       }
     } catch (e: any) {
@@ -776,28 +881,68 @@ export class ContractsService {
 
     let mikrotikWarning: string | undefined;
     try {
-      const { profile, rateLimit } = await this.getPlanMikrotikInfo(providerSlug, contract.service_plan_id);
-      const result = await this.applyMikrotik(providerSlug, contract, async (nas, password) => {
-        await this.mikrotikService.reactivatePppoeSecret(
-          nas.host,
-          nas.port,
-          nas.username,
-          password,
-          contract.pppoe_username,
-          profile,
-          rateLimit,
-          mikrotikVpnOptionsFromNas(nas),
+      const nas = await this.getNasForContract(providerSlug, contract);
+
+      if (nas?.type === 'radius_nas') {
+        const { downloadMbps, uploadMbps } = await this.getPlanBandwidth(
+          providerSlug,
+          contract.service_plan_id,
         );
-      });
-      if (!result.applied) {
-        mikrotikWarning = result.warning;
-        await this.dataSource.query(`UPDATE \`${schema}\`.\`contracts\` SET mikrotik_sync_error = ? WHERE id = ?`, [result.warning, contractId]);
+        const result = await this.applyRadius(providerSlug, contract, async (radiusNas, radiusSecret) => {
+          await this.radiusService.setRadiusSuspendedState(
+            providerSlug,
+            contract.pppoe_username,
+            false,
+            downloadMbps,
+            uploadMbps,
+          );
+          const activeSession = await this.radiusService.getActiveSessionForDisconnect(
+            providerSlug,
+            contract.pppoe_username,
+            radiusNas.host,
+          );
+          const coaHost = String(radiusNas.radius_incoming_host || radiusNas.host || '').trim();
+          await this.radiusService.sendDisconnectRequest(
+            coaHost,
+            radiusSecret,
+            contract.pppoe_username,
+            providerSlug,
+            {
+              acctSessionId: activeSession?.acctsessionid,
+              nasIpAddress: activeSession?.nasipaddress || radiusNas.host,
+            },
+          );
+        });
+        if (!result.applied) {
+          mikrotikWarning = result.warning;
+          await this.dataSource.query(`UPDATE \`${schema}\`.\`contracts\` SET mikrotik_sync_error = ? WHERE id = ?`, [result.warning, contractId]);
+        } else {
+          await this.dataSource.query(`UPDATE \`${schema}\`.\`contracts\` SET mikrotik_sync_error = NULL WHERE id = ?`, [contractId]);
+        }
       } else {
-        await this.dataSource.query(`UPDATE \`${schema}\`.\`contracts\` SET mikrotik_sync_error = NULL WHERE id = ?`, [contractId]);
-        try {
-          await this.pppoeService.recordReactivationSession(providerSlug, contractId);
-        } catch (logErr: any) {
-          console.error('[Reativação] Erro ao registrar log PPPoE:', logErr.message);
+        const { profile, rateLimit } = await this.getPlanMikrotikInfo(providerSlug, contract.service_plan_id);
+        const result = await this.applyMikrotik(providerSlug, contract, async (mkNas, password) => {
+          await this.mikrotikService.reactivatePppoeSecret(
+            mkNas.host,
+            mkNas.port,
+            mkNas.username,
+            password,
+            contract.pppoe_username,
+            profile,
+            rateLimit,
+            mikrotikVpnOptionsFromNas(mkNas),
+          );
+        });
+        if (!result.applied) {
+          mikrotikWarning = result.warning;
+          await this.dataSource.query(`UPDATE \`${schema}\`.\`contracts\` SET mikrotik_sync_error = ? WHERE id = ?`, [result.warning, contractId]);
+        } else {
+          await this.dataSource.query(`UPDATE \`${schema}\`.\`contracts\` SET mikrotik_sync_error = NULL WHERE id = ?`, [contractId]);
+          try {
+            await this.pppoeService.recordReactivationSession(providerSlug, contractId);
+          } catch (logErr: any) {
+            console.error('[Reativação] Erro ao registrar log PPPoE:', logErr.message);
+          }
         }
       }
     } catch (e: any) {
@@ -944,6 +1089,53 @@ export class ContractsService {
         throw new BadRequestException('Contrato sem login ou senha PPPoE configurados');
       }
 
+      const nas = await this.getNasForContract(providerSlug, contract);
+
+      if (nas?.type === 'radius_nas') {
+        const { downloadMbps, uploadMbps } = await this.getPlanBandwidth(
+          providerSlug,
+          contract.service_plan_id,
+        );
+        const result = await this.applyRadius(providerSlug, contract, async (radiusNas, radiusSecret) => {
+          await this.radiusService.updateRadiusBandwidth(
+            providerSlug,
+            contract.pppoe_username,
+            downloadMbps,
+            uploadMbps,
+          );
+          const activeSession = await this.radiusService.getActiveSessionForDisconnect(
+            providerSlug,
+            contract.pppoe_username,
+            radiusNas.host,
+          );
+          const coaHost = String(radiusNas.radius_incoming_host || radiusNas.host || '').trim();
+          await this.radiusService.sendDisconnectRequest(
+            coaHost,
+            radiusSecret,
+            contract.pppoe_username,
+            providerSlug,
+            {
+              acctSessionId: activeSession?.acctsessionid,
+              nasIpAddress: activeSession?.nasipaddress || radiusNas.host,
+            },
+          );
+        });
+
+        if (!result.applied) {
+          await this.dataSource.query(
+            `UPDATE \`${schema}\`.\`contracts\` SET mikrotik_sync_error = ? WHERE id = ?`,
+            [result.warning, id],
+          );
+          return { message: result.warning, synced: false };
+        }
+
+        await this.dataSource.query(
+          `UPDATE \`${schema}\`.\`contracts\` SET mikrotik_synced = 1, mikrotik_sync_error = NULL WHERE id = ?`,
+          [id],
+        );
+        return { message: 'RADIUS sincronizado com sucesso', synced: true };
+      }
+
       const result = await this.syncPppoeSecretForContract(providerSlug, contract, {
         enable: contract.status === 'active',
       });
@@ -969,7 +1161,7 @@ export class ContractsService {
     }
   }
 
-  /** inactive → active: cria/habilita secret PPPoE no Mikrotik. */
+  /** inactive → active: cria/habilita secret PPPoE no Mikrotik (ou credencial RADIUS). */
   private async activateFromInactive(
     providerSlug: string,
     id: number,
@@ -981,37 +1173,72 @@ export class ContractsService {
 
     if (contract.pppoe_username?.trim() && contract.pppoe_password) {
       try {
-        const result = await this.syncPppoeSecretForContract(
-          providerSlug,
-          { ...contract, id },
-          { enable: true },
-        );
-        if (!result.applied) {
-          mikrotikWarning = result.warning;
-          await this.dataSource.query(
-            `UPDATE \`${schema}\`.\`contracts\` SET mikrotik_sync_error = ?, mikrotik_synced = 0 WHERE id = ?`,
-            [result.warning, id],
+        const nas = await this.getNasForContract(providerSlug, { ...contract, id });
+
+        if (nas?.type === 'radius_nas') {
+          const { downloadMbps, uploadMbps } = await this.getPlanBandwidth(
+            providerSlug,
+            contract.service_plan_id,
           );
-        } else {
-          await this.dataSource.query(
-            `UPDATE \`${schema}\`.\`contracts\` SET mikrotik_synced = 1, mikrotik_sync_error = NULL WHERE id = ?`,
-            [id],
-          );
-          try {
-            const nas = await this.getNasForContract(providerSlug, { ...contract, id });
-            if (nas?.password_encrypted) {
-              const password = this.decryptPassword(nas.password_encrypted);
-              await this.mikrotikService.terminateSession(
+          const result = await this.applyRadius(
+            providerSlug,
+            { ...contract, id },
+            async (_radiusNas, _radiusSecret) => {
+              await this.radiusService.syncRadiusCredential(
+                providerSlug,
                 nas.host,
-                nas.port,
-                nas.username,
-                password,
                 contract.pppoe_username,
-                mikrotikVpnOptionsFromNas(nas),
+                contract.pppoe_password,
+                downloadMbps,
+                uploadMbps,
               );
+            },
+          );
+          if (!result.applied) {
+            mikrotikWarning = result.warning;
+            await this.dataSource.query(
+              `UPDATE \`${schema}\`.\`contracts\` SET mikrotik_sync_error = ?, mikrotik_synced = 0 WHERE id = ?`,
+              [result.warning, id],
+            );
+          } else {
+            await this.dataSource.query(
+              `UPDATE \`${schema}\`.\`contracts\` SET mikrotik_synced = 1, mikrotik_sync_error = NULL WHERE id = ?`,
+              [id],
+            );
+          }
+        } else {
+          const result = await this.syncPppoeSecretForContract(
+            providerSlug,
+            { ...contract, id },
+            { enable: true },
+          );
+          if (!result.applied) {
+            mikrotikWarning = result.warning;
+            await this.dataSource.query(
+              `UPDATE \`${schema}\`.\`contracts\` SET mikrotik_sync_error = ?, mikrotik_synced = 0 WHERE id = ?`,
+              [result.warning, id],
+            );
+          } else {
+            await this.dataSource.query(
+              `UPDATE \`${schema}\`.\`contracts\` SET mikrotik_synced = 1, mikrotik_sync_error = NULL WHERE id = ?`,
+              [id],
+            );
+            try {
+              const mkNas = await this.getNasForContract(providerSlug, { ...contract, id });
+              if (mkNas?.password_encrypted) {
+                const password = this.decryptPassword(mkNas.password_encrypted);
+                await this.mikrotikService.terminateSession(
+                  mkNas.host,
+                  mkNas.port,
+                  mkNas.username,
+                  password,
+                  contract.pppoe_username,
+                  mikrotikVpnOptionsFromNas(mkNas),
+                );
+              }
+            } catch (termErr: any) {
+              console.error(`[Ativacao] Erro ao derrubar sessao PPPoE: ${termErr.message}`);
             }
-          } catch (termErr: any) {
-            console.error(`[Ativacao] Erro ao derrubar sessao PPPoE: ${termErr.message}`);
           }
         }
       } catch (e: any) {
@@ -1022,7 +1249,7 @@ export class ContractsService {
         );
       }
     } else if (contract.pppoe_username?.trim()) {
-      mikrotikWarning = 'Contrato sem senha PPPoE — Mikrotik nao sincronizado';
+      mikrotikWarning = 'Contrato sem senha PPPoE — Mikrotik/RADIUS nao sincronizado';
       await this.dataSource.query(
         `UPDATE \`${schema}\`.\`contracts\` SET mikrotik_sync_error = ? WHERE id = ?`,
         [mikrotikWarning, id],
@@ -1473,32 +1700,55 @@ export class ContractsService {
       );
 
       let mikrotikWarning: string | undefined;
-      // Idempotente: sempre tenta remover secret/derrubar sessao ao cancelar
+      // Idempotente: sempre tenta remover secret/credencial ao cancelar
       // (cobre contratos cancelados antes desta correcao).
       if (contract.pppoe_username?.trim()) {
         try {
-          const result = await this.applyMikrotik(providerSlug, contract, async (nas, password) => {
-            const vpnOpts = mikrotikVpnOptionsFromNas(nas);
-            await this.mikrotikService.removePppoeSecret(
-              nas.host,
-              nas.port,
-              nas.username,
-              password,
-              contract.pppoe_username,
-              vpnOpts,
-            );
-          });
-          if (!result.applied) {
-            mikrotikWarning = result.warning;
-            await this.dataSource.query(
-              `UPDATE \`${schema}\`.\`contracts\` SET mikrotik_synced = 0, mikrotik_sync_error = ? WHERE id = ?`,
-              [result.warning, id],
-            );
+          const nas = await this.getNasForContract(providerSlug, contract);
+
+          if (nas?.type === 'radius_nas') {
+            const result = await this.applyRadius(providerSlug, contract, async () => {
+              await this.radiusService.removeRadiusCredential(
+                providerSlug,
+                contract.pppoe_username,
+              );
+            });
+            if (!result.applied) {
+              mikrotikWarning = result.warning;
+              await this.dataSource.query(
+                `UPDATE \`${schema}\`.\`contracts\` SET mikrotik_synced = 0, mikrotik_sync_error = ? WHERE id = ?`,
+                [result.warning, id],
+              );
+            } else {
+              await this.dataSource.query(
+                `UPDATE \`${schema}\`.\`contracts\` SET mikrotik_synced = 0, mikrotik_sync_error = NULL WHERE id = ?`,
+                [id],
+              );
+            }
           } else {
-            await this.dataSource.query(
-              `UPDATE \`${schema}\`.\`contracts\` SET mikrotik_synced = 0, mikrotik_sync_error = NULL WHERE id = ?`,
-              [id],
-            );
+            const result = await this.applyMikrotik(providerSlug, contract, async (mkNas, password) => {
+              const vpnOpts = mikrotikVpnOptionsFromNas(mkNas);
+              await this.mikrotikService.removePppoeSecret(
+                mkNas.host,
+                mkNas.port,
+                mkNas.username,
+                password,
+                contract.pppoe_username,
+                vpnOpts,
+              );
+            });
+            if (!result.applied) {
+              mikrotikWarning = result.warning;
+              await this.dataSource.query(
+                `UPDATE \`${schema}\`.\`contracts\` SET mikrotik_synced = 0, mikrotik_sync_error = ? WHERE id = ?`,
+                [result.warning, id],
+              );
+            } else {
+              await this.dataSource.query(
+                `UPDATE \`${schema}\`.\`contracts\` SET mikrotik_synced = 0, mikrotik_sync_error = NULL WHERE id = ?`,
+                [id],
+              );
+            }
           }
         } catch (e: any) {
           mikrotikWarning = e.message;
@@ -1781,56 +2031,121 @@ export class ContractsService {
     );
 
     let mikrotikUpdated = false;
+    let radiusUpdated = false;
     let mikrotikWarning: string | undefined;
 
     if (contract.pppoe_username?.trim()) {
-      try {
-        const { profile, rateLimit } = await this.getPlanMikrotikInfo(providerSlug, newPlanId);
-        const result = await this.applyMikrotik(providerSlug, contract, async (nas, password) => {
-          const vpnOpts = mikrotikVpnOptionsFromNas(nas);
-          await this.mikrotikService.changePppoeProfile(
-            nas.host,
-            nas.port,
-            nas.username,
-            password,
-            contract.pppoe_username,
-            profile,
-            rateLimit,
-            vpnOpts,
-          );
-          await this.mikrotikService.terminateSession(
-            nas.host,
-            nas.port,
-            nas.username,
-            password,
-            contract.pppoe_username,
-            vpnOpts,
-          );
-        });
+      const nas = await this.getNasForContract(providerSlug, contract);
 
-        if (result.applied) {
-          mikrotikUpdated = true;
-          await this.dataSource.query(
-            `UPDATE \`${schema}\`.contracts SET mikrotik_sync_error = NULL WHERE id = ?`,
-            [contractId],
+      if (nas?.type === 'radius_nas') {
+        try {
+          const { downloadMbps, uploadMbps } = await this.getPlanBandwidth(
+            providerSlug,
+            newPlan.id,
           );
-        } else {
-          mikrotikWarning = result.warning;
+          const result = await this.applyRadius(
+            providerSlug,
+            contract,
+            async (radiusNas, radiusSecret) => {
+              await this.radiusService.updateRadiusBandwidth(
+                providerSlug,
+                contract.pppoe_username,
+                downloadMbps,
+                uploadMbps,
+              );
+              const activeSession = await this.radiusService.getActiveSessionForDisconnect(
+                providerSlug,
+                contract.pppoe_username,
+                radiusNas.host,
+              );
+              const coaHost = String(radiusNas.radius_incoming_host || radiusNas.host || '').trim();
+              await this.radiusService.sendDisconnectRequest(
+                coaHost,
+                radiusSecret,
+                contract.pppoe_username,
+                providerSlug,
+                {
+                  acctSessionId: activeSession?.acctsessionid,
+                  nasIpAddress: activeSession?.nasipaddress || radiusNas.host,
+                },
+              );
+            },
+          );
+
+          if (result.applied) {
+            radiusUpdated = true;
+            await this.dataSource.query(
+              `UPDATE \`${schema}\`.contracts SET mikrotik_sync_error = NULL WHERE id = ?`,
+              [contractId],
+            );
+          } else {
+            mikrotikWarning = result.warning;
+            await this.dataSource.query(
+              `UPDATE \`${schema}\`.contracts SET mikrotik_sync_error = ? WHERE id = ?`,
+              [result.warning, contractId],
+            );
+          }
+        } catch (err: any) {
+          mikrotikWarning = err?.message || 'Erro ao sincronizar RADIUS na troca de plano';
+          console.error(`[changePlan] Erro ao sincronizar RADIUS: ${mikrotikWarning}`);
           await this.dataSource.query(
             `UPDATE \`${schema}\`.contracts SET mikrotik_sync_error = ? WHERE id = ?`,
-            [result.warning, contractId],
+            [mikrotikWarning, contractId],
           );
         }
-      } catch (err: any) {
-        mikrotikWarning = err.message;
-        await this.dataSource.query(
-          `UPDATE \`${schema}\`.contracts SET mikrotik_sync_error = ? WHERE id = ?`,
-          [err.message, contractId],
-        );
+      } else {
+        try {
+          const { profile, rateLimit } = await this.getPlanMikrotikInfo(providerSlug, newPlanId);
+          const result = await this.applyMikrotik(providerSlug, contract, async (mkNas, password) => {
+            const vpnOpts = mikrotikVpnOptionsFromNas(mkNas);
+            await this.mikrotikService.changePppoeProfile(
+              mkNas.host,
+              mkNas.port,
+              mkNas.username,
+              password,
+              contract.pppoe_username,
+              profile,
+              rateLimit,
+              vpnOpts,
+            );
+            await this.mikrotikService.terminateSession(
+              mkNas.host,
+              mkNas.port,
+              mkNas.username,
+              password,
+              contract.pppoe_username,
+              vpnOpts,
+            );
+          });
+
+          if (result.applied) {
+            mikrotikUpdated = true;
+            await this.dataSource.query(
+              `UPDATE \`${schema}\`.contracts SET mikrotik_sync_error = NULL WHERE id = ?`,
+              [contractId],
+            );
+          } else {
+            mikrotikWarning = result.warning;
+            await this.dataSource.query(
+              `UPDATE \`${schema}\`.contracts SET mikrotik_sync_error = ? WHERE id = ?`,
+              [result.warning, contractId],
+            );
+          }
+        } catch (err: any) {
+          mikrotikWarning = err.message;
+          await this.dataSource.query(
+            `UPDATE \`${schema}\`.contracts SET mikrotik_sync_error = ? WHERE id = ?`,
+            [err.message, contractId],
+          );
+        }
       }
     }
 
     const { profile: newProfile } = await this.getPlanMikrotikInfo(providerSlug, newPlanId);
+    const { downloadMbps: newDown, uploadMbps: newUp } = await this.getPlanBandwidth(
+      providerSlug,
+      newPlanId,
+    );
 
     const actionParts = [
       `Plano alterado de "${currentPlanName}" para "${newPlan.name}"`,
@@ -1839,9 +2154,11 @@ export class ContractsService {
         : pendingInvoices.length > 0
           ? 'Faturas existentes mantidas'
           : null,
-      mikrotikUpdated
-        ? `Profile PPPoE atualizado para "${newProfile}" no Mikrotik`
-        : mikrotikWarning || 'Mikrotik nao atualizado (offline ou sem NAS)',
+      radiusUpdated
+        ? `Banda RADIUS atualizada para ${newDown}/${newUp} Mbps (Disconnect enviado)`
+        : mikrotikUpdated
+          ? `Profile PPPoE atualizado para "${newProfile}" no Mikrotik`
+          : mikrotikWarning || 'Mikrotik/RADIUS nao atualizado (offline ou sem NAS)',
     ].filter(Boolean);
 
     await this.activityLogsService.log(providerSlug, {
@@ -1857,13 +2174,14 @@ export class ContractsService {
 
     return {
       message: mikrotikWarning
-        ? 'Plano alterado no sistema, mas houve problema no Mikrotik'
+        ? 'Plano alterado no sistema, mas houve problema no Mikrotik/RADIUS'
         : 'Plano alterado com sucesso',
       new_plan: newPlan.name,
       previous_plan: currentPlanName,
       invoices_cancelled: cancelPendingInvoices ? pendingInvoices.length : 0,
       invoices_generated: newInvoiceIds.length,
       mikrotik_updated: mikrotikUpdated,
+      radius_updated: radiusUpdated,
       mikrotik_warning: mikrotikWarning,
     };
   }

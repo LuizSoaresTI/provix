@@ -1,11 +1,19 @@
-import { IsString, IsEnum, IsOptional, IsNumber, MinLength } from 'class-validator';
-import { Type } from 'class-transformer';
+import { IsString, IsEnum, IsOptional, IsNumber, IsBoolean, MinLength } from 'class-validator';
+import { Type, Transform } from 'class-transformer';
 
 export class CreateNasDto {
   @IsOptional() @IsString() popId?: string;
   @IsString() @MinLength(2) name: string;
-  @IsEnum(['mikrotik_api', 'mikrotik_radius', 'huawei', 'cisco', 'juniper']) type: string;
+  @IsEnum(['mikrotik_api', 'mikrotik_radius', 'huawei', 'cisco', 'juniper', 'radius_nas']) type: string;
   @IsString() host: string;
+  @IsOptional() @IsString() radiusIncomingHost?: string;
+  @IsOptional()
+  @Transform(({ value }) => {
+    if (value === undefined || value === null || value === '') return undefined;
+    return value === true || value === 1 || value === '1' || value === 'true';
+  })
+  @IsBoolean()
+  radiusMacCheck?: boolean;
   @IsOptional() @IsNumber() @Type(() => Number) port?: number;
   @IsOptional() @IsString() username?: string;
   @IsOptional() @IsString() password?: string;
