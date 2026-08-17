@@ -629,6 +629,16 @@ export class PppoeService {
       return { synced: 0, message: 'Sem login PPPoE' };
     }
 
+    const nasAny = await this.getNasForContractAnyType(slug, contract);
+    if (nasAny?.type === 'radius_nas') {
+      return {
+        synced: 0,
+        synced_ok: false,
+        message:
+          'RADIUS accounting e em tempo real (radacct) — nao precisa sincronizar',
+      };
+    }
+
     const nas = await this.getNasForContract(slug, contract);
     if (!nas?.password_encrypted) {
       return { synced: 0, message: 'NAS não configurado' };
@@ -1020,7 +1030,66 @@ export class PppoeService {
   }
 
   async getSessionHistory(slug: string, contractId: number | string, limit = 50) {
-    await this.getContract(slug, contractId);
+    const contract = await this.getContract(slug, contractId);
+    const nas = await this.getNasForContractAnyType(slug, contract);
+
+    if (nas?.type === 'radius_nas') {
+      if (!contract.pppoe_username) return [];
+      const rows = await this.radiusService.getRadiusSessionHistory(
+        slug,
+        contract.pppoe_username,
+        limit,
+      );
+      const now = Date.now();
+      return (rows || []).map((row: any) => {
+        const connectedAt = row.acctstarttime ? new Date(row.acctstarttime) : null;
+        const disconnectedAt = row.acctstoptime ? new Date(row.acctstoptime) : null;
+        const isActive = !row.acctstoptime;
+        let durationSeconds = Number(row.acctsessiontime || 0);
+        if (isActive && connectedAt) {
+          durationSeconds = Math.max(
+            0,
+            Math.floor((now - connectedAt.getTime()) / 1000),
+          );
+        } else if (!durationSeconds && connectedAt && disconnectedAt) {
+          durationSeconds = Math.max(
+            0,
+            Math.floor((disconnectedAt.getTime() - connectedAt.getTime()) / 1000),
+          );
+        }
+        // Output = download (bytes_in UI); Input = upload (bytes_out UI)
+        const bytesIn = Number(row.acctoutputoctets || 0);
+        const bytesOut = Number(row.acctinputoctets || 0);
+        return {
+          id: row.radacctid,
+          ip_address: row.framedipaddress || null,
+          ipv6_prefix: row.framedipv6prefix || null,
+          ipv6_pd: row.delegatedipv6prefix || null,
+          interface: row.callingstationid || null,
+          service: null,
+          profile: null,
+          connected_at: row.acctstarttime || null,
+          disconnected_at: row.acctstoptime || null,
+          duration_seconds: durationSeconds || null,
+          bytes_in: bytesIn,
+          bytes_out: bytesOut,
+          disconnect_reason: row.acctterminatecause || null,
+          is_active: isActive,
+          duration_formatted: isActive
+            ? 'Ativa'
+            : this.formatDuration(durationSeconds),
+          disconnect_display: disconnectedAt
+            ? disconnectedAt.toLocaleString('pt-BR')
+            : 'Ativa',
+          bytes_in_formatted: this.formatBytes(bytesIn),
+          bytes_out_formatted: this.formatBytes(bytesOut),
+          source: 'radacct',
+          nas_name: nas.name || null,
+          nas_type: 'radius_nas',
+        };
+      });
+    }
+
     const sessions = await this.dataSource.query(
       `SELECT id, ip_address, ipv6_prefix, ipv6_pd, interface, service, profile, connected_at, disconnected_at,
               duration_seconds, bytes_in, bytes_out, disconnect_reason

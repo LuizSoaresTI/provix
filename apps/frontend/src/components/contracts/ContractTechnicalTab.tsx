@@ -207,8 +207,11 @@ export default function ContractTechnicalTab({
   }, [subTab, loadSession]);
 
   useEffect(() => {
-    if (subTab === 'logs') loadHistory();
-  }, [subTab, loadHistory]);
+    if (subTab !== 'logs') return;
+    // Precisa de nas_type / nas_name para UI do historico (Sincronizar vs Atualizar)
+    loadSession();
+    loadHistory();
+  }, [subTab, loadSession, loadHistory]);
 
   useEffect(() => {
     if (subTab !== 'conexao') return;
@@ -227,6 +230,13 @@ export default function ContractTechnicalTab({
       setSyncing(false);
     }
   };
+
+  const handleRefreshHistory = async () => {
+    await loadHistory(historyLimit);
+  };
+
+  const isRadiusNas = session?.nas_type === 'radius_nas';
+  const historyNasName = session?.nas_name || null;
 
   const openRadiusLogs = async () => {
     setShowRadiusLogsModal(true);
@@ -449,22 +459,38 @@ export default function ContractTechnicalTab({
         <div className="provix-card text-sm">
           <div className="flex items-center justify-between mb-4">
             <h3 className="font-medium">Histórico de conexões</h3>
-            <button
-              type="button"
-              onClick={handleSync}
-              disabled={syncing || loadingHistory}
-              className="btn-neutral disabled:opacity-50"
-            >
-              <RefreshCw size={14} className={syncing ? 'animate-spin' : ''} />
-              Sincronizar
-            </button>
+            {isRadiusNas ? (
+              <button
+                type="button"
+                onClick={handleRefreshHistory}
+                disabled={loadingHistory}
+                className="btn-neutral disabled:opacity-50"
+              >
+                <RefreshCw size={14} className={loadingHistory ? 'animate-spin' : ''} />
+                Atualizar
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleSync}
+                disabled={syncing || loadingHistory}
+                className="btn-neutral disabled:opacity-50"
+              >
+                <RefreshCw size={14} className={syncing ? 'animate-spin' : ''} />
+                Sincronizar
+              </button>
+            )}
           </div>
 
           {loadingHistory ? (
             <div className="flex justify-center py-8"><Loader2 className="animate-spin text-gray-400" /></div>
           ) : history.length === 0 ? (
             <p className="text-gray-500 text-center py-6">
-              Nenhuma sessão registrada. Suspenda/reative o contrato ou sincronize logs do Mikrotik.
+              {historyNasName
+                ? `Nenhuma sessão registrada para o NAS ${historyNasName}.`
+                : isRadiusNas
+                  ? 'Nenhuma sessão RADIUS registrada ainda.'
+                  : 'Nenhuma sessão registrada. Suspenda/reative o contrato ou sincronize logs do Mikrotik.'}
             </p>
           ) : (
             <>

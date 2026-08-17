@@ -190,6 +190,39 @@ export class RadiusService {
     return rows;
   }
 
+  /**
+   * Historico de sessoes RADIUS (radacct) — mesmo papel de pppoe_sessions no Mikrotik.
+   * Contadores: Input = upload do cliente; Output = download (convencao NAS/UI Provix).
+   */
+  async getRadiusSessionHistory(
+    providerSlug: string,
+    pppoeUsername: string,
+    limit = 50,
+  ) {
+    const username = buildRadiusUsername(pppoeUsername, providerSlug);
+    const safeLimit = Math.min(Math.max(1, Number(limit) || 50), 500);
+    return this.dataSource.query(
+      `SELECT
+         radacctid,
+         acctstarttime,
+         acctstoptime,
+         acctsessiontime,
+         framedipaddress,
+         framedipv6prefix,
+         delegatedipv6prefix,
+         acctinputoctets,
+         acctoutputoctets,
+         acctterminatecause,
+         callingstationid
+       FROM \`${this.RADIUS_SCHEMA}\`.\`radacct\`
+       WHERE username = ?
+         AND (provider_slug = ? OR provider_slug IS NULL OR provider_slug = '')
+       ORDER BY acctstarttime DESC
+       LIMIT ${safeLimit}`,
+      [username, providerSlug],
+    );
+  }
+
   async getBoundMac(
     providerSlug: string,
     pppoeUsername: string,
