@@ -441,8 +441,8 @@ export class NasService {
   }
 
   /**
-   * Status real radius_nas: ping ICMP + porta CoA 3799 (Disconnect de teste).
-   * Destino: radius_incoming_host || host (mesmo padrao do CoA operacional).
+   * Status real radius_nas: ping + sessoes/accounting no FreeRADIUS (radacct).
+   * Nao usa CoA/3799 (caminho inverso no CGNAT).
    */
   async getRadiusNasStatus(
     providerSlug: string,
@@ -454,19 +454,50 @@ export class NasService {
     if (nas.type !== 'radius_nas') {
       throw new BadRequestException('Status RADIUS disponivel apenas para NAS radius_nas');
     }
-    if (!nas.radius_secret) {
-      throw new BadRequestException('NAS sem radius_secret configurado');
+
+    const host = String(nas.host || '').trim();
+    const incoming = String(nas.radius_incoming_host || '').trim();
+    const pingHosts = [incoming, host].filter(Boolean);
+    const nasIpCandidates = [host, incoming].filter(Boolean);
+
+    const contractRows = await this.dataSource.query(
+      `SELECT pppoe_username FROM \`${schema}\`.\`contracts\`
+       WHERE nas_id = ?
+         AND pppoe_username IS NOT NULL
+         AND pppoe_username <> ''
+         AND status IN ('active', 'suspended')`,
+      [id],
+    );
+    const usernames = (contractRows || [])
+      .map((r: any) => String(r.pppoe_username || '').trim())
+      .filter(Boolean);
+
+    // IPs que o accounting realmente grava (podem diferir do host cadastrado no NAT)
+    if (usernames.length) {
+      const placeholders = usernames.map(() => '?').join(',');
+      const acctIps = await this.dataSource.query(
+        `SELECT DISTINCT nasipaddress FROM \`provix_radius\`.\`radacct\`
+         WHERE username IN (${placeholders})
+           AND nasipaddress IS NOT NULL
+           AND nasipaddress <> ''
+         ORDER BY radacctid DESC
+         LIMIT 20`,
+        usernames,
+      );
+      for (const row of acctIps || []) {
+        const ip = String(row.nasipaddress || '').trim();
+        if (ip && !nasIpCandidates.includes(ip)) nasIpCandidates.push(ip);
+      }
     }
 
-    let secret: string;
-    try {
-      secret = this.decryptPassword(nas.radius_secret);
-    } catch {
-      secret = String(nas.radius_secret);
-    }
+    const connectivity = await this.radiusService.checkNasViaFreeradiusSessions({
+      providerSlug,
+      pingHosts,
+      nasIpCandidates,
+      usernames,
+      recentMinutes: 30,
+    });
 
-    const host = String(nas.radius_incoming_host || nas.host || '').trim();
-    const connectivity = await this.radiusService.testNasConnectivity(host, secret);
     const status = connectivity.online ? 'online' : 'offline';
     await this.dataSource.query(
       `UPDATE \`${schema}\`.\`nas\` SET last_check_at = NOW(), last_check_status = ? WHERE id = ?`,
@@ -479,12 +510,12 @@ export class NasService {
       identity: nas.name,
       online: connectivity.online,
       ping: connectivity.ping,
-      coaPort: connectivity.coaPort,
+      activeSessions: connectivity.activeSessions,
+      recentAccounting: connectivity.recentAccounting,
       detail: connectivity.detail,
-      host,
-      rttMs: connectivity.rttMs,
-      coaCode: connectivity.coaCode,
+      host: connectivity.pingHost || incoming || host,
       last_check_status: status,
+      source: 'freeradius_radacct',
     };
   }
 

@@ -236,7 +236,7 @@ export default function NasListPage() {
                       <button
                         onClick={() => handleTest(nas)}
                         className="p-1 hover:bg-gray-100 dark:hover:bg-gray-700 rounded"
-                        title={nas.type === 'radius_nas' ? 'Testar ping + CoA' : 'Testar'}
+                        title={nas.type === 'radius_nas' ? 'Status via FreeRADIUS (sessoes)' : 'Testar'}
                       >
                         <Wifi size={14} />
                       </button>

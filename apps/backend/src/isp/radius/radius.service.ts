@@ -410,9 +410,114 @@ export class RadiusService {
   }
 
   /**
-   * Conectividade do NAS RADIUS: ICMP ping + Disconnect-Request de teste na CoA (3799).
-   * Qualquer resposta RADIUS (ACK ou NAK) conta como porta CoA viva.
+   * Status do NAS RADIUS via FreeRADIUS (radacct) + ping ICMP.
+   * Nao depende de CoA/3799 (caminho inverso no CGNAT costuma falhar mesmo com DNAT).
+   * Online = ping OK e ha sessao ativa ou accounting recente ligado a este NAS.
    */
+  async checkNasViaFreeradiusSessions(params: {
+    providerSlug: string;
+    pingHosts: string[];
+    nasIpCandidates: string[];
+    usernames: string[];
+    recentMinutes?: number;
+  }): Promise<{
+    online: boolean;
+    ping: boolean;
+    activeSessions: number;
+    recentAccounting: number;
+    detail: string;
+    pingHost?: string;
+  }> {
+    const recentMinutes = Math.min(
+      Math.max(1, Number(params.recentMinutes) || 30),
+      1440,
+    );
+    const result = {
+      online: false,
+      ping: false,
+      activeSessions: 0,
+      recentAccounting: 0,
+      detail: '',
+      pingHost: undefined as string | undefined,
+    };
+
+    const pingHosts = [...new Set(params.pingHosts.map((h) => String(h || '').trim()).filter(Boolean))];
+    for (const host of pingHosts) {
+      try {
+        await execFileAsync('ping', ['-c', '1', '-W', '2', host], { timeout: 5000 });
+        result.ping = true;
+        result.pingHost = host;
+        break;
+      } catch {
+        /* try next */
+      }
+    }
+    if (!result.ping && pingHosts.length) {
+      result.detail = 'Sem resposta de ping';
+    }
+
+    const nasIps = [...new Set(params.nasIpCandidates.map((h) => String(h || '').trim()).filter(Boolean))];
+    const usernames = [...new Set(params.usernames.map((u) => String(u || '').trim()).filter(Boolean))];
+    const s = this.RADIUS_SCHEMA;
+
+    if (!nasIps.length && !usernames.length) {
+      result.detail = result.detail || 'Sem IP/usuarios para consultar radacct';
+      return result;
+    }
+
+    const activeConds: string[] = [];
+    const activeParams: any[] = [];
+    if (nasIps.length) {
+      activeConds.push(`nasipaddress IN (${nasIps.map(() => '?').join(',')})`);
+      activeParams.push(...nasIps);
+    }
+    if (usernames.length) {
+      activeConds.push(`username IN (${usernames.map(() => '?').join(',')})`);
+      activeParams.push(...usernames);
+    }
+
+    const [activeRow] = await this.dataSource.query(
+      `SELECT COUNT(*) AS c FROM \`${s}\`.\`radacct\`
+       WHERE acctstoptime IS NULL
+         AND (provider_slug = ? OR provider_slug IS NULL OR provider_slug = '')
+         AND (${activeConds.join(' OR ')})`,
+      [params.providerSlug, ...activeParams],
+    );
+    result.activeSessions = Number(activeRow?.c || 0);
+
+    const [recentRow] = await this.dataSource.query(
+      `SELECT COUNT(*) AS c FROM \`${s}\`.\`radacct\`
+       WHERE (provider_slug = ? OR provider_slug IS NULL OR provider_slug = '')
+         AND (${activeConds.join(' OR ')})
+         AND COALESCE(acctupdatetime, acctstarttime) >= (UTC_TIMESTAMP() - INTERVAL ${recentMinutes} MINUTE)`,
+      [params.providerSlug, ...activeParams],
+    );
+    result.recentAccounting = Number(recentRow?.c || 0);
+
+    const radiusAlive = result.activeSessions > 0 || result.recentAccounting > 0;
+    result.online = result.ping && radiusAlive;
+
+    if (result.online) {
+      result.detail =
+        result.activeSessions > 0
+          ? `Online — ${result.activeSessions} sessao(oes) ativa(s) no FreeRADIUS`
+          : `Online — accounting recente no FreeRADIUS (<${recentMinutes} min)`;
+    } else if (result.ping && !radiusAlive) {
+      result.detail = `Ping OK, mas sem sessao/accounting recente no FreeRADIUS (<${recentMinutes} min)`;
+    } else if (!result.ping && radiusAlive) {
+      result.online = true;
+      result.detail =
+        result.activeSessions > 0
+          ? `Online via FreeRADIUS — ${result.activeSessions} sessao(oes) ativa(s) (ping falhou)`
+          : `Online via FreeRADIUS — accounting recente (ping falhou)`;
+    } else if (!result.detail) {
+      result.detail = 'Offline';
+    }
+
+    return result;
+  }
+
+  /** @deprecated Preferir checkNasViaFreeradiusSessions — CoA costuma falhar atras de CGNAT. */
   async testNasConnectivity(
     host: string,
     secret: string,
@@ -424,58 +529,18 @@ export class RadiusService {
     rttMs?: number;
     coaCode?: string;
   }> {
-    const result = {
-      online: false,
-      ping: false,
+    const via = await this.checkNasViaFreeradiusSessions({
+      providerSlug: '',
+      pingHosts: [host],
+      nasIpCandidates: [host],
+      usernames: [],
+    });
+    return {
+      online: via.online,
+      ping: via.ping,
       coaPort: false,
-      detail: '',
-      rttMs: undefined as number | undefined,
-      coaCode: undefined as string | undefined,
+      detail: via.detail,
     };
-    const target = String(host || '').trim();
-    const radSecret = String(secret || '').trim();
-    if (!target || !radSecret) {
-      result.detail = 'Host ou radius_secret ausente';
-      return result;
-    }
-
-    try {
-      await execFileAsync('ping', ['-c', '1', '-W', '2', target], {
-        timeout: 5000,
-      });
-      result.ping = true;
-    } catch {
-      result.detail = 'Sem resposta de ping';
-    }
-
-    try {
-      const coa = await this.sendDisconnectPacket(
-        target,
-        radSecret,
-        [['User-Name', '__connectivity_test__']],
-        4000,
-      );
-      result.coaPort = true;
-      result.rttMs = coa.rttMs;
-      result.coaCode = coa.code;
-    } catch {
-      if (!result.detail) {
-        result.detail = 'Sem resposta na porta CoA (3799)';
-      } else if (result.ping) {
-        result.detail = 'Ping OK, sem resposta na porta CoA (3799)';
-      }
-    }
-
-    result.online = result.ping && result.coaPort;
-    if (result.online) {
-      result.detail = `Online (CoA ${result.coaCode || 'ok'}${
-        result.rttMs != null ? `, ${result.rttMs}ms` : ''
-      })`;
-    } else if (!result.detail) {
-      result.detail = 'Offline';
-    }
-
-    return result;
   }
 
   /** Monta e envia Disconnect-Request — compartilhado por sendDisconnectRequest e testNasConnectivity. */
