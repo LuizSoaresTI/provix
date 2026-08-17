@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, ConflictException, BadRequestException } from '@nestjs/common';
+import { Injectable, NotFoundException, ConflictException, BadRequestException, Logger } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import * as crypto from 'crypto';
@@ -46,6 +46,8 @@ interface LogContext {
 
 @Injectable()
 export class ContractsService {
+  private readonly logger = new Logger(ContractsService.name);
+
   constructor(
     @InjectDataSource() private dataSource: DataSource,
     private serviceOrdersService: ServiceOrdersService,
@@ -1340,6 +1342,18 @@ export class ContractsService {
     if (!username) throw new BadRequestException('Contrato sem login PPPoE');
     if (!password) throw new BadRequestException('Informe a senha PPPoE');
 
+    const nas = await this.getNasForContract(providerSlug, contract);
+    let boundMac: string | null = null;
+    if (nas?.type === 'radius_nas' && oldUsername && oldUsername !== username) {
+      try {
+        boundMac = await this.radiusService.getBoundMac(providerSlug, oldUsername);
+      } catch (e: any) {
+        this.logger.error(
+          `RADIUS: falha ao ler MAC do login antigo '${oldUsername}' (contrato ${contractId}): ${e?.message || e}`,
+        );
+      }
+    }
+
     const schema = `provix_isp_${providerSlug}`;
     await this.dataSource.query(
       `UPDATE \`${schema}\`.\`contracts\` SET pppoe_username = ?, pppoe_password = ?, updated_at = NOW() WHERE id = ?`,
@@ -1347,17 +1361,33 @@ export class ContractsService {
     );
 
     let mikrotikWarning: string | undefined;
-    if (oldUsername) {
-      const result = await this.applyMikrotik(providerSlug, { ...contract, id: contractId }, async (nas, nasPass) => {
+    if (nas?.type === 'radius_nas') {
+      try {
+        await this.radiusService.renameRadiusUsername(
+          providerSlug,
+          oldUsername || username,
+          username,
+          password,
+          boundMac,
+        );
+      } catch (e: any) {
+        this.logger.error(
+          `RADIUS SYNC FALHOU ao alterar login contrato=${contractId} ` +
+            `'${oldUsername}' -> '${username}' (MAC=${boundMac || 'nenhum'}): ${e?.message || e}`,
+        );
+        mikrotikWarning = e?.message || 'Erro ao sincronizar RADIUS';
+      }
+    } else if (oldUsername) {
+      const result = await this.applyMikrotik(providerSlug, { ...contract, id: contractId }, async (mkNas, nasPass) => {
         await this.mikrotikService.updatePppoeCredentials(
-          nas.host,
-          nas.port,
-          nas.username,
+          mkNas.host,
+          mkNas.port,
+          mkNas.username,
           nasPass,
           oldUsername,
           username,
           password,
-          mikrotikVpnOptionsFromNas(nas),
+          mikrotikVpnOptionsFromNas(mkNas),
         );
       });
       if (!result.applied) {

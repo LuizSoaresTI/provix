@@ -179,6 +179,129 @@ export class RadiusService {
   }
 
   /**
+   * Migra radcheck/radreply (incl. Calling-Station-Id) do login antigo para o novo.
+   * Prefere UPDATE da coluna username (UNIQUE(username, attribute) — v049).
+   * Se o username nao mudou, apenas atualiza Cleartext-Password.
+   */
+  async renameRadiusUsername(
+    providerSlug: string,
+    oldPppoeUsername: string,
+    newPppoeUsername: string,
+    newPassword?: string,
+    boundMac?: string | null,
+  ): Promise<void> {
+    const oldUser = buildRadiusUsername(oldPppoeUsername, providerSlug);
+    const newUser = buildRadiusUsername(newPppoeUsername, providerSlug);
+    const s = this.RADIUS_SCHEMA;
+
+    if (!oldUser || !newUser) {
+      throw new Error('RADIUS rename: username antigo ou novo vazio');
+    }
+
+    const capturedMac =
+      boundMac || (await this.getBoundMac(providerSlug, oldPppoeUsername));
+
+    if (oldUser === newUser) {
+      if (newPassword) {
+        await this.dataSource.query(
+          `UPDATE \`${s}\`.\`radcheck\`
+           SET value = ?
+           WHERE username = ?
+             AND attribute = 'Cleartext-Password'
+             AND (provider_slug = ? OR provider_slug IS NULL OR provider_slug = '')`,
+          [newPassword, newUser, providerSlug],
+        );
+        this.logger.warn(
+          `RADIUS senha atualizada user=${newUser} (Alterar Login, username inalterado)`,
+        );
+      }
+      return;
+    }
+
+    const [newCheck] = await this.dataSource.query(
+      `SELECT COUNT(*) AS c FROM \`${s}\`.\`radcheck\` WHERE username = ?`,
+      [newUser],
+    );
+    const [newReply] = await this.dataSource.query(
+      `SELECT COUNT(*) AS c FROM \`${s}\`.\`radreply\` WHERE username = ?`,
+      [newUser],
+    );
+    const newCheckCount = Number(newCheck?.c || 0);
+    const newReplyCount = Number(newReply?.c || 0);
+
+    if (newCheckCount > 0 || newReplyCount > 0) {
+      this.logger.error(
+        `RADIUS RENAME ABORTADO ${oldUser} -> ${newUser}: login novo ja possui ` +
+          `radcheck=${newCheckCount} radreply=${newReplyCount} ` +
+          `(UNIQUE username+attribute). MAC capturado=${capturedMac || 'nenhum'}`,
+      );
+      throw new Error(
+        `RADIUS: login novo '${newUser}' ja possui credencial — rename abortado`,
+      );
+    }
+
+    await this.dataSource.transaction(async (manager: EntityManager) => {
+      await manager.query(
+        `UPDATE \`${s}\`.\`radcheck\` SET username = ?
+         WHERE username = ?
+           AND (provider_slug = ? OR provider_slug IS NULL OR provider_slug = '')`,
+        [newUser, oldUser, providerSlug],
+      );
+      await manager.query(
+        `UPDATE \`${s}\`.\`radreply\` SET username = ?
+         WHERE username = ?
+           AND (provider_slug = ? OR provider_slug IS NULL OR provider_slug = '')`,
+        [newUser, oldUser, providerSlug],
+      );
+
+      if (newPassword) {
+        await manager.query(
+          `UPDATE \`${s}\`.\`radcheck\`
+           SET value = ?
+           WHERE username = ?
+             AND attribute = 'Cleartext-Password'
+             AND (provider_slug = ? OR provider_slug IS NULL OR provider_slug = '')`,
+          [newPassword, newUser, providerSlug],
+        );
+      }
+
+      if (capturedMac) {
+        const [macRow] = await manager.query(
+          `SELECT id FROM \`${s}\`.\`radcheck\`
+           WHERE username = ? AND attribute = 'Calling-Station-Id' LIMIT 1`,
+          [newUser],
+        );
+        if (!macRow) {
+          await manager.query(
+            `INSERT INTO \`${s}\`.\`radcheck\`
+              (provider_slug, username, attribute, op, value, is_active)
+             VALUES (?, ?, 'Calling-Station-Id', '==', ?, 1)`,
+            [providerSlug, newUser, capturedMac],
+          );
+        }
+      }
+
+      await manager.query(
+        `DELETE FROM \`${s}\`.\`radcheck\`
+         WHERE username = ?
+           AND (provider_slug = ? OR provider_slug IS NULL OR provider_slug = '')`,
+        [oldUser, providerSlug],
+      );
+      await manager.query(
+        `DELETE FROM \`${s}\`.\`radreply\`
+         WHERE username = ?
+           AND (provider_slug = ? OR provider_slug IS NULL OR provider_slug = '')`,
+        [oldUser, providerSlug],
+      );
+    });
+
+    this.logger.warn(
+      `RADIUS RENAME ${oldUser} -> ${newUser} ` +
+        `(radcheck/radreply migrados via UPDATE username; MAC=${capturedMac || 'nenhum'})`,
+    );
+  }
+
+  /**
    * Tentativas de autenticacao (radpostauth / FreeRADIUS) — senha, MAC, Accept/Reject.
    */
   async getAuthLogs(providerSlug: string, pppoeUsername: string, limit = 100) {
