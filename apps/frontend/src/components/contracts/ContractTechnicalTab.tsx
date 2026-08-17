@@ -516,10 +516,12 @@ export default function ContractTechnicalTab({
                         className={`border-b border-gray-100 dark:border-gray-800 last:border-0 ${row.is_active ? 'bg-orange-50/50 dark:bg-orange-950/20' : ''}`}
                       >
                         <td className="p-2 whitespace-nowrap">
-                          {row.connected_at ? new Date(row.connected_at).toLocaleString('pt-BR') : '—'}
+                          {row.connected_at ? formatRadiusAuthDate(row.connected_at) : '—'}
                         </td>
                         <td className="p-2 whitespace-nowrap">
-                          {row.disconnect_display || (row.disconnected_at ? new Date(row.disconnected_at).toLocaleString('pt-BR') : 'Ativa')}
+                          {row.disconnected_at
+                            ? formatRadiusAuthDate(row.disconnected_at)
+                            : 'Ativa'}
                         </td>
                         <td className="p-2">{row.duration_formatted || '—'}</td>
                         <td className="p-2 font-mono text-xs">{row.ip_address || '—'}</td>
