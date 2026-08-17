@@ -26,6 +26,11 @@ export class NasController {
     return this.service.getIpPoolSummary(slug, id);
   }
 
+  @Get(':id/status')
+  status(@ProviderSlug() slug: string, @Param('id') id: string) {
+    return this.service.getRadiusNasStatus(slug, id);
+  }
+
   @Get(':id')
   findOne(@ProviderSlug() slug: string, @Param('id') id: string) { return this.service.findOne(slug, id); }
 

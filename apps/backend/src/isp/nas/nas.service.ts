@@ -5,6 +5,7 @@ import * as crypto from 'crypto';
 import { CreateNasDto } from './dto/create-nas.dto';
 import { UpdateNasDto } from './dto/update-nas.dto';
 import { MikrotikService, MIKROTIK_SUSPENDED_PROFILE, mikrotikVpnOptionsFromNas } from './mikrotik.service';
+import { RadiusService } from '../radius/radius.service';
 import {
   isAssignableFixedHostIp,
   isIpInRange,
@@ -20,6 +21,7 @@ export class NasService {
   constructor(
     @InjectDataSource() private dataSource: DataSource,
     private mikrotikService: MikrotikService,
+    private radiusService: RadiusService,
   ) {}
 
   private encryptPassword(password: string): string {
@@ -417,7 +419,14 @@ export class NasService {
   async testConnection(providerSlug: string, id: string) {
     const schema = `provix_isp_${providerSlug}`;
     const nas = await this.findOne(providerSlug, id);
-    if (nas.type !== 'mikrotik_api') throw new BadRequestException('Teste de conexão disponível apenas para Mikrotik API');
+
+    if (nas.type === 'radius_nas') {
+      return this.getRadiusNasStatus(providerSlug, id, nas);
+    }
+
+    if (nas.type !== 'mikrotik_api') {
+      throw new BadRequestException('Teste de conexão disponível apenas para Mikrotik API');
+    }
     const password = this.decryptPassword(nas.password_encrypted);
     const result = await this.mikrotikService.testConnection(
       nas.host,
@@ -429,6 +438,54 @@ export class NasService {
     const status = result.success ? 'online' : 'error';
     await this.dataSource.query(`UPDATE \`${schema}\`.\`nas\` SET last_check_at = NOW(), last_check_status = ? WHERE id = ?`, [status, id]);
     return result;
+  }
+
+  /**
+   * Status real radius_nas: ping ICMP + porta CoA 3799 (Disconnect de teste).
+   * Destino: radius_incoming_host || host (mesmo padrao do CoA operacional).
+   */
+  async getRadiusNasStatus(
+    providerSlug: string,
+    id: string,
+    nasRow?: any,
+  ) {
+    const schema = `provix_isp_${providerSlug}`;
+    const nas = nasRow || (await this.findOne(providerSlug, id));
+    if (nas.type !== 'radius_nas') {
+      throw new BadRequestException('Status RADIUS disponivel apenas para NAS radius_nas');
+    }
+    if (!nas.radius_secret) {
+      throw new BadRequestException('NAS sem radius_secret configurado');
+    }
+
+    let secret: string;
+    try {
+      secret = this.decryptPassword(nas.radius_secret);
+    } catch {
+      secret = String(nas.radius_secret);
+    }
+
+    const host = String(nas.radius_incoming_host || nas.host || '').trim();
+    const connectivity = await this.radiusService.testNasConnectivity(host, secret);
+    const status = connectivity.online ? 'online' : 'offline';
+    await this.dataSource.query(
+      `UPDATE \`${schema}\`.\`nas\` SET last_check_at = NOW(), last_check_status = ? WHERE id = ?`,
+      [status, id],
+    );
+
+    return {
+      success: connectivity.online,
+      message: connectivity.detail,
+      identity: nas.name,
+      online: connectivity.online,
+      ping: connectivity.ping,
+      coaPort: connectivity.coaPort,
+      detail: connectivity.detail,
+      host,
+      rttMs: connectivity.rttMs,
+      coaCode: connectivity.coaCode,
+      last_check_status: status,
+    };
   }
 
   async syncPlans(providerSlug: string, id: string) {

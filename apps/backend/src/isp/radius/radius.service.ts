@@ -4,6 +4,8 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource, EntityManager } from 'typeorm';
 import * as dgram from 'dgram';
 import * as radius from 'radius';
+import { execFile } from 'child_process';
+import { promisify } from 'util';
 import {
   FRAMED_POOL,
   RADIUS_BLOCKED_POOL,
@@ -13,6 +15,9 @@ import {
 } from './huawei-vsa.util';
 import { normalizeMacAddress } from '../../common/utils/normalize-mac.util';
 
+const execFileAsync = promisify(execFile);
+
+const RADIUS_DYNAUTH_PORT = 3799;
 @Injectable()
 export class RadiusService {
   private readonly logger = new Logger(RadiusService.name);
@@ -379,7 +384,6 @@ export class RadiusService {
     }
 
     const username = buildRadiusUsername(pppoeUsername, providerSlug);
-    const dynAuthPort = 3799;
     const acctSessionId = String(session?.acctSessionId || '').trim();
     const nasIpAddress = String(session?.nasIpAddress || host || '').trim();
 
@@ -392,23 +396,101 @@ export class RadiusService {
     }
 
     try {
-      const encoded = radius.encode({
-        code: 'Disconnect-Request',
-        secret,
-        attributes,
-      });
-
-      const result = await this.sendUdpAndWait(host, dynAuthPort, encoded, secret, 4000);
+      const result = await this.sendDisconnectPacket(host, secret, attributes, 4000);
       this.logger.log(
-        `Disconnect ${result.code} user=${username} nas=${host}:${dynAuthPort}` +
+        `Disconnect ${result.code} user=${username} nas=${host}:${RADIUS_DYNAUTH_PORT}` +
           ` session=${acctSessionId || '-'} nasIp=${nasIpAddress || '-'} rtt=${result.rttMs}ms`,
       );
     } catch (err: any) {
       this.logger.warn(
-        `Disconnect falhou user=${username} nas=${host}:${dynAuthPort}` +
+        `Disconnect falhou user=${username} nas=${host}:${RADIUS_DYNAUTH_PORT}` +
           ` session=${acctSessionId || '-'}: ${err?.message || err}`,
       );
     }
+  }
+
+  /**
+   * Conectividade do NAS RADIUS: ICMP ping + Disconnect-Request de teste na CoA (3799).
+   * Qualquer resposta RADIUS (ACK ou NAK) conta como porta CoA viva.
+   */
+  async testNasConnectivity(
+    host: string,
+    secret: string,
+  ): Promise<{
+    online: boolean;
+    ping: boolean;
+    coaPort: boolean;
+    detail: string;
+    rttMs?: number;
+    coaCode?: string;
+  }> {
+    const result = {
+      online: false,
+      ping: false,
+      coaPort: false,
+      detail: '',
+      rttMs: undefined as number | undefined,
+      coaCode: undefined as string | undefined,
+    };
+    const target = String(host || '').trim();
+    const radSecret = String(secret || '').trim();
+    if (!target || !radSecret) {
+      result.detail = 'Host ou radius_secret ausente';
+      return result;
+    }
+
+    try {
+      await execFileAsync('ping', ['-c', '1', '-W', '2', target], {
+        timeout: 5000,
+      });
+      result.ping = true;
+    } catch {
+      result.detail = 'Sem resposta de ping';
+    }
+
+    try {
+      const coa = await this.sendDisconnectPacket(
+        target,
+        radSecret,
+        [['User-Name', '__connectivity_test__']],
+        4000,
+      );
+      result.coaPort = true;
+      result.rttMs = coa.rttMs;
+      result.coaCode = coa.code;
+    } catch {
+      if (!result.detail) {
+        result.detail = 'Sem resposta na porta CoA (3799)';
+      } else if (result.ping) {
+        result.detail = 'Ping OK, sem resposta na porta CoA (3799)';
+      }
+    }
+
+    result.online = result.ping && result.coaPort;
+    if (result.online) {
+      result.detail = `Online (CoA ${result.coaCode || 'ok'}${
+        result.rttMs != null ? `, ${result.rttMs}ms` : ''
+      })`;
+    } else if (!result.detail) {
+      result.detail = 'Offline';
+    }
+
+    return result;
+  }
+
+  /** Monta e envia Disconnect-Request — compartilhado por sendDisconnectRequest e testNasConnectivity. */
+  private sendDisconnectPacket(
+    host: string,
+    secret: string,
+    attributes: Array<[string, string]>,
+    timeoutMs: number,
+  ): Promise<{ code: string; rttMs: number }> {
+    const encoded = radius.encode({
+      code: 'Disconnect-Request',
+      secret,
+      attributes,
+    });
+    return this.sendUdpAndWait(host, RADIUS_DYNAUTH_PORT, encoded, secret, timeoutMs);
   }
 
   private async sendDynamicAuthRequest(
@@ -428,7 +510,6 @@ export class RadiusService {
     }
 
     const username = buildRadiusUsername(pppoeUsername, providerSlug);
-    const dynAuthPort = 3799;
 
     try {
       const encoded = radius.encode({
@@ -437,13 +518,19 @@ export class RadiusService {
         attributes: [['User-Name', username]],
       });
 
-      const result = await this.sendUdpAndWait(host, dynAuthPort, encoded, secret, 4000);
+      const result = await this.sendUdpAndWait(
+        host,
+        RADIUS_DYNAUTH_PORT,
+        encoded,
+        secret,
+        4000,
+      );
       this.logger.log(
-        `CoA ${result.code} user=${username} nas=${host}:${dynAuthPort} rtt=${result.rttMs}ms`,
+        `CoA ${result.code} user=${username} nas=${host}:${RADIUS_DYNAUTH_PORT} rtt=${result.rttMs}ms`,
       );
     } catch (err: any) {
       this.logger.warn(
-        `CoA falhou user=${username} nas=${host}:${dynAuthPort}: ${err?.message || err}`,
+        `CoA falhou user=${username} nas=${host}:${RADIUS_DYNAUTH_PORT}: ${err?.message || err}`,
       );
     }
   }

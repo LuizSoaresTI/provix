@@ -24,6 +24,7 @@ export const updateNas = (id: string, data: UpdateNasPayload) => api.patch(`/isp
 export const deleteNas = (id: string) => api.delete(`/isp/nas/${id}`);
 export const toggleNas = (id: string) => api.patch(`/isp/nas/${id}/toggle`);
 export const testNasConnection = (id: string) => api.post(`/isp/nas/${id}/test`);
+export const getNasStatus = (id: string) => api.get(`/isp/nas/${id}/status`);
 export const syncNasPlans = (id: string) => api.post(`/isp/nas/${id}/sync-plans`);
 export const syncNasProfiles = (id: string) => api.post(`/isp/nas/${id}/sync-profiles`);
 export const getNasSessions = (id: string) => api.get(`/isp/nas/${id}/sessions`);
