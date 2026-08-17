@@ -49,11 +49,15 @@ export function buildHuaweiBandwidthAttributes(
   ];
 }
 
-/** Username RADIUS completo: {pppoe}@{slug}.provix */
+/**
+ * Username RADIUS = login PPPoE puro.
+ * Isolamento multi-tenant e pelo container FreeRADIUS dedicado + provider_slug nas queries;
+ * o sufixo @{slug}.provix nao e mais necessario.
+ * providerSlug permanece na assinatura para nao quebrar call sites.
+ */
 export function buildRadiusUsername(pppoeUsername: string, providerSlug: string): string {
-  const user = String(pppoeUsername || '').trim();
-  const slug = String(providerSlug || '').trim();
-  return `${user}@${slug}.provix`;
+  void providerSlug;
+  return String(pppoeUsername || '').trim();
 }
 
 /**
