@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, Logger } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import * as crypto from 'crypto';
@@ -15,6 +15,8 @@ import {
 
 @Injectable()
 export class NasService {
+  private readonly logger = new Logger(NasService.name);
+
   constructor(
     @InjectDataSource() private dataSource: DataSource,
     private mikrotikService: MikrotikService,
@@ -34,6 +36,88 @@ export class NasService {
     const iv = Buffer.from(ivHex, 'hex');
     const decipher = crypto.createDecipheriv('aes-256-cbc', key, iv);
     return Buffer.concat([decipher.update(Buffer.from(encryptedHex, 'hex')), decipher.final()]).toString();
+  }
+
+  /**
+   * Espelha NAS radius_nas em provix_radius.nas (read_clients do FreeRADIUS).
+   * shortname estavel: {slug}-nas-{id}. Reaproveita decryptPassword (mesmo do CoA).
+   */
+  private async syncRadiusClientTable(
+    providerSlug: string,
+    nas: { id: number; name: string; host: string; radius_secret: string | null },
+    action: 'upsert' | 'delete',
+  ): Promise<void> {
+    const nasname = String(nas.host || '').trim();
+    const shortname = `${providerSlug}-nas-${nas.id}`;
+
+    if (action === 'delete') {
+      await this.dataSource.query(
+        `DELETE FROM \`provix_radius\`.\`nas\`
+         WHERE shortname = ?
+            OR (provider_slug = ? AND nasname = ?)`,
+        [shortname, providerSlug, nasname],
+      );
+      this.logger.log(
+        `provix_radius.nas: removido client shortname=${shortname} nasname=${nasname}`,
+      );
+      return;
+    }
+
+    if (!nasname) {
+      this.logger.warn(
+        `syncRadiusClientTable: host vazio para NAS id=${nas.id} slug=${providerSlug}`,
+      );
+      return;
+    }
+    if (!nas.radius_secret) {
+      this.logger.warn(
+        `syncRadiusClientTable: radius_secret ausente para NAS id=${nas.id} — client FreeRADIUS nao sincronizado`,
+      );
+      return;
+    }
+
+    let secret: string;
+    try {
+      secret = this.decryptPassword(nas.radius_secret);
+    } catch {
+      secret = String(nas.radius_secret);
+    }
+
+    const [byShort] = await this.dataSource.query(
+      `SELECT id FROM \`provix_radius\`.\`nas\` WHERE shortname = ? LIMIT 1`,
+      [shortname],
+    );
+    const [byHost] = !byShort
+      ? await this.dataSource.query(
+          `SELECT id FROM \`provix_radius\`.\`nas\`
+           WHERE nasname = ? AND (provider_slug = ? OR provider_slug IS NULL)
+           LIMIT 1`,
+          [nasname, providerSlug],
+        )
+      : [null];
+
+    const existingId = byShort?.id ?? byHost?.id;
+    if (existingId) {
+      await this.dataSource.query(
+        `UPDATE \`provix_radius\`.\`nas\`
+         SET nasname = ?, shortname = ?, secret = ?, provider_slug = ?, type = 'other'
+         WHERE id = ?`,
+        [nasname, shortname, secret, providerSlug, existingId],
+      );
+      this.logger.log(
+        `provix_radius.nas: atualizado id=${existingId} shortname=${shortname} nasname=${nasname}`,
+      );
+    } else {
+      await this.dataSource.query(
+        `INSERT INTO \`provix_radius\`.\`nas\`
+           (nasname, shortname, type, secret, provider_slug)
+         VALUES (?, ?, 'other', ?, ?)`,
+        [nasname, shortname, secret, providerSlug],
+      );
+      this.logger.log(
+        `provix_radius.nas: inserido shortname=${shortname} nasname=${nasname}`,
+      );
+    }
   }
 
   async findAll(providerSlug: string) {
@@ -97,12 +181,32 @@ export class NasService {
       }
     }
 
+    if (dto.type === 'radius_nas') {
+      try {
+        const created = await this.findOne(providerSlug, id);
+        await this.syncRadiusClientTable(
+          providerSlug,
+          {
+            id: Number(created.id),
+            name: created.name,
+            host: created.host,
+            radius_secret: created.radius_secret,
+          },
+          'upsert',
+        );
+      } catch (e: any) {
+        this.logger.error(
+          `Falha ao sincronizar provix_radius.nas apos create NAS id=${id}: ${e?.message || e}`,
+        );
+      }
+    }
+
     return this.findOne(providerSlug, id);
   }
 
   async update(providerSlug: string, id: string, dto: UpdateNasDto) {
     const schema = `provix_isp_${providerSlug}`;
-    await this.findOne(providerSlug, id);
+    const before = await this.findOne(providerSlug, id);
     const fields: string[] = [];
     const values: any[] = [];
     if (dto.popId !== undefined) { fields.push('pop_id = ?'); values.push(dto.popId); }
@@ -130,12 +234,44 @@ export class NasService {
     if (dto.fixedIpRangeStart !== undefined) { fields.push('fixed_ip_range_start = ?'); values.push(dto.fixedIpRangeStart || null); }
     if (dto.fixedIpRangeEnd !== undefined) { fields.push('fixed_ip_range_end = ?'); values.push(dto.fixedIpRangeEnd || null); }
     if (fields.length > 0) { values.push(id); await this.dataSource.query(`UPDATE \`${schema}\`.\`nas\` SET ${fields.join(', ')} WHERE id = ?`, values); }
-    return this.findOne(providerSlug, id);
+
+    const after = await this.findOne(providerSlug, id);
+    try {
+      if (after.type === 'radius_nas') {
+        await this.syncRadiusClientTable(
+          providerSlug,
+          {
+            id: Number(after.id),
+            name: after.name,
+            host: after.host,
+            radius_secret: after.radius_secret,
+          },
+          'upsert',
+        );
+      } else if (before.type === 'radius_nas') {
+        await this.syncRadiusClientTable(
+          providerSlug,
+          {
+            id: Number(before.id),
+            name: before.name,
+            host: before.host,
+            radius_secret: before.radius_secret,
+          },
+          'delete',
+        );
+      }
+    } catch (e: any) {
+      this.logger.error(
+        `Falha ao sincronizar provix_radius.nas apos update NAS id=${id}: ${e?.message || e}`,
+      );
+    }
+
+    return after;
   }
 
   async remove(providerSlug: string, id: string) {
     const schema = `provix_isp_${providerSlug}`;
-    await this.findOne(providerSlug, id);
+    const nas = await this.findOne(providerSlug, id);
 
     const [active] = await this.dataSource.query(
       `SELECT COUNT(*) as total FROM \`${schema}\`.\`contracts\`
@@ -153,6 +289,26 @@ export class NasService {
       [id],
     );
     await this.dataSource.query(`DELETE FROM \`${schema}\`.\`nas\` WHERE id = ?`, [id]);
+
+    if (nas.type === 'radius_nas') {
+      try {
+        await this.syncRadiusClientTable(
+          providerSlug,
+          {
+            id: Number(nas.id),
+            name: nas.name,
+            host: nas.host,
+            radius_secret: nas.radius_secret,
+          },
+          'delete',
+        );
+      } catch (e: any) {
+        this.logger.error(
+          `Falha ao remover client provix_radius.nas apos delete NAS id=${id}: ${e?.message || e}`,
+        );
+      }
+    }
+
     return { message: 'NAS excluído com sucesso' };
   }
 

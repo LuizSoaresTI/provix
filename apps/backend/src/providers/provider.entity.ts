@@ -82,6 +82,15 @@ export class Provider {
   @Column({ type: 'char', length: 3, default: 'BRL' })
   currency: string;
 
+  @Column({ type: 'int', nullable: true })
+  radius_auth_port: number | null;
+
+  @Column({ type: 'int', nullable: true })
+  radius_acct_port: number | null;
+
+  @Column({ type: 'int', nullable: true })
+  radius_coa_port: number | null;
+
   @CreateDateColumn({ type: 'datetime' })
   created_at: Date;
 

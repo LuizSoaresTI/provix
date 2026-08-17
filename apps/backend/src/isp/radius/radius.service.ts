@@ -11,6 +11,7 @@ import {
   buildHuaweiBandwidthAttributes,
   buildRadiusUsername,
 } from './huawei-vsa.util';
+import { normalizeMacAddress } from '../../common/utils/normalize-mac.util';
 
 @Injectable()
 export class RadiusService {
@@ -211,7 +212,8 @@ export class RadiusService {
     pppoeUsername: string,
     callingStationId: string,
   ): Promise<{ bound: boolean; alreadyBound?: string }> {
-    if (!callingStationId) return { bound: false };
+    const mac = normalizeMacAddress(callingStationId);
+    if (!mac) return { bound: false };
     const username = buildRadiusUsername(pppoeUsername, providerSlug);
     const s = this.RADIUS_SCHEMA;
 
@@ -229,10 +231,10 @@ export class RadiusService {
       `INSERT INTO \`${s}\`.\`radcheck\`
         (provider_slug, username, attribute, op, value, is_active)
        VALUES (?, ?, 'Calling-Station-Id', '==', ?, 1)`,
-      [providerSlug, username, callingStationId],
+      [providerSlug, username, mac],
     );
     this.logger.log(
-      `MAC ${callingStationId} vinculado automaticamente ao usuario ${username}`,
+      `MAC ${mac} vinculado automaticamente ao usuario ${username}`,
     );
     return { bound: true };
   }

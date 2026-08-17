@@ -1,6 +1,13 @@
-import { Injectable, NotFoundException, ConflictException } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  NotFoundException,
+  ConflictException,
+} from '@nestjs/common';
 import { InjectRepository, InjectDataSource } from '@nestjs/typeorm';
-import { Repository, DataSource, Like, In } from 'typeorm';
+import { Repository, DataSource } from 'typeorm';
+import { execFile } from 'child_process';
+import { promisify } from 'util';
 import { Provider } from './provider.entity';
 import { SaasPlan } from './saas-plan.entity';
 import { CreateProviderDto } from './dto/create-provider.dto';
@@ -10,6 +17,8 @@ import { UpdatePlanDto } from './dto/update-plan.dto';
 import { SchemaService } from '../database/schema.service';
 import { generateAdminPassword } from '../common/generate-password';
 import { v4 as uuidv4 } from 'uuid';
+
+const execFileAsync = promisify(execFile);
 
 export interface ProviderAdminAccess {
   login: string;
@@ -26,6 +35,8 @@ export interface CreateProviderResult {
 
 @Injectable()
 export class ProvidersService {
+  private readonly logger = new Logger(ProvidersService.name);
+
   constructor(
     @InjectRepository(Provider)
     private providersRepository: Repository<Provider>,
@@ -67,6 +78,61 @@ export class ProvidersService {
     return provider;
   }
 
+  /**
+   * Aloca o proximo bloco de portas RADIUS (auth/acct/CoA) para um provedor novo.
+   * Convencao: 1812 + (N-1)*10000 / +1 / +1987 (ex: 1812/1813/3799, 11812/11813/13799).
+   */
+  private async allocateRadiusPortBlock(): Promise<{
+    authPort: number;
+    acctPort: number;
+    coaPort: number;
+  }> {
+    const [row] = await this.dataSource.query(
+      `SELECT MAX(radius_auth_port) AS max_port FROM provix_core.providers`,
+    );
+    const basePort = row?.max_port ? Number(row.max_port) + 10000 : 1812;
+    return {
+      authPort: basePort,
+      acctPort: basePort + 1,
+      coaPort: basePort + 1987,
+    };
+  }
+
+  /**
+   * Dispara provisionamento do container FreeRADIUS na VM Docker via SSH
+   * (mesmo padrao execFile do VpnService). Falha nao aborta o createProvider.
+   */
+  private async provisionFreeradiusContainer(
+    slug: string,
+    ports: { authPort: number; acctPort: number; coaPort: number },
+  ): Promise<void> {
+    try {
+      await execFileAsync(
+        'ssh',
+        [
+          'freeradius-docker',
+          '/opt/freeradius-containers/provision-freeradius.sh',
+          slug,
+          String(ports.authPort),
+          String(ports.acctPort),
+          String(ports.coaPort),
+        ],
+        { timeout: 180000 },
+      );
+      this.logger.log(
+        `Container FreeRADIUS provisionado para ${slug} (portas ${ports.authPort}/${ports.acctPort}/${ports.coaPort})`,
+      );
+    } catch (e: any) {
+      const detail = [e.stderr, e.stdout, e.message]
+        .filter(Boolean)
+        .map((s) => String(s).trim())
+        .join('\n');
+      this.logger.error(
+        `Falha ao provisionar container FreeRADIUS para ${slug}: ${detail || e.message}`,
+      );
+    }
+  }
+
   async createProvider(dto: CreateProviderDto): Promise<CreateProviderResult> {
     const adminPassword = generateAdminPassword();
     const adminAccess: ProviderAdminAccess = {
@@ -74,6 +140,8 @@ export class ProvidersService {
       email: `admin@${dto.slug}.local`,
       password: adminPassword,
     };
+
+    const radiusPorts = await this.allocateRadiusPortBlock();
 
     const provider = this.providersRepository.create({
       id: uuidv4(),
@@ -89,6 +157,9 @@ export class ProvidersService {
       timezone: dto.timezone || 'America/Fortaleza',
       currency: dto.currency || 'BRL',
       trial_ends_at: new Date(Date.now() + 15 * 24 * 60 * 60 * 1000),
+      radius_auth_port: radiusPorts.authPort,
+      radius_acct_port: radiusPorts.acctPort,
+      radius_coa_port: radiusPorts.coaPort,
     });
 
     try {
@@ -97,6 +168,10 @@ export class ProvidersService {
         adminPassword,
       );
       const saved = await this.providersRepository.save(provider);
+
+      // Apos schema + registro persistido: provisiona container (nao bloqueia o create se falhar)
+      await this.provisionFreeradiusContainer(dto.slug, radiusPorts);
+
       const versions = schemaResult.migrationsApplied.join(', ');
       return {
         provider: saved,
