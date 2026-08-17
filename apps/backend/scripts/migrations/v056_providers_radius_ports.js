@@ -2,16 +2,26 @@
  * Provix — Migration v056
  * provix_core.providers: portas RADIUS dedicadas (container FreeRADIUS por provedor)
  *
- * USO (srv-dev):
- *   node scripts/migrations/v056_providers_radius_ports.js
- *
- * NAO aplicar em producao ate validacao.
+ * USO:
+ *   node scripts/migrations/v056_providers_radius_ports.js --all
+ *   node scripts/migrations/v056_providers_radius_ports.js --slug=bflink
  */
 const { getConnection } = require('./lib/connection');
 const { ensureControlTables } = require('./lib/control-tables');
 
 const VERSION = 'v056';
 const SCRIPT_PATH = 'scripts/migrations/v056_providers_radius_ports.js';
+
+const args = process.argv.slice(2);
+const targetSlug = args.find((a) => a.startsWith('--slug='))?.split('=')[1];
+const runAll = args.includes('--all');
+
+async function getActiveSlugs(conn) {
+  const [rows] = await conn.query(
+    "SELECT slug FROM provix_core.providers WHERE status IN ('active','trial')",
+  );
+  return rows.map((r) => r.slug);
+}
 
 async function columnExists(conn, schema, table, column) {
   const [rows] = await conn.query(
@@ -77,6 +87,11 @@ async function applyCore(conn) {
 }
 
 async function run() {
+  if (!runAll && !targetSlug) {
+    console.log('Uso: node v056_providers_radius_ports.js --slug=bflink | --all');
+    process.exit(1);
+  }
+
   const conn = await getConnection();
 
   await ensureControlTables(conn);
@@ -94,9 +109,47 @@ async function run() {
     ],
   );
 
-  await applyCore(conn);
-  console.log('\nv056 aplicada com sucesso (srv-dev / testing).');
+  let slugs = [];
+  if (targetSlug) {
+    slugs = [targetSlug];
+  } else {
+    slugs = await getActiveSlugs(conn);
+  }
+
+  console.log(`Provedores (registro): ${slugs.join(', ') || '(nenhum)'}`);
+
+  try {
+    await applyCore(conn);
+  } catch (err) {
+    console.error(`ERRO: ${err.message}`);
+    for (const slug of slugs) {
+      await conn.query(
+        `
+        INSERT INTO provix_core.schema_migrations (slug, version, status, error_msg)
+        VALUES (?, ?, 'error', ?)
+        ON DUPLICATE KEY UPDATE status = 'error', error_msg = VALUES(error_msg), applied_at = NOW()
+      `,
+        [slug, VERSION, err.message],
+      );
+    }
+    await conn.end();
+    process.exit(1);
+  }
+
+  for (const slug of slugs) {
+    await conn.query(
+      `
+      INSERT INTO provix_core.schema_migrations (slug, version, status)
+      VALUES (?, ?, 'success')
+      ON DUPLICATE KEY UPDATE status = 'success', error_msg = NULL, applied_at = NOW()
+    `,
+      [slug, VERSION],
+    );
+    console.log(`OK: ${slug} (registrado)`);
+  }
+
   await conn.end();
+  console.log(`\nMigration ${VERSION} concluida!`);
 }
 
 run().catch((err) => {
