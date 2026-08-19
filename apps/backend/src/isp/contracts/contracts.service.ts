@@ -154,6 +154,15 @@ export class ContractsService {
     return fallback || null;
   }
 
+  /** Porta CoA/Disconnect do provedor (provix_core.providers.radius_coa_port). Fallback 3799. */
+  private async getProviderCoaPort(providerSlug: string): Promise<number> {
+    const [row] = await this.dataSource.query(
+      `SELECT radius_coa_port FROM \`provix_core\`.\`providers\` WHERE slug = ? LIMIT 1`,
+      [providerSlug],
+    );
+    return this.radiusService.resolveCoaPort(row?.radius_coa_port);
+  }
+
   private async persistResolvedNas(
     providerSlug: string,
     contractId: number | string,
@@ -742,6 +751,7 @@ export class ContractsService {
               acctSessionId: activeSession?.acctsessionid,
               nasIpAddress: activeSession?.nasipaddress || radiusNas.host,
             },
+            await this.getProviderCoaPort(providerSlug),
           );
         });
         if (!result.applied) {
@@ -913,6 +923,7 @@ export class ContractsService {
               acctSessionId: activeSession?.acctsessionid,
               nasIpAddress: activeSession?.nasipaddress || radiusNas.host,
             },
+            await this.getProviderCoaPort(providerSlug),
           );
         });
         if (!result.applied) {
@@ -1120,6 +1131,7 @@ export class ContractsService {
               acctSessionId: activeSession?.acctsessionid,
               nasIpAddress: activeSession?.nasipaddress || radiusNas.host,
             },
+            await this.getProviderCoaPort(providerSlug),
           );
         });
 
@@ -1757,6 +1769,7 @@ export class ContractsService {
                   acctSessionId: activeSession?.acctsessionid,
                   nasIpAddress: activeSession?.nasipaddress || radiusNas.host,
                 },
+                await this.getProviderCoaPort(providerSlug),
               );
             });
             if (!result.applied) {
@@ -2114,6 +2127,7 @@ export class ContractsService {
                   acctSessionId: activeSession?.acctsessionid,
                   nasIpAddress: activeSession?.nasipaddress || radiusNas.host,
                 },
+                await this.getProviderCoaPort(providerSlug),
               );
             },
           );

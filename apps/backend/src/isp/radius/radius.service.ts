@@ -17,7 +17,8 @@ import { normalizeMacAddress } from '../../common/utils/normalize-mac.util';
 
 const execFileAsync = promisify(execFile);
 
-const RADIUS_DYNAUTH_PORT = 3799;
+/** Fallback CoA/Disconnect (porta 3799). Usado se o provedor nao tiver radius_coa_port. */
+const DEFAULT_COA_PORT = 3799;
 @Injectable()
 export class RadiusService {
   private readonly logger = new Logger(RadiusService.name);
@@ -466,8 +467,18 @@ export class RadiusService {
     };
   }
 
+  /** Porta CoA do provedor; fallback 3799 (bloco do bflink / RFC padrao). */
+  resolveCoaPort(coaPort?: number | null): number {
+    const port = Number(coaPort);
+    if (Number.isInteger(port) && port > 0 && port <= 65535) {
+      return port;
+    }
+    return DEFAULT_COA_PORT;
+  }
+
   /**
-   * CoA-Request (porta 3799) para o NAS forcar reaplicacao de atributos.
+   * CoA-Request para o NAS forcar reaplicacao de atributos.
+   * Porta: radius_coa_port do provedor (fallback 3799).
    * Nao lanca excecao — loga falha (mesmo espirito do terminateSession Mikrotik).
    */
   async sendCoaRequest(
@@ -475,6 +486,7 @@ export class RadiusService {
     nasRadiusSecret: string,
     pppoeUsername: string,
     providerSlug: string,
+    coaPort?: number | null,
   ): Promise<void> {
     await this.sendDynamicAuthRequest(
       'CoA-Request',
@@ -482,11 +494,13 @@ export class RadiusService {
       nasRadiusSecret,
       pppoeUsername,
       providerSlug,
+      coaPort,
     );
   }
 
   /**
-   * Disconnect-Request (RFC 3576/5176, code 40, porta 3799).
+   * Disconnect-Request (RFC 3576/5176, code 40).
+   * Porta: radius_coa_port do provedor (fallback 3799).
    * Inclui Acct-Session-Id / NAS-IP-Address quando disponiveis (radacct).
    * Nao lanca excecao — loga falha.
    */
@@ -496,6 +510,7 @@ export class RadiusService {
     pppoeUsername: string,
     providerSlug: string,
     session?: { acctSessionId?: string | null; nasIpAddress?: string | null },
+    coaPort?: number | null,
   ): Promise<void> {
     const host = String(nasHost || '').trim();
     const secret = String(nasRadiusSecret || '').trim();
@@ -519,14 +534,16 @@ export class RadiusService {
     }
 
     try {
-      const result = await this.sendDisconnectPacket(host, secret, attributes, 4000);
+      const port = this.resolveCoaPort(coaPort);
+      const result = await this.sendDisconnectPacket(host, secret, attributes, 4000, port);
       this.logger.log(
-        `Disconnect ${result.code} user=${username} nas=${host}:${RADIUS_DYNAUTH_PORT}` +
+        `Disconnect ${result.code} user=${username} nas=${host}:${port}` +
           ` session=${acctSessionId || '-'} nasIp=${nasIpAddress || '-'} rtt=${result.rttMs}ms`,
       );
     } catch (err: any) {
+      const port = this.resolveCoaPort(coaPort);
       this.logger.warn(
-        `Disconnect falhou user=${username} nas=${host}:${RADIUS_DYNAUTH_PORT}` +
+        `Disconnect falhou user=${username} nas=${host}:${port}` +
           ` session=${acctSessionId || '-'}: ${err?.message || err}`,
       );
     }
@@ -666,19 +683,20 @@ export class RadiusService {
     };
   }
 
-  /** Monta e envia Disconnect-Request — compartilhado por sendDisconnectRequest e testNasConnectivity. */
+  /** Monta e envia Disconnect-Request — compartilhado por sendDisconnectRequest. */
   private sendDisconnectPacket(
     host: string,
     secret: string,
     attributes: Array<[string, string]>,
     timeoutMs: number,
+    coaPort?: number | null,
   ): Promise<{ code: string; rttMs: number }> {
     const encoded = radius.encode({
       code: 'Disconnect-Request',
       secret,
       attributes,
     });
-    return this.sendUdpAndWait(host, RADIUS_DYNAUTH_PORT, encoded, secret, timeoutMs);
+    return this.sendUdpAndWait(host, this.resolveCoaPort(coaPort), encoded, secret, timeoutMs);
   }
 
   private async sendDynamicAuthRequest(
@@ -687,6 +705,7 @@ export class RadiusService {
     nasRadiusSecret: string,
     pppoeUsername: string,
     providerSlug: string,
+    coaPort?: number | null,
   ): Promise<void> {
     const host = String(nasHost || '').trim();
     const secret = String(nasRadiusSecret || '').trim();
@@ -698,6 +717,7 @@ export class RadiusService {
     }
 
     const username = buildRadiusUsername(pppoeUsername, providerSlug);
+    const port = this.resolveCoaPort(coaPort);
 
     try {
       const encoded = radius.encode({
@@ -708,17 +728,17 @@ export class RadiusService {
 
       const result = await this.sendUdpAndWait(
         host,
-        RADIUS_DYNAUTH_PORT,
+        port,
         encoded,
         secret,
         4000,
       );
       this.logger.log(
-        `CoA ${result.code} user=${username} nas=${host}:${RADIUS_DYNAUTH_PORT} rtt=${result.rttMs}ms`,
+        `CoA ${result.code} user=${username} nas=${host}:${port} rtt=${result.rttMs}ms`,
       );
     } catch (err: any) {
       this.logger.warn(
-        `CoA falhou user=${username} nas=${host}:${RADIUS_DYNAUTH_PORT}: ${err?.message || err}`,
+        `CoA falhou user=${username} nas=${host}:${port}: ${err?.message || err}`,
       );
     }
   }
