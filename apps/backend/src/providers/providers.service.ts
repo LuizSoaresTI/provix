@@ -79,8 +79,12 @@ export class ProvidersService {
   }
 
   /**
-   * Aloca o proximo bloco de portas RADIUS (auth/acct/CoA) para um provedor novo.
+   * Aloca o proximo bloco de portas publicadas no host Docker (NAS -> FreeRADIUS).
    * Convencao: 1812 + (N-1)*10000 / +1 / +1987 (ex: 1812/1813/3799, 11812/11813/13799).
+   *
+   * ATENCAO: a porta CoA publicada no Docker (ex. 13799) NAO e a porta para
+   * Disconnect/CoA enviados AO NAS. A NE20 escuta CoA em 3799; ver createProvider
+   * (radius_coa_port = 3799 fixo).
    */
   private async allocateRadiusPortBlock(): Promise<{
     authPort: number;
@@ -159,7 +163,9 @@ export class ProvidersService {
       trial_ends_at: new Date(Date.now() + 15 * 24 * 60 * 60 * 1000),
       radius_auth_port: radiusPorts.authPort,
       radius_acct_port: radiusPorts.acctPort,
-      radius_coa_port: radiusPorts.coaPort,
+      // Porta no NAS para Disconnect/CoA (NE20 = 3799). Nao usar a porta
+      // publicada do container Docker (ex. 13799) — sao caminhos opostos.
+      radius_coa_port: 3799,
     });
 
     try {
