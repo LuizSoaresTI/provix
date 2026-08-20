@@ -8,6 +8,7 @@ import { execFile } from 'child_process';
 import { promisify } from 'util';
 import {
   FRAMED_POOL,
+  HUAWEI_FRAMED_POOL,
   RADIUS_BLOCKED_POOL,
   RADIUS_SUSPENDED_PROFILE_MBPS,
   buildHuaweiBandwidthAttributes,
@@ -109,7 +110,8 @@ export class RadiusService {
   }
 
   /**
-   * Suspende/reativa no radreply: banda + Framed-Pool 'bloqueio' (so em suspensao).
+   * Suspende/reativa no radreply: banda + Huawei-Framed-Pool 'bloqueio' (so em suspensao).
+   * NE20 usa VSA Huawei-Framed-Pool (nao o Framed-Pool RFC) para escolher o ip pool.
    * Troca de pool exige Disconnect-Request depois (sessao precisa cair e renegociar).
    */
   async setRadiusSuspendedState(
@@ -151,6 +153,14 @@ export class RadiusService {
         );
       }
       if (suspended) {
+        // VSA Huawei — obrigatorio para NE20 selecionar ip pool bloqueio (10.24/22)
+        await manager.query(
+          `INSERT INTO \`${s}\`.\`radreply\`
+            (provider_slug, username, attribute, op, value)
+           VALUES (?, ?, ?, ':=', ?)`,
+          [providerSlug, username, HUAWEI_FRAMED_POOL, RADIUS_BLOCKED_POOL],
+        );
+        // Mantem tambem Framed-Pool RFC (compat / outros NAS)
         await manager.query(
           `INSERT INTO \`${s}\`.\`radreply\`
             (provider_slug, username, attribute, op, value)
@@ -162,7 +172,9 @@ export class RadiusService {
 
     this.logger.log(
       `RADIUS suspended=${suspended} user=${username} down=${down} up=${up}` +
-        (suspended ? ` pool=${RADIUS_BLOCKED_POOL}` : ' (sem Framed-Pool)'),
+        (suspended
+          ? ` pool=${RADIUS_BLOCKED_POOL} (${HUAWEI_FRAMED_POOL}+${FRAMED_POOL})`
+          : ' (sem Framed-Pool)'),
     );
   }
 

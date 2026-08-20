@@ -12,7 +12,13 @@ export const RADIUS_BLOCKED_POOL = 'bloqueio';
 
 export const HUAWEI_INPUT_AVERAGE_RATE = 'Huawei-Input-Average-Rate';
 export const HUAWEI_OUTPUT_AVERAGE_RATE = 'Huawei-Output-Average-Rate';
+/** RFC padrao — NE20 Huawei ignora para selecao de pool BAS. */
 export const FRAMED_POOL = 'Framed-Pool';
+/**
+ * VSA Huawei (dictionary.huawei attr 88) — e este que a NE20 usa para
+ * escolher o ip pool local (ex.: bloqueio -> 10.24.0.0/22).
+ */
+export const HUAWEI_FRAMED_POOL = 'Huawei-Framed-Pool';
 
 export type HuaweiBandwidthAttribute = {
   attribute: string;
