@@ -478,11 +478,12 @@ export class NasService {
       const acctIps = await this.dataSource.query(
         `SELECT DISTINCT nasipaddress FROM \`provix_radius\`.\`radacct\`
          WHERE username IN (${placeholders})
+           AND provider_slug = ?
            AND nasipaddress IS NOT NULL
            AND nasipaddress <> ''
          ORDER BY radacctid DESC
          LIMIT 20`,
-        usernames,
+        [...usernames, providerSlug],
       );
       for (const row of acctIps || []) {
         const ip = String(row.nasipaddress || '').trim();

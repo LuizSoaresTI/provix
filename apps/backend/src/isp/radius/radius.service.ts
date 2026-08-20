@@ -47,9 +47,10 @@ export class RadiusService {
     const attrs = buildHuaweiBandwidthAttributes(downloadMbps, uploadMbps);
 
     await this.dataSource.transaction(async (manager: EntityManager) => {
-      await manager.query(`DELETE FROM \`${s}\`.\`radcheck\` WHERE username = ?`, [
-        username,
-      ]);
+      await manager.query(
+        `DELETE FROM \`${s}\`.\`radcheck\` WHERE username = ? AND provider_slug = ?`,
+        [username, providerSlug],
+      );
       await manager.query(
         `INSERT INTO \`${s}\`.\`radcheck\`
           (provider_slug, username, attribute, op, value, is_active)
@@ -57,9 +58,10 @@ export class RadiusService {
         [providerSlug, username, pppoePassword],
       );
 
-      await manager.query(`DELETE FROM \`${s}\`.\`radreply\` WHERE username = ?`, [
-        username,
-      ]);
+      await manager.query(
+        `DELETE FROM \`${s}\`.\`radreply\` WHERE username = ? AND provider_slug = ?`,
+        [username, providerSlug],
+      );
       for (const attr of attrs) {
         await manager.query(
           `INSERT INTO \`${s}\`.\`radreply\`
@@ -87,9 +89,10 @@ export class RadiusService {
     const attrs = buildHuaweiBandwidthAttributes(downloadMbps, uploadMbps);
 
     await this.dataSource.transaction(async (manager: EntityManager) => {
-      await manager.query(`DELETE FROM \`${s}\`.\`radreply\` WHERE username = ?`, [
-        username,
-      ]);
+      await manager.query(
+        `DELETE FROM \`${s}\`.\`radreply\` WHERE username = ? AND provider_slug = ?`,
+        [username, providerSlug],
+      );
       for (const attr of attrs) {
         await manager.query(
           `INSERT INTO \`${s}\`.\`radreply\`
@@ -135,9 +138,10 @@ export class RadiusService {
     const attrs = buildHuaweiBandwidthAttributes(down, up);
 
     await this.dataSource.transaction(async (manager: EntityManager) => {
-      await manager.query(`DELETE FROM \`${s}\`.\`radreply\` WHERE username = ?`, [
-        username,
-      ]);
+      await manager.query(
+        `DELETE FROM \`${s}\`.\`radreply\` WHERE username = ? AND provider_slug = ?`,
+        [username, providerSlug],
+      );
       for (const attr of attrs) {
         await manager.query(
           `INSERT INTO \`${s}\`.\`radreply\`
@@ -208,8 +212,8 @@ export class RadiusService {
           `UPDATE \`${s}\`.\`radcheck\`
            SET value = ?
            WHERE username = ?
-             AND attribute = 'Cleartext-Password'
-             AND (provider_slug = ? OR provider_slug IS NULL OR provider_slug = '')`,
+             AND provider_slug = ?
+             AND attribute = 'Cleartext-Password'`,
           [newPassword, newUser, providerSlug],
         );
         this.logger.warn(
@@ -220,12 +224,14 @@ export class RadiusService {
     }
 
     const [newCheck] = await this.dataSource.query(
-      `SELECT COUNT(*) AS c FROM \`${s}\`.\`radcheck\` WHERE username = ?`,
-      [newUser],
+      `SELECT COUNT(*) AS c FROM \`${s}\`.\`radcheck\`
+       WHERE username = ? AND provider_slug = ?`,
+      [newUser, providerSlug],
     );
     const [newReply] = await this.dataSource.query(
-      `SELECT COUNT(*) AS c FROM \`${s}\`.\`radreply\` WHERE username = ?`,
-      [newUser],
+      `SELECT COUNT(*) AS c FROM \`${s}\`.\`radreply\`
+       WHERE username = ? AND provider_slug = ?`,
+      [newUser, providerSlug],
     );
     const newCheckCount = Number(newCheck?.c || 0);
     const newReplyCount = Number(newReply?.c || 0);
@@ -245,13 +251,13 @@ export class RadiusService {
       await manager.query(
         `UPDATE \`${s}\`.\`radcheck\` SET username = ?
          WHERE username = ?
-           AND (provider_slug = ? OR provider_slug IS NULL OR provider_slug = '')`,
+           AND provider_slug = ?`,
         [newUser, oldUser, providerSlug],
       );
       await manager.query(
         `UPDATE \`${s}\`.\`radreply\` SET username = ?
          WHERE username = ?
-           AND (provider_slug = ? OR provider_slug IS NULL OR provider_slug = '')`,
+           AND provider_slug = ?`,
         [newUser, oldUser, providerSlug],
       );
 
@@ -260,8 +266,8 @@ export class RadiusService {
           `UPDATE \`${s}\`.\`radcheck\`
            SET value = ?
            WHERE username = ?
-             AND attribute = 'Cleartext-Password'
-             AND (provider_slug = ? OR provider_slug IS NULL OR provider_slug = '')`,
+             AND provider_slug = ?
+             AND attribute = 'Cleartext-Password'`,
           [newPassword, newUser, providerSlug],
         );
       }
@@ -269,8 +275,11 @@ export class RadiusService {
       if (capturedMac) {
         const [macRow] = await manager.query(
           `SELECT id FROM \`${s}\`.\`radcheck\`
-           WHERE username = ? AND attribute = 'Calling-Station-Id' LIMIT 1`,
-          [newUser],
+           WHERE username = ?
+             AND provider_slug = ?
+             AND attribute = 'Calling-Station-Id'
+           LIMIT 1`,
+          [newUser, providerSlug],
         );
         if (!macRow) {
           await manager.query(
@@ -285,13 +294,13 @@ export class RadiusService {
       await manager.query(
         `DELETE FROM \`${s}\`.\`radcheck\`
          WHERE username = ?
-           AND (provider_slug = ? OR provider_slug IS NULL OR provider_slug = '')`,
+           AND provider_slug = ?`,
         [oldUser, providerSlug],
       );
       await manager.query(
         `DELETE FROM \`${s}\`.\`radreply\`
          WHERE username = ?
-           AND (provider_slug = ? OR provider_slug IS NULL OR provider_slug = '')`,
+           AND provider_slug = ?`,
         [oldUser, providerSlug],
       );
     });
@@ -312,9 +321,10 @@ export class RadiusService {
       `SELECT authdate, reply, pass, username, callingstationid
        FROM \`${this.RADIUS_SCHEMA}\`.\`radpostauth\`
        WHERE username = ?
+         AND provider_slug = ?
        ORDER BY authdate DESC
        LIMIT ${safeLimit}`,
-      [username],
+      [username, providerSlug],
     );
     return rows;
   }
@@ -345,7 +355,7 @@ export class RadiusService {
          callingstationid
        FROM \`${this.RADIUS_SCHEMA}\`.\`radacct\`
        WHERE username = ?
-         AND (provider_slug = ? OR provider_slug IS NULL OR provider_slug = '')
+         AND provider_slug = ?
        ORDER BY acctstarttime DESC
        LIMIT ${safeLimit}`,
       [username, providerSlug],
@@ -359,8 +369,11 @@ export class RadiusService {
     const username = buildRadiusUsername(pppoeUsername, providerSlug);
     const [row] = await this.dataSource.query(
       `SELECT value FROM \`${this.RADIUS_SCHEMA}\`.\`radcheck\`
-       WHERE username = ? AND attribute = 'Calling-Station-Id' LIMIT 1`,
-      [username],
+       WHERE username = ?
+         AND provider_slug = ?
+         AND attribute = 'Calling-Station-Id'
+       LIMIT 1`,
+      [username, providerSlug],
     );
     return row?.value ? String(row.value) : null;
   }
@@ -381,8 +394,11 @@ export class RadiusService {
 
     const [existing] = await this.dataSource.query(
       `SELECT value FROM \`${s}\`.\`radcheck\`
-       WHERE username = ? AND attribute = 'Calling-Station-Id' LIMIT 1`,
-      [username],
+       WHERE username = ?
+         AND provider_slug = ?
+         AND attribute = 'Calling-Station-Id'
+       LIMIT 1`,
+      [username, providerSlug],
     );
 
     if (existing) {
@@ -406,8 +422,10 @@ export class RadiusService {
     const s = this.RADIUS_SCHEMA;
     await this.dataSource.query(
       `DELETE FROM \`${s}\`.\`radcheck\`
-       WHERE username = ? AND attribute = 'Calling-Station-Id'`,
-      [username],
+       WHERE username = ?
+         AND provider_slug = ?
+         AND attribute = 'Calling-Station-Id'`,
+      [username, providerSlug],
     );
     this.logger.log(`MAC desvinculado do usuario ${username}`);
   }
@@ -434,9 +452,12 @@ export class RadiusService {
     if (host) {
       rows = await this.dataSource.query(
         `SELECT acctsessionid, nasipaddress FROM \`${s}\`.\`radacct\`
-         WHERE username = ? AND acctstoptime IS NULL AND nasipaddress = ?
+         WHERE username = ?
+           AND provider_slug = ?
+           AND acctstoptime IS NULL
+           AND nasipaddress = ?
          ORDER BY radacctid DESC LIMIT 1`,
-        [username, host],
+        [username, providerSlug, host],
       );
     }
 
@@ -448,9 +469,11 @@ export class RadiusService {
       }
       rows = await this.dataSource.query(
         `SELECT acctsessionid, nasipaddress FROM \`${s}\`.\`radacct\`
-         WHERE username = ? AND acctstoptime IS NULL
+         WHERE username = ?
+           AND provider_slug = ?
+           AND acctstoptime IS NULL
          ORDER BY radacctid DESC LIMIT 1`,
-        [username],
+        [username, providerSlug],
       );
     }
 
@@ -619,7 +642,7 @@ export class RadiusService {
     const [activeRow] = await this.dataSource.query(
       `SELECT COUNT(*) AS c FROM \`${s}\`.\`radacct\`
        WHERE acctstoptime IS NULL
-         AND (provider_slug = ? OR provider_slug IS NULL OR provider_slug = '')
+         AND provider_slug = ?
          AND (${activeConds.join(' OR ')})`,
       [params.providerSlug, ...activeParams],
     );
@@ -627,7 +650,7 @@ export class RadiusService {
 
     const [recentRow] = await this.dataSource.query(
       `SELECT COUNT(*) AS c FROM \`${s}\`.\`radacct\`
-       WHERE (provider_slug = ? OR provider_slug IS NULL OR provider_slug = '')
+       WHERE provider_slug = ?
          AND (${activeConds.join(' OR ')})
          AND COALESCE(acctupdatetime, acctstarttime) >= (UTC_TIMESTAMP() - INTERVAL ${recentMinutes} MINUTE)`,
       [params.providerSlug, ...activeParams],

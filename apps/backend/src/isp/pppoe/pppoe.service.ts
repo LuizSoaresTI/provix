@@ -133,13 +133,17 @@ export class PppoeService {
    * Profile sintetico a partir de radreply Huawei:
    * Output-Average-Rate = download (rede->cliente), Input-Average-Rate = upload (cliente->rede).
    */
-  private async buildRadiusProfileFromReply(radiusUsername: string): Promise<string | undefined> {
+  private async buildRadiusProfileFromReply(
+    radiusUsername: string,
+    providerSlug: string,
+  ): Promise<string | undefined> {
     const rows = await this.dataSource.query(
       `SELECT attribute, value FROM \`provix_radius\`.\`radreply\`
        WHERE username = ?
+         AND provider_slug = ?
          AND attribute IN (?, ?)
        ORDER BY id ASC`,
-      [radiusUsername, HUAWEI_INPUT_AVERAGE_RATE, HUAWEI_OUTPUT_AVERAGE_RATE],
+      [radiusUsername, providerSlug, HUAWEI_INPUT_AVERAGE_RATE, HUAWEI_OUTPUT_AVERAGE_RATE],
     );
     if (!rows?.length) return undefined;
 
@@ -182,10 +186,12 @@ export class PppoeService {
          framedipaddress, framedipv6address, framedipv6prefix, delegatedipv6prefix,
          callingstationid, calledstationid, servicetype, framedprotocol
        FROM \`provix_radius\`.\`radacct\`
-       WHERE username = ? AND acctstoptime IS NULL
+       WHERE username = ?
+         AND provider_slug = ?
+         AND acctstoptime IS NULL
        ORDER BY radacctid DESC
        LIMIT 1`,
-      [radiusUsername],
+      [radiusUsername, providerSlug],
     );
 
     if (!onlineRow) {
@@ -218,12 +224,16 @@ export class PppoeService {
              callingstationid, servicetype, framedprotocol
            FROM \`provix_radius\`.\`radacct\`
            WHERE username = ?
+             AND provider_slug = ?
            ORDER BY radacctid DESC
            LIMIT 1`,
-          [radiusUsername],
+          [radiusUsername, providerSlug],
         );
         if (last) {
-          const profile = await this.buildRadiusProfileFromReply(radiusUsername);
+          const profile = await this.buildRadiusProfileFromReply(
+            radiusUsername,
+            providerSlug,
+          );
           const portLabel = formatHuaweiPortId(last.nasportid, last.radacctid);
           const callerId = normalizeMacAddress(last.callingstationid) || undefined;
           if (callerId) {
@@ -254,7 +264,10 @@ export class PppoeService {
       };
     }
 
-    const profile = await this.buildRadiusProfileFromReply(radiusUsername);
+    const profile = await this.buildRadiusProfileFromReply(
+      radiusUsername,
+      providerSlug,
+    );
     const portLabel = formatHuaweiPortId(onlineRow.nasportid, onlineRow.radacctid);
     const callerId = normalizeMacAddress(onlineRow.callingstationid) || undefined;
     if (callerId) {
@@ -445,9 +458,11 @@ export class PppoeService {
     const radiusUsername = buildRadiusUsername(contract.pppoe_username, slug);
     const [onlineRow] = await this.dataSource.query(
       `SELECT radacctid FROM \`provix_radius\`.\`radacct\`
-       WHERE username = ? AND acctstoptime IS NULL
+       WHERE username = ?
+         AND provider_slug = ?
+         AND acctstoptime IS NULL
        ORDER BY radacctid DESC LIMIT 1`,
-      [radiusUsername],
+      [radiusUsername, slug],
     );
 
     const logs = await this.radiusService.getAuthLogs(
