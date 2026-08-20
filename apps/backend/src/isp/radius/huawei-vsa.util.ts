@@ -61,8 +61,13 @@ export function buildRadiusUsername(pppoeUsername: string, providerSlug: string)
 }
 
 /**
- * Formata NAS-Port-Id Huawei (slot=X;subslot=Y;port=Z;vlanid=W;...)
- * para exibicao: "Port ID: {slot}/{port} vlanid {vlanid} pppoe {radacctid}"
+ * Formata NAS-Port-Id para exibicao: "Port ID: {slot}/{port} vlanid {vlanid} pppoe {radacctid}".
+ *
+ * Formatos suportados:
+ * - Huawei key=value: `slot=0;subslot=3;port=0;vlanid=2100;`
+ * - Redback-simple (NE20): `0/0 vlanid 1020 pppoe 62615`
+ *
+ * Se o formato nao for reconhecido, devolve o valor bruto (nunca "0/? vlanid ?").
  */
 export function formatHuaweiPortId(
   nasportid: string | null | undefined,
@@ -73,20 +78,36 @@ export function formatHuaweiPortId(
   // Aceita valor limpo ou residual MIME (=3D / =3B) de sessoes antigas
   const normalized = nasportid
     .replace(/=3[Dd]/g, '=')
-    .replace(/=3[Bb]/g, ';');
+    .replace(/=3[Bb]/g, ';')
+    .trim();
 
-  const params: Record<string, string> = {};
-  for (const pair of normalized.split(';')) {
-    const eq = pair.indexOf('=');
-    if (eq <= 0) continue;
-    const key = pair.slice(0, eq).trim();
-    const value = pair.slice(eq + 1).trim();
-    if (key && value) params[key] = value;
+  // Huawei: slot=0;subslot=3;port=0;vlanid=2100;
+  if (normalized.includes('=')) {
+    const params: Record<string, string> = {};
+    for (const pair of normalized.split(';')) {
+      const eq = pair.indexOf('=');
+      if (eq <= 0) continue;
+      const key = pair.slice(0, eq).trim();
+      const value = pair.slice(eq + 1).trim();
+      if (key && value) params[key] = value;
+    }
+    if (params.port != null || params.vlanid != null || params.slot != null) {
+      const slot = params.slot ?? '0';
+      const port = params.port ?? '?';
+      const vlanid = params.vlanid ?? '?';
+      return `Port ID: ${slot}/${port} vlanid ${vlanid} pppoe ${radacctid}`;
+    }
   }
 
-  const slot = params.slot ?? '0';
-  const port = params.port ?? '?';
-  const vlanid = params.vlanid ?? '?';
-  return `Port ID: ${slot}/${port} vlanid ${vlanid} pppoe ${radacctid}`;
+  // Redback-simple (radius-server format-attribute nas-port-id vendor redback-simple)
+  const redback = normalized.match(
+    /^(\d+)\s*\/\s*(\d+)\s+vlanid\s+(\d+)(?:\s+pppoe\s+\d+)?/i,
+  );
+  if (redback) {
+    const [, slot, port, vlanid] = redback;
+    return `Port ID: ${slot}/${port} vlanid ${vlanid} pppoe ${radacctid}`;
+  }
+
+  return normalized;
 }
 
