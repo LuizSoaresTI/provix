@@ -230,6 +230,10 @@ export class NasService {
     if (dto.radiusPort !== undefined) { fields.push('radius_port = ?'); values.push(dto.radiusPort); }
     if (dto.blockingProfile) { fields.push('blocking_profile = ?'); values.push(dto.blockingProfile); }
     if (dto.blockingPool) { fields.push('blocking_pool = ?'); values.push(dto.blockingPool); }
+    if (dto.radiusBloqueioCidr !== undefined) {
+      fields.push('radius_bloqueio_cidr = ?');
+      values.push(dto.radiusBloqueioCidr?.trim() || '10.24.0.0/22');
+    }
     if (dto.notes !== undefined) { fields.push('notes = ?'); values.push(dto.notes); }
     if (dto.connectionType !== undefined) { fields.push('connection_type = ?'); values.push(dto.connectionType); }
     if (dto.vpnTunnelIp !== undefined) { fields.push('vpn_tunnel_ip = ?'); values.push(dto.vpnTunnelIp); }

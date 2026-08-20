@@ -7,6 +7,8 @@ import * as radius from 'radius';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import {
+  DEFAULT_BLOCKED_CIDR,
+  FRAMED_IP_ADDRESS,
   FRAMED_POOL,
   HUAWEI_FRAMED_POOL,
   RADIUS_BLOCKED_POOL,
@@ -110,9 +112,92 @@ export class RadiusService {
   }
 
   /**
-   * Suspende/reativa no radreply: banda + Huawei-Framed-Pool 'bloqueio' (so em suspensao).
-   * NE20 usa VSA Huawei-Framed-Pool (nao o Framed-Pool RFC) para escolher o ip pool.
-   * Troca de pool exige Disconnect-Request depois (sessao precisa cair e renegociar).
+   * Primeiro IPv4 livre na faixa de bloqueio (sessoes abertas em radacct
+   * + Framed-IP-Address ja gravados em radreply). Comparacao via INET_ATON.
+   */
+  async findAvailableBlockedIp(
+    cidr: string,
+    nasHost: string,
+    runner?: EntityManager | DataSource,
+  ): Promise<string> {
+    void nasHost;
+    const db = runner ?? this.dataSource;
+    const parsed = String(cidr || '')
+      .trim()
+      .match(/^(\d{1,3}(?:\.\d{1,3}){3})\/(\d{1,2})$/);
+    if (!parsed) {
+      throw new Error(`CIDR de bloqueio invalido: ${cidr}`);
+    }
+
+    const baseIp = parsed[1];
+    const prefix = Number(parsed[2]);
+    if (!Number.isInteger(prefix) || prefix < 8 || prefix > 30) {
+      throw new Error(`Prefixo CIDR de bloqueio invalido: ${cidr}`);
+    }
+
+    const hostBits = 32 - prefix;
+    const totalUsable = Math.pow(2, hostBits) - 2;
+    const baseParts = baseIp.split('.').map(Number);
+    if (baseParts.length !== 4 || baseParts.some((n) => n < 0 || n > 255)) {
+      throw new Error(`CIDR de bloqueio invalido: ${cidr}`);
+    }
+    const baseNum =
+      ((baseParts[0] << 24) >>> 0) +
+      ((baseParts[1] << 16) >>> 0) +
+      ((baseParts[2] << 8) >>> 0) +
+      (baseParts[3] >>> 0);
+
+    // Pula rede (.0) e o gateway tipico (.1); ultimo usavel e o broadcast-1.
+    const rangeStart = this.ipNumToString(baseNum + 2);
+    const rangeEnd = this.ipNumToString(baseNum + totalUsable);
+
+    const usedAcct: Array<{ framedipaddress: string }> = await db.query(
+      `SELECT DISTINCT framedipaddress FROM \`${this.RADIUS_SCHEMA}\`.\`radacct\`
+       WHERE framedipaddress IS NOT NULL AND framedipaddress != ''
+         AND INET_ATON(framedipaddress) BETWEEN INET_ATON(?) AND INET_ATON(?)
+         AND acctstoptime IS NULL`,
+      [rangeStart, rangeEnd],
+    );
+    const usedReply: Array<{ value: string }> = await db.query(
+      `SELECT DISTINCT value FROM \`${this.RADIUS_SCHEMA}\`.\`radreply\`
+       WHERE attribute = ?
+         AND value IS NOT NULL AND value != ''
+         AND INET_ATON(value) BETWEEN INET_ATON(?) AND INET_ATON(?)`,
+      [FRAMED_IP_ADDRESS, rangeStart, rangeEnd],
+    );
+
+    const usedIps = new Set<string>([
+      ...usedAcct.map((r) => String(r.framedipaddress || '').trim()),
+      ...usedReply.map((r) => String(r.value || '').trim()),
+    ]);
+
+    for (let offset = 2; offset <= totalUsable; offset++) {
+      const candidate = this.ipNumToString(baseNum + offset);
+      if (!usedIps.has(candidate)) {
+        return candidate;
+      }
+    }
+
+    throw new Error(
+      `Nenhum IP disponivel na faixa de bloqueio ${cidr} -- todos os enderecos usaveis estao em uso`,
+    );
+  }
+
+  private ipNumToString(ipNum: number): string {
+    return [
+      (ipNum >>> 24) & 255,
+      (ipNum >>> 16) & 255,
+      (ipNum >>> 8) & 255,
+      ipNum & 255,
+    ].join('.');
+  }
+
+  /**
+   * Suspende/reativa no radreply.
+   * Suspensao (caminho padrao, igual SGP): banda 1/1 + Framed-IP-Address
+   * alocado dinamicamente na faixa do NAS. Framed-Pool fica so como fallback.
+   * Reativacao: DELETE de todos os atributos e regrava so a banda do plano
+   * (Framed-IP-Address some — nao fica IP fixo indevido).
    */
   async setRadiusSuspendedState(
     providerSlug: string,
@@ -120,6 +205,8 @@ export class RadiusService {
     suspended: boolean,
     downloadMbps?: number,
     uploadMbps?: number,
+    blockedCidr?: string,
+    nasHost?: string,
   ): Promise<void> {
     const username = buildRadiusUsername(pppoeUsername, providerSlug);
     const s = this.RADIUS_SCHEMA;
@@ -138,6 +225,9 @@ export class RadiusService {
     }
 
     const attrs = buildHuaweiBandwidthAttributes(down, up);
+    const cidr = String(blockedCidr || DEFAULT_BLOCKED_CIDR).trim() || DEFAULT_BLOCKED_CIDR;
+    let assignedIp: string | null = null;
+    let usedPoolFallback = false;
 
     await this.dataSource.transaction(async (manager: EntityManager) => {
       await manager.query(
@@ -153,28 +243,46 @@ export class RadiusService {
         );
       }
       if (suspended) {
-        // VSA Huawei — obrigatorio para NE20 selecionar ip pool bloqueio (10.24/22)
-        await manager.query(
-          `INSERT INTO \`${s}\`.\`radreply\`
-            (provider_slug, username, attribute, op, value)
-           VALUES (?, ?, ?, ':=', ?)`,
-          [providerSlug, username, HUAWEI_FRAMED_POOL, RADIUS_BLOCKED_POOL],
-        );
-        // Mantem tambem Framed-Pool RFC (compat / outros NAS)
-        await manager.query(
-          `INSERT INTO \`${s}\`.\`radreply\`
-            (provider_slug, username, attribute, op, value)
-           VALUES (?, ?, ?, ':=', ?)`,
-          [providerSlug, username, FRAMED_POOL, RADIUS_BLOCKED_POOL],
-        );
+        try {
+          assignedIp = await this.findAvailableBlockedIp(
+            cidr,
+            nasHost || '',
+            manager,
+          );
+          await manager.query(
+            `INSERT INTO \`${s}\`.\`radreply\`
+              (provider_slug, username, attribute, op, value)
+             VALUES (?, ?, ?, ':=', ?)`,
+            [providerSlug, username, FRAMED_IP_ADDRESS, assignedIp],
+          );
+        } catch (err: any) {
+          usedPoolFallback = true;
+          this.logger.warn(
+            `RADIUS bloqueio: alocacao Framed-IP-Address falhou (${err?.message || err}); fallback ${FRAMED_POOL}=${RADIUS_BLOCKED_POOL}`,
+          );
+          await manager.query(
+            `INSERT INTO \`${s}\`.\`radreply\`
+              (provider_slug, username, attribute, op, value)
+             VALUES (?, ?, ?, ':=', ?)`,
+            [providerSlug, username, HUAWEI_FRAMED_POOL, RADIUS_BLOCKED_POOL],
+          );
+          await manager.query(
+            `INSERT INTO \`${s}\`.\`radreply\`
+              (provider_slug, username, attribute, op, value)
+             VALUES (?, ?, ?, ':=', ?)`,
+            [providerSlug, username, FRAMED_POOL, RADIUS_BLOCKED_POOL],
+          );
+        }
       }
     });
 
     this.logger.log(
       `RADIUS suspended=${suspended} user=${username} down=${down} up=${up}` +
         (suspended
-          ? ` pool=${RADIUS_BLOCKED_POOL} (${HUAWEI_FRAMED_POOL}+${FRAMED_POOL})`
-          : ' (sem Framed-Pool)'),
+          ? usedPoolFallback
+            ? ` pool=${RADIUS_BLOCKED_POOL} (fallback ${HUAWEI_FRAMED_POOL}+${FRAMED_POOL})`
+            : ` ${FRAMED_IP_ADDRESS}=${assignedIp} cidr=${cidr}`
+          : ` (sem ${FRAMED_IP_ADDRESS}/${FRAMED_POOL})`),
     );
   }
 

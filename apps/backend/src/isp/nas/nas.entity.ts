@@ -60,6 +60,10 @@ export class Nas {
   @Column({ name: 'blocking_pool', type: 'varchar', length: 45, default: '10.24.0.0/22' })
   blocking_pool: string;
 
+  /** Faixa para alocar Framed-IP-Address na suspensao RADIUS (padrao SGP). */
+  @Column({ name: 'radius_bloqueio_cidr', type: 'varchar', length: 20, nullable: true, default: '10.24.0.0/22' })
+  radius_bloqueio_cidr: string | null;
+
   @Column({ name: 'is_active', type: 'boolean', default: true })
   is_active: boolean;
 

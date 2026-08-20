@@ -154,6 +154,15 @@ export class ContractsService {
     return fallback || null;
   }
 
+  /** Faixa de bloqueio do NAS (radius_bloqueio_cidr), com fallback para blocking_pool. */
+  private resolveRadiusBloqueioCidr(nas: {
+    radius_bloqueio_cidr?: string | null;
+    blocking_pool?: string | null;
+  }): string {
+    const cidr = String(nas?.radius_bloqueio_cidr || nas?.blocking_pool || '10.24.0.0/22').trim();
+    return cidr || '10.24.0.0/22';
+  }
+
   /** Porta CoA/Disconnect do provedor (provix_core.providers.radius_coa_port). Fallback 3799. */
   private async getProviderCoaPort(providerSlug: string): Promise<number> {
     const [row] = await this.dataSource.query(
@@ -735,6 +744,10 @@ export class ContractsService {
             providerSlug,
             contract.pppoe_username,
             true,
+            undefined,
+            undefined,
+            this.resolveRadiusBloqueioCidr(radiusNas),
+            String(radiusNas.host || ''),
           );
           const activeSession = await this.radiusService.getActiveSessionForDisconnect(
             providerSlug,

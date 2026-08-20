@@ -17,8 +17,13 @@ export const FRAMED_POOL = 'Framed-Pool';
 /**
  * VSA Huawei (dictionary.huawei attr 88) — e este que a NE20 usa para
  * escolher o ip pool local (ex.: bloqueio -> 10.24.0.0/22).
+ * Mantido como fallback se a alocacao de Framed-IP-Address falhar.
  */
 export const HUAWEI_FRAMED_POOL = 'Huawei-Framed-Pool';
+/** RFC 2865 attr 8 — atribuicao direta de IPv4 (padrao SGP na suspensao). */
+export const FRAMED_IP_ADDRESS = 'Framed-IP-Address';
+/** Faixa default de bloqueio quando o NAS nao tem radius_bloqueio_cidr. */
+export const DEFAULT_BLOCKED_CIDR = '10.24.0.0/22';
 
 export type HuaweiBandwidthAttribute = {
   attribute: string;

@@ -21,5 +21,6 @@ export class CreateNasDto {
   @IsOptional() @IsNumber() @Type(() => Number) radiusPort?: number;
   @IsOptional() @IsString() blockingProfile?: string;
   @IsOptional() @IsString() blockingPool?: string;
+  @IsOptional() @IsString() radiusBloqueioCidr?: string;
   @IsOptional() @IsString() notes?: string;
 }

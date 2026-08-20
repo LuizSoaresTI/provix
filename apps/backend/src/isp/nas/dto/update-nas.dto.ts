@@ -21,6 +21,7 @@ export class UpdateNasDto {
   @IsOptional() @IsNumber() @Type(() => Number) radiusPort?: number;
   @IsOptional() @IsString() blockingProfile?: string;
   @IsOptional() @IsString() blockingPool?: string;
+  @IsOptional() @IsString() radiusBloqueioCidr?: string;
   @IsOptional() @IsString() notes?: string;
   @IsOptional() @IsEnum(['direct', 'vpn']) connectionType?: string;
   @IsOptional() @IsString() vpnTunnelIp?: string | null;
