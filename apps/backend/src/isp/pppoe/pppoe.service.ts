@@ -11,6 +11,7 @@ import * as crypto from 'crypto';
 import { RouterOSAPI } from 'node-routeros';
 import { MikrotikService, mikrotikVpnOptionsFromNas } from '../nas/mikrotik.service';
 import { RadiusService } from '../radius/radius.service';
+import { ActivityLogsService } from '../clients/activity-logs/activity-logs.service';
 import { normalizeMacAddress } from '../../common/utils/normalize-mac.util';
 import {
   buildRadiusUsername,
@@ -27,6 +28,7 @@ export class PppoeService {
     @InjectDataSource() private dataSource: DataSource,
     private mikrotikService: MikrotikService,
     private radiusService: RadiusService,
+    private activityLogsService: ActivityLogsService,
   ) {}
 
   private schema(slug: string) {
@@ -46,7 +48,7 @@ export class PppoeService {
 
   private async getContract(slug: string, contractId: number | string) {
     const [contract] = await this.dataSource.query(
-      `SELECT id, pppoe_username, pppoe_password, status, nas_id, pop_id
+      `SELECT id, client_id, pppoe_username, pppoe_password, status, nas_id, pop_id
        FROM \`${this.schema(slug)}\`.\`contracts\` WHERE id = ?`,
       [contractId],
     );
@@ -216,46 +218,15 @@ export class PppoeService {
       };
 
       if (contract.status === 'suspended') {
-        const [last] = await this.dataSource.query(
-          `SELECT
-             radacctid, nasportid, acctstarttime, acctsessionid,
-             acctinputoctets, acctoutputoctets,
-             framedipaddress, framedipv6address, framedipv6prefix, delegatedipv6prefix,
-             callingstationid, servicetype, framedprotocol
-           FROM \`provix_radius\`.\`radacct\`
-           WHERE username = ?
-             AND provider_slug = ?
-           ORDER BY radacctid DESC
-           LIMIT 1`,
-          [radiusUsername, providerSlug],
+        const profile = await this.buildRadiusProfileFromReply(
+          radiusUsername,
+          providerSlug,
         );
-        if (last) {
-          const profile = await this.buildRadiusProfileFromReply(
-            radiusUsername,
-            providerSlug,
-          );
-          const portLabel = formatHuaweiPortId(last.nasportid, last.radacctid);
-          const callerId = normalizeMacAddress(last.callingstationid) || undefined;
-          if (callerId) {
-            await this.syncContractMacFromMikrotik(slug, contractId, callerId);
-          }
-          return {
-            ...base,
-            profile: profile || 'suspenso',
-            ip_address: last.framedipaddress || undefined,
-            ...(last.framedipv6address
-              ? { ipv6_address: last.framedipv6address }
-              : {}),
-            ...(last.framedipv6prefix ? { ipv6_prefix: last.framedipv6prefix } : {}),
-            ...(last.delegatedipv6prefix ? { ipv6_pd: last.delegatedipv6prefix } : {}),
-            service: last.servicetype || last.framedprotocol || undefined,
-            interface: portLabel || last.nasportid || undefined,
-            interface_name: portLabel || last.nasportid || undefined,
-            nasportid_raw: last.nasportid || undefined,
-            caller_id: callerId || boundMacOffline || undefined,
-            message: 'Aguardando reconexão PPPoE no perfil de bloqueio',
-          };
-        }
+        return {
+          ...base,
+          profile: profile || 'suspenso',
+          message: 'Cliente sem sessão PPPoE na NE20 — contrato suspenso',
+        };
       }
 
       return {
@@ -524,6 +495,71 @@ export class PppoeService {
       message:
         'MAC desvinculado. Reconecte o cliente PPPoE para autenticar e vincular o novo MAC.',
     };
+  }
+
+  /**
+   * Encerrar sessao RADIUS ativa (Disconnect-Request) sem alterar contrato nem credenciais.
+   * Equivalente a funcao do SGP de forcar renovacao rapida da sessao PPPoE.
+   */
+  async restartSession(
+    slug: string,
+    contractId: number | string,
+    logContext?: { userId?: string; userName?: string; ipAddress?: string },
+  ): Promise<{ success: boolean; message: string }> {
+    const contract = await this.getContract(slug, contractId);
+    if (!contract.pppoe_username) {
+      throw new BadRequestException('Contrato sem login PPPoE configurado');
+    }
+
+    const nas = await this.getNasForContractAnyType(slug, contract);
+    if (!nas) {
+      throw new BadRequestException('Contrato sem NAS associado');
+    }
+    if (nas.type !== 'radius_nas') {
+      throw new BadRequestException(
+        'Reiniciar sessao e especifico de NAS RADIUS. NAS Mikrotik API nao possui esta acao.',
+      );
+    }
+
+    let radiusSecret = '';
+    if (nas.radius_secret) {
+      try {
+        radiusSecret = this.decryptPassword(nas.radius_secret);
+      } catch {
+        radiusSecret = String(nas.radius_secret);
+      }
+    }
+
+    const coaHost = String(nas.radius_incoming_host || nas.host || '').trim();
+    const result = await this.radiusService.restartSession(
+      slug,
+      contract.pppoe_username,
+      String(nas.host || ''),
+      radiusSecret,
+      coaHost,
+      await this.radiusService.getProviderCoaPort(slug),
+    );
+
+    if (result.success) {
+      try {
+        await this.activityLogsService.log(slug, {
+          clientId: contract.client_id,
+          contractId,
+          application: 'provix',
+          userId: logContext?.userId,
+          userName: logContext?.userName,
+          relatedObject: `Contrato #${String(contractId).slice(0, 8)}`,
+          action: `Sessao PPPoE reiniciada (Disconnect-Request) — login ${contract.pppoe_username}`,
+          ipAddress: logContext?.ipAddress,
+        });
+      } catch (e: any) {
+        this.logger.warn(
+          `activity_logs falhou ao registrar restart-session contrato=${contractId}: ${e?.message || e}`,
+        );
+      }
+    }
+
+    return result;
   }
 
   private parseTrafficBytes(value: string | number | undefined): number {

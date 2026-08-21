@@ -4,9 +4,10 @@ import { PppoeController } from './pppoe.controller';
 import { ClientTrafficController } from './client-traffic.controller';
 import { NasModule } from '../nas/nas.module';
 import { RadiusModule } from '../radius/radius.module';
+import { ClientsModule } from '../clients/clients.module';
 
 @Module({
-  imports: [NasModule, RadiusModule],
+  imports: [NasModule, RadiusModule, ClientsModule],
   providers: [PppoeService],
   controllers: [PppoeController, ClientTrafficController],
   exports: [PppoeService],

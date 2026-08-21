@@ -1,6 +1,7 @@
-import { Controller, Get, Post, Param, Query, UseGuards } from '@nestjs/common';
+import { Controller, Get, Post, Param, Query, Request, UseGuards } from '@nestjs/common';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { ProviderSlug } from '../../common/decorators/provider-slug.decorator';
+import { getClientIp } from '../../common/client-ip';
 import { PppoeService } from './pppoe.service';
 
 @UseGuards(JwtAuthGuard)
@@ -56,5 +57,18 @@ export class PppoeController {
     @Param('contractId') contractId: string,
   ) {
     return this.pppoeService.unbindRadiusMac(slug, contractId);
+  }
+
+  @Post('restart-session')
+  restartSession(
+    @ProviderSlug() slug: string,
+    @Param('contractId') contractId: string,
+    @Request() req: any,
+  ) {
+    return this.pppoeService.restartSession(slug, contractId, {
+      userId: req.user?.id,
+      userName: req.user?.name,
+      ipAddress: getClientIp(req) || undefined,
+    });
   }
 }

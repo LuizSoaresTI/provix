@@ -54,6 +54,8 @@ export const getRadiusLogs = (contractId: string, limit = 100) =>
   api.get(`/isp/contracts/${contractId}/pppoe/radius-logs`, { params: { limit } });
 export const unbindRadiusMac = (contractId: string) =>
   api.post(`/isp/contracts/${contractId}/pppoe/unbind-mac`);
+export const restartPppoeSession = (contractId: string) =>
+  api.post(`/isp/contracts/${contractId}/pppoe/restart-session`);
 
 export const getClientTrafficStatement = (
   clientId: string | number,

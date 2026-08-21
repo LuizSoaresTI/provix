@@ -22,6 +22,17 @@ const execFileAsync = promisify(execFile);
 
 /** Fallback CoA/Disconnect (porta 3799). Usado se o provedor nao tiver radius_coa_port. */
 const DEFAULT_COA_PORT = 3799;
+
+function mysqlAffectedRows(result: unknown): number {
+  if (result && typeof result === 'object' && 'affectedRows' in result) {
+    return Number((result as { affectedRows?: number }).affectedRows) || 0;
+  }
+  if (Array.isArray(result) && result[0] && typeof result[0] === 'object' && 'affectedRows' in result[0]) {
+    return Number((result[0] as { affectedRows?: number }).affectedRows) || 0;
+  }
+  return 0;
+}
+
 @Injectable()
 export class RadiusService {
   private readonly logger = new Logger(RadiusService.name);
@@ -328,7 +339,7 @@ export class RadiusService {
 
     if (oldUser === newUser) {
       if (newPassword) {
-        await this.dataSource.query(
+        const pwdResult = await this.dataSource.query(
           `UPDATE \`${s}\`.\`radcheck\`
            SET value = ?
            WHERE username = ?
@@ -336,11 +347,52 @@ export class RadiusService {
              AND attribute = 'Cleartext-Password'`,
           [newPassword, newUser, providerSlug],
         );
+        if (mysqlAffectedRows(pwdResult) === 0) {
+          throw new Error(
+            `RADIUS: login '${newUser}' nao possui credencial para atualizar senha`,
+          );
+        }
         this.logger.warn(
           `RADIUS senha atualizada user=${newUser} (Alterar Login, username inalterado)`,
         );
       }
       return;
+    }
+
+    const [oldCheck] = await this.dataSource.query(
+      `SELECT COUNT(*) AS c FROM \`${s}\`.\`radcheck\`
+       WHERE username = ? AND provider_slug = ?`,
+      [oldUser, providerSlug],
+    );
+    if (Number(oldCheck?.c || 0) === 0) {
+      this.logger.error(
+        `RADIUS RENAME ABORTADO ${oldUser} -> ${newUser}: login antigo sem radcheck ` +
+          `(contrato dessincronizado do RADIUS)`,
+      );
+      throw new Error(
+        `RADIUS: login antigo '${oldUser}' nao possui credencial — rename abortado`,
+      );
+    }
+
+    const [otherCheck] = await this.dataSource.query(
+      `SELECT provider_slug FROM \`${s}\`.\`radcheck\`
+       WHERE username = ? AND provider_slug <> ? LIMIT 1`,
+      [newUser, providerSlug],
+    );
+    const [otherReply] = await this.dataSource.query(
+      `SELECT provider_slug FROM \`${s}\`.\`radreply\`
+       WHERE username = ? AND provider_slug <> ? LIMIT 1`,
+      [newUser, providerSlug],
+    );
+    const otherSlug = otherCheck?.provider_slug || otherReply?.provider_slug;
+    if (otherSlug) {
+      this.logger.error(
+        `RADIUS RENAME ABORTADO ${oldUser} -> ${newUser}: UNIQUE (username, attribute) ` +
+          `ja usado no provedor ${otherSlug}`,
+      );
+      throw new Error(
+        `RADIUS: login '${newUser}' ja esta em uso no provedor ${otherSlug}`,
+      );
     }
 
     const [newCheck] = await this.dataSource.query(
@@ -368,12 +420,17 @@ export class RadiusService {
     }
 
     await this.dataSource.transaction(async (manager: EntityManager) => {
-      await manager.query(
+      const checkResult = await manager.query(
         `UPDATE \`${s}\`.\`radcheck\` SET username = ?
          WHERE username = ?
            AND provider_slug = ?`,
         [newUser, oldUser, providerSlug],
       );
+      if (mysqlAffectedRows(checkResult) === 0) {
+        throw new Error(
+          `RADIUS: nenhuma credencial migrada de '${oldUser}' para '${newUser}'`,
+        );
+      }
       await manager.query(
         `UPDATE \`${s}\`.\`radreply\` SET username = ?
          WHERE username = ?
@@ -619,6 +676,71 @@ export class RadiusService {
     return DEFAULT_COA_PORT;
   }
 
+  /** Porta CoA/Disconnect do provedor (`provix_core.providers.radius_coa_port`). */
+  async getProviderCoaPort(providerSlug: string): Promise<number> {
+    const [row] = await this.dataSource.query(
+      `SELECT radius_coa_port FROM \`provix_core\`.\`providers\` WHERE slug = ? LIMIT 1`,
+      [providerSlug],
+    );
+    return this.resolveCoaPort(row?.radius_coa_port);
+  }
+
+  /**
+   * Encerra a sessao PPPoE ativa via Disconnect-Request.
+   * Nao altera status do contrato nem radcheck/radreply.
+   */
+  async restartSession(
+    providerSlug: string,
+    pppoeUsername: string,
+    nasHost: string,
+    nasRadiusSecret: string,
+    coaHost?: string | null,
+    coaPort?: number | null,
+  ): Promise<{ success: boolean; message: string }> {
+    const session = await this.getActiveSessionForDisconnect(
+      providerSlug,
+      pppoeUsername,
+      nasHost,
+    );
+    if (!session) {
+      return {
+        success: false,
+        message: 'Cliente nao possui sessao RADIUS ativa no momento',
+      };
+    }
+
+    const targetHost = String(coaHost || nasHost || '').trim();
+    const port = coaPort ?? (await this.getProviderCoaPort(providerSlug));
+    const result = await this.sendDisconnectRequest(
+      targetHost,
+      nasRadiusSecret,
+      pppoeUsername,
+      providerSlug,
+      {
+        acctSessionId: session.acctsessionid,
+        nasIpAddress: session.nasipaddress || nasHost,
+      },
+      port,
+    );
+
+    if (!result.success) {
+      return {
+        success: false,
+        message: `Falha ao encerrar sessao: ${result.message || result.code || 'sem resposta do NAS'}`,
+      };
+    }
+
+    this.logger.warn(
+      `RADIUS RESTART SESSION user=${pppoeUsername} nas=${targetHost}:${this.resolveCoaPort(port)} ` +
+        `session=${session.acctsessionid} code=${result.code || 'Disconnect-ACK'}`,
+    );
+
+    return {
+      success: true,
+      message: 'Sessao encerrada -- cliente deve reconectar automaticamente em instantes',
+    };
+  }
+
   /**
    * CoA-Request para o NAS forcar reaplicacao de atributos.
    * Porta: radius_coa_port do provedor (fallback 3799).
@@ -654,14 +776,14 @@ export class RadiusService {
     providerSlug: string,
     session?: { acctSessionId?: string | null; nasIpAddress?: string | null },
     coaPort?: number | null,
-  ): Promise<void> {
+  ): Promise<{ success: boolean; code?: string; message?: string }> {
     const host = String(nasHost || '').trim();
     const secret = String(nasRadiusSecret || '').trim();
     if (!host || !secret) {
       this.logger.warn(
         `Disconnect ignorado: nasHost ou radius_secret ausente (host=${host || '-'})`,
       );
-      return;
+      return { success: false, message: 'nasHost ou radius_secret ausente' };
     }
 
     const username = buildRadiusUsername(pppoeUsername, providerSlug);
@@ -683,12 +805,19 @@ export class RadiusService {
         `Disconnect ${result.code} user=${username} nas=${host}:${port}` +
           ` session=${acctSessionId || '-'} nasIp=${nasIpAddress || '-'} rtt=${result.rttMs}ms`,
       );
+      const ack = result.code === 'Disconnect-ACK';
+      return {
+        success: ack,
+        code: result.code,
+        message: ack ? undefined : `Resposta NAS: ${result.code}`,
+      };
     } catch (err: any) {
       const port = this.resolveCoaPort(coaPort);
       this.logger.warn(
         `Disconnect falhou user=${username} nas=${host}:${port}` +
           ` session=${acctSessionId || '-'}: ${err?.message || err}`,
       );
+      return { success: false, message: err?.message || String(err) };
     }
   }
 

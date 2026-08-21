@@ -1,18 +1,20 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Loader2, RefreshCw, Activity, History, Wifi, ScrollText, X, Unlink } from 'lucide-react';
+import { Loader2, RefreshCw, RotateCcw, Activity, History, Wifi, ScrollText, X, Unlink } from 'lucide-react';
 import {
   getPppoeSession,
   getPppoeHistory,
   syncPppoeLogs,
   getRadiusLogs,
   unbindRadiusMac,
+  restartPppoeSession,
 } from '@/lib/isp-api';
 import ContractOnuTab from './ContractOnuTab';
 import ContractFixedIpSection from './ContractFixedIpSection';
 import RemoteAccessModal from './RemoteAccessModal';
 import { TabBar } from '@/components/ui/TabBar';
+import { useToast } from '@/components/ui/Toast';
 
 type SubTab = 'conexao' | 'logs' | 'fttx';
 
@@ -66,7 +68,7 @@ function getConnectionBadge(contractStatus: string, online: boolean) {
       </span>
     );
   }
-  if (contractStatus === 'suspended') {
+  if (online && contractStatus === 'suspended') {
     return (
       <span className="flex items-center gap-2 text-[#F97316] font-semibold">
         <span className="w-2.5 h-2.5 rounded-full bg-[#F97316] animate-pulse" />
@@ -86,6 +88,9 @@ function getConnectionBadge(contractStatus: string, online: boolean) {
     <span className="flex items-center gap-2 text-red-500 font-semibold">
       <span className="w-2.5 h-2.5 rounded-full bg-red-500" />
       OFFLINE
+      {contractStatus === 'suspended' ? (
+        <span className="text-xs font-medium text-[#F97316]">(contrato suspenso)</span>
+      ) : null}
     </span>
   );
 }
@@ -118,11 +123,13 @@ export default function ContractTechnicalTab({
   const [radiusLogsError, setRadiusLogsError] = useState('');
   const [radiusLogsMode, setRadiusLogsMode] = useState<string>('');
   const [unbindingMac, setUnbindingMac] = useState(false);
+  const [restartingSession, setRestartingSession] = useState(false);
   const [trafficRates, setTrafficRates] = useState({ downloadBps: 0, uploadBps: 0 });
   const trafficSampleRef = useRef<{ bytesIn: number; bytesOut: number; at: number } | null>(null);
   const onContractUpdatedRef = useRef(onContractUpdated);
   const lastMacNotifiedRef = useRef<string | null>(null);
   const sessionReqIdRef = useRef(0);
+  const toast = useToast();
 
   useEffect(() => {
     onContractUpdatedRef.current = onContractUpdated;
@@ -280,6 +287,32 @@ export default function ContractTechnicalTab({
     }
   };
 
+  const handleRestartSession = async () => {
+    if (
+      !confirm(
+        'Encerrar a sessao PPPoE atual? O cliente sera desconectado e deve reconectar sozinho em instantes, com a mesma senha.',
+      )
+    ) {
+      return;
+    }
+    setRestartingSession(true);
+    try {
+      const { data } = await restartPppoeSession(contractId);
+      if (data?.success) {
+        toast.success(data.message || 'Sessao encerrada. Aguardando reconexao...');
+        window.setTimeout(() => {
+          loadSession();
+        }, 4000);
+      } else {
+        toast.error(data?.message || 'Nao foi possivel encerrar a sessao');
+      }
+    } catch (e: any) {
+      toast.error(e.response?.data?.message || 'Erro ao reiniciar sessao');
+    } finally {
+      setRestartingSession(false);
+    }
+  };
+
   const subTabs = [
     { id: 'conexao', label: 'Conexao', icon: Activity },
     { id: 'logs', label: 'Logs de Conexao', icon: History },
@@ -289,7 +322,6 @@ export default function ContractTechnicalTab({
   const isSuspended = session?.contract_status === 'suspended';
   const showSessionDetails =
     session?.online ||
-    isSuspended ||
     (session?.nas_type === 'radius_nas' && !!session?.bound_mac);
 
   return (
@@ -330,15 +362,33 @@ export default function ContractTechnicalTab({
             ) : (
               <span className="text-gray-500">Sem dados de sessão</span>
             )}
-            <button
-              type="button"
-              onClick={loadSession}
-              disabled={loadingSession}
-              className="btn-neutral disabled:opacity-50"
-            >
-              <RefreshCw size={14} className={loadingSession ? 'animate-spin' : ''} />
-              Atualizar
-            </button>
+            <div className="flex items-center gap-2">
+              {isRadiusNas && session?.online && (
+                <button
+                  type="button"
+                  onClick={handleRestartSession}
+                  disabled={restartingSession || loadingSession}
+                  className="btn-neutral disabled:opacity-50"
+                  title="Encerra a sessao RADIUS para o cliente reconectar (mesmo login/senha)"
+                >
+                  {restartingSession ? (
+                    <Loader2 size={14} className="animate-spin" />
+                  ) : (
+                    <RotateCcw size={14} />
+                  )}
+                  Reiniciar Sessao
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={loadSession}
+                disabled={loadingSession}
+                className="btn-neutral disabled:opacity-50"
+              >
+                <RefreshCw size={14} className={loadingSession ? 'animate-spin' : ''} />
+                Atualizar
+              </button>
+            </div>
           </div>
 
           {sessionError && <p className="text-red-500 mb-3">{sessionError}</p>}
@@ -347,7 +397,7 @@ export default function ContractTechnicalTab({
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
                 <span className="text-gray-500 block">IP atribuido</span>
-                {session.ip_address ? (
+                {session.online && session.ip_address ? (
                   <span
                     role="button"
                     tabIndex={0}
