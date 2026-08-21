@@ -71,4 +71,17 @@ export class PppoeController {
       ipAddress: getClientIp(req) || undefined,
     });
   }
+
+  @Post('reset-radius')
+  resetRadius(
+    @ProviderSlug() slug: string,
+    @Param('contractId') contractId: string,
+    @Request() req: any,
+  ) {
+    return this.pppoeService.resetRadiusCredential(slug, contractId, {
+      userId: req.user?.id,
+      userName: req.user?.name,
+      ipAddress: getClientIp(req) || undefined,
+    });
+  }
 }

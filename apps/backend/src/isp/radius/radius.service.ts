@@ -47,6 +47,11 @@ export class RadiusService {
    * Espelha syncPppoeSecret do MikrotikService: DELETE+INSERT (transacao)
    * em radcheck (Cleartext-Password) + radreply (banda Huawei).
    * Sem conceito de "desabilitado" — so escreve credencial ativa.
+   *
+   * Idempotente: pode ser chamado de novo com seguranca. Apaga TODOS os
+   * atributos do username atual (incl. Calling-Station-Id, Framed-IP-Address,
+   * Framed-Pool) e recria so senha + banda do plano. Nao limpa logins
+   * orfaos de troca anterior — so o username derivado do contrato atual.
    */
   async syncRadiusCredential(
     providerSlug: string,
@@ -55,7 +60,13 @@ export class RadiusService {
     pppoePassword: string,
     downloadMbps: number,
     uploadMbps: number,
-  ): Promise<void> {
+  ): Promise<{
+    username: string;
+    downloadMbps: number;
+    uploadMbps: number;
+    radcheck: Array<{ attribute: string; op: string; value: string }>;
+    radreply: Array<{ attribute: string; op: string; value: string }>;
+  }> {
     const username = buildRadiusUsername(pppoeUsername, providerSlug);
     const s = this.RADIUS_SCHEMA;
     const attrs = buildHuaweiBandwidthAttributes(downloadMbps, uploadMbps);
@@ -89,6 +100,61 @@ export class RadiusService {
     this.logger.log(
       `RADIUS sync OK user=${username} nasHost=${nasHost || '-'} down=${downloadMbps} up=${uploadMbps}`,
     );
+
+    return this.getRadiusCredentialSnapshot(
+      providerSlug,
+      pppoeUsername,
+      downloadMbps,
+      uploadMbps,
+    );
+  }
+
+  /** Le radcheck/radreply atuais do username (senha mascarada). */
+  async getRadiusCredentialSnapshot(
+    providerSlug: string,
+    pppoeUsername: string,
+    downloadMbps?: number,
+    uploadMbps?: number,
+  ): Promise<{
+    username: string;
+    downloadMbps: number;
+    uploadMbps: number;
+    radcheck: Array<{ attribute: string; op: string; value: string }>;
+    radreply: Array<{ attribute: string; op: string; value: string }>;
+  }> {
+    const username = buildRadiusUsername(pppoeUsername, providerSlug);
+    const s = this.RADIUS_SCHEMA;
+
+    const checkRows: Array<{ attribute: string; op: string; value: string }> =
+      await this.dataSource.query(
+        `SELECT attribute, op, value FROM \`${s}\`.\`radcheck\`
+         WHERE username = ? AND provider_slug = ?
+         ORDER BY attribute`,
+        [username, providerSlug],
+      );
+    const replyRows: Array<{ attribute: string; op: string; value: string }> =
+      await this.dataSource.query(
+        `SELECT attribute, op, value FROM \`${s}\`.\`radreply\`
+         WHERE username = ? AND provider_slug = ?
+         ORDER BY attribute`,
+        [username, providerSlug],
+      );
+
+    return {
+      username,
+      downloadMbps: Number(downloadMbps || 0),
+      uploadMbps: Number(uploadMbps || 0),
+      radcheck: checkRows.map((r) => ({
+        attribute: String(r.attribute),
+        op: String(r.op),
+        value: r.attribute === 'Cleartext-Password' ? '***' : String(r.value ?? ''),
+      })),
+      radreply: replyRows.map((r) => ({
+        attribute: String(r.attribute),
+        op: String(r.op),
+        value: String(r.value ?? ''),
+      })),
+    };
   }
 
   /** Espelha changePppoeProfile — suspender (1/1) ou restaurar banda do plano. */

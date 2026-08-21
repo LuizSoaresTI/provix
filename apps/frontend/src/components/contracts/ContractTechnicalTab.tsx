@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Loader2, RefreshCw, RotateCcw, Activity, History, Wifi, ScrollText, X, Unlink } from 'lucide-react';
+import { Loader2, RefreshCw, RotateCcw, KeyRound, Activity, History, Wifi, ScrollText, X, Unlink } from 'lucide-react';
 import {
   getPppoeSession,
   getPppoeHistory,
@@ -9,6 +9,7 @@ import {
   getRadiusLogs,
   unbindRadiusMac,
   restartPppoeSession,
+  resetRadiusCredential,
 } from '@/lib/isp-api';
 import ContractOnuTab from './ContractOnuTab';
 import ContractFixedIpSection from './ContractFixedIpSection';
@@ -124,6 +125,7 @@ export default function ContractTechnicalTab({
   const [radiusLogsMode, setRadiusLogsMode] = useState<string>('');
   const [unbindingMac, setUnbindingMac] = useState(false);
   const [restartingSession, setRestartingSession] = useState(false);
+  const [resettingRadius, setResettingRadius] = useState(false);
   const [trafficRates, setTrafficRates] = useState({ downloadBps: 0, uploadBps: 0 });
   const trafficSampleRef = useRef<{ bytesIn: number; bytesOut: number; at: number } | null>(null);
   const onContractUpdatedRef = useRef(onContractUpdated);
@@ -313,6 +315,30 @@ export default function ContractTechnicalTab({
     }
   };
 
+  const handleResetRadius = async () => {
+    if (
+      !confirm(
+        'Regravar a credencial RADIUS deste contrato do zero (login, senha e banda do plano atual)? Isso corrige inconsistencias entre o contrato e o FreeRADIUS. A sessao atual NAO sera desconectada — use Reiniciar Sessao se quiser forcar reconexao.',
+      )
+    ) {
+      return;
+    }
+    setResettingRadius(true);
+    try {
+      const { data } = await resetRadiusCredential(contractId);
+      if (data?.success) {
+        toast.success(data.message || 'Credencial RADIUS regravada');
+        await loadSession();
+      } else {
+        toast.error(data?.message || 'Nao foi possivel resetar a credencial RADIUS');
+      }
+    } catch (e: any) {
+      toast.error(e.response?.data?.message || 'Erro ao resetar RADIUS');
+    } finally {
+      setResettingRadius(false);
+    }
+  };
+
   const subTabs = [
     { id: 'conexao', label: 'Conexao', icon: Activity },
     { id: 'logs', label: 'Logs de Conexao', icon: History },
@@ -363,6 +389,22 @@ export default function ContractTechnicalTab({
               <span className="text-gray-500">Sem dados de sessão</span>
             )}
             <div className="flex items-center gap-2">
+              {isRadiusNas && (
+                <button
+                  type="button"
+                  onClick={handleResetRadius}
+                  disabled={resettingRadius || loadingSession}
+                  className="btn-secondary-orange disabled:opacity-50"
+                  title="Regrava login, senha e banda no RADIUS a partir do contrato (nao desconecta a sessao)"
+                >
+                  {resettingRadius ? (
+                    <Loader2 size={14} className="animate-spin" />
+                  ) : (
+                    <KeyRound size={14} />
+                  )}
+                  Resetar Radius
+                </button>
+              )}
               {isRadiusNas && session?.online && (
                 <button
                   type="button"

@@ -15,6 +15,7 @@ import { ActivityLogsService } from '../clients/activity-logs/activity-logs.serv
 import { normalizeMacAddress } from '../../common/utils/normalize-mac.util';
 import {
   buildRadiusUsername,
+  DEFAULT_BLOCKED_CIDR,
   formatHuaweiPortId,
   HUAWEI_INPUT_AVERAGE_RATE,
   HUAWEI_OUTPUT_AVERAGE_RATE,
@@ -48,7 +49,7 @@ export class PppoeService {
 
   private async getContract(slug: string, contractId: number | string) {
     const [contract] = await this.dataSource.query(
-      `SELECT id, client_id, pppoe_username, pppoe_password, status, nas_id, pop_id
+      `SELECT id, client_id, pppoe_username, pppoe_password, status, nas_id, pop_id, service_plan_id
        FROM \`${this.schema(slug)}\`.\`contracts\` WHERE id = ?`,
       [contractId],
     );
@@ -560,6 +561,124 @@ export class PppoeService {
     }
 
     return result;
+  }
+
+  /**
+   * Regrava radcheck/radreply do zero a partir do contrato atual
+   * (login, senha, banda do plano). Nao envia Disconnect — a sessao
+   * ativa continua; use restartSession se precisar forcar reconexao.
+   */
+  async resetRadiusCredential(
+    slug: string,
+    contractId: number | string,
+    logContext?: { userId?: string; userName?: string; ipAddress?: string },
+  ): Promise<{
+    success: boolean;
+    message: string;
+    username: string;
+    downloadMbps: number;
+    uploadMbps: number;
+    suspended: boolean;
+    radcheck: Array<{ attribute: string; op: string; value: string }>;
+    radreply: Array<{ attribute: string; op: string; value: string }>;
+  }> {
+    const contract = await this.getContract(slug, contractId);
+    if (!contract.pppoe_username?.trim()) {
+      throw new BadRequestException('Contrato sem login PPPoE configurado');
+    }
+    if (!contract.pppoe_password) {
+      throw new BadRequestException('Contrato sem senha PPPoE configurada');
+    }
+    if (contract.status === 'cancelled') {
+      throw new BadRequestException(
+        'Contrato cancelado — credencial RADIUS nao deve ser recriada',
+      );
+    }
+
+    const nas = await this.getNasForContractAnyType(slug, contract);
+    if (!nas) {
+      throw new BadRequestException('Contrato sem NAS associado');
+    }
+    if (nas.type !== 'radius_nas') {
+      throw new BadRequestException(
+        'Resetar RADIUS e especifico de NAS RADIUS. NAS Mikrotik API nao possui esta acao.',
+      );
+    }
+
+    const [plan] = await this.dataSource.query(
+      `SELECT download_mbps, upload_mbps FROM \`${this.schema(slug)}\`.\`service_plans\` WHERE id = ?`,
+      [contract.service_plan_id],
+    );
+    const downloadMbps = Number(plan?.download_mbps || 0);
+    const uploadMbps = Number(plan?.upload_mbps || 0);
+    const suspended = contract.status === 'suspended';
+
+    await this.radiusService.syncRadiusCredential(
+      slug,
+      String(nas.host || ''),
+      contract.pppoe_username,
+      contract.pppoe_password,
+      downloadMbps,
+      uploadMbps,
+    );
+
+    if (suspended) {
+      const cidr =
+        String(nas.radius_bloqueio_cidr || nas.blocking_pool || DEFAULT_BLOCKED_CIDR).trim() ||
+        DEFAULT_BLOCKED_CIDR;
+      await this.radiusService.setRadiusSuspendedState(
+        slug,
+        contract.pppoe_username,
+        true,
+        undefined,
+        undefined,
+        cidr,
+        String(nas.host || ''),
+      );
+    }
+
+    const snapshot = await this.radiusService.getRadiusCredentialSnapshot(
+      slug,
+      contract.pppoe_username,
+      downloadMbps,
+      uploadMbps,
+    );
+
+    try {
+      await this.activityLogsService.log(slug, {
+        clientId: contract.client_id,
+        contractId,
+        application: 'provix',
+        userId: logContext?.userId,
+        userName: logContext?.userName,
+        relatedObject: `Contrato #${String(contractId).slice(0, 8)}`,
+        action: `Credencial RADIUS regravada (reset) — login ${snapshot.username}` +
+          (suspended ? ' [suspenso 1/1]' : ` ${downloadMbps}/${uploadMbps} Mbps`),
+        ipAddress: logContext?.ipAddress,
+      });
+    } catch (e: any) {
+      this.logger.warn(
+        `activity_logs falhou ao registrar reset-radius contrato=${contractId}: ${e?.message || e}`,
+      );
+    }
+
+    const replySummary = snapshot.radreply
+      .map((r) => `${r.attribute}=${r.value}`)
+      .join(', ');
+    const message = suspended
+      ? `Credencial RADIUS regravada para ${snapshot.username} (contrato suspenso: banda 1/1). Sessao atual nao foi desconectada.`
+      : `Credencial RADIUS regravada para ${snapshot.username} (${downloadMbps}/${uploadMbps} Mbps). ${replySummary || 'radreply atualizado'}. Sessao atual nao foi desconectada.`;
+
+    return {
+      success: true,
+      message,
+      username: snapshot.username,
+      downloadMbps,
+      uploadMbps,
+      suspended,
+      radcheck: snapshot.radcheck,
+      radreply: snapshot.radreply,
+    };
   }
 
   private parseTrafficBytes(value: string | number | undefined): number {

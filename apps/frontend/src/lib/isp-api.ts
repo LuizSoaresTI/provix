@@ -56,6 +56,8 @@ export const unbindRadiusMac = (contractId: string) =>
   api.post(`/isp/contracts/${contractId}/pppoe/unbind-mac`);
 export const restartPppoeSession = (contractId: string) =>
   api.post(`/isp/contracts/${contractId}/pppoe/restart-session`);
+export const resetRadiusCredential = (contractId: string) =>
+  api.post(`/isp/contracts/${contractId}/pppoe/reset-radius`);
 
 export const getClientTrafficStatement = (
   clientId: string | number,
