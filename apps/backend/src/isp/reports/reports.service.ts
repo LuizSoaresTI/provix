@@ -434,6 +434,198 @@ export class ReportsService {
     return trimmed;
   }
 
+  private eventAtMs(value: unknown): number {
+    if (!value) return 0;
+    const t = new Date(value as string).getTime();
+    return Number.isFinite(t) ? t : 0;
+  }
+
+  /**
+   * Decide se o relatorio consulta Mikrotik, RADIUS ou ambos.
+   * nas mikrotik_api: so Mikrotik (comportamento original).
+   * nas radius_nas: so RADIUS.
+   * sem nas_id: Mikrotik + RADIUS se o provedor tiver algum radius_nas.
+   */
+  private async resolveAuthLogSources(
+    slug: string,
+    nasId?: number,
+  ): Promise<{
+    includeMikrotik: boolean;
+    includeRadius: boolean;
+    radiusNasId?: number;
+    radiusNasHosts: string[];
+  }> {
+    const s = this.schema(slug);
+    if (nasId) {
+      const [nas] = await this.dataSource.query(
+        `SELECT id, type, host, radius_incoming_host
+         FROM \`${s}\`.\`nas\` WHERE id = ? LIMIT 1`,
+        [nasId],
+      );
+      if (nas?.type === 'radius_nas') {
+        const hosts = [nas.host, nas.radius_incoming_host]
+          .map((h: string) => String(h || '').trim())
+          .filter(Boolean);
+        return {
+          includeMikrotik: false,
+          includeRadius: true,
+          radiusNasId: Number(nas.id),
+          radiusNasHosts: hosts,
+        };
+      }
+      return { includeMikrotik: true, includeRadius: false, radiusNasHosts: [] };
+    }
+
+    const [radiusNas] = await this.dataSource.query(
+      `SELECT id FROM \`${s}\`.\`nas\`
+       WHERE type = 'radius_nas' AND is_active = 1 LIMIT 1`,
+    );
+    return {
+      includeMikrotik: true,
+      includeRadius: !!radiusNas,
+      radiusNasHosts: [],
+    };
+  }
+
+  /**
+   * radpostauth = tentativas (login/failed). radacct com acctstoptime = logout.
+   * acctterminatecause e preenchido sempre que existir (inclusive User-Request):
+   * o relatorio e forense; filtrar so "anormais" esconderia Idle-Timeout / Lost-Carrier.
+   * radpostauth nao tem IP/IPv6 — omitido quando o filtro e so endereco.
+   */
+  private async queryRadiusAuthLogs(
+    slug: string,
+    opts: {
+      startDate: string;
+      endDate: string;
+      ips: string[];
+      ipv6Pd: string;
+      ipv6Prefix: string;
+      username: string;
+      onlineOnly: boolean;
+      radiusNasId?: number;
+      radiusNasHosts: string[];
+    },
+  ): Promise<any[]> {
+    const s = this.schema(slug);
+    const radius = 'provix_radius';
+    const rows: any[] = [];
+    const canQueryPostauth =
+      !opts.ips.length && !opts.ipv6Pd && !opts.ipv6Prefix;
+
+    if (canQueryPostauth) {
+      const postWhere = [
+        'pa.provider_slug = ?',
+        'pa.authdate >= ?',
+        'pa.authdate <= ?',
+      ];
+      const postParams: (string | number)[] = [slug, opts.startDate, opts.endDate];
+      if (opts.username) {
+        postWhere.push('pa.username LIKE ?');
+        postParams.push(`%${opts.username}%`);
+      }
+      if (opts.onlineOnly) {
+        postWhere.push(`pa.reply LIKE '%Accept%'`);
+      }
+      if (opts.radiusNasId) {
+        postWhere.push('ct.nas_id = ?');
+        postParams.push(opts.radiusNasId);
+      }
+
+      const postRows = await this.dataSource.query(
+        `
+        SELECT
+          pa.id,
+          pa.username,
+          cl.name AS client_name,
+          CASE WHEN pa.reply LIKE '%Accept%' THEN 'login' ELSE 'failed' END AS event_type,
+          NULL AS ip_address,
+          NULL AS ipv6_prefix,
+          NULL AS ipv6_pd,
+          pa.callingstationid AS caller_id,
+          CASE WHEN pa.reply LIKE '%Accept%' THEN NULL ELSE pa.reply END AS failure_reason,
+          NULL AS duration_seconds,
+          NULL AS bytes_in,
+          NULL AS bytes_out,
+          n.name AS nas_name,
+          pa.authdate AS event_at
+        FROM \`${radius}\`.\`radpostauth\` pa
+        LEFT JOIN \`${s}\`.\`contracts\` ct ON ct.pppoe_username = pa.username
+        LEFT JOIN \`${s}\`.\`clients\` cl ON cl.id = ct.client_id
+        LEFT JOIN \`${s}\`.\`nas\` n ON n.id = ct.nas_id
+        WHERE ${postWhere.join(' AND ')}
+        ORDER BY pa.authdate DESC
+        LIMIT 2000
+      `,
+        postParams,
+      );
+      rows.push(...postRows);
+    }
+
+    if (!opts.onlineOnly) {
+      const acctWhere = [
+        'ra.provider_slug = ?',
+        'ra.acctstoptime IS NOT NULL',
+        'ra.acctstoptime >= ?',
+        'ra.acctstoptime <= ?',
+      ];
+      const acctParams: (string | number)[] = [slug, opts.startDate, opts.endDate];
+      if (opts.username) {
+        acctWhere.push('ra.username LIKE ?');
+        acctParams.push(`%${opts.username}%`);
+      }
+      if (opts.ips.length) {
+        acctWhere.push(`ra.framedipaddress IN (${opts.ips.map(() => '?').join(',')})`);
+        acctParams.push(...opts.ips);
+      }
+      if (opts.ipv6Pd) {
+        acctWhere.push('ra.delegatedipv6prefix LIKE ?');
+        acctParams.push(`%${opts.ipv6Pd}%`);
+      }
+      if (opts.ipv6Prefix) {
+        acctWhere.push('ra.framedipv6prefix LIKE ?');
+        acctParams.push(`%${opts.ipv6Prefix}%`);
+      }
+      if (opts.radiusNasHosts.length) {
+        acctWhere.push(
+          `ra.nasipaddress IN (${opts.radiusNasHosts.map(() => '?').join(',')})`,
+        );
+        acctParams.push(...opts.radiusNasHosts);
+      }
+
+      const acctRows = await this.dataSource.query(
+        `
+        SELECT
+          ra.radacctid AS id,
+          ra.username,
+          cl.name AS client_name,
+          'logout' AS event_type,
+          ra.framedipaddress AS ip_address,
+          ra.framedipv6prefix AS ipv6_prefix,
+          ra.delegatedipv6prefix AS ipv6_pd,
+          ra.callingstationid AS caller_id,
+          NULLIF(ra.acctterminatecause, '') AS failure_reason,
+          ra.acctsessiontime AS duration_seconds,
+          ra.acctinputoctets AS bytes_in,
+          ra.acctoutputoctets AS bytes_out,
+          COALESCE(n.name, ra.nasipaddress) AS nas_name,
+          ra.acctstoptime AS event_at
+        FROM \`${radius}\`.\`radacct\` ra
+        LEFT JOIN \`${s}\`.\`contracts\` ct ON ct.pppoe_username = ra.username
+        LEFT JOIN \`${s}\`.\`clients\` cl ON cl.id = ct.client_id
+        LEFT JOIN \`${s}\`.\`nas\` n ON n.id = ct.nas_id
+        WHERE ${acctWhere.join(' AND ')}
+        ORDER BY ra.acctstoptime DESC
+        LIMIT 2000
+      `,
+        acctParams,
+      );
+      rows.push(...acctRows);
+    }
+
+    return rows;
+  }
+
   async logsAutenticacao(
     slug: string,
     filters: {
@@ -467,119 +659,152 @@ export class ReportsService {
       );
     }
 
+    const sources = await this.resolveAuthLogSources(slug, filters.nasId);
     const s = this.schema(slug);
-    const authWhere: string[] = ['pal.event_at >= ?', 'pal.event_at <= ?'];
-    const authParams: (string | number)[] = [startDate, endDate];
-
-    if (filters.nasId) {
-      authWhere.push('pal.nas_id = ?');
-      authParams.push(filters.nasId);
-    }
-    if (ips.length) {
-      authWhere.push(`pal.ip_address IN (${ips.map(() => '?').join(',')})`);
-      authParams.push(...ips);
-    }
-    if (ipv6Pd) {
-      authWhere.push('pal.ipv6_pd LIKE ?');
-      authParams.push(`%${ipv6Pd}%`);
-    }
-    if (ipv6Prefix) {
-      authWhere.push('pal.ipv6_prefix LIKE ?');
-      authParams.push(`%${ipv6Prefix}%`);
-    }
-    if (username) {
-      authWhere.push('pal.username LIKE ?');
-      authParams.push(`%${username}%`);
-    }
-    if (filters.onlineOnly) {
-      authWhere.push(`pal.event_type = 'login'`);
-    }
-
-    let rows = await this.dataSource.query(
-      `
-      SELECT
-        pal.id,
-        pal.username,
-        pal.client_name,
-        pal.event_type,
-        pal.ip_address,
-        pal.ipv6_prefix,
-        pal.ipv6_pd,
-        pal.caller_id,
-        pal.failure_reason,
-        pal.duration_seconds,
-        pal.bytes_in,
-        pal.bytes_out,
-        pal.nas_name,
-        pal.event_at
-      FROM \`${s}\`.pppoe_auth_logs pal
-      WHERE ${authWhere.join(' AND ')}
-      ORDER BY pal.event_at DESC
-      LIMIT 2000
-    `,
-      authParams,
-    );
-
+    let rows: any[] = [];
     let source = 'pppoe_auth_logs';
 
-    if (rows.length === 0) {
-      const sessionWhere: string[] = [
-        '((ps.connected_at >= ? AND ps.connected_at <= ?) OR (ps.disconnected_at IS NOT NULL AND ps.disconnected_at >= ? AND ps.disconnected_at <= ?))',
-      ];
-      const sessionParams: (string | number)[] = [startDate, endDate, startDate, endDate];
+    if (sources.includeMikrotik) {
+      const authWhere: string[] = ['pal.event_at >= ?', 'pal.event_at <= ?'];
+      const authParams: (string | number)[] = [startDate, endDate];
 
       if (filters.nasId) {
-        sessionWhere.push('ps.nas_id = ?');
-        sessionParams.push(filters.nasId);
+        authWhere.push('pal.nas_id = ?');
+        authParams.push(filters.nasId);
       }
       if (ips.length) {
-        sessionWhere.push(`ps.ip_address IN (${ips.map(() => '?').join(',')})`);
-        sessionParams.push(...ips);
+        authWhere.push(`pal.ip_address IN (${ips.map(() => '?').join(',')})`);
+        authParams.push(...ips);
       }
       if (ipv6Pd) {
-        sessionWhere.push('ps.ipv6_pd LIKE ?');
-        sessionParams.push(`%${ipv6Pd}%`);
+        authWhere.push('pal.ipv6_pd LIKE ?');
+        authParams.push(`%${ipv6Pd}%`);
       }
       if (ipv6Prefix) {
-        sessionWhere.push('ps.ipv6_prefix LIKE ?');
-        sessionParams.push(`%${ipv6Prefix}%`);
+        authWhere.push('pal.ipv6_prefix LIKE ?');
+        authParams.push(`%${ipv6Prefix}%`);
       }
       if (username) {
-        sessionWhere.push('ps.pppoe_username LIKE ?');
-        sessionParams.push(`%${username}%`);
+        authWhere.push('pal.username LIKE ?');
+        authParams.push(`%${username}%`);
       }
       if (filters.onlineOnly) {
-        sessionWhere.push('ps.disconnected_at IS NULL');
+        authWhere.push(`pal.event_type = 'login'`);
       }
 
       rows = await this.dataSource.query(
         `
         SELECT
-          ps.id,
-          ps.pppoe_username AS username,
-          cl.name AS client_name,
-          IF(ps.disconnected_at IS NULL, 'login', 'logout') AS event_type,
-          ps.ip_address,
-          ps.ipv6_prefix,
-          ps.ipv6_pd,
-          ps.interface AS caller_id,
-          NULL AS failure_reason,
-          ps.duration_seconds,
-          ps.bytes_in,
-          ps.bytes_out,
-          n.name AS nas_name,
-          COALESCE(ps.disconnected_at, ps.connected_at) AS event_at
-        FROM \`${s}\`.pppoe_sessions ps
-        JOIN \`${s}\`.contracts ct ON ct.id = ps.contract_id
-        JOIN \`${s}\`.clients cl ON cl.id = ct.client_id
-        LEFT JOIN \`${s}\`.nas n ON n.id = ps.nas_id
-        WHERE ${sessionWhere.join(' AND ')}
-        ORDER BY event_at DESC
+          pal.id,
+          pal.username,
+          pal.client_name,
+          pal.event_type,
+          pal.ip_address,
+          pal.ipv6_prefix,
+          pal.ipv6_pd,
+          pal.caller_id,
+          pal.failure_reason,
+          pal.duration_seconds,
+          pal.bytes_in,
+          pal.bytes_out,
+          pal.nas_name,
+          pal.event_at
+        FROM \`${s}\`.pppoe_auth_logs pal
+        WHERE ${authWhere.join(' AND ')}
+        ORDER BY pal.event_at DESC
         LIMIT 2000
       `,
-        sessionParams,
+        authParams,
       );
-      source = 'pppoe_sessions';
+
+      source = 'pppoe_auth_logs';
+
+      if (rows.length === 0) {
+        const sessionWhere: string[] = [
+          '((ps.connected_at >= ? AND ps.connected_at <= ?) OR (ps.disconnected_at IS NOT NULL AND ps.disconnected_at >= ? AND ps.disconnected_at <= ?))',
+        ];
+        const sessionParams: (string | number)[] = [startDate, endDate, startDate, endDate];
+
+        if (filters.nasId) {
+          sessionWhere.push('ps.nas_id = ?');
+          sessionParams.push(filters.nasId);
+        }
+        if (ips.length) {
+          sessionWhere.push(`ps.ip_address IN (${ips.map(() => '?').join(',')})`);
+          sessionParams.push(...ips);
+        }
+        if (ipv6Pd) {
+          sessionWhere.push('ps.ipv6_pd LIKE ?');
+          sessionParams.push(`%${ipv6Pd}%`);
+        }
+        if (ipv6Prefix) {
+          sessionWhere.push('ps.ipv6_prefix LIKE ?');
+          sessionParams.push(`%${ipv6Prefix}%`);
+        }
+        if (username) {
+          sessionWhere.push('ps.pppoe_username LIKE ?');
+          sessionParams.push(`%${username}%`);
+        }
+        if (filters.onlineOnly) {
+          sessionWhere.push('ps.disconnected_at IS NULL');
+        }
+
+        rows = await this.dataSource.query(
+          `
+          SELECT
+            ps.id,
+            ps.pppoe_username AS username,
+            cl.name AS client_name,
+            IF(ps.disconnected_at IS NULL, 'login', 'logout') AS event_type,
+            ps.ip_address,
+            ps.ipv6_prefix,
+            ps.ipv6_pd,
+            ps.interface AS caller_id,
+            NULL AS failure_reason,
+            ps.duration_seconds,
+            ps.bytes_in,
+            ps.bytes_out,
+            n.name AS nas_name,
+            COALESCE(ps.disconnected_at, ps.connected_at) AS event_at
+          FROM \`${s}\`.pppoe_sessions ps
+          JOIN \`${s}\`.contracts ct ON ct.id = ps.contract_id
+          JOIN \`${s}\`.clients cl ON cl.id = ct.client_id
+          LEFT JOIN \`${s}\`.nas n ON n.id = ps.nas_id
+          WHERE ${sessionWhere.join(' AND ')}
+          ORDER BY event_at DESC
+          LIMIT 2000
+        `,
+          sessionParams,
+        );
+        source = 'pppoe_sessions';
+      }
+    }
+
+    if (sources.includeRadius) {
+      const radiusRows = await this.queryRadiusAuthLogs(slug, {
+        startDate,
+        endDate,
+        ips,
+        ipv6Pd,
+        ipv6Prefix,
+        username,
+        onlineOnly: !!filters.onlineOnly,
+        radiusNasId: sources.radiusNasId,
+        radiusNasHosts: sources.radiusNasHosts,
+      });
+      if (!sources.includeMikrotik) {
+        rows = radiusRows;
+        source = 'radius';
+      } else if (radiusRows.length) {
+        const hadMikrotik = rows.length > 0;
+        rows = [...rows, ...radiusRows];
+        source = hadMikrotik ? `${source}+radius` : 'radius';
+      }
+    }
+
+    rows.sort((a, b) => this.eventAtMs(b.event_at) - this.eventAtMs(a.event_at));
+    if (rows.length > 2000) {
+      rows = rows.slice(0, 2000);
     }
 
     await this.saveReport(
