@@ -141,6 +141,7 @@ async function createSchema(conn, slug) {
       \`radius_port\` SMALLINT UNSIGNED DEFAULT 1812,
       \`blocking_profile\` VARCHAR(100) NOT NULL DEFAULT 'bloqueio',
       \`blocking_pool\` VARCHAR(45) NOT NULL DEFAULT '10.24.0.0/22',
+      \`radius_bloqueio_cidr\` VARCHAR(20) NULL DEFAULT '10.24.0.0/22',
       \`is_active\` TINYINT(1) NOT NULL DEFAULT 1,
       \`last_sync_at\` DATETIME NULL,
       \`last_check_at\` DATETIME NULL,

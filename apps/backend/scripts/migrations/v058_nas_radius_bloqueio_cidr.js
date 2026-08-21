@@ -71,7 +71,7 @@ async function run() {
     `
     INSERT IGNORE INTO provix_core.schema_migration_versions
       (version, description, script_path, status)
-    VALUES (?, ?, ?, 'testing')
+    VALUES (?, ?, ?, 'released')
   `,
     [
       VERSION,

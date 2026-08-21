@@ -1,0 +1,5 @@
+# Allow-list RADIUS (DOCKER-USER). Formato: container_name src_ipv4
+# Gerenciado pelo Provix (NasService.ensureFirewallRulesForNas). Uma linha por NAS.
+# Linhas vazias e comentarios (#) sao ignorados.
+freeradius-bflink 170.233.122.142
+freeradius-carlos-net 170.233.122.250

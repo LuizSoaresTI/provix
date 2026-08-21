@@ -1,6 +1,8 @@
 import { Injectable, NotFoundException, BadRequestException, Logger } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
+import { execFile } from 'child_process';
+import { promisify } from 'util';
 import * as crypto from 'crypto';
 import { CreateNasDto } from './dto/create-nas.dto';
 import { UpdateNasDto } from './dto/update-nas.dto';
@@ -13,6 +15,13 @@ import {
   listAssignableIpsInRange,
   listAvailableIpsInRange,
 } from './fixed-ip-pool.util';
+
+const execFileAsync = promisify(execFile);
+
+/** Mesma convencao de allocateRadiusPortBlock em ProvidersService. */
+const RADIUS_DOCKER_COA_OFFSET = 1987;
+const IPV4_RE = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
+const PROVIDER_SLUG_RE = /^[a-z0-9-]+$/;
 
 @Injectable()
 export class NasService {
@@ -122,6 +131,108 @@ export class NasService {
     }
   }
 
+  private parseIpv4(raw: unknown): string | null {
+    const value = String(raw || '').trim();
+    const match = value.match(IPV4_RE);
+    if (!match) return null;
+    const octets = match.slice(1).map(Number);
+    if (octets.some((n) => n < 0 || n > 255)) return null;
+    return octets.join('.');
+  }
+
+  private collectNasSourceIps(nas: {
+    host?: string | null;
+    radius_incoming_host?: string | null;
+  }): string[] {
+    const ips = new Set<string>();
+    for (const raw of [nas.host, nas.radius_incoming_host]) {
+      const ip = this.parseIpv4(raw);
+      if (ip) ips.add(ip);
+    }
+    return [...ips];
+  }
+
+  /**
+   * Porta CoA publicada no Docker (host), nao a porta 3799 do NAS.
+   * Convenção: auth + 1987 (1812→3799, 11812→13799).
+   */
+  private dockerPublishedCoaPort(authPort: number): number {
+    return authPort + RADIUS_DOCKER_COA_OFFSET;
+  }
+
+  /**
+   * UFW (portas publicadas no host) + DOCKER-USER (IP interno 1812/1813/3799).
+   * Falha nao propaga — so loga. Chamado apos syncRadiusClientTable.
+   */
+  private async ensureFirewallRulesForNas(
+    providerSlug: string,
+    nas: { id?: number | string; host?: string | null; radius_incoming_host?: string | null },
+  ): Promise<void> {
+    try {
+      if (!PROVIDER_SLUG_RE.test(providerSlug)) {
+        this.logger.error(
+          `ensureFirewallRulesForNas: slug invalido=${providerSlug} — firewall nao aplicado`,
+        );
+        return;
+      }
+
+      const sourceIps = this.collectNasSourceIps(nas);
+      if (!sourceIps.length) {
+        this.logger.error(
+          `ensureFirewallRulesForNas: NAS id=${nas.id} slug=${providerSlug} sem IPv4 em host/radius_incoming_host — firewall nao aplicado`,
+        );
+        return;
+      }
+
+      const [ports] = await this.dataSource.query(
+        `SELECT radius_auth_port, radius_acct_port
+         FROM \`provix_core\`.\`providers\` WHERE slug = ? LIMIT 1`,
+        [providerSlug],
+      );
+      const authPort = Number(ports?.radius_auth_port);
+      const acctPort = Number(ports?.radius_acct_port) || authPort + 1;
+      if (!Number.isInteger(authPort) || authPort < 1 || authPort > 65535) {
+        this.logger.error(
+          `ensureFirewallRulesForNas: slug=${providerSlug} sem radius_auth_port valido — firewall nao aplicado`,
+        );
+        return;
+      }
+      const coaHostPort = this.dockerPublishedCoaPort(authPort);
+      const containerName = `freeradius-${providerSlug}`;
+
+      for (const srcIp of sourceIps) {
+        const { stdout, stderr } = await execFileAsync(
+          'ssh',
+          [
+            'freeradius-docker',
+            '/usr/local/sbin/provix-ensure-radius-fw.sh',
+            containerName,
+            srcIp,
+            String(authPort),
+            String(acctPort),
+            String(coaHostPort),
+          ],
+          { timeout: 60000 },
+        );
+        const detail = [stdout, stderr].filter(Boolean).map((s) => String(s).trim()).join('\n');
+        this.logger.log(
+          `Firewall RADIUS OK slug=${providerSlug} nasId=${nas.id} src=${srcIp} ` +
+            `container=${containerName} ufw=${authPort}/${acctPort}/${coaHostPort}` +
+            (detail ? `\n${detail}` : ''),
+        );
+      }
+    } catch (e: any) {
+      const detail = [e.stderr, e.stdout, e.message]
+        .filter(Boolean)
+        .map((s) => String(s).trim())
+        .join('\n');
+      this.logger.error(
+        `Falha ao aplicar firewall RADIUS slug=${providerSlug} nasId=${nas.id} ` +
+          `host=${nas.host}: ${detail || e.message}`,
+      );
+    }
+  }
+
   async findAll(providerSlug: string) {
     const schema = `provix_isp_${providerSlug}`;
     return this.dataSource.query(`SELECT n.*, p.name as pop_name FROM \`${schema}\`.\`nas\` n LEFT JOIN \`${schema}\`.\`pops\` p ON n.pop_id = p.id ORDER BY n.name ASC`);
@@ -145,7 +256,7 @@ export class NasService {
     const encRadius = dto.radiusSecret ? this.encryptPassword(dto.radiusSecret) : null;
 
     const result = await this.dataSource.query(
-      `INSERT INTO \`${schema}\`.\`nas\` (pop_id, name, type, host, radius_incoming_host, radius_mac_check, port, username, password_encrypted, radius_secret, radius_port, blocking_profile, blocking_pool, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO \`${schema}\`.\`nas\` (pop_id, name, type, host, radius_incoming_host, radius_mac_check, port, username, password_encrypted, radius_secret, radius_port, blocking_profile, blocking_pool, radius_bloqueio_cidr, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         dto.popId || null,
         dto.name,
@@ -160,6 +271,7 @@ export class NasService {
         dto.radiusPort || 1812,
         dto.blockingProfile || 'bloqueio',
         dto.blockingPool || '10.24.0.0/22',
+        dto.radiusBloqueioCidr?.trim() || dto.blockingPool || '10.24.0.0/22',
         dto.notes || null,
       ],
     );
@@ -196,6 +308,7 @@ export class NasService {
           },
           'upsert',
         );
+        await this.ensureFirewallRulesForNas(providerSlug, created);
       } catch (e: any) {
         this.logger.error(
           `Falha ao sincronizar provix_radius.nas apos create NAS id=${id}: ${e?.message || e}`,
@@ -254,6 +367,7 @@ export class NasService {
           },
           'upsert',
         );
+        await this.ensureFirewallRulesForNas(providerSlug, after);
       } else if (before.type === 'radius_nas') {
         await this.syncRadiusClientTable(
           providerSlug,
