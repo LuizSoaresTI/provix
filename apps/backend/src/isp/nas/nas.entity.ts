@@ -81,6 +81,10 @@ export class Nas {
   })
   last_check_status: NasCheckStatus | null;
 
+  /** Ultimo .id de /log/print processado (cursor, evita reprocessar). */
+  @Column({ name: 'mikrotik_last_log_id', type: 'varchar', length: 50, nullable: true })
+  mikrotik_last_log_id: string | null;
+
   @Column({ type: 'text', nullable: true })
   notes: string | null;
 

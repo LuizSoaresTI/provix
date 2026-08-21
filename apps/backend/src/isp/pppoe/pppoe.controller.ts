@@ -38,6 +38,14 @@ export class PppoeController {
     return this.pppoeService.syncLogs(slug, contractId);
   }
 
+  @Post('pull-mikrotik-logs')
+  pullMikrotikLogs(
+    @ProviderSlug() slug: string,
+    @Param('contractId') contractId: string,
+  ) {
+    return this.pppoeService.pullMikrotikAuthLogs(slug, contractId);
+  }
+
   @Get('radius-logs')
   getRadiusLogs(
     @ProviderSlug() slug: string,

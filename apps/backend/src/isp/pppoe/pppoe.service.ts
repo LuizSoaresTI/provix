@@ -887,6 +887,272 @@ export class PppoeService {
     }
   }
 
+  /**
+   * Busca logs PPP do Mikrotik (topics ppp), classifica login/logout/failed
+   * e grava em pppoe_auth_logs. NAO altera pppoe_sessions (isso e o syncLogs).
+   */
+  async pullMikrotikAuthLogs(slug: string, contractId: number | string) {
+    const contract = await this.getContract(slug, contractId);
+    const nas = await this.getNasForContractAnyType(slug, contract);
+    if (!nas) {
+      throw new BadRequestException('NAS nao encontrado para este contrato');
+    }
+    if (nas.type !== 'mikrotik_api') {
+      throw new BadRequestException(
+        'Busca de logs do Mikrotik disponivel apenas para NAS mikrotik_api',
+      );
+    }
+    if (!nas.password_encrypted) {
+      throw new BadRequestException('NAS Mikrotik sem senha de API configurada');
+    }
+
+    const creds = this.nasCredentials(nas);
+    const resolvedHost = this.mikrotikService.resolveConnectionHost(
+      creds.host,
+      mikrotikVpnOptionsFromNas(nas),
+    );
+    if (!resolvedHost) {
+      throw new BadRequestException('Mikrotik VPN: IP do tunel nao configurado');
+    }
+
+    let api: RouterOSAPI | null = null;
+    try {
+      api = new RouterOSAPI({
+        host: resolvedHost,
+        port: creds.port,
+        user: creds.user,
+        password: creds.password,
+        timeout: 15,
+      });
+      await api.connect();
+
+      const logs = await api.write('/log/print', ['?topics~"ppp"']);
+      const lastIdRaw = String(nas.mikrotik_last_log_id || '').trim();
+      const lastIdNum = this.mikrotikLogIdToNumber(lastIdRaw);
+      const bufferMaxNum = (logs || []).reduce((max: number, log: any) => {
+        const n = this.mikrotikLogIdToNumber(log['.id'] || log.id);
+        return n > max ? n : max;
+      }, -1);
+      const rotated = lastIdNum >= 0 && bufferMaxNum >= 0 && bufferMaxNum < lastIdNum;
+
+      const newLogs = (logs || []).filter((log: any) => {
+        const idNum = this.mikrotikLogIdToNumber(log['.id'] || log.id);
+        if (idNum < 0) return !lastIdRaw;
+        if (!lastIdRaw || rotated) return true;
+        return idNum > lastIdNum;
+      });
+
+      const clientByLogin = await this.loadPppoeClientNameMap(slug);
+      let captured = 0;
+      let newestId = lastIdRaw;
+      let newestNum = lastIdNum;
+
+      for (const log of newLogs) {
+        const event = this.classifyMikrotikPppLog(log);
+        const idStr = String(log['.id'] || log.id || '').trim();
+        const idNum = this.mikrotikLogIdToNumber(idStr);
+        if (idNum > newestNum) {
+          newestNum = idNum;
+          newestId = idStr;
+        }
+        if (!event) continue;
+
+        await this.dataSource.query(
+          `INSERT INTO \`${this.schema(slug)}\`.\`pppoe_auth_logs\`
+            (nas_id, nas_name, username, client_name, event_type, ip_address,
+             caller_id, failure_reason, duration_seconds, bytes_in, bytes_out, event_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            nas.id,
+            nas.name,
+            event.username,
+            clientByLogin.get(event.username) || null,
+            event.eventType,
+            event.ipAddress,
+            event.callerId,
+            event.failureReason,
+            event.durationSeconds,
+            event.bytesIn ?? 0,
+            event.bytesOut ?? 0,
+            event.eventAt,
+          ],
+        );
+        captured++;
+      }
+
+      if (newestId && newestId !== lastIdRaw) {
+        await this.dataSource.query(
+          `UPDATE \`${this.schema(slug)}\`.\`nas\`
+           SET mikrotik_last_log_id = ? WHERE id = ?`,
+          [newestId, nas.id],
+        );
+      }
+
+      return {
+        captured,
+        scanned: newLogs.length,
+        total_logs: (logs || []).length,
+        last_log_id: newestId || lastIdRaw || null,
+        message:
+          captured > 0
+            ? `${captured} evento(s) gravado(s) em Logs de Autenticacao`
+            : 'Nenhum evento PPP novo no log do Mikrotik',
+      };
+    } catch (err: any) {
+      if (err instanceof BadRequestException) throw err;
+      throw new BadRequestException(
+        err?.message || 'Falha ao buscar logs do Mikrotik',
+      );
+    } finally {
+      if (api) api.close();
+    }
+  }
+
+  private mikrotikLogIdToNumber(id: string): number {
+    const raw = String(id || '').trim().replace(/^\*/, '');
+    if (!raw) return -1;
+    const n = parseInt(raw, 16);
+    return Number.isFinite(n) ? n : -1;
+  }
+
+  private parseMikrotikLogTime(timeStr: string): Date {
+    const parsed = this.parseMikrotikTime(timeStr);
+    if (parsed) return parsed;
+    const clock = String(timeStr || '').trim().match(/^(\d{1,2}):(\d{2}):(\d{2})$/);
+    if (clock) {
+      const d = new Date();
+      d.setHours(Number(clock[1]), Number(clock[2]), Number(clock[3]), 0);
+      return d;
+    }
+    const md = String(timeStr || '')
+      .trim()
+      .match(/^(\d{2})-(\d{2})\s+(\d{1,2}):(\d{2}):(\d{2})$/);
+    if (md) {
+      const d = new Date();
+      d.setMonth(Number(md[1]) - 1, Number(md[2]));
+      d.setHours(Number(md[3]), Number(md[4]), Number(md[5]), 0);
+      return d;
+    }
+    return new Date();
+  }
+
+  private async loadPppoeClientNameMap(slug: string): Promise<Map<string, string>> {
+    const rows = await this.dataSource.query(
+      `SELECT c.pppoe_username AS username, cl.name AS client_name
+       FROM \`${this.schema(slug)}\`.\`contracts\` c
+       LEFT JOIN \`${this.schema(slug)}\`.\`clients\` cl ON cl.id = c.client_id
+       WHERE c.pppoe_username IS NOT NULL AND c.pppoe_username <> ''`,
+    );
+    const map = new Map<string, string>();
+    for (const row of rows || []) {
+      const login = String(row.username || '').trim();
+      if (login) map.set(login, String(row.client_name || '').trim() || login);
+    }
+    return map;
+  }
+
+  private classifyMikrotikPppLog(log: {
+    message?: string;
+    time?: string;
+  }): {
+    username: string;
+    eventType: 'login' | 'logout' | 'failed';
+    ipAddress: string | null;
+    callerId: string | null;
+    failureReason: string | null;
+    durationSeconds: number | null;
+    bytesIn: number | null;
+    bytesOut: number | null;
+    eventAt: Date;
+  } | null {
+    const message = String(log.message || '').trim();
+    if (!message) return null;
+    const lower = message.toLowerCase();
+    const eventAt = this.parseMikrotikLogTime(String(log.time || ''));
+    const ifaceUser = message.match(/<pppoe-([^>]+)>/i)?.[1]?.trim() || '';
+    const failedUser = message.match(/user\s+(\S+)\s+authentication failed/i)?.[1]?.trim() || '';
+
+    if (lower.includes('authentication failed')) {
+      const username = failedUser || ifaceUser;
+      if (!username) return null;
+      return {
+        username,
+        eventType: 'failed',
+        ipAddress: null,
+        callerId: null,
+        failureReason: 'Falha de autenticacao',
+        durationSeconds: null,
+        bytesIn: null,
+        bytesOut: null,
+        eventAt,
+      };
+    }
+
+    const loggedIn = message.match(/^(\S+)\s+logged in,\s*(\S+)/i);
+    if (loggedIn) {
+      return {
+        username: loggedIn[1],
+        eventType: 'login',
+        ipAddress: loggedIn[2] === '0.0.0.0' ? null : loggedIn[2],
+        callerId: null,
+        failureReason: null,
+        durationSeconds: null,
+        bytesIn: null,
+        bytesOut: null,
+        eventAt,
+      };
+    }
+
+    const loggedOut = message.match(/^(\S+)\s+logged out(?:,\s*(.*))?/i);
+    if (loggedOut) {
+      const rest = String(loggedOut[2] || '').trim();
+      const nums = rest.split(/[\s,]+/).filter(Boolean);
+      const asInt = (v?: string) => {
+        if (v == null || v === '') return null;
+        if (/^\d+:\d+/.test(v)) {
+          const parts = v.split(':').map(Number);
+          if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+          if (parts.length === 2) return parts[0] * 60 + parts[1];
+        }
+        const n = Number(v);
+        return Number.isFinite(n) ? n : null;
+      };
+      return {
+        username: loggedOut[1],
+        eventType: 'logout',
+        ipAddress: null,
+        callerId: null,
+        failureReason: null,
+        durationSeconds: asInt(nums[0]),
+        bytesIn: asInt(nums[1]),
+        bytesOut: asInt(nums[2]),
+        eventAt,
+      };
+    }
+
+    if (lower.includes('terminating') || lower.includes('disconnected')) {
+      const username = ifaceUser || failedUser;
+      if (!username) return null;
+      const reasonMatch = message.match(/terminating\.\.\.\s*-\s*(.+)$/i);
+      const reason = reasonMatch
+        ? this.extractDisconnectReason(reasonMatch[1])
+        : this.extractDisconnectReason(message);
+      return {
+        username,
+        eventType: 'logout',
+        ipAddress: null,
+        callerId: null,
+        failureReason: reason,
+        durationSeconds: null,
+        bytesIn: null,
+        bytesOut: null,
+        eventAt,
+      };
+    }
+
+    return null;
+  }
+
   async recordSuspensionSession(
     slug: string,
     contractId: number | string,

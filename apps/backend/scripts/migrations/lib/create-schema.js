@@ -146,6 +146,7 @@ async function createSchema(conn, slug) {
       \`last_sync_at\` DATETIME NULL,
       \`last_check_at\` DATETIME NULL,
       \`last_check_status\` ENUM('online','offline','error') NULL,
+      \`mikrotik_last_log_id\` VARCHAR(50) NULL DEFAULT NULL,
       \`notes\` TEXT NULL,
       \`fixed_ip_range_start\` VARCHAR(15) NULL,
       \`fixed_ip_range_end\` VARCHAR(15) NULL,
