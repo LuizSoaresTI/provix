@@ -34,6 +34,7 @@ import ChangePlanModal from '@/components/contracts/ChangePlanModal';
 import EditContractModal from '@/components/contracts/EditContractModal';
 import { getInternalConfig, getPaymentPromisesByContract } from '@/lib/api';
 import PaymentPromiseBadge from '@/components/clients/PaymentPromiseBadge';
+import { formatContractInstallAddress } from '@/lib/contract-install-address';
 
 const PAYMENT_TYPE_LABELS: Record<string, string> = {
   boleto: 'Boleto',
@@ -254,6 +255,8 @@ export default function ContractDetailPage() {
 
   if (!contract) return <div className="flex justify-center py-12"><div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div></div>;
 
+  const installAddress = formatContractInstallAddress(contract);
+
   const tabs = [
     { id: 'servico', label: 'Servico', icon: FileText },
     { id: 'equipamentos', label: 'Equipamentos', icon: Package },
@@ -450,6 +453,15 @@ export default function ContractDetailPage() {
             )}
             <div><span className="provix-label block">POP</span><span className="provix-value">{contract.pop_name || '—'}</span></div>
             <div><span className="provix-label block">NAS</span><span className="provix-value">{contract.nas_name || '—'}</span></div>
+            <div className="md:col-span-3">
+              <span className="provix-label block">Endereco de instalacao</span>
+              <span className="provix-value">{installAddress.line}</span>
+              {installAddress.source === 'contract' && (
+                <span className="mt-0.5 block text-xs text-gray-500">
+                  Ponto de internet diferente do cadastro do cliente
+                </span>
+              )}
+            </div>
             <div><span className="provix-label block">Modelo contrato</span><span className="provix-value">{contract.contract_model_id ? 'Vinculado' : 'Nao vinculado'}</span></div>
             <ContractGrupoFiscalField
               contractId={contractId as string}

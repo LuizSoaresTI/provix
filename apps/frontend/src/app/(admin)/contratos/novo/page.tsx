@@ -5,7 +5,13 @@ import { Loader2 } from 'lucide-react';
 import { createContract, getClients, getServicePlans, getPops } from '@/lib/isp-api';
 import api from '@/lib/api';
 import ContractDiciFields from '@/components/contracts/ContractDiciFields';
+import ContractInstallAddressSection from '@/components/contracts/ContractInstallAddressSection';
 import type { AccessMedium } from '@/lib/contract-dici';
+import {
+  emptyInstallAddressForm,
+  installAddressToCreatePayload,
+  validateInstallAddressForm,
+} from '@/lib/contract-install-address';
 
 export default function NovoContratoPage() {
   const router = useRouter();
@@ -32,6 +38,7 @@ export default function NovoContratoPage() {
     accessMedium: '' as AccessMedium,
     accessTechnology: '',
   });
+  const [installAddress, setInstallAddress] = useState(emptyInstallAddressForm);
 
   useEffect(() => {
     getClients({ limit: 200 }).then(r => setClients(r.data.data)).catch(() => {});
@@ -70,6 +77,11 @@ export default function NovoContratoPage() {
       alert('Selecione POP e NAS antes de salvar.');
       return;
     }
+    const installError = validateInstallAddressForm(installAddress);
+    if (installError) {
+      alert(installError);
+      return;
+    }
     setLoading(true);
     try {
       await createContract({
@@ -90,6 +102,7 @@ export default function NovoContratoPage() {
         ...(form.accessMedium && form.accessTechnology
           ? { accessMedium: form.accessMedium, accessTechnology: form.accessTechnology }
           : {}),
+        ...installAddressToCreatePayload(installAddress),
       });
       router.push('/contratos');
     } catch (err: any) {
@@ -107,7 +120,7 @@ export default function NovoContratoPage() {
   return (
     <div>
       <h1 className="text-2xl font-bold mb-6">Novo Contrato</h1>
-      <form onSubmit={handleSubmit} className="max-w-2xl space-y-4">
+      <form onSubmit={handleSubmit} className="max-w-4xl space-y-4">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div><label className="block text-sm font-medium mb-1">Cliente *</label><select required value={form.clientId} onChange={e => set('clientId', e.target.value)} className="w-full px-3 py-2 rounded-md border border-border bg-background text-sm"><option value="">Selecione...</option>{clients.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></div>
           <div><label className="block text-sm font-medium mb-1">POP *</label><select required value={form.popId} onChange={e => handlePopChange(e.target.value)} className={selectClass}><option value="">Selecione...</option>{pops.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></div>
@@ -144,6 +157,11 @@ export default function NovoContratoPage() {
           onChange={({ accessMedium, accessTechnology }) =>
             setForm((f) => ({ ...f, accessMedium, accessTechnology }))
           }
+        />
+        <ContractInstallAddressSection
+          value={installAddress}
+          onChange={setInstallAddress}
+          inputClass={inputClass}
         />
         <div><label className="block text-sm font-medium mb-1">Observacoes</label><textarea value={form.notes} onChange={e => set('notes', e.target.value)} rows={2} className="w-full px-3 py-2 rounded-md border border-border bg-background text-sm focus:ring-2 focus:ring-primary focus:outline-none" /></div>
         <div className="flex gap-3 pt-2">

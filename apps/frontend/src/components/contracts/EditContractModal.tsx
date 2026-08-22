@@ -4,6 +4,14 @@ import { useEffect, useRef, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import api from '@/lib/api';
 import { getPops, updateContract } from '@/lib/isp-api';
+import ContractInstallAddressSection from '@/components/contracts/ContractInstallAddressSection';
+import {
+  emptyInstallAddressForm,
+  installAddressFormFromContract,
+  installAddressToUpdatePayload,
+  validateInstallAddressForm,
+  type InstallAddressForm,
+} from '@/lib/contract-install-address';
 
 type Pop = { id: number; name: string };
 type Nas = { id: number; name: string; pop_id?: number };
@@ -17,6 +25,19 @@ type ContractLike = {
   start_date?: string | null;
   pop_id?: number | null;
   nas_id?: number | null;
+  install_address_same_as_client?: number | boolean | null;
+  install_address_street?: string | null;
+  install_address_number?: string | null;
+  install_address_complement?: string | null;
+  install_address_neighborhood?: string | null;
+  install_address_city?: string | null;
+  install_address_state?: string | null;
+  install_address_ibge_code?: string | null;
+  install_address_zone?: string | null;
+  install_address_zip?: string | null;
+  install_address_lat?: string | number | null;
+  install_address_lng?: string | number | null;
+  installation_address?: string | null;
 };
 
 type Props = {
@@ -74,6 +95,7 @@ export default function EditContractModal({
   const [loadingLists, setLoadingLists] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [installAddress, setInstallAddress] = useState<InstallAddressForm>(emptyInstallAddressForm);
   const wasOpen = useRef(false);
 
   useEffect(() => {
@@ -94,6 +116,7 @@ export default function EditContractModal({
       setStartDate(toDateInput(contract.start_date));
       setPopId(contract.pop_id ? String(contract.pop_id) : '');
       setNasId(contract.nas_id ? String(contract.nas_id) : '');
+      setInstallAddress(installAddressFormFromContract(contract as Record<string, unknown>));
     }
 
     let cancelled = false;
@@ -166,12 +189,18 @@ export default function EditContractModal({
       setError('Data de inicio e obrigatoria.');
       return;
     }
+    const installError = validateInstallAddressForm(installAddress);
+    if (installError) {
+      setError(installError);
+      return;
+    }
 
     const payload: Record<string, unknown> = {
       type,
       paymentType,
       dueDay: due,
       startDate,
+      ...installAddressToUpdatePayload(installAddress),
     };
 
     if (popId) payload.popId = Number(popId);
@@ -202,7 +231,7 @@ export default function EditContractModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-      <div className="w-full max-w-2xl rounded-xl border border-gray-200 bg-white p-6 shadow-xl dark:border-gray-800 dark:bg-[#111111]">
+      <div className="w-full max-w-3xl max-h-[90vh] overflow-y-auto rounded-xl border border-gray-200 bg-white p-6 shadow-xl dark:border-gray-800 dark:bg-[#111111]">
         <h3 className="mb-1 text-lg font-semibold text-gray-900 dark:text-gray-100">
           Alterar Contrato
         </h3>
@@ -305,6 +334,14 @@ export default function EditContractModal({
             </div>
           </div>
         )}
+
+        <div className="mt-4">
+          <ContractInstallAddressSection
+            value={installAddress}
+            onChange={setInstallAddress}
+            inputClass={inp}
+          />
+        </div>
 
         {error && (
           <p className="mt-4 text-sm text-red-600 dark:text-red-400">{error}</p>
