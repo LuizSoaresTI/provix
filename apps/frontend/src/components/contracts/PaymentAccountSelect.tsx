@@ -121,7 +121,7 @@ export default function PaymentAccountSelect({
 
   const selectClass =
     className ||
-    'rounded-lg border border-gray-200 bg-transparent px-3 py-2 text-sm dark:border-gray-700 w-full';
+    'w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm text-gray-900 dark:border-gray-700 dark:bg-[#0a0a0a] dark:text-gray-100';
 
   return (
     <div>

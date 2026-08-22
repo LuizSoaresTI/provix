@@ -48,6 +48,7 @@
     --table-row-hover: #f9fafb;
     --color-border-tertiary: #e5e7eb;
     --color-text-tertiary: #9ca3af;
+    color-scheme: light;
   }
 
   .dark {
@@ -80,6 +81,7 @@
     --table-row-hover: rgba(255, 255, 255, 0.02);
     --color-border-tertiary: rgba(255, 255, 255, 0.06);
     --color-text-tertiary: rgba(255, 255, 255, 0.35);
+    color-scheme: dark;
   }
 }
 
