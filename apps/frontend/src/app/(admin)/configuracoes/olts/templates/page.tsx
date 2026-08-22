@@ -187,7 +187,8 @@ export default function OltTemplatesPage() {
         </button>
       </div>
 
-      <div className="mb-4">
+      <div className="provix-table-wrap overflow-x-auto">
+        <div className="p-4">
         <label className="text-sm text-gray-500 mr-2">Filtrar por OLT:</label>
         <select
           className="border rounded-lg px-3 py-1.5 text-sm dark:bg-[#0a0a0a] dark:border-gray-700"
@@ -201,9 +202,8 @@ export default function OltTemplatesPage() {
             </option>
           ))}
         </select>
-      </div>
+        </div>
 
-      <div className="bg-white dark:bg-[#111111] border border-gray-200 dark:border-gray-800 rounded-xl overflow-hidden">
         {loading ? (
           <div className="flex justify-center py-12">
             <Loader2 className="animate-spin text-gray-400" />
@@ -211,25 +211,24 @@ export default function OltTemplatesPage() {
         ) : templates.length === 0 ? (
           <p className="text-center text-gray-500 py-12">Nenhum template cadastrado</p>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+            <table className="provix-table">
               <thead>
-                <tr className="border-b border-gray-200 dark:border-gray-800 text-left text-gray-500">
-                  <th className="p-3">Nome</th>
-                  <th className="p-3">OLT</th>
-                  <th className="p-3">Scripts</th>
-                  <th className="p-3 text-right">Acoes</th>
+                <tr>
+                  <th>Nome</th>
+                  <th>OLT</th>
+                  <th>Scripts</th>
+                  <th className="text-right">Acoes</th>
                 </tr>
               </thead>
               <tbody>
                 {templates.map((t) => (
-                  <tr key={t.id} className="border-b border-gray-100 dark:border-gray-800 last:border-0">
-                    <td className="p-3 font-medium">{t.name}</td>
-                    <td className="p-3">{t.olt_name}</td>
-                    <td className="p-3 text-xs text-gray-500">
+                  <tr key={t.id}>
+                    <td className="font-medium">{t.name}</td>
+                    <td>{t.olt_name}</td>
+                    <td className="text-xs text-gray-500">
                       Prov{t.has_remove_script ? ' + Rem' : ''}
                     </td>
-                    <td className="p-3 text-right space-x-2">
+                    <td className="text-right space-x-2">
                       <button type="button" onClick={() => openEdit(t.id)} className="text-[#DC2626] hover:underline text-xs">
                         Editar
                       </button>
@@ -241,7 +240,6 @@ export default function OltTemplatesPage() {
                 ))}
               </tbody>
             </table>
-          </div>
         )}
       </div>
 

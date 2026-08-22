@@ -174,7 +174,7 @@ export default function GatewayPage() {
       ) : (
         <div className="space-y-2">
           {showInternalInfo && (
-            <div className="bg-white dark:bg-[#111111] border border-gray-200 dark:border-gray-800 rounded-xl p-4 flex items-center gap-4">
+            <div className="provix-card flex items-center gap-4">
               <div
                 className="w-10 h-10 rounded-full flex items-center justify-center text-white text-sm font-bold shrink-0"
                 style={{ backgroundColor: '#DC2626' }}
@@ -206,7 +206,7 @@ export default function GatewayPage() {
           {filtered.map((item) => (
             <div
               key={item.id}
-              className="bg-white dark:bg-[#111111] border border-gray-200 dark:border-gray-800 rounded-xl p-4 flex items-center gap-4"
+              className="provix-card flex items-center gap-4"
             >
               <div
                 className="w-10 h-10 rounded-full flex items-center justify-center text-white text-sm font-bold shrink-0"

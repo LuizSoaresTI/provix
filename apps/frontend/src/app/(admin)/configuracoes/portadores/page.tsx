@@ -7,11 +7,13 @@ import {
   CreditCard,
   Loader2,
   MoreVertical,
+  Percent,
   Plus,
   Star,
 } from 'lucide-react';
 import { PageHeader } from '@/components/ui/PageHeader';
 import GatewayAccountModal from '@/components/gateways/GatewayAccountModal';
+import { getBillingSettings, saveBillingSettings } from '@/lib/api';
 import {
   extractApiError,
   GatewayAccountListItem,
@@ -49,6 +51,13 @@ export default function PortadoresPage() {
   const [createGateway, setCreateGateway] = useState<GatewayAccountType>('efi');
   const [newAccountMenuOpen, setNewAccountMenuOpen] = useState(false);
 
+  const [billingLoading, setBillingLoading] = useState(true);
+  const [billingSaving, setBillingSaving] = useState(false);
+  const [billingError, setBillingError] = useState('');
+  const [billingOk, setBillingOk] = useState('');
+  const [finePercentage, setFinePercentage] = useState('2');
+  const [interestDaily, setInterestDaily] = useState('0.033');
+
   const load = useCallback(async () => {
     setLoading(true);
     setError('');
@@ -63,9 +72,56 @@ export default function PortadoresPage() {
     }
   }, []);
 
+  const loadBilling = useCallback(async () => {
+    setBillingLoading(true);
+    setBillingError('');
+    try {
+      const { data } = await getBillingSettings();
+      setFinePercentage(String(data.fine_percentage ?? 2));
+      setInterestDaily(String(data.interest_daily ?? 0.033));
+    } catch {
+      setBillingError('Erro ao carregar multa e juros');
+    } finally {
+      setBillingLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     load();
-  }, [load]);
+    loadBilling();
+  }, [load, loadBilling]);
+
+  const saveBilling = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBillingSaving(true);
+    setBillingError('');
+    setBillingOk('');
+    const fine = parseFloat(finePercentage.replace(',', '.'));
+    const interest = parseFloat(interestDaily.replace(',', '.'));
+    if (Number.isNaN(fine) || fine < 0 || fine > 100) {
+      setBillingError('Multa invalida. Informe um valor entre 0 e 100.');
+      setBillingSaving(false);
+      return;
+    }
+    if (Number.isNaN(interest) || interest < 0 || interest > 10) {
+      setBillingError('Juros invalido. Informe um valor entre 0 e 10.');
+      setBillingSaving(false);
+      return;
+    }
+    try {
+      const { data } = await saveBillingSettings({
+        fine_percentage: fine,
+        interest_daily: interest,
+      });
+      setFinePercentage(String(data.fine_percentage));
+      setInterestDaily(String(data.interest_daily));
+      setBillingOk('Multa e juros salvos e replicados nas contas portadoras.');
+    } catch (err) {
+      setBillingError(extractApiError(err, 'Erro ao salvar multa e juros'));
+    } finally {
+      setBillingSaving(false);
+    }
+  };
 
   const grouped = useMemo(() => {
     const map = new Map<GatewayAccountType, GatewayAccountListItem[]>();
@@ -167,12 +223,74 @@ export default function PortadoresPage() {
 
       {error && <p className="mb-4 text-sm text-red-500">{error}</p>}
 
+      <section className="mb-8 provix-card">
+        <div className="mb-4 flex items-start gap-3">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[#DC2626]/10 text-[#DC2626]">
+            <Percent size={20} />
+          </div>
+          <div>
+            <h2 className="text-base font-semibold">Multa e Juros</h2>
+            <p className="mt-1 text-sm text-gray-600 dark:text-gray-400">
+              Padrao do provedor para faturas vencidas e instrucoes nos boletos. Ao salvar, os
+              valores sao replicados em todas as contas abaixo. Cada conta pode ter ajuste
+              individual ao editar.
+            </p>
+            <p className="mt-1 text-xs text-gray-500">
+              Referencia usual: multa 2% + juros 0,033% ao dia (aprox. 1% ao mes).
+            </p>
+          </div>
+        </div>
+
+        {billingLoading ? (
+          <div className="flex justify-center py-6">
+            <Loader2 className="h-6 w-6 animate-spin text-gray-400" />
+          </div>
+        ) : (
+          <form onSubmit={saveBilling} className="max-w-xl space-y-4">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-sm font-medium">Multa por atraso (%)</label>
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  className="w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-primary dark:border-gray-700 dark:bg-gray-900"
+                  value={finePercentage}
+                  onChange={(e) => setFinePercentage(e.target.value)}
+                  placeholder="2"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-sm font-medium">Juros diario (%)</label>
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  className="w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-primary dark:border-gray-700 dark:bg-gray-900"
+                  value={interestDaily}
+                  onChange={(e) => setInterestDaily(e.target.value)}
+                  placeholder="0.033"
+                />
+              </div>
+            </div>
+            {billingError && <p className="text-sm text-red-500">{billingError}</p>}
+            {billingOk && <p className="text-sm text-green-600 dark:text-green-400">{billingOk}</p>}
+            <button
+              type="submit"
+              disabled={billingSaving}
+              className="flex items-center gap-2 rounded-lg bg-[#DC2626] px-4 py-2 text-sm font-medium text-white hover:bg-[#B91C1C] disabled:opacity-50"
+            >
+              {billingSaving && <Loader2 size={14} className="animate-spin" />}
+              Salvar multa e juros
+            </button>
+          </form>
+        )}
+      </section>
+
       {loading ? (
         <div className="flex justify-center py-16">
           <Loader2 className="h-8 w-8 animate-spin text-gray-400" />
         </div>
       ) : accounts.length === 0 ? (
-        <div className="rounded-xl border border-gray-200 bg-white py-16 text-center dark:border-gray-800 dark:bg-[#111111]">
+        <div className="provix-card py-16 text-center">
           <CreditCard className="mx-auto mb-3 h-10 w-10 text-gray-400" />
           <p className="text-sm provix-label">Nenhuma conta portadora cadastrada.</p>
           <p className="mt-1 text-xs text-gray-500">Use Nova conta para criar a primeira conta de um gateway.</p>

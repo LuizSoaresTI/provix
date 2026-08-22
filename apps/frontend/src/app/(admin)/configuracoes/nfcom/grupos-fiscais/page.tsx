@@ -255,24 +255,24 @@ export default function GruposFiscaisPage() {
           <Loader2 className="animate-spin text-[#DC2626]" />
         </div>
       ) : (
-        <div className="overflow-x-auto rounded-xl border border-gray-200 dark:border-gray-800">
-          <table className="w-full text-sm">
-            <thead className="bg-gray-50 dark:bg-gray-900/50 text-left text-xs uppercase text-gray-500">
+        <div className="provix-table-wrap overflow-x-auto">
+          <table className="provix-table">
+            <thead>
               <tr>
-                <th className="px-4 py-3">Nome</th>
-                <th className="px-4 py-3">Regime</th>
-                <th className="px-4 py-3">Tipo</th>
-                <th className="px-4 py-3">CST ICMS</th>
-                <th className="px-4 py-3">ICMS%</th>
-                <th className="px-4 py-3">PIS%</th>
-                <th className="px-4 py-3">COFINS%</th>
-                <th className="px-4 py-3">CST IBS/CBS</th>
-                <th className="px-4 py-3">CBS%</th>
-                <th className="px-4 py-3">Ativo</th>
-                <th className="px-4 py-3">Acoes</th>
+                <th>Nome</th>
+                <th>Regime</th>
+                <th>Tipo</th>
+                <th>CST ICMS</th>
+                <th>ICMS%</th>
+                <th>PIS%</th>
+                <th>COFINS%</th>
+                <th>CST IBS/CBS</th>
+                <th>CBS%</th>
+                <th>Ativo</th>
+                <th>Acoes</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-gray-200 dark:divide-gray-800">
+            <tbody>
               {grupos.length === 0 ? (
                 <tr>
                   <td colSpan={11} className="px-4 py-8 text-center text-gray-500">
@@ -281,17 +281,17 @@ export default function GruposFiscaisPage() {
                 </tr>
               ) : (
                 grupos.map((g) => (
-                  <tr key={g.id} className="bg-white dark:bg-[#111111]">
-                    <td className="px-4 py-3 font-medium">{g.nome}</td>
-                    <td className="px-4 py-3">{crtLabel(Number(g.crt))}</td>
-                    <td className="px-4 py-3">{g.tipo_servico}</td>
-                    <td className="px-4 py-3">{g.cst_icms}</td>
-                    <td className="px-4 py-3">{g.aliquota_icms}</td>
-                    <td className="px-4 py-3">{g.aliquota_pis}</td>
-                    <td className="px-4 py-3">{g.aliquota_cofins}</td>
-                    <td className="px-4 py-3">{g.cst_ibscbs}</td>
-                    <td className="px-4 py-3">{g.aliquota_cbs}</td>
-                    <td className="px-4 py-3">
+                  <tr key={g.id}>
+                    <td className="font-medium">{g.nome}</td>
+                    <td>{crtLabel(Number(g.crt))}</td>
+                    <td>{g.tipo_servico}</td>
+                    <td>{g.cst_icms}</td>
+                    <td>{g.aliquota_icms}</td>
+                    <td>{g.aliquota_pis}</td>
+                    <td>{g.aliquota_cofins}</td>
+                    <td>{g.cst_ibscbs}</td>
+                    <td>{g.aliquota_cbs}</td>
+                    <td>
                       <span
                         className={`inline-flex rounded-full px-2 py-0.5 text-xs ${
                           g.ativo
@@ -302,7 +302,7 @@ export default function GruposFiscaisPage() {
                         {g.ativo ? 'Sim' : 'Nao'}
                       </span>
                     </td>
-                    <td className="px-4 py-3">
+                    <td>
                       <div className="flex gap-2">
                         <button
                           type="button"

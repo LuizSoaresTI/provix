@@ -379,7 +379,7 @@ function OltsPageContent() {
       {activeTab === 'onus' ? (
         <AuthorizedOnusSection initialFilterOlt={filterOltFromUrl} />
       ) : (
-        <div className="bg-white dark:bg-[#111111] border border-gray-200 dark:border-gray-800 rounded-xl overflow-hidden">
+        <div className="provix-table-wrap overflow-x-auto">
           {loading ? (
             <div className="flex justify-center py-12">
               <Loader2 className="animate-spin text-gray-400" />
@@ -387,28 +387,27 @@ function OltsPageContent() {
           ) : olts.length === 0 ? (
             <p className="text-center text-gray-500 py-12">Nenhuma OLT cadastrada</p>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
+              <table className="provix-table">
                 <thead>
-                  <tr className="border-b border-gray-200 dark:border-gray-800 text-left text-gray-500">
-                    <th className="p-3">Nome</th>
-                    <th className="p-3">Modelo</th>
-                    <th className="p-3">IP</th>
-                    <th className="p-3">Templates</th>
-                    <th className="p-3">Status</th>
-                    <th className="p-3 text-right">Acoes</th>
+                  <tr>
+                    <th>Nome</th>
+                    <th>Modelo</th>
+                    <th>IP</th>
+                    <th>Templates</th>
+                    <th>Status</th>
+                    <th className="text-right">Acoes</th>
                   </tr>
                 </thead>
                 <tbody>
                   {olts.map((olt) => (
-                    <tr key={olt.id} className="border-b border-gray-100 dark:border-gray-800 last:border-0">
-                      <td className="p-3 font-medium">{olt.name}</td>
-                      <td className="p-3">{olt.model || '—'}</td>
-                      <td className="p-3 font-mono text-xs">
+                    <tr key={olt.id}>
+                      <td className="font-medium">{olt.name}</td>
+                      <td>{olt.model || '—'}</td>
+                      <td className="font-mono text-xs">
                         {olt.ip_address}:{olt.ssh_port}
                       </td>
-                      <td className="p-3">{olt.template_count ?? 0}</td>
-                      <td className="p-3">
+                      <td>{olt.template_count ?? 0}</td>
+                      <td>
                         <span
                           className={`px-2 py-0.5 rounded text-xs ${
                             olt.active
@@ -419,7 +418,7 @@ function OltsPageContent() {
                           {olt.active ? 'Ativo' : 'Inativo'}
                         </span>
                       </td>
-                      <td className="p-3 text-right space-x-2 whitespace-nowrap">
+                      <td className="text-right space-x-2 whitespace-nowrap">
                         <button
                           type="button"
                           onClick={() => openEdit(olt.id)}
@@ -452,7 +451,6 @@ function OltsPageContent() {
                   ))}
                 </tbody>
               </table>
-            </div>
           )}
         </div>
       )}
