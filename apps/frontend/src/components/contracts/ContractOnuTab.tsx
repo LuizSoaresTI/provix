@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Loader2, RefreshCw, Search, AlertTriangle } from 'lucide-react';
 import { useToast } from '@/components/ui/Toast';
 import { getContract } from '@/lib/isp-api';
@@ -16,13 +17,12 @@ import {
   provisionOnu,
   removeOnu,
 } from '@/lib/olt-api';
-
-function signalColor(db: number | null | undefined) {
-  if (db == null) return 'text-gray-500';
-  if (db >= -20) return 'text-green-500';
-  if (db >= -25) return 'text-yellow-500';
-  return 'text-red-500';
-}
+import {
+  oltRxValueClass,
+  onuRxAlert,
+  onuRxValueClass,
+  rxReturnAlert,
+} from '@/lib/optical-signal';
 
 const STATUS_LABEL: Record<string, string> = {
   pending: 'Pendente',
@@ -79,6 +79,7 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
   const [previewScript, setPreviewScript] = useState('');
   const [previewName, setPreviewName] = useState('');
   const [templates, setTemplates] = useState<{ id: number; name: string }[]>([]);
+  const [portalReady, setPortalReady] = useState(false);
 
   const [provForm, setProvForm] = useState({
     olt_id: 0,
@@ -144,6 +145,10 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
     setFiberDisconnectedConfirmed(false);
     Promise.all([loadOlts(), loadOnu(), loadContract()]).finally(() => setLoading(false));
   }, [loadOlts, loadOnu, loadContract, contractId]);
+
+  useEffect(() => {
+    setPortalReady(true);
+  }, []);
 
   const refreshStatus = useCallback(async () => {
     if (!onu?.ont_id) return;
@@ -446,6 +451,9 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
 
   const online = statusData?.online;
   const signal = statusData?.signal ?? onu?.last_signal;
+  const oltRxSignal = statusData?.olt_rx_signal ?? null;
+  const onuSignalAlert = onuRxAlert(signal);
+  const returnSignalAlert = rxReturnAlert(signal, oltRxSignal);
   const hasProvisioned = onu && onu.status === 'provisioned';
   const hasOnuRecord = onu && onu.status !== 'removed';
   const linkedOlt = onu?.olt_id ? olts.find((olt) => olt.id === onu.olt_id) : null;
@@ -500,15 +508,25 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
               </div>
               <div>
                 <span className="text-gray-500 block">Sinal Rx (ONU)</span>
-                <span className={`font-semibold ${signalColor(signal)}`}>
+                <span className={`font-semibold ${onuRxValueClass(signal)}`}>
                   {signal != null ? `${signal} dBm` : '—'}
+                  {onuSignalAlert && (
+                    <span className={`ml-2 font-semibold ${onuSignalAlert.className}`}>
+                      {onuSignalAlert.label}
+                    </span>
+                  )}
                 </span>
               </div>
-              {statusData?.olt_rx_signal != null && (
+              {oltRxSignal != null && (
                 <div>
                   <span className="text-gray-500 block">Sinal Rx (OLT)</span>
-                  <span className={`font-semibold ${signalColor(statusData.olt_rx_signal)}`}>
-                    {statusData.olt_rx_signal} dBm
+                  <span className={`font-semibold ${oltRxValueClass(signal, oltRxSignal)}`}>
+                    {oltRxSignal} dBm
+                    {returnSignalAlert && (
+                      <span className={`ml-2 font-semibold ${returnSignalAlert.className}`}>
+                        {returnSignalAlert.label}
+                      </span>
+                    )}
                   </span>
                 </div>
               )}
@@ -605,275 +623,276 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
         </div>
       )}
 
-      {autofindOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="bg-white dark:bg-[#111111] rounded-xl w-full max-w-3xl p-6 border border-gray-200 dark:border-gray-800 max-h-[85vh] overflow-y-auto">
-            <h2 className="text-lg font-semibold mb-4">
-              {autofindLoading ? `Buscando ONUs em ${autofindOlt?.name}...` : `ONUs Encontradas — ${autofindOlt?.name}`}
-            </h2>
-            {autofindLoading ? (
-              <div className="flex justify-center py-12">
-                <Loader2 className="animate-spin text-[#DC2626]" size={32} />
-              </div>
-            ) : foundOnus.length === 0 ? (
-              <div className="text-center py-8 text-gray-500">
-                <p>Nenhuma ONU encontrada.</p>
-                <p className="text-xs mt-2">Verifique se a fibra esta conectada e tente novamente.</p>
-              </div>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead>
-                    <tr className="border-b text-left text-gray-500">
-                      <th className="p-2">Serial Number</th>
-                      <th className="p-2">PON Port</th>
-                      <th className="p-2">Equipamento</th>
-                      <th className="p-2">Encontrada em</th>
-                      <th className="p-2"></th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {foundOnus.map((item) => (
-                      <tr key={item.serial_number} className="border-b border-gray-100 dark:border-gray-800">
-                        <td className="p-2 font-mono text-xs">{item.serial_number}</td>
-                        <td className="p-2 font-mono">{item.fsp}</td>
-                        <td className="p-2">
-                          {item.equipment_id || '—'}
-                          {item.vendor_id ? ` (${item.vendor_id})` : ''}
-                        </td>
-                        <td className="p-2 text-xs">{formatAutofindTime(item.autofind_time)}</td>
-                        <td className="p-2">
-                          <button
-                            type="button"
-                            onClick={() => openProvision(item)}
-                            className="text-[#DC2626] hover:underline text-xs"
-                          >
-                            Selecionar
-                          </button>
-                        </td>
+      {portalReady &&
+        autofindOpen &&
+        createPortal(
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+            <div className="bg-white dark:bg-[#111111] rounded-xl w-full max-w-3xl p-6 border border-gray-200 dark:border-gray-800 max-h-[85vh] overflow-y-auto">
+              <h2 className="text-lg font-semibold mb-4">
+                {autofindLoading ? `Buscando ONUs em ${autofindOlt?.name}...` : `ONUs Encontradas — ${autofindOlt?.name}`}
+              </h2>
+              {autofindLoading ? (
+                <div className="flex justify-center py-12">
+                  <Loader2 className="animate-spin text-[#DC2626]" size={32} />
+                </div>
+              ) : foundOnus.length === 0 ? (
+                <div className="text-center py-8 text-gray-500">
+                  <p>Nenhuma ONU encontrada.</p>
+                  <p className="text-xs mt-2">Verifique se a fibra esta conectada e tente novamente.</p>
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm">
+                    <thead>
+                      <tr className="border-b text-left text-gray-500">
+                        <th className="p-2">Serial Number</th>
+                        <th className="p-2">PON Port</th>
+                        <th className="p-2">Equipamento</th>
+                        <th className="p-2">Encontrada em</th>
+                        <th className="p-2"></th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody>
+                      {foundOnus.map((item) => (
+                        <tr key={item.serial_number} className="border-b border-gray-100 dark:border-gray-800">
+                          <td className="p-2 font-mono text-xs">{item.serial_number}</td>
+                          <td className="p-2 font-mono">{item.fsp}</td>
+                          <td className="p-2">
+                            {item.equipment_id || '—'}
+                            {item.vendor_id ? ` (${item.vendor_id})` : ''}
+                          </td>
+                          <td className="p-2 text-xs">{formatAutofindTime(item.autofind_time)}</td>
+                          <td className="p-2">
+                            <button
+                              type="button"
+                              onClick={() => openProvision(item)}
+                              className="text-[#DC2626] hover:underline text-xs"
+                            >
+                              Selecionar
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+              <div className="flex justify-end mt-6">
+                <button type="button" onClick={() => setAutofindOpen(false)} className="px-4 py-2 text-sm border rounded-lg">
+                  Fechar
+                </button>
               </div>
-            )}
-            <div className="flex justify-end mt-6">
-              <button type="button" onClick={() => setAutofindOpen(false)} className="px-4 py-2 text-sm border rounded-lg">
-                Fechar
-              </button>
             </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body,
+        )}
 
-      {provisionOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="bg-white dark:bg-[#111111] rounded-xl w-full max-w-lg p-6 border border-gray-200 dark:border-gray-800 max-h-[90vh] overflow-y-auto">
-            <h2 className="text-lg font-semibold mb-4">Provisionar ONU</h2>
-            <p className="text-xs text-gray-500 mb-4">Dados preenchidos automaticamente:</p>
-            <div className="grid grid-cols-2 gap-3 text-sm mb-4">
-              <div>
-                <span className="text-gray-500 block">Contrato</span>
-                <span className="font-mono text-xs">{contractId.slice(0, 8)}...</span>
+      {portalReady &&
+        provisionOpen &&
+        createPortal(
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+            <div className="bg-white dark:bg-[#111111] rounded-xl w-full max-w-lg p-6 border border-gray-200 dark:border-gray-800 max-h-[90vh] overflow-y-auto">
+              <h2 className="text-lg font-semibold mb-4">Provisionar ONU</h2>
+              <p className="text-xs text-gray-500 mb-4">Dados preenchidos automaticamente:</p>
+              <div className="grid grid-cols-2 gap-3 text-sm mb-4">
+                <div>
+                  <span className="text-gray-500 block">Contrato</span>
+                  <span className="font-mono text-xs">{contractId.slice(0, 8)}...</span>
+                </div>
+                <div>
+                  <span className="text-gray-500 block">Login PPPoE</span>
+                  <span className="font-mono">{contract?.pppoe_username || '—'}</span>
+                </div>
+                <div>
+                  <span className="text-gray-500 block">Serial</span>
+                  <span className="font-mono text-xs">{provForm.serial_number}</span>
+                </div>
+                <div>
+                  <span className="text-gray-500 block">PON Port</span>
+                  <span className="font-mono">{provForm.fsp}</span>
+                </div>
+                <div>
+                  <span className="text-gray-500 block">Slot</span>
+                  <input type="number" className="w-full border rounded px-2 py-1 dark:bg-[#0a0a0a] dark:border-gray-700" value={provForm.slot} onChange={(e) => setProvForm({ ...provForm, slot: +e.target.value })} />
+                </div>
+                <div>
+                  <span className="text-gray-500 block">Port</span>
+                  <input type="number" className="w-full border rounded px-2 py-1 dark:bg-[#0a0a0a] dark:border-gray-700" value={provForm.port} onChange={(e) => setProvForm({ ...provForm, port: +e.target.value })} />
+                </div>
+                <div>
+                  <span className="text-gray-500 block">
+                    {isZteOlt || is2flexOlt ? 'ONU ID *' : 'ONT ID'}
+                  </span>
+                  <input
+                    type="number"
+                    min={autoOntIdVendor ? 1 : 0}
+                    readOnly={is2flexOlt}
+                    disabled={is2flexOlt && ponIdsLoading}
+                    className={`w-full border rounded px-2 py-1 dark:bg-[#0a0a0a] dark:border-gray-700 ${
+                      is2flexOlt ? 'opacity-80 cursor-not-allowed' : ''
+                    }`}
+                    value={provForm.ont_id || ''}
+                    placeholder={
+                      autoOntIdVendor
+                        ? ponIdsLoading
+                          ? 'Consultando IDs...'
+                          : 'ID livre'
+                        : undefined
+                    }
+                    onChange={(e) => {
+                      if (is2flexOlt) return;
+                      setProvForm({ ...provForm, ont_id: e.target.value === '' ? 0 : +e.target.value });
+                    }}
+                  />
+                  {isZteOlt && (
+                    <p className="text-xs text-gray-400 mt-1">
+                      {ponIdsLoading
+                        ? 'Consultando IDs e tipos na OLT...'
+                        : ponIdsError
+                          ? 'Nao foi possivel listar IDs da porta. Informe manualmente um ID livre (1-128). NUNCA use um ID ja ocupado — a OLT sobrescreve a outra ONU.'
+                          : nextFreeOnuId
+                            ? `Proximo ID livre sugerido: ${nextFreeOnuId}${
+                                occupiedOnuIds.length
+                                  ? ` (ocupados: ${occupiedOnuIds.slice(0, 12).join(', ')}${
+                                      occupiedOnuIds.length > 12 ? '...' : ''
+                                    })`
+                                  : ''
+                              }. Nao use ID ocupado.`
+                            : 'Defina um ID livre (1-128) para esta ONU nesta porta PON.'}
+                    </p>
+                  )}
+                  {is2flexOlt && (
+                    <p className="text-xs text-gray-400 mt-1">
+                      {ponIdsLoading
+                        ? 'Consultando proximo ONU ID livre na OLT (automatico)...'
+                        : ponIdsError
+                          ? 'Falha ao consultar IDs da porta. Feche e abra o provisionamento novamente.'
+                          : nextFreeOnuId
+                            ? `ONU ID atribuido automaticamente: ${nextFreeOnuId} (proximo livre nesta porta).`
+                            : 'Aguardando ONU ID automatico...'}
+                    </p>
+                  )}
+                </div>
               </div>
-              <div>
-                <span className="text-gray-500 block">Login PPPoE</span>
-                <span className="font-mono">{contract?.pppoe_username || '—'}</span>
-              </div>
-              <div>
-                <span className="text-gray-500 block">Serial</span>
-                <span className="font-mono text-xs">{provForm.serial_number}</span>
-              </div>
-              <div>
-                <span className="text-gray-500 block">PON Port</span>
-                <span className="font-mono">{provForm.fsp}</span>
-              </div>
-              <div>
-                <span className="text-gray-500 block">Slot</span>
-                <input type="number" className="w-full border rounded px-2 py-1 dark:bg-[#0a0a0a] dark:border-gray-700" value={provForm.slot} onChange={(e) => setProvForm({ ...provForm, slot: +e.target.value })} />
-              </div>
-              <div>
-                <span className="text-gray-500 block">Port</span>
-                <input type="number" className="w-full border rounded px-2 py-1 dark:bg-[#0a0a0a] dark:border-gray-700" value={provForm.port} onChange={(e) => setProvForm({ ...provForm, port: +e.target.value })} />
-              </div>
-              <div>
-                <span className="text-gray-500 block">
-                  {isZteOlt || is2flexOlt ? 'ONU ID *' : 'ONT ID'}
-                </span>
-                <input
-                  type="number"
-                  min={autoOntIdVendor ? 1 : 0}
-                  readOnly={is2flexOlt}
-                  disabled={is2flexOlt && ponIdsLoading}
-                  className={`w-full border rounded px-2 py-1 dark:bg-[#0a0a0a] dark:border-gray-700 ${
-                    is2flexOlt ? 'opacity-80 cursor-not-allowed' : ''
-                  }`}
-                  value={provForm.ont_id || ''}
-                  placeholder={
-                    autoOntIdVendor
-                      ? ponIdsLoading
-                        ? 'Consultando IDs...'
-                        : 'ID livre'
-                      : undefined
-                  }
-                  onChange={(e) => {
-                    if (is2flexOlt) return;
-                    setProvForm({ ...provForm, ont_id: e.target.value === '' ? 0 : +e.target.value });
-                  }}
-                />
-                {isZteOlt && (
-                  <p className="text-xs text-gray-400 mt-1">
-                    {ponIdsLoading
-                      ? 'Consultando IDs e tipos na OLT...'
-                      : ponIdsError
-                        ? 'Nao foi possivel listar IDs da porta. Informe manualmente um ID livre (1-128). NUNCA use um ID ja ocupado — a OLT sobrescreve a outra ONU.'
-                        : nextFreeOnuId
-                          ? `Proximo ID livre sugerido: ${nextFreeOnuId}${
-                              occupiedOnuIds.length
-                                ? ` (ocupados: ${occupiedOnuIds.slice(0, 12).join(', ')}${
-                                    occupiedOnuIds.length > 12 ? '...' : ''
-                                  })`
-                                : ''
-                            }. Nao use ID ocupado.`
-                          : 'Defina um ID livre (1-128) para esta ONU nesta porta PON.'}
-                  </p>
-                )}
-                {is2flexOlt && (
-                  <p className="text-xs text-gray-400 mt-1">
-                    {ponIdsLoading
-                      ? 'Consultando proximo ONU ID livre na OLT (automatico)...'
-                      : ponIdsError
-                        ? 'Falha ao consultar IDs da porta. Feche e abra o provisionamento novamente.'
-                        : nextFreeOnuId
-                          ? `ONU ID atribuido automaticamente: ${nextFreeOnuId} (proximo livre nesta porta).`
-                          : 'Aguardando ONU ID automatico...'}
-                  </p>
-                )}
-              </div>
-            </div>
-            {isZteOlt && (
-              <div className="mb-4">
-                <label className="text-gray-500 block mb-1">Tipo de ONU (modelo) *</label>
-                {onuTypesLoading ? (
-                  // Login Telnet da ZTE demora ~60-90s; enquanto carrega NAO dizer "offline".
-                  <select
-                    disabled
-                    className="w-full border rounded px-2 py-1 dark:bg-[#0a0a0a] dark:border-gray-700 opacity-70"
-                  >
-                    <option>Carregando tipos da OLT... (pode levar ate ~90s)</option>
-                  </select>
-                ) : onuTypes.length > 0 ? (
-                  // Select estrito: so tipos REGISTRADOS na OLT (show onu-type gpon).
-                  // O modelo detectado do hardware (ex: 2F-FX1200) nao entra na lista, entao
-                  // nao e selecionavel — evita o erro %Code 63904 (Not support this ONU).
-                  <select
-                    className="w-full border rounded px-2 py-1 dark:bg-[#0a0a0a] dark:border-gray-700"
-                    value={provForm.onu_type}
-                    onChange={(e) => setProvForm({ ...provForm, onu_type: e.target.value })}
-                  >
-                    <option value="">Selecione um tipo registrado...</option>
-                    {onuTypes.map((t) => (
-                      <option key={t.onu_type} value={t.onu_type}>
-                        {t.description ? `${t.onu_type} — ${t.description}` : t.onu_type}
-                      </option>
-                    ))}
-                  </select>
-                ) : (
-                  // Fallback quando a lista nao carregou (OLT offline): input livre para nao travar.
-                  <>
-                    <input
-                      placeholder="Ex: ZTE-F660"
+              {isZteOlt && (
+                <div className="mb-4">
+                  <label className="text-gray-500 block mb-1">Tipo de ONU (modelo) *</label>
+                  {onuTypesLoading ? (
+                    <select
+                      disabled
+                      className="w-full border rounded px-2 py-1 dark:bg-[#0a0a0a] dark:border-gray-700 opacity-70"
+                    >
+                      <option>Carregando tipos da OLT... (pode levar ate ~90s)</option>
+                    </select>
+                  ) : onuTypes.length > 0 ? (
+                    <select
                       className="w-full border rounded px-2 py-1 dark:bg-[#0a0a0a] dark:border-gray-700"
                       value={provForm.onu_type}
                       onChange={(e) => setProvForm({ ...provForm, onu_type: e.target.value })}
-                    />
-                    <p className="text-xs text-amber-500 mt-1">
-                      Nao foi possivel listar os tipos da OLT (offline?). Digite um tipo valido de
-                      &quot;show onu-type gpon&quot;.
-                    </p>
-                  </>
+                    >
+                      <option value="">Selecione um tipo registrado...</option>
+                      {onuTypes.map((t) => (
+                        <option key={t.onu_type} value={t.onu_type}>
+                          {t.description ? `${t.onu_type} — ${t.description}` : t.onu_type}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <>
+                      <input
+                        placeholder="Ex: ZTE-F660"
+                        className="w-full border rounded px-2 py-1 dark:bg-[#0a0a0a] dark:border-gray-700"
+                        value={provForm.onu_type}
+                        onChange={(e) => setProvForm({ ...provForm, onu_type: e.target.value })}
+                      />
+                      <p className="text-xs text-amber-500 mt-1">
+                        Nao foi possivel listar os tipos da OLT (offline?). Digite um tipo valido de
+                        &quot;show onu-type gpon&quot;.
+                      </p>
+                    </>
+                  )}
+                  <p className="text-xs text-gray-400 mt-1">
+                    {detectedModel
+                      ? `Modelo detectado no hardware: ${detectedModel} (NAO e um tipo registrado, nao selecionavel). `
+                      : ''}
+                    Obrigatorio escolher um tipo REGISTRADO na OLT. Enviar um tipo nao registrado
+                    faz a OLT recusar (Not support this ONU).
+                  </p>
+                </div>
+              )}
+              <p className="text-xs text-gray-500 mb-2">Dados adicionais (conforme template):</p>
+              <div className="grid grid-cols-2 gap-3 text-sm mb-4">
+                <div>
+                  <label className="text-gray-500 block mb-1">Line Profile</label>
+                  <input className="w-full border rounded px-2 py-1 dark:bg-[#0a0a0a] dark:border-gray-700" value={provForm.lineprofile} onChange={(e) => setProvForm({ ...provForm, lineprofile: e.target.value })} />
+                </div>
+                <div>
+                  <label className="text-gray-500 block mb-1">Srv Profile</label>
+                  <input className="w-full border rounded px-2 py-1 dark:bg-[#0a0a0a] dark:border-gray-700" value={provForm.srvprofile} onChange={(e) => setProvForm({ ...provForm, srvprofile: e.target.value })} />
+                </div>
+                <div>
+                  <label className="text-gray-500 block mb-1">VLAN</label>
+                  <input type="number" className="w-full border rounded px-2 py-1 dark:bg-[#0a0a0a] dark:border-gray-700" value={provForm.vlan} onChange={(e) => setProvForm({ ...provForm, vlan: +e.target.value })} />
+                </div>
+                <div>
+                  <label className="text-gray-500 block mb-1">Descricao</label>
+                  <input className="w-full border rounded px-2 py-1 dark:bg-[#0a0a0a] dark:border-gray-700" value={provForm.descricao} onChange={(e) => setProvForm({ ...provForm, descricao: e.target.value })} />
+                </div>
+              </div>
+              <div className="mb-4">
+                <label className="text-gray-500 block mb-1">Template *</label>
+                <select
+                  className="w-full border rounded-lg px-3 py-2 dark:bg-[#0a0a0a] dark:border-gray-700"
+                  value={provForm.template_id || ''}
+                  onChange={(e) => setProvForm({ ...provForm, template_id: +e.target.value })}
+                >
+                  <option value="">Selecionar template</option>
+                  {templates.map((t) => (
+                    <option key={t.id} value={t.id}>{t.name}</option>
+                  ))}
+                </select>
+                {templates.length === 0 && (
+                  <p className="text-xs text-orange-500 mt-1">Nenhum template para esta OLT. Cadastre em Configuracoes → OLTs → Templates.</p>
                 )}
-                <p className="text-xs text-gray-400 mt-1">
-                  {detectedModel
-                    ? `Modelo detectado no hardware: ${detectedModel} (NAO e um tipo registrado, nao selecionavel). `
-                    : ''}
-                  Obrigatorio escolher um tipo REGISTRADO na OLT. Enviar um tipo nao registrado
-                  faz a OLT recusar (Not support this ONU).
+              </div>
+              {previewOpen && (
+                <div className="mb-4 rounded-lg border border-gray-200 dark:border-gray-700 p-3">
+                  <div className="flex items-center justify-between gap-2 mb-2">
+                    <h3 className="text-sm font-semibold">Preview — {previewName}</h3>
+                    <button
+                      type="button"
+                      onClick={() => setPreviewOpen(false)}
+                      className="text-xs text-gray-500 hover:text-gray-700 dark:hover:text-gray-300"
+                    >
+                      Ocultar
+                    </button>
+                  </div>
+                  <pre
+                    className="p-3 bg-gray-50 dark:bg-[#0a0a0a] rounded-lg text-xs font-mono max-h-56 overflow-auto whitespace-pre-wrap"
+                    suppressHydrationWarning
+                  >
+                    {previewScript}
+                  </pre>
+                </div>
+              )}
+              <div className="flex justify-end gap-2">
+                <button type="button" onClick={() => { setProvisionOpen(false); setPreviewOpen(false); }} className="px-4 py-2 text-sm border rounded-lg">Cancelar</button>
+                <button type="button" onClick={handlePreview} className="px-4 py-2 text-sm border border-[#F97316] text-[#F97316] rounded-lg">Ver Preview do Script</button>
+                <button type="button" onClick={handleProvision} disabled={provisionLoading} className="px-4 py-2 text-sm bg-[#DC2626] text-white rounded-lg disabled:opacity-50">
+                  {provisionLoading ? 'Provisionando na OLT...' : 'Provisionar'}
+                </button>
+              </div>
+              {provisionLoading && (
+                <p className="text-xs text-gray-500 mt-2 text-right">
+                  {is2flexOlt || isZteOlt || autofindOlt?.vendor === 'parks'
+                    ? 'Conectando via Telnet na OLT. Pode levar ate 3 minutos — nao feche esta janela.'
+                    : 'Conectando via SSH na OLT. Pode levar ate 3 minutos — nao feche esta janela.'}
                 </p>
-              </div>
-            )}
-            <p className="text-xs text-gray-500 mb-2">Dados adicionais (conforme template):</p>
-            <div className="grid grid-cols-2 gap-3 text-sm mb-4">
-              <div>
-                <label className="text-gray-500 block mb-1">Line Profile</label>
-                <input className="w-full border rounded px-2 py-1 dark:bg-[#0a0a0a] dark:border-gray-700" value={provForm.lineprofile} onChange={(e) => setProvForm({ ...provForm, lineprofile: e.target.value })} />
-              </div>
-              <div>
-                <label className="text-gray-500 block mb-1">Srv Profile</label>
-                <input className="w-full border rounded px-2 py-1 dark:bg-[#0a0a0a] dark:border-gray-700" value={provForm.srvprofile} onChange={(e) => setProvForm({ ...provForm, srvprofile: e.target.value })} />
-              </div>
-              <div>
-                <label className="text-gray-500 block mb-1">VLAN</label>
-                <input type="number" className="w-full border rounded px-2 py-1 dark:bg-[#0a0a0a] dark:border-gray-700" value={provForm.vlan} onChange={(e) => setProvForm({ ...provForm, vlan: +e.target.value })} />
-              </div>
-              <div>
-                <label className="text-gray-500 block mb-1">Descricao</label>
-                <input className="w-full border rounded px-2 py-1 dark:bg-[#0a0a0a] dark:border-gray-700" value={provForm.descricao} onChange={(e) => setProvForm({ ...provForm, descricao: e.target.value })} />
-              </div>
-            </div>
-            <div className="mb-4">
-              <label className="text-gray-500 block mb-1">Template *</label>
-              <select
-                className="w-full border rounded-lg px-3 py-2 dark:bg-[#0a0a0a] dark:border-gray-700"
-                value={provForm.template_id || ''}
-                onChange={(e) => setProvForm({ ...provForm, template_id: +e.target.value })}
-              >
-                <option value="">Selecionar template</option>
-                {templates.map((t) => (
-                  <option key={t.id} value={t.id}>{t.name}</option>
-                ))}
-              </select>
-              {templates.length === 0 && (
-                <p className="text-xs text-orange-500 mt-1">Nenhum template para esta OLT. Cadastre em Configuracoes → OLTs → Templates.</p>
               )}
             </div>
-            <div className="flex justify-end gap-2">
-              <button type="button" onClick={() => setProvisionOpen(false)} className="px-4 py-2 text-sm border rounded-lg">Cancelar</button>
-              <button type="button" onClick={handlePreview} className="px-4 py-2 text-sm border border-[#F97316] text-[#F97316] rounded-lg">Ver Preview do Script</button>
-              <button type="button" onClick={handleProvision} disabled={provisionLoading} className="px-4 py-2 text-sm bg-[#DC2626] text-white rounded-lg disabled:opacity-50">
-                {provisionLoading ? 'Provisionando na OLT...' : 'Provisionar'}
-              </button>
-            </div>
-            {provisionLoading && (
-              <p className="text-xs text-gray-500 mt-2 text-right">
-                Conectando via SSH na OLT. Pode levar ate 3 minutos — nao feche esta janela.
-              </p>
-            )}
-          </div>
-        </div>
-      )}
-
-      {previewOpen && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4">
-          <div className="bg-white dark:bg-[#111111] rounded-xl w-full max-w-lg p-6 border border-gray-200 dark:border-gray-800">
-            <h2 className="text-lg font-semibold mb-4">Preview do Script — {previewName}</h2>
-            <pre className="p-4 bg-gray-50 dark:bg-[#0a0a0a] rounded-lg text-xs font-mono max-h-64 overflow-auto whitespace-pre-wrap mb-6">
-              {previewScript}
-            </pre>
-            <div className="flex justify-end gap-2">
-              <button type="button" onClick={() => setPreviewOpen(false)} className="px-4 py-2 text-sm border rounded-lg">Fechar Preview</button>
-              <button type="button" onClick={handleProvision} disabled={provisionLoading} className="px-4 py-2 text-sm bg-[#DC2626] text-white rounded-lg disabled:opacity-50">
-                {provisionLoading ? 'Provisionando na OLT...' : 'Provisionar'}
-              </button>
-            </div>
-            {provisionLoading && (
-              <p className="text-xs text-gray-500 mt-2 text-right">
-                Conectando via SSH na OLT. Pode levar ate 3 minutos — nao feche esta janela.
-              </p>
-            )}
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }
