@@ -458,9 +458,9 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
   const canCheckSignal = onu && onu.ont_id != null;
 
   return (
-    <div className="bg-white dark:bg-[#111111] border border-gray-200 dark:border-gray-800 rounded-xl p-5 text-sm space-y-6">
+    <div className="provix-card text-sm space-y-6">
       <div>
-        <h3 className="font-medium mb-4">FTTx / ONU</h3>
+        <h3 className="provix-card-title">FTTx / ONU</h3>
 
         {hasOnuRecord && (hasProvisioned || canCheckSignal || onu.status === 'error' || onu.status === 'pending') ? (
           <div className="border border-gray-200 dark:border-gray-800 rounded-lg p-4 space-y-3">
@@ -598,7 +598,7 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
 
       {log && (
         <div className="border-t border-gray-200 dark:border-gray-800 pt-4">
-          <h3 className="font-medium mb-2">Log da ultima operacao</h3>
+          <h3 className="provix-card-title">Log da ultima operacao</h3>
           <pre className="p-3 bg-gray-50 dark:bg-[#0a0a0a] rounded-lg text-xs font-mono max-h-48 overflow-auto whitespace-pre-wrap">
             {log}
           </pre>

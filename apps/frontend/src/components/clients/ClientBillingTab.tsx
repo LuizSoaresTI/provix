@@ -879,11 +879,12 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
   };
 
   return (
-    <div>
+    <div className="space-y-4">
+    <div className="provix-card">
       <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h3 className="font-semibold">Titulos</h3>
-          <p className="text-sm text-gray-500">
+          <h3 className="provix-card-title">Titulos</h3>
+          <p className="text-sm provix-label">
             Contas a receber do cliente — em aberto, pagos e cancelados
           </p>
         </div>
@@ -1048,11 +1049,11 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
           <Loader2 className="animate-spin text-gray-400" size={24} />
         </div>
       ) : filteredInvoices.length === 0 ? (
-        <div className="rounded-xl border border-gray-200 bg-white px-6 py-10 text-center text-sm text-gray-500 dark:border-gray-800 dark:bg-[#111111]">
+        <div className="px-6 py-10 text-center text-sm provix-label">
           Nenhum titulo nesta secao.
         </div>
       ) : (
-        <div className="overflow-x-auto rounded-xl border border-gray-200 bg-white dark:border-gray-800 dark:bg-[#111111]">
+        <div className="overflow-x-auto">
           <table className="w-full min-w-[900px] text-sm">
             <thead>
               <tr className="border-b border-gray-200 dark:border-gray-800">
@@ -1399,6 +1400,7 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
           </table>
         </div>
       )}
+    </div>
 
       <PaymentPromiseModal
         open={Boolean(promiseTarget)}

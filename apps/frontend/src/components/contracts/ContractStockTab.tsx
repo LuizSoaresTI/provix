@@ -85,8 +85,8 @@ export default function ContractStockTab({ contractId }: { contractId: string })
         </div>
       )}
 
-      <div>
-        <h3 className="mb-3 text-sm font-semibold text-gray-700 dark:text-gray-200">
+      <div className="provix-card">
+        <h3 className="provix-card-title">
           Equipamentos instalados ({installed.length})
         </h3>
         <StockEquipmentTable
@@ -97,8 +97,8 @@ export default function ContractStockTab({ contractId }: { contractId: string })
       </div>
 
       {history.length > 0 && (
-        <div>
-          <h3 className="mb-3 text-sm font-semibold text-gray-500">
+        <div className="provix-card">
+          <h3 className="provix-card-title">
             Historico de equipamentos ({history.length})
           </h3>
           <StockEquipmentTable

@@ -319,7 +319,7 @@ export default function ContractOccurrencesTab({
         {geoNotice && (
           <p className="text-xs text-amber-500/90">{geoNotice}</p>
         )}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 bg-white dark:bg-[#111111] border rounded-xl p-5">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 provix-card">
           <div><label className="block text-gray-500 mb-1">Motivo</label>
             <select value={soForm.reason} onChange={(e) => setSoForm({ ...soForm, reason: e.target.value })} className={inp}>
               {OS_REASONS.map((r) => <option key={r}>{r}</option>)}
@@ -360,8 +360,8 @@ export default function ContractOccurrencesTab({
           <div><label className="block text-gray-500 mb-1">Saída</label>
             <input type="time" value={soForm.exitTime} onChange={(e) => setSoForm({ ...soForm, exitTime: e.target.value })} className={inp} /></div>
         </div>
-        <div className="bg-white dark:bg-[#111111] border rounded-xl p-5">
-          <h3 className="font-medium mb-3">Serviços executados</h3>
+        <div className="provix-card">
+          <h3 className="provix-card-title">Serviços executados</h3>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
             {Object.entries(DEFAULT_SERVICES_DONE).map(([key]) => (
               <label key={key} className="flex items-center gap-2 text-sm">
@@ -375,16 +375,16 @@ export default function ContractOccurrencesTab({
           </div>
         </div>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="bg-white dark:bg-[#111111] border rounded-xl p-5">
+          <div className="provix-card">
             <label className="block text-gray-500 mb-1">Observação do técnico</label>
             <textarea value={soForm.techObservation} onChange={(e) => setSoForm({ ...soForm, techObservation: e.target.value })} rows={4} className={inp} />
           </div>
-          <div className="bg-white dark:bg-[#111111] border rounded-xl p-5">
+          <div className="provix-card">
             <label className="block text-gray-500 mb-1">Observação do cliente</label>
             <textarea value={soForm.clientObservation} onChange={(e) => setSoForm({ ...soForm, clientObservation: e.target.value })} rows={4} className={inp} />
           </div>
         </div>
-        <div className="bg-gray-50 dark:bg-gray-900/50 border rounded-xl p-4 text-xs text-gray-500">
+        <div className="provix-card text-xs text-gray-500">
           Cliente: {contractData.client_name} · Plano: {contractData.plan_name} · Login: {contractData.pppoe_username}
         </div>
       </div>
@@ -409,7 +409,7 @@ export default function ContractOccurrencesTab({
           <button type="button" onClick={() => setOccSubTab('os')} className={`px-3 py-2 border-b-2 -mb-px ${occSubTab === 'os' ? 'border-[#DC2626] text-[#DC2626]' : 'border-transparent text-gray-500'}`}>Ordem de Serviço</button>
         </div>
         {occSubTab === 'occurrence' && (
-          <div className="bg-white dark:bg-[#111111] border rounded-xl p-5 space-y-4">
+          <div className="provix-card space-y-4">
             {contractData && (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-sm border-b pb-4">
                 <p><span className="text-gray-500">Cliente:</span> {contractData.client_name}</p>
@@ -431,9 +431,9 @@ export default function ContractOccurrencesTab({
           </div>
         )}
         {occSubTab === 'os' && (
-          <div className="bg-white dark:bg-[#111111] border rounded-xl p-5">
+          <div className="provix-card">
             <div className="flex justify-between mb-4">
-              <h3 className="font-medium">Ordens de Serviço</h3>
+              <h3 className="provix-card-title mb-0">Ordens de Serviço</h3>
               <button type="button" onClick={() => setShowNewOs(true)} className="flex items-center gap-1 text-sm text-[#DC2626]"><Plus size={14} /> Abrir OS</button>
             </div>
             {serviceOrders.length === 0 ? (
@@ -467,8 +467,9 @@ export default function ContractOccurrencesTab({
   return (
     <>
     <div className="space-y-4">
+      <div className="provix-card">
       <div className="flex items-center justify-between">
-        <h3 className="font-semibold text-base">Ocorrências</h3>
+        <h3 className="provix-card-title mb-0">Ocorrências</h3>
         <button type="button" onClick={() => setShowNewOcc(true)} className="flex items-center gap-1 px-3 py-2 bg-[#DC2626] hover:bg-[#B91C1C] text-white rounded-lg text-sm">
           <Plus size={14} /> Nova Ocorrência
         </button>
@@ -478,9 +479,9 @@ export default function ContractOccurrencesTab({
       ) : occurrences.length === 0 ? (
         <p className="text-gray-500 text-center py-10">Nenhuma ocorrência registrada para este contrato.</p>
       ) : (
-        <div className="space-y-2">
+        <div className="mt-4 space-y-2">
           {occurrences.map((o: any) => (
-            <div key={o.id} className="bg-white dark:bg-[#111111] border border-gray-200 dark:border-gray-800 rounded-xl p-4 flex items-start justify-between gap-4">
+            <div key={o.id} className="flex items-start justify-between gap-4 border-b border-gray-100 py-4 last:border-0 dark:border-gray-800">
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2 flex-wrap mb-1">
                   <span className="font-mono text-xs text-gray-500">#{o.number}</span>
@@ -500,6 +501,7 @@ export default function ContractOccurrencesTab({
           ))}
         </div>
       )}
+      </div>
 
       {newOccurrenceModal}
       {newOsModal}
