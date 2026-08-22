@@ -44,7 +44,7 @@ export default function DeveloperManualPage() {
         </button>
       </div>
 
-      <div className="markdown-content rounded-xl border border-gray-200 bg-white p-6 sm:p-8 dark:border-gray-800 dark:bg-[#111111]">
+      <div className="markdown-content provix-card sm:p-8">
         <ReactMarkdown remarkPlugins={[remarkGfm]}>{DEVELOPER_MANUAL}</ReactMarkdown>
       </div>
     </div>

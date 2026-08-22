@@ -83,7 +83,7 @@ export default function FaturasPorNasReportPage() {
       <h1 className="text-2xl font-bold">Faturas em Aberto por NAS</h1>
       <p className="mb-6 text-sm text-gray-500">Relatorio de inadimplencia por equipamento de rede</p>
 
-      <div className="mb-6 flex flex-wrap items-end gap-3 rounded-lg border border-gray-200 bg-white p-4 dark:border-gray-800 dark:bg-[#111111]">
+      <div className="mb-6 flex flex-wrap items-end gap-3 provix-card">
         <div className="min-w-[160px]">
           <FieldLabel>NAS</FieldLabel>
           <select value={nasId} onChange={(e) => setNasId(e.target.value)} className={selectClass}>
@@ -119,7 +119,7 @@ export default function FaturasPorNasReportPage() {
           <Loader2 className="animate-spin text-gray-400" size={32} />
         </div>
       ) : groups.length === 0 ? (
-        <div className="rounded-lg border border-gray-200 bg-white px-6 py-12 text-center dark:border-gray-800 dark:bg-[#111111]">
+        <div className="provix-card py-12 text-center">
           <p className="text-sm text-gray-500">Nenhuma fatura em aberto encontrada para os filtros selecionados.</p>
         </div>
       ) : (
@@ -127,9 +127,9 @@ export default function FaturasPorNasReportPage() {
           {groups.map((group) => (
             <div
               key={String(group.nas_id ?? group.nas_name)}
-              className="overflow-hidden rounded-lg border border-gray-200 bg-white dark:border-gray-800 dark:bg-[#111111]"
+              className="provix-table-wrap"
             >
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-200 bg-gray-50 px-4 py-3 dark:border-gray-800 dark:bg-[#0a0a0a]">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3" style={{ borderColor: 'var(--border)' }}>
                 <h2 className="font-semibold">{group.nas_name || 'Sem NAS'}</h2>
                 <div className="flex flex-wrap gap-4 text-sm">
                   <span>
@@ -142,15 +142,15 @@ export default function FaturasPorNasReportPage() {
                   </span>
                 </div>
               </div>
-              <table className="w-full text-sm">
+              <table className="provix-table">
                 <thead>
-                  <tr className="border-b border-gray-200 dark:border-gray-800">
-                    <th className="p-3 text-left font-medium text-gray-500">Cliente</th>
-                    <th className="p-3 text-left font-medium text-gray-500">Fatura</th>
-                    <th className="p-3 text-left font-medium text-gray-500">Mes de Referencia</th>
-                    <th className="p-3 text-right font-medium text-gray-500">Valor</th>
-                    <th className="p-3 text-left font-medium text-gray-500">Vencimento</th>
-                    <th className="p-3 text-left font-medium text-gray-500">Status</th>
+                  <tr>
+                    <th>Cliente</th>
+                    <th>Fatura</th>
+                    <th>Mes de Referencia</th>
+                    <th className="text-right">Valor</th>
+                    <th>Vencimento</th>
+                    <th>Status</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -162,13 +162,13 @@ export default function FaturasPorNasReportPage() {
                     </tr>
                   ) : (
                     group.invoices.map((inv) => (
-                      <tr key={`${group.nas_id}-${invoiceId(inv)}`} className="border-b border-gray-100 dark:border-gray-800">
-                        <td className="p-3 font-medium">{inv.client_name}</td>
-                        <td className="p-3 text-gray-500">#{invoiceId(inv)}</td>
-                        <td className="p-3">{inv.reference_month}</td>
-                        <td className="p-3 text-right">{fmtBRL(invoiceTotal(inv))}</td>
-                        <td className="p-3">{fmtDate(inv.due_date)}</td>
-                        <td className="p-3">
+                      <tr key={`${group.nas_id}-${invoiceId(inv)}`}>
+                        <td className="font-medium">{inv.client_name}</td>
+                        <td className="text-gray-500">#{invoiceId(inv)}</td>
+                        <td>{inv.reference_month}</td>
+                        <td className="text-right">{fmtBRL(invoiceTotal(inv))}</td>
+                        <td>{fmtDate(inv.due_date)}</td>
+                        <td>
                           <InvoiceStatusBadge status={inv.status} />
                         </td>
                       </tr>

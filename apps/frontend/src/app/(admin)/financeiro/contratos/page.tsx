@@ -81,7 +81,7 @@ export default function ContratosModelosPage() {
             {plans.map((plan) => (
               <div
                 key={plan.id}
-                className="bg-white dark:bg-[#111111] border border-gray-200 dark:border-gray-800 rounded-xl p-5"
+                className="provix-card"
               >
                 <div className="flex items-center justify-between mb-2">
                   <h3 className="font-semibold">{plan.name}</h3>
@@ -140,7 +140,7 @@ export default function ContratosModelosPage() {
             {models.map((m) => (
               <div
                 key={m.id}
-                className="bg-white dark:bg-[#111111] border border-gray-200 dark:border-gray-800 rounded-xl p-5"
+                className="provix-card"
               >
                 <div className="flex items-center justify-between mb-2">
                   <h3 className="font-semibold">{m.name}</h3>

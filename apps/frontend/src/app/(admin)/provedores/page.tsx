@@ -55,7 +55,8 @@ export default function ProvedoresPage() {
         </button>
       </div>
 
-      <div className="flex gap-3 mb-4">
+      <div className="provix-table-wrap">
+        <div className="flex gap-3 p-4">
         <div className="relative flex-1 max-w-sm">
           <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
           <input
@@ -77,17 +78,16 @@ export default function ProvedoresPage() {
           <option value="suspended">Suspenso</option>
           <option value="cancelled">Cancelado</option>
         </select>
-      </div>
+        </div>
 
-      <div className="border border-border rounded-lg bg-card overflow-hidden">
-        <table className="w-full text-sm">
+        <table className="provix-table">
           <thead>
-            <tr className="border-b border-border bg-muted/50">
-              <th className="text-left p-3 font-medium text-muted-foreground">Nome</th>
-              <th className="text-left p-3 font-medium text-muted-foreground">CNPJ</th>
-              <th className="text-left p-3 font-medium text-muted-foreground">Status</th>
-              <th className="text-left p-3 font-medium text-muted-foreground">Cadastro</th>
-              <th className="text-left p-3 font-medium text-muted-foreground">Ações</th>
+            <tr>
+              <th>Nome</th>
+              <th>CNPJ</th>
+              <th>Status</th>
+              <th>Cadastro</th>
+              <th>Ações</th>
             </tr>
           </thead>
           <tbody>

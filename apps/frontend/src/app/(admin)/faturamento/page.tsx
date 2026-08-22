@@ -41,27 +41,27 @@ export default function FaturamentoSaasPage() {
       </div>
 
       {stats && <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
-        <div className="border border-border rounded-lg p-4 bg-card"><span className="text-sm text-muted-foreground">Total Faturado</span><p className="text-2xl font-bold mt-1">{fmt(stats.totalInvoiced)}</p></div>
-        <div className="border border-border rounded-lg p-4 bg-card"><span className="text-sm text-muted-foreground">Recebido</span><p className="text-2xl font-bold mt-1 text-green-500">{fmt(stats.totalPaid)}</p></div>
-        <div className="border border-border rounded-lg p-4 bg-card"><span className="text-sm text-muted-foreground">Pendente</span><p className="text-2xl font-bold mt-1 text-amber-500">{fmt(stats.totalPending)}</p></div>
-        <div className="border border-border rounded-lg p-4 bg-card"><span className="text-sm text-muted-foreground">Vencido</span><p className="text-2xl font-bold mt-1 text-red-500">{fmt(stats.totalOverdue)}</p></div>
+        <div className="provix-card"><span className="text-sm text-muted-foreground">Total Faturado</span><p className="text-2xl font-bold mt-1">{fmt(stats.totalInvoiced)}</p></div>
+        <div className="provix-card"><span className="text-sm text-muted-foreground">Recebido</span><p className="text-2xl font-bold mt-1 text-green-500">{fmt(stats.totalPaid)}</p></div>
+        <div className="provix-card"><span className="text-sm text-muted-foreground">Pendente</span><p className="text-2xl font-bold mt-1 text-amber-500">{fmt(stats.totalPending)}</p></div>
+        <div className="provix-card"><span className="text-sm text-muted-foreground">Vencido</span><p className="text-2xl font-bold mt-1 text-red-500">{fmt(stats.totalOverdue)}</p></div>
       </div>}
 
-      <div className="flex gap-3 mb-4">
+      <div className="provix-table-wrap">
+        <div className="p-4">
         <select value={statusFilter} onChange={e => { setStatusFilter(e.target.value); setPage(1); }} className="px-3 py-2 rounded-md border border-border bg-background text-sm">
           <option value="">Todos</option><option value="pending">Pendente</option><option value="paid">Pago</option><option value="overdue">Vencido</option><option value="cancelled">Cancelado</option>
         </select>
-      </div>
+        </div>
 
-      <div className="border border-border rounded-lg bg-card overflow-hidden">
-        <table className="w-full text-sm">
-          <thead><tr className="border-b border-border bg-muted/50">
-            <th className="text-left p-3 font-medium text-muted-foreground">Provedor</th>
-            <th className="text-left p-3 font-medium text-muted-foreground">Mês</th>
-            <th className="text-right p-3 font-medium text-muted-foreground">Valor</th>
-            <th className="text-left p-3 font-medium text-muted-foreground">Vencimento</th>
-            <th className="text-left p-3 font-medium text-muted-foreground">Status</th>
-            <th className="text-left p-3 font-medium text-muted-foreground">Ações</th>
+        <table className="provix-table">
+          <thead><tr>
+            <th>Provedor</th>
+            <th>Mês</th>
+            <th className="text-right">Valor</th>
+            <th>Vencimento</th>
+            <th>Status</th>
+            <th>Ações</th>
           </tr></thead>
           <tbody>
             {loading ? <tr><td colSpan={6} className="p-4"><div className="h-4 bg-muted rounded animate-pulse"></div></td></tr> :

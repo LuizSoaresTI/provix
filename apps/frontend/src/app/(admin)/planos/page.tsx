@@ -108,15 +108,15 @@ export default function PlanosPage() {
           <Loader2 className="animate-spin text-muted-foreground" size={32} />
         </div>
       ) : (
-        <div className="border border-border rounded-lg bg-card overflow-hidden">
-          <table className="w-full text-sm">
+        <div className="provix-table-wrap">
+          <table className="provix-table">
             <thead>
-              <tr className="border-b border-border bg-muted/50">
-                <th className="text-left p-3 font-medium text-muted-foreground">Faixa</th>
-                <th className="text-left p-3 font-medium text-muted-foreground">Clientes ativos</th>
-                <th className="text-right p-3 font-medium text-muted-foreground">Preco mensal</th>
-                <th className="text-left p-3 font-medium text-muted-foreground">Status</th>
-                <th className="text-left p-3 font-medium text-muted-foreground">Acoes</th>
+              <tr>
+                <th>Faixa</th>
+                <th>Clientes ativos</th>
+                <th className="text-right">Preco mensal</th>
+                <th>Status</th>
+                <th>Acoes</th>
               </tr>
             </thead>
             <tbody>

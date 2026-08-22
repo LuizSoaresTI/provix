@@ -22,7 +22,7 @@ export default function PopsPage() {
       pops.length === 0 ? <div className="text-center py-12 text-gray-500"><Radio size={40} className="mx-auto mb-2 opacity-50" />Nenhum POP cadastrado</div> :
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {pops.map(pop => (
-          <div key={pop.id} className="bg-white dark:bg-[#111111] border border-gray-200 dark:border-gray-800 rounded-xl p-5">
+          <div key={pop.id} className="provix-card">
             <div className="flex items-center justify-between mb-2">
               <h3 className="font-semibold">{pop.name}</h3>
               <button onClick={() => togglePop(pop.id).then(fetch)} className={`px-2 py-1 rounded text-xs font-medium ${pop.is_active ? 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-300' : 'bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-400'}`}>{pop.is_active ? 'Ativo' : 'Inativo'}</button>

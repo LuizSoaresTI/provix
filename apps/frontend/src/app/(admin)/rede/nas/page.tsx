@@ -180,16 +180,16 @@ export default function NasListPage() {
           Novo NAS
         </button>
       </div>
-      <div className="bg-white dark:bg-[#111111] border border-gray-200 dark:border-gray-800 rounded-xl overflow-hidden">
-        <table className="w-full text-sm">
+      <div className="provix-table-wrap">
+        <table className="provix-table">
           <thead>
-            <tr className="border-b border-gray-200 dark:border-gray-800">
-              <th className="text-left p-3 font-medium text-gray-500">Nome</th>
-              <th className="text-left p-3 font-medium text-gray-500">Tipo</th>
-              <th className="text-left p-3 font-medium text-gray-500">POP</th>
-              <th className="text-left p-3 font-medium text-gray-500">Host</th>
-              <th className="text-left p-3 font-medium text-gray-500">Status</th>
-              <th className="text-left p-3 font-medium text-gray-500">Ações</th>
+            <tr>
+              <th>Nome</th>
+              <th>Tipo</th>
+              <th>POP</th>
+              <th>Host</th>
+              <th>Status</th>
+              <th>Ações</th>
             </tr>
           </thead>
           <tbody>

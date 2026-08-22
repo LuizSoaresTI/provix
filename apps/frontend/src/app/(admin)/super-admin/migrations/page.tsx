@@ -136,16 +136,16 @@ export default function MigrationsPage() {
           <Loader2 className="animate-spin text-[#DC2626]" />
         </div>
       ) : (
-        <div className="bg-white dark:bg-[#111111] border border-gray-200 dark:border-gray-800 rounded-xl overflow-x-auto">
-          <table className="w-full text-sm min-w-[800px]">
+        <div className="provix-table-wrap overflow-x-auto">
+          <table className="provix-table min-w-[800px]">
             <thead>
-              <tr className="border-b border-gray-200 dark:border-gray-800">
-                <th className="text-left p-3 text-gray-500 font-medium">Versao</th>
-                <th className="text-left p-3 text-gray-500 font-medium">Descricao</th>
-                <th className="text-left p-3 text-gray-500 font-medium">Status</th>
-                <th className="text-left p-3 text-gray-500 font-medium">Liberado em</th>
-                <th className="text-left p-3 text-gray-500 font-medium">Provedores</th>
-                <th className="text-left p-3 text-gray-500 font-medium">Acoes</th>
+              <tr>
+                <th>Versao</th>
+                <th>Descricao</th>
+                <th>Status</th>
+                <th>Liberado em</th>
+                <th>Provedores</th>
+                <th>Acoes</th>
               </tr>
             </thead>
             <tbody>
