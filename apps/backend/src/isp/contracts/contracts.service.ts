@@ -485,10 +485,16 @@ export class ContractsService {
 
   async findByClient(providerSlug: string, clientId: number | string) {
     const schema = `provix_isp_${providerSlug}`;
-    const nasName = contractNasNameExpr(schema, 'co');
-    return this.dataSource.query(
-      `SELECT co.*, sp.name as plan_name, p.name as pop_name, ${nasName} AS nas_name FROM \`${schema}\`.\`contracts\` co LEFT JOIN \`${schema}\`.\`service_plans\` sp ON co.service_plan_id = sp.id LEFT JOIN \`${schema}\`.\`pops\` p ON co.pop_id = p.id LEFT JOIN \`${schema}\`.\`nas\` n ON co.nas_id = n.id WHERE co.client_id = ? ORDER BY co.created_at DESC`, [clientId]
+    const extras = this.contractSelectExtras(schema);
+    const rows = await this.dataSource.query(
+      `SELECT co.*, ${extras},
+        cl.address_street, cl.address_number, cl.address_complement, cl.address_neighborhood,
+        cl.address_city, cl.address_state, cl.address_ibge_code, cl.address_zone, cl.address_zip,
+        cl.address_lat, cl.address_lng
+       FROM \`${schema}\`.\`contracts\` co LEFT JOIN \`${schema}\`.\`clients\` cl ON co.client_id = cl.id LEFT JOIN \`${schema}\`.\`service_plans\` sp ON co.service_plan_id = sp.id LEFT JOIN \`${schema}\`.\`pops\` p ON co.pop_id = p.id LEFT JOIN \`${schema}\`.\`nas\` n ON co.nas_id = n.id WHERE co.client_id = ? ORDER BY co.created_at DESC`,
+      [clientId],
     );
+    return rows.map((row: any) => this.attachResolvedInstallation(row));
   }
 
   /**

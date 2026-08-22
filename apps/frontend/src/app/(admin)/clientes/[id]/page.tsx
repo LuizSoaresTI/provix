@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type MouseEvent } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import {
   Pencil,
@@ -12,11 +12,14 @@ import {
   History,
   Package,
   Activity,
+  Copy,
+  Check,
 } from 'lucide-react';
 import { getClient } from '@/lib/isp-api';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import { TabBar } from '@/components/ui/TabBar';
 import { PageHeader } from '@/components/ui/PageHeader';
+import { formatContractInstallAddress } from '@/lib/contract-install-address';
 import ClientDocumentsTab from '@/components/clients/ClientDocumentsTab';
 import ClientNotesTab from '@/components/clients/ClientNotesTab';
 import ClientHistoryTab from '@/components/clients/ClientHistoryTab';
@@ -50,6 +53,7 @@ export default function ClienteDetailPage() {
   const [contracts, setContracts] = useState<any[]>([]);
   const [contractPromises, setContractPromises] = useState<Record<string, { promised_date: string }>>({});
   const [tab, setTab] = useState('dados');
+  const [copiedContractId, setCopiedContractId] = useState<number | string | null>(null);
   const [loadState, setLoadState] = useState<'loading' | 'ok' | 'not-found' | 'error'>('loading');
 
   useEffect(() => {
@@ -115,6 +119,29 @@ export default function ClienteDetailPage() {
   }
 
   const subtitle = [client.cpf_cnpj, client.phone || client.whatsapp || client.email].filter(Boolean).join(' · ');
+
+  const isSkipAutoBilling = (c: { skip_auto_billing?: number | boolean | null }) =>
+    Number(c.skip_auto_billing) === 1 || c.skip_auto_billing === true;
+
+  const copyContractSummary = async (e: MouseEvent, c: any) => {
+    e.stopPropagation();
+    e.preventDefault();
+    const address = formatContractInstallAddress(c).line;
+    const text = [
+      `Nome: ${client.name || '-'}`,
+      `Login: ${c.pppoe_username || '-'}`,
+      `Senha: ${c.pppoe_password || '-'}`,
+      `Plano: ${c.plan_name || '-'}`,
+      `Endereco: ${address || '-'}`,
+    ].join('\n');
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedContractId(c.id);
+      window.setTimeout(() => setCopiedContractId(null), 2000);
+    } catch {
+      alert('Nao foi possivel copiar o resumo.');
+    }
+  };
 
   const visibleTabs = CLIENT_TABS.filter(
     (t) => t.id !== 'equipamentos' || canViewStock,
@@ -190,22 +217,39 @@ export default function ClienteDetailPage() {
                   <th>Valor</th>
                   <th>Venc.</th>
                   <th>Status</th>
+                  <th></th>
                 </tr>
               </thead>
               <tbody>
                 {contracts.length === 0 ? (
-                  <tr><td colSpan={6} className="py-8 text-center provix-label">Nenhum contrato</td></tr>
+                  <tr><td colSpan={7} className="py-8 text-center provix-label">Nenhum contrato</td></tr>
                 ) : (
-                  contracts.map((c: any) => (
+                  contracts.map((c: any) => {
+                    const installLine = formatContractInstallAddress(c).line;
+                    const copied = copiedContractId === c.id;
+                    return (
                     <tr key={c.id} className="cursor-pointer" onClick={() => router.push(`/clientes/${id}/contratos/${c.id}`)}>
                       <td className="font-mono text-xs text-gray-500">{c.id}</td>
-                      <td className="font-medium">{c.plan_name || '-'}</td>
+                      <td>
+                        <span className="font-medium">{c.plan_name || '-'}</span>
+                        <span className="mt-0.5 block text-xs text-gray-500 dark:text-gray-400">
+                          {installLine || '-'}
+                        </span>
+                      </td>
                       <td className="font-mono text-xs">{c.pppoe_username || '-'}</td>
                       <td>R$ {(+c.price).toFixed(2)}</td>
                       <td>Dia {c.due_day}</td>
                       <td>
                         <div className="flex flex-wrap items-center gap-2">
                           <StatusBadge status={c.status} />
+                          {isSkipAutoBilling(c) && (
+                            <span
+                              className="inline-flex items-center rounded-full border border-slate-300 bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-700 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200"
+                              title="Nao gera fatura e nao suspende automaticamente"
+                            >
+                              Nao cobra / Nao suspende
+                            </span>
+                          )}
                           {contractPromises[String(c.id)] && (
                             <PaymentPromiseBadge
                               promisedDate={contractPromises[String(c.id)].promised_date}
@@ -213,8 +257,20 @@ export default function ClienteDetailPage() {
                           )}
                         </div>
                       </td>
+                      <td>
+                        <button
+                          type="button"
+                          onClick={(e) => copyContractSummary(e, c)}
+                          className="inline-flex items-center gap-1 rounded-md border border-gray-200 px-2 py-1 text-xs hover:bg-gray-50 dark:border-gray-700 dark:hover:bg-gray-800"
+                          title="Copiar resumo para atendimento"
+                        >
+                          {copied ? <Check size={12} className="text-green-500" /> : <Copy size={12} />}
+                          {copied ? 'Copiado' : 'Copiar resumo'}
+                        </button>
+                      </td>
                     </tr>
-                  ))
+                    );
+                  })
                 )}
               </tbody>
             </table>
