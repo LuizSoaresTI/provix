@@ -26,7 +26,7 @@ export function onuRxAlert(db: number | null | undefined): OpticalAlert | null {
     return { label: 'Sinal Alto', className: 'text-red-500' };
   }
   if (value <= ONU_RX_SINAL_ALTERADO_DBM) {
-    return { label: 'Sinal Alterado', className: 'text-yellow-500' };
+    return { label: 'Sinal Alterado', className: 'text-yellow-400' };
   }
   return null;
 }
@@ -48,7 +48,7 @@ export function rxReturnAlert(
   if (Number.isNaN(a) || Number.isNaN(b)) return null;
   const delta = Math.abs(a - b);
   if (delta >= RX_RETURN_DELTA_DBM) {
-    return { label: 'Retorno alterado', className: 'text-yellow-500' };
+    return { label: 'Retorno alterado', className: 'text-yellow-400' };
   }
   return null;
 }
