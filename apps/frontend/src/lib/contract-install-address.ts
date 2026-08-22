@@ -135,11 +135,33 @@ export async function lookupViaCep(zip: string): Promise<Partial<InstallAddressF
   };
 }
 
+function textOrEmpty(value: unknown): string {
+  return value != null ? String(value).trim() : '';
+}
+
 export function formatContractInstallAddress(contract: Record<string, unknown> | null | undefined): {
   sameAsClient: boolean;
   line: string;
   source: 'contract' | 'legacy' | 'client';
+  street: string;
+  number: string;
+  complement: string;
+  neighborhood: string;
+  city: string;
+  state: string;
+  zip: string;
+  freeText: string;
 } {
+  const empty = {
+    street: '',
+    number: '',
+    complement: '',
+    neighborhood: '',
+    city: '',
+    state: '',
+    zip: '',
+    freeText: '',
+  };
   const c = contract || {};
   const resolved = c.installation_address_resolved as
     | {
@@ -150,6 +172,7 @@ export function formatContractInstallAddress(contract: Record<string, unknown> |
         neighborhood?: string | null;
         city?: string | null;
         state?: string | null;
+        zip?: string | null;
         freeText?: string | null;
         source?: 'contract' | 'legacy' | 'client';
         same_as_client?: boolean;
@@ -157,27 +180,24 @@ export function formatContractInstallAddress(contract: Record<string, unknown> |
     | undefined;
 
   if (resolved) {
-    const fromFields = [
-      resolved.street,
-      resolved.number,
-      resolved.complement,
-      resolved.neighborhood,
-      resolved.city,
-    ]
-      .map((p) => (p != null ? String(p).trim() : ''))
-      .filter(Boolean)
-      .join(', ');
-    const withUf = resolved.state
-      ? fromFields
-        ? `${fromFields} - ${resolved.state}`
-        : String(resolved.state)
-      : fromFields;
-    const line = (resolved.formatted || resolved.freeText || withUf || '').trim();
     const source = resolved.source || (resolved.same_as_client ? 'client' : 'contract');
+    const fields = {
+      street: textOrEmpty(resolved.street),
+      number: textOrEmpty(resolved.number),
+      complement: textOrEmpty(resolved.complement),
+      neighborhood: textOrEmpty(resolved.neighborhood),
+      city: textOrEmpty(resolved.city),
+      state: textOrEmpty(resolved.state),
+      zip: textOrEmpty(resolved.zip),
+      freeText: textOrEmpty(resolved.freeText),
+    };
+    const fallback =
+      source === 'client' ? 'Endereco do cliente nao cadastrado' : 'Endereco de instalacao nao informado';
     return {
       sameAsClient: source === 'client',
       source,
-      line: line || (source === 'client' ? 'Endereco do cliente nao cadastrado' : 'Endereco de instalacao nao informado'),
+      line: textOrEmpty(resolved.formatted) || fields.freeText || fallback,
+      ...fields,
     };
   }
 
@@ -198,11 +218,24 @@ export function formatContractInstallAddress(contract: Record<string, unknown> |
       sameAsClient: false,
       source: 'contract',
       line: [line, city, zip].filter(Boolean).join(' — '),
+      street: textOrEmpty(c.install_address_street),
+      number: textOrEmpty(c.install_address_number),
+      complement: textOrEmpty(c.install_address_complement),
+      neighborhood: textOrEmpty(c.install_address_neighborhood),
+      city: textOrEmpty(c.install_address_city),
+      state: textOrEmpty(c.install_address_state),
+      zip: textOrEmpty(c.install_address_zip),
+      freeText: '',
     };
   }
   const legacy = String(c.installation_address || '').trim();
   if (legacy) {
-    return { sameAsClient: false, source: 'legacy', line: legacy };
+    return { ...empty, sameAsClient: false, source: 'legacy', line: legacy, freeText: legacy };
   }
-  return { sameAsClient: true, source: 'client', line: 'Endereco do cliente nao cadastrado' };
+  return {
+    ...empty,
+    sameAsClient: true,
+    source: 'client',
+    line: 'Endereco do cliente nao cadastrado',
+  };
 }
