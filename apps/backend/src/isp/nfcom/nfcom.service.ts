@@ -851,6 +851,12 @@ export class NfcomService {
       this.logger.log(
         `[NFCom] ${slug} — ${result.preparadas} preparadas, ${result.rejeitadas} rejeitadas (aguardando aprovacao)`,
       );
+      if (result.erros && result.erros.length > 0) {
+        this.logger.warn(`[NFCom] ${slug} -- detalhe dos erros:`);
+        result.erros.forEach((item) => {
+          this.logger.warn(`[NFCom]   fatura=${item.invoice_id ?? '?'}: ${item.erro ?? item}`);
+        });
+      }
     } catch (err: any) {
       this.logger.error(`[NFCom] Erro preparacao automatica ${slug}: ${err.message}`);
     }
