@@ -461,6 +461,11 @@ export default function ContractDetailPage() {
                   Ponto de internet diferente do cadastro do cliente
                 </span>
               )}
+              {installAddress.source === 'client' && (
+                <span className="mt-0.5 block text-xs text-gray-500">
+                  Mesmo endereco do cadastro do cliente
+                </span>
+              )}
             </div>
             <div><span className="provix-label block">Modelo contrato</span><span className="provix-value">{contract.contract_model_id ? 'Vinculado' : 'Nao vinculado'}</span></div>
             <ContractGrupoFiscalField

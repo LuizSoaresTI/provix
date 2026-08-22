@@ -134,6 +134,18 @@ export function formatResolvedAddress(addr: ResolvedInstallationAddress): string
   return parts.join(' — ');
 }
 
+/** Ficha do contrato: "Rua, 123, Bairro, Cidade - UF" */
+export function formatResolvedAddressFicha(addr: ResolvedInstallationAddress): string {
+  if (addr.freeText) return addr.freeText;
+  const parts = [addr.street, addr.number, addr.complement, addr.neighborhood, addr.city]
+    .filter(Boolean);
+  let line = parts.join(', ');
+  if (addr.state) {
+    line = line ? `${line} - ${addr.state}` : addr.state;
+  }
+  return line;
+}
+
 export function toServiceAddressVars(addr: ResolvedInstallationAddress): {
   SERVICO_ENDERECO: string;
   SERVICO_NUMERO: string;

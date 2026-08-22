@@ -6,6 +6,7 @@ import { CreateContractDto } from './dto/create-contract.dto';
 import { UpdateContractDto } from './dto/update-contract.dto';
 import {
   formatResolvedAddress,
+  formatResolvedAddressFicha,
   resolveContractInstallationAddress,
 } from './contract-installation-address.util';
 import { contractNasNameExpr } from '../common/contract-nas-name.sql';
@@ -444,7 +445,11 @@ export class ContractsService {
     const schema = `provix_isp_${providerSlug}`;
     const extras = this.contractSelectExtras(schema);
     const [contract] = await this.dataSource.query(
-      `SELECT co.*, ${extras} FROM \`${schema}\`.\`contracts\` co LEFT JOIN \`${schema}\`.\`clients\` cl ON co.client_id = cl.id LEFT JOIN \`${schema}\`.\`service_plans\` sp ON co.service_plan_id = sp.id LEFT JOIN \`${schema}\`.\`pops\` p ON co.pop_id = p.id LEFT JOIN \`${schema}\`.\`nas\` n ON co.nas_id = n.id WHERE co.id = ?`, [id]
+      `SELECT co.*, ${extras},
+        cl.address_street, cl.address_number, cl.address_complement, cl.address_neighborhood,
+        cl.address_city, cl.address_state, cl.address_ibge_code, cl.address_zone, cl.address_zip,
+        cl.address_lat, cl.address_lng
+       FROM \`${schema}\`.\`contracts\` co LEFT JOIN \`${schema}\`.\`clients\` cl ON co.client_id = cl.id LEFT JOIN \`${schema}\`.\`service_plans\` sp ON co.service_plan_id = sp.id LEFT JOIN \`${schema}\`.\`pops\` p ON co.pop_id = p.id LEFT JOIN \`${schema}\`.\`nas\` n ON co.nas_id = n.id WHERE co.id = ?`, [id]
     );
     if (!contract) throw new NotFoundException('Contrato não encontrado');
     const enriched = await this.enrichGateway(providerSlug, contract);
@@ -453,7 +458,29 @@ export class ContractsService {
     } catch {
       enriched.dici_fiber_link = false;
     }
-    return enriched;
+    return this.attachResolvedInstallation(enriched);
+  }
+
+  private attachResolvedInstallation(contract: any) {
+    const resolved = resolveContractInstallationAddress(contract, contract);
+    contract.installation_address_resolved = {
+      street: resolved.street,
+      number: resolved.number,
+      complement: resolved.complement,
+      neighborhood: resolved.neighborhood,
+      city: resolved.city,
+      state: resolved.state,
+      zip: resolved.zip,
+      ibgeCode: resolved.ibgeCode,
+      zone: resolved.zone,
+      lat: resolved.lat,
+      lng: resolved.lng,
+      freeText: resolved.freeText,
+      source: resolved.source,
+      same_as_client: resolved.source === 'client',
+      formatted: formatResolvedAddressFicha(resolved),
+    };
+    return contract;
   }
 
   async findByClient(providerSlug: string, clientId: number | string) {

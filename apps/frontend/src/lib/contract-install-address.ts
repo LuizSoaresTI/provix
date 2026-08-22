@@ -141,6 +141,46 @@ export function formatContractInstallAddress(contract: Record<string, unknown> |
   source: 'contract' | 'legacy' | 'client';
 } {
   const c = contract || {};
+  const resolved = c.installation_address_resolved as
+    | {
+        formatted?: string | null;
+        street?: string | null;
+        number?: string | null;
+        complement?: string | null;
+        neighborhood?: string | null;
+        city?: string | null;
+        state?: string | null;
+        freeText?: string | null;
+        source?: 'contract' | 'legacy' | 'client';
+        same_as_client?: boolean;
+      }
+    | undefined;
+
+  if (resolved) {
+    const fromFields = [
+      resolved.street,
+      resolved.number,
+      resolved.complement,
+      resolved.neighborhood,
+      resolved.city,
+    ]
+      .map((p) => (p != null ? String(p).trim() : ''))
+      .filter(Boolean)
+      .join(', ');
+    const withUf = resolved.state
+      ? fromFields
+        ? `${fromFields} - ${resolved.state}`
+        : String(resolved.state)
+      : fromFields;
+    const line = (resolved.formatted || resolved.freeText || withUf || '').trim();
+    const source = resolved.source || (resolved.same_as_client ? 'client' : 'contract');
+    return {
+      sameAsClient: source === 'client',
+      source,
+      line: line || (source === 'client' ? 'Endereco do cliente nao cadastrado' : 'Endereco de instalacao nao informado'),
+    };
+  }
+
   const sameAsClient = isSameAsClientFlag(c.install_address_same_as_client);
   if (!sameAsClient && String(c.install_address_street || '').trim()) {
     const line = [
@@ -164,5 +204,5 @@ export function formatContractInstallAddress(contract: Record<string, unknown> |
   if (legacy) {
     return { sameAsClient: false, source: 'legacy', line: legacy };
   }
-  return { sameAsClient: true, source: 'client', line: 'Mesmo endereco do cliente' };
+  return { sameAsClient: true, source: 'client', line: 'Endereco do cliente nao cadastrado' };
 }
