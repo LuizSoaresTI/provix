@@ -358,126 +358,166 @@ export default function ContractDetailPage() {
       <TabBar tabs={tabs} active={tab} onChange={setTab} />
 
       {tab === 'servico' && (
-        <div className="provix-card space-y-3 text-sm">
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-            <div><span className="provix-label block">Tipo</span><span className="provix-value capitalize">{contract.type?.replace(/_/g, ' ') || '-'}</span></div>
-            <div className="md:col-span-3">
-              <ContractPppoeCredentials
-                contractId={contractId as string}
-                username={contract.pppoe_username || ''}
-                onUpdated={load}
-              />
-            </div>
-            <div>
-              <span className="provix-label block">Plano</span>
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="provix-value">{contract.plan_name}</span>
-                {contract.status === 'active' && (
-                  <button
-                    type="button"
-                    onClick={() => setChangePlanModal(true)}
-                    style={{
-                      background: 'rgba(249,115,22,0.12)',
-                      color: '#F97316',
-                      border: '0.5px solid rgba(249,115,22,0.3)',
-                      borderRadius: '6px',
-                      padding: '4px 12px',
-                      fontSize: '12px',
-                      cursor: 'pointer',
-                    }}
-                  >
-                    Trocar Plano
-                  </button>
+        <div className="flex flex-col gap-6 text-sm">
+          <div className="provix-card">
+            <h3 className="provix-card-title">
+              <Wifi size={16} className="provix-card-title-icon" />
+              Servico e Rede
+            </h3>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
+              <div>
+                <span className="provix-label block">Tipo</span>
+                <span className="provix-value capitalize">{contract.type?.replace(/_/g, ' ') || '-'}</span>
+              </div>
+              <div>
+                <span className="provix-label block">Plano</span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="provix-value">{contract.plan_name}</span>
+                  {contract.status === 'active' && (
+                    <button
+                      type="button"
+                      onClick={() => setChangePlanModal(true)}
+                      style={{
+                        background: 'rgba(249,115,22,0.12)',
+                        color: '#F97316',
+                        border: '0.5px solid rgba(249,115,22,0.3)',
+                        borderRadius: '6px',
+                        padding: '4px 12px',
+                        fontSize: '12px',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      Trocar Plano
+                    </button>
+                  )}
+                </div>
+              </div>
+              <div>
+                <span className="provix-label block">Valor</span>
+                <span className="provix-value">R$ {(+contract.price).toFixed(2)}</span>
+              </div>
+              <div>
+                <span className="provix-label block">Modelo contrato</span>
+                <span className="provix-value">{contract.contract_model_id ? 'Vinculado' : 'Nao vinculado'}</span>
+              </div>
+              <div>
+                <span className="provix-label block">Inicio</span>
+                <span className="provix-value">{contract.start_date ? new Date(contract.start_date).toLocaleDateString('pt-BR') : '-'}</span>
+              </div>
+              <div>
+                <span className="provix-label block">Mikrotik</span>
+                <span className="provix-value">{contract.mikrotik_synced ? 'Sincronizado' : 'Nao sincronizado'}</span>
+              </div>
+              <div className="sm:col-span-2 lg:col-span-2">
+                <ContractPppoeCredentials
+                  contractId={contractId as string}
+                  username={contract.pppoe_username || ''}
+                  onUpdated={load}
+                />
+              </div>
+              <div className="lg:col-span-2">
+                <span className="provix-label block">MAC Address (Mikrotik)</span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="provix-value font-mono">{contract.mac_address || '-'}</span>
+                  {contract.mac_address && (
+                    <button
+                      type="button"
+                      onClick={handleClearMac}
+                      disabled={clearingMac}
+                      title="Remover MAC (troca de equipamento)"
+                      className="text-xs text-red-600 underline disabled:opacity-50 dark:text-red-400"
+                    >
+                      {clearingMac ? 'Removendo...' : 'Remover'}
+                    </button>
+                  )}
+                </div>
+                {!contract.mac_address && (
+                  <span className="mt-0.5 block text-xs text-gray-500">
+                    Preenchido automaticamente quando o cliente estiver online no PPPoE
+                  </span>
                 )}
               </div>
-            </div>
-            <div><span className="provix-label block">Valor</span><span className="provix-value">R$ {(+contract.price).toFixed(2)}</span></div>
-            <div>
-              <ContractGatewayFields
-                contractId={contractId as string}
-                gateway={contract.gateway}
-                paymentAccountId={contract.payment_account_id}
-                onSaved={load}
-              />
-            </div>
-            <div><span className="provix-label block">Tipo de Pagamento</span><span className="provix-value">{(contract.payment_type || contract.payment_method) ? (PAYMENT_TYPE_LABELS[contract.payment_type || contract.payment_method] || contract.payment_type || contract.payment_method) : '—'}</span></div>
-            <div><span className="provix-label block">Vencimento</span><span className="provix-value">Dia {contract.due_day}</span></div>
-            <div>
-              <span className="provix-label block">MAC Address (Mikrotik)</span>
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="provix-value font-mono">{contract.mac_address || '-'}</span>
-                {contract.mac_address && (
+              <div>
+                <span className="provix-label block">POP</span>
+                <span className="provix-value">{contract.pop_name || '—'}</span>
+              </div>
+              <div>
+                <span className="provix-label block">NAS</span>
+                <span className="provix-value">{contract.nas_name || '—'}</span>
+              </div>
+              {contract.mikrotik_sync_error && (
+                <div className="lg:col-span-5 rounded bg-red-50 p-2 text-xs text-red-700 dark:bg-red-950/30 dark:text-red-400">
+                  {contract.mikrotik_sync_error}
                   <button
                     type="button"
-                    onClick={handleClearMac}
-                    disabled={clearingMac}
-                    title="Remover MAC (troca de equipamento)"
-                    className="text-xs text-red-600 underline disabled:opacity-50 dark:text-red-400"
+                    onClick={handleSyncMikrotik}
+                    disabled={syncLoading}
+                    className="ml-3 underline font-medium disabled:opacity-50"
                   >
-                    {clearingMac ? 'Removendo...' : 'Remover'}
+                    {syncLoading ? 'Sincronizando...' : 'Tentar sincronizar'}
                   </button>
-                )}
-              </div>
-              {!contract.mac_address && (
-                <span className="mt-0.5 block text-xs text-gray-500">
-                  Preenchido automaticamente quando o cliente estiver online no PPPoE
-                </span>
+                </div>
+              )}
+              {!contract.mikrotik_synced && contract.pppoe_username && !contract.mikrotik_sync_error && (
+                <div className="lg:col-span-5">
+                  <button
+                    type="button"
+                    onClick={handleSyncMikrotik}
+                    disabled={syncLoading}
+                    className="text-xs text-[#DC2626] underline disabled:opacity-50"
+                  >
+                    {syncLoading ? 'Sincronizando Mikrotik...' : 'Sincronizar Mikrotik'}
+                  </button>
+                </div>
               )}
             </div>
-            <div><span className="provix-label block">Inicio</span><span className="provix-value">{contract.start_date ? new Date(contract.start_date).toLocaleDateString('pt-BR') : '-'}</span></div>
-            <div><span className="provix-label block">Mikrotik</span><span className="provix-value">{contract.mikrotik_synced ? 'Sincronizado' : 'Nao sincronizado'}</span></div>
-            {contract.mikrotik_sync_error && (
-              <div className="md:col-span-3 rounded bg-red-50 p-2 text-xs text-red-700 dark:bg-red-950/30 dark:text-red-400">
-                {contract.mikrotik_sync_error}
-                <button
-                  type="button"
-                  onClick={handleSyncMikrotik}
-                  disabled={syncLoading}
-                  className="ml-3 underline font-medium disabled:opacity-50"
-                >
-                  {syncLoading ? 'Sincronizando...' : 'Tentar sincronizar'}
-                </button>
-              </div>
-            )}
-            {!contract.mikrotik_synced && contract.pppoe_username && !contract.mikrotik_sync_error && (
-              <div className="md:col-span-3">
-                <button
-                  type="button"
-                  onClick={handleSyncMikrotik}
-                  disabled={syncLoading}
-                  className="text-xs text-[#DC2626] underline disabled:opacity-50"
-                >
-                  {syncLoading ? 'Sincronizando Mikrotik...' : 'Sincronizar Mikrotik'}
-                </button>
-              </div>
-            )}
-            <div><span className="provix-label block">POP</span><span className="provix-value">{contract.pop_name || '—'}</span></div>
-            <div><span className="provix-label block">NAS</span><span className="provix-value">{contract.nas_name || '—'}</span></div>
-            <div className="provix-card md:col-span-2">
-              <h3 className="provix-card-title">
-                <User size={16} className="provix-card-title-icon" />
-                Endereco
-              </h3>
-              {installAddress.freeText && !installAddress.street ? (
-                <p className="provix-value text-[13px]">{installAddress.freeText}</p>
-              ) : (
-                <>
-                  <p className="provix-value text-[13px]">
-                    {installAddress.street}{installAddress.number ? `, ${installAddress.number}` : ''}{installAddress.complement ? ` - ${installAddress.complement}` : ''}
-                  </p>
-                  <p className="provix-label mt-1 text-[13px]">
-                    {installAddress.neighborhood}{installAddress.city ? `, ${installAddress.city}` : ''}{installAddress.state ? ` - ${installAddress.state}` : ''} {installAddress.zip}
-                  </p>
-                </>
-              )}
-            </div>
-            <div><span className="provix-label block">Modelo contrato</span><span className="provix-value">{contract.contract_model_id ? 'Vinculado' : 'Nao vinculado'}</span></div>
-            <ContractGrupoFiscalField
-              contractId={contractId as string}
-              nfcomGrupoFiscalId={contract.nfcom_grupo_fiscal_id}
-              onSaved={load}
-            />
           </div>
+
+          <div className="provix-card">
+            <h3 className="provix-card-title">
+              <User size={16} className="provix-card-title-icon" />
+              Endereco e Cobranca
+            </h3>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
+              <div className="sm:col-span-2 lg:col-span-3">
+                <span className="provix-label block">Endereco</span>
+                {installAddress.freeText && !installAddress.street ? (
+                  <p className="provix-value text-[13px]">{installAddress.freeText}</p>
+                ) : (
+                  <>
+                    <p className="provix-value text-[13px]">
+                      {installAddress.street}{installAddress.number ? `, ${installAddress.number}` : ''}{installAddress.complement ? ` - ${installAddress.complement}` : ''}
+                    </p>
+                    <p className="provix-label mt-1 text-[13px]">
+                      {installAddress.neighborhood}{installAddress.city ? `, ${installAddress.city}` : ''}{installAddress.state ? ` - ${installAddress.state}` : ''} {installAddress.zip}
+                    </p>
+                  </>
+                )}
+              </div>
+              <div>
+                <span className="provix-label block">Tipo de Pagamento</span>
+                <span className="provix-value">{(contract.payment_type || contract.payment_method) ? (PAYMENT_TYPE_LABELS[contract.payment_type || contract.payment_method] || contract.payment_type || contract.payment_method) : '—'}</span>
+              </div>
+              <div>
+                <span className="provix-label block">Vencimento</span>
+                <span className="provix-value">Dia {contract.due_day}</span>
+              </div>
+              <div className="sm:col-span-2 lg:col-span-5">
+                <ContractGatewayFields
+                  contractId={contractId as string}
+                  gateway={contract.gateway}
+                  paymentAccountId={contract.payment_account_id}
+                  onSaved={load}
+                />
+              </div>
+            </div>
+          </div>
+
+          <ContractGrupoFiscalField
+            contractId={contractId as string}
+            nfcomGrupoFiscalId={contract.nfcom_grupo_fiscal_id}
+            onSaved={load}
+          />
           <ContractDiciFields
             contractId={contractId as string}
             accessMedium={contract.access_medium}
