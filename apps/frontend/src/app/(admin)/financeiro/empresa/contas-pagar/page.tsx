@@ -193,7 +193,8 @@ export default function ContasPagarPage() {
         </div>
       )}
 
-      <div className="mb-4 flex flex-wrap gap-3 rounded-lg border border-gray-200 bg-white p-4 dark:border-gray-800 dark:bg-[#111111]">
+      <div className="provix-table-wrap">
+        <div className="flex flex-wrap gap-3 p-4">
         <select value={status} onChange={(e) => setStatus(e.target.value)} className={selectClass}>
           <option value="">Todos os status</option>
           <option value="pending">Pendente</option>
@@ -209,19 +210,18 @@ export default function ContasPagarPage() {
         </select>
         <input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} className={inputClass} />
         <input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} className={inputClass} />
-      </div>
+        </div>
 
-      <div className="overflow-hidden rounded-lg border border-gray-200 bg-white dark:border-gray-800 dark:bg-[#111111]">
-        <table className="w-full text-sm">
+        <table className="provix-table">
           <thead>
-            <tr className="border-b border-gray-200 bg-gray-50 dark:border-gray-800 dark:bg-[#0a0a0a]">
-              <th className="p-3 text-left font-medium text-gray-500">Descricao</th>
-              <th className="p-3 text-left font-medium text-gray-500">Fornecedor</th>
-              <th className="p-3 text-left font-medium text-gray-500">Categoria</th>
-              <th className="p-3 text-right font-medium text-gray-500">Valor</th>
-              <th className="p-3 text-left font-medium text-gray-500">Vencimento</th>
-              <th className="p-3 text-left font-medium text-gray-500">Status</th>
-              <th className="p-3 text-left font-medium text-gray-500">Acoes</th>
+            <tr>
+              <th>Descricao</th>
+              <th>Fornecedor</th>
+              <th>Categoria</th>
+              <th className="text-right">Valor</th>
+              <th>Vencimento</th>
+              <th>Status</th>
+              <th>Acoes</th>
             </tr>
           </thead>
           <tbody>
@@ -234,17 +234,17 @@ export default function ContasPagarPage() {
                 const st = PAYABLE_STATUS[String(row.status)] || PAYABLE_STATUS.pending;
                 const isPending = row.status === 'pending';
                 return (
-                  <tr key={String(row.id)} className="border-b border-gray-100 dark:border-gray-800">
-                    <td className="p-3 font-medium">{String(row.description)}</td>
-                    <td className="p-3 text-gray-500">{String(row.supplier || '-')}</td>
-                    <td className="p-3 text-gray-500">
+                  <tr key={String(row.id)}>
+                    <td className="font-medium">{String(row.description)}</td>
+                    <td className="text-gray-500">{String(row.supplier || '-')}</td>
+                    <td className="text-gray-500">
                       {String(row.category_name)}
                       {row.subtype_name ? ` / ${String(row.subtype_name)}` : ''}
                     </td>
-                    <td className="p-3 text-right">{fmtBRL(row.amount as number)}</td>
-                    <td className="p-3">{fmtDate(String(row.due_date))}</td>
-                    <td className="p-3"><StatusBadge label={st.label} className={st.className} /></td>
-                    <td className="p-3">
+                    <td className="text-right">{fmtBRL(row.amount as number)}</td>
+                    <td>{fmtDate(String(row.due_date))}</td>
+                    <td><StatusBadge label={st.label} className={st.className} /></td>
+                    <td>
                       <div className="flex flex-wrap gap-2">
                         {isPending && (
                           <>

@@ -99,36 +99,36 @@ export default function FinanciamentoDetalhePage() {
       <p className="mb-6 text-sm text-gray-500">{FINANCING_TYPE[String(data.type)] || String(data.type)}</p>
 
       <div className="mb-6 grid grid-cols-2 gap-4 md:grid-cols-4">
-        <div className="rounded-lg border border-gray-200 bg-white p-4 dark:border-gray-800 dark:bg-[#111111]">
+        <div className="provix-card">
           <span className="text-xs text-gray-500">Valor total</span>
           <p className="font-bold">{fmtBRL(data.total_amount as number)}</p>
         </div>
-        <div className="rounded-lg border border-gray-200 bg-white p-4 dark:border-gray-800 dark:bg-[#111111]">
+        <div className="provix-card">
           <span className="text-xs text-gray-500">Entrada</span>
           <p className="font-bold">{fmtBRL(data.down_payment as number)}</p>
         </div>
-        <div className="rounded-lg border border-gray-200 bg-white p-4 dark:border-gray-800 dark:bg-[#111111]">
+        <div className="provix-card">
           <span className="text-xs text-gray-500">Taxa mensal</span>
           <p className="font-bold">{(Number(data.interest_rate) * 100).toFixed(2)}%</p>
         </div>
-        <div className="rounded-lg border border-gray-200 bg-white p-4 dark:border-gray-800 dark:bg-[#111111]">
+        <div className="provix-card">
           <span className="text-xs text-gray-500">Valor financiado (PV)</span>
           <p className="font-bold">{fmtBRL(financed)}</p>
         </div>
       </div>
 
-      <div className="overflow-hidden rounded-lg border border-gray-200 bg-white dark:border-gray-800 dark:bg-[#111111]">
-        <table className="w-full text-sm">
+      <div className="provix-table-wrap">
+        <table className="provix-table">
           <thead>
-            <tr className="border-b border-gray-200 bg-gray-50 dark:border-gray-800 dark:bg-[#0a0a0a]">
-              <th className="p-3 text-left font-medium text-gray-500">#</th>
-              <th className="p-3 text-left font-medium text-gray-500">Vencimento</th>
-              <th className="p-3 text-right font-medium text-gray-500">Principal</th>
-              <th className="p-3 text-right font-medium text-gray-500">Juros</th>
-              <th className="p-3 text-right font-medium text-gray-500">Total</th>
-              <th className="p-3 text-right font-medium text-gray-500">Saldo</th>
-              <th className="p-3 text-left font-medium text-gray-500">Status</th>
-              <th className="p-3 text-left font-medium text-gray-500">Acoes</th>
+            <tr>
+              <th>#</th>
+              <th>Vencimento</th>
+              <th className="text-right">Principal</th>
+              <th className="text-right">Juros</th>
+              <th className="text-right">Total</th>
+              <th className="text-right">Saldo</th>
+              <th>Status</th>
+              <th>Acoes</th>
             </tr>
           </thead>
           <tbody>
@@ -136,15 +136,15 @@ export default function FinanciamentoDetalhePage() {
               const st = INSTALLMENT_STATUS[String(inst.status)] || INSTALLMENT_STATUS.pending;
               const canPay = inst.status === 'pending' || inst.status === 'overdue';
               return (
-                <tr key={String(inst.id)} className="border-b border-gray-100 dark:border-gray-800">
-                  <td className="p-3">{String(inst.installment_number)}</td>
-                  <td className="p-3">{fmtDate(String(inst.due_date))}</td>
-                  <td className="p-3 text-right">{fmtBRL(inst.principal_amount as number)}</td>
-                  <td className="p-3 text-right">{fmtBRL(inst.interest_amount as number)}</td>
-                  <td className="p-3 text-right font-medium">{fmtBRL(inst.total_amount as number)}</td>
-                  <td className="p-3 text-right">{fmtBRL(inst.remaining_balance as number)}</td>
-                  <td className="p-3"><StatusBadge label={st.label} className={st.className} /></td>
-                  <td className="p-3">
+                <tr key={String(inst.id)}>
+                  <td>{String(inst.installment_number)}</td>
+                  <td>{fmtDate(String(inst.due_date))}</td>
+                  <td className="text-right">{fmtBRL(inst.principal_amount as number)}</td>
+                  <td className="text-right">{fmtBRL(inst.interest_amount as number)}</td>
+                  <td className="text-right font-medium">{fmtBRL(inst.total_amount as number)}</td>
+                  <td className="text-right">{fmtBRL(inst.remaining_balance as number)}</td>
+                  <td><StatusBadge label={st.label} className={st.className} /></td>
+                  <td>
                     {canPay && data.status === 'active' && (
                       <button type="button" onClick={() => openPay(inst)} className="text-xs text-green-500 hover:underline">
                         Baixar

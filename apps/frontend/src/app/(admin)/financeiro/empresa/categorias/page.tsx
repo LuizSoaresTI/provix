@@ -96,23 +96,23 @@ export default function CategoriasPage() {
         </button>
       </div>
 
-      <div className="mb-4">
+      <div className="provix-table-wrap">
+        <div className="p-4">
         <select value={filter} onChange={(e) => setFilter(e.target.value)} className={selectClass}>
           <option value="">Todas</option>
           <option value="expense">Despesas</option>
           <option value="revenue">Receitas</option>
         </select>
-      </div>
+        </div>
 
-      <div className="overflow-hidden rounded-lg border border-gray-200 bg-white dark:border-gray-800 dark:bg-[#111111]">
-        <table className="w-full text-sm">
+        <table className="provix-table">
           <thead>
-            <tr className="border-b border-gray-200 bg-gray-50 dark:border-gray-800 dark:bg-[#0a0a0a]">
-              <th className="p-3 text-left font-medium text-gray-500">Nome</th>
-              <th className="p-3 text-left font-medium text-gray-500">Tipo</th>
-              <th className="p-3 text-left font-medium text-gray-500">Origem</th>
-              <th className="p-3 text-left font-medium text-gray-500">Status</th>
-              <th className="p-3 text-left font-medium text-gray-500">Acoes</th>
+            <tr>
+              <th>Nome</th>
+              <th>Tipo</th>
+              <th>Origem</th>
+              <th>Status</th>
+              <th>Acoes</th>
             </tr>
           </thead>
           <tbody>
@@ -122,22 +122,22 @@ export default function CategoriasPage() {
               <tr><td colSpan={5} className="p-8 text-center text-gray-500">Nenhuma categoria</td></tr>
             ) : (
               categories.map((cat) => (
-                <tr key={cat.id} className="border-b border-gray-100 dark:border-gray-800">
-                  <td className="p-3 font-medium">{cat.name}</td>
-                  <td className="p-3">
+                <tr key={cat.id}>
+                  <td className="font-medium">{cat.name}</td>
+                  <td>
                     <StatusBadge
                       label={cat.type === 'expense' ? 'Despesa' : 'Receita'}
                       className={cat.type === 'expense' ? 'bg-red-500/15 text-red-400' : 'bg-green-500/15 text-green-400'}
                     />
                   </td>
-                  <td className="p-3 text-gray-500">{cat.is_default ? 'Sistema' : 'Personalizada'}</td>
-                  <td className="p-3">
+                  <td className="text-gray-500">{cat.is_default ? 'Sistema' : 'Personalizada'}</td>
+                  <td>
                     <StatusBadge
                       label={cat.active ? 'Ativa' : 'Inativa'}
                       className={cat.active ? 'bg-green-500/15 text-green-500' : 'bg-gray-500/15 text-gray-400'}
                     />
                   </td>
-                  <td className="p-3">
+                  <td>
                     {!cat.is_default && (
                       <div className="flex gap-2">
                         <button type="button" onClick={() => openEdit(cat)} className="text-xs text-[#DC2626] hover:underline">Editar</button>

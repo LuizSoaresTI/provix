@@ -109,17 +109,17 @@ export default function FinanciamentosPage() {
         </div>
       )}
 
-      <div className="overflow-hidden rounded-lg border border-gray-200 bg-white dark:border-gray-800 dark:bg-[#111111]">
-        <table className="w-full text-sm">
+      <div className="provix-table-wrap">
+        <table className="provix-table">
           <thead>
-            <tr className="border-b border-gray-200 bg-gray-50 dark:border-gray-800 dark:bg-[#0a0a0a]">
-              <th className="p-3 text-left font-medium text-gray-500">Tipo</th>
-              <th className="p-3 text-left font-medium text-gray-500">Descricao</th>
-              <th className="p-3 text-right font-medium text-gray-500">Valor total</th>
-              <th className="p-3 text-left font-medium text-gray-500">Parcelas</th>
-              <th className="p-3 text-right font-medium text-gray-500">Saldo devedor</th>
-              <th className="p-3 text-left font-medium text-gray-500">Status</th>
-              <th className="p-3 text-left font-medium text-gray-500">Acoes</th>
+            <tr>
+              <th>Tipo</th>
+              <th>Descricao</th>
+              <th className="text-right">Valor total</th>
+              <th>Parcelas</th>
+              <th className="text-right">Saldo devedor</th>
+              <th>Status</th>
+              <th>Acoes</th>
             </tr>
           </thead>
           <tbody>
@@ -133,16 +133,16 @@ export default function FinanciamentosPage() {
                 const paid = Number(row.paid_installments) || 0;
                 const total = Number(row.installments_count) || 0;
                 return (
-                  <tr key={String(row.id)} className="border-b border-gray-100 dark:border-gray-800">
-                    <td className="p-3">
+                  <tr key={String(row.id)}>
+                    <td>
                       <StatusBadge label={FINANCING_TYPE[String(row.type)] || String(row.type)} className="bg-blue-500/15 text-blue-400" />
                     </td>
-                    <td className="p-3 font-medium">{String(row.description)}</td>
-                    <td className="p-3 text-right">{fmtBRL(row.total_amount as number)}</td>
-                    <td className="p-3">{paid} / {total}</td>
-                    <td className="p-3 text-right">{fmtBRL(row.remaining_debt as number)}</td>
-                    <td className="p-3"><StatusBadge label={st.label} className={st.className} /></td>
-                    <td className="p-3">
+                    <td className="font-medium">{String(row.description)}</td>
+                    <td className="text-right">{fmtBRL(row.total_amount as number)}</td>
+                    <td>{paid} / {total}</td>
+                    <td className="text-right">{fmtBRL(row.remaining_debt as number)}</td>
+                    <td><StatusBadge label={st.label} className={st.className} /></td>
+                    <td>
                       <div className="flex flex-wrap gap-2">
                         <Link href={`/financeiro/empresa/financiamentos/${row.id}`} className="text-xs text-[#DC2626] hover:underline">
                           Ver Parcelas

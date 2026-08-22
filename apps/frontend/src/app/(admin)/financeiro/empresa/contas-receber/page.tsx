@@ -175,7 +175,8 @@ export default function ContasReceberPage() {
         <StatCard label="Recebido este mes" value={fmtBRL(stats?.totalReceivedThisMonth ?? 0)} accent="green" />
       </div>
 
-      <div className="mb-4 flex flex-wrap gap-3 rounded-lg border border-gray-200 bg-white p-4 dark:border-gray-800 dark:bg-[#111111]">
+      <div className="provix-table-wrap">
+        <div className="flex flex-wrap gap-3 p-4">
         <select value={status} onChange={(e) => setStatus(e.target.value)} className={selectClass}>
           <option value="">Todos status</option>
           <option value="pending">Pendente</option>
@@ -191,19 +192,18 @@ export default function ContasReceberPage() {
         </select>
         <input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} className={inputClass} />
         <input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} className={inputClass} />
-      </div>
+        </div>
 
-      <div className="overflow-hidden rounded-lg border border-gray-200 bg-white dark:border-gray-800 dark:bg-[#111111]">
-        <table className="w-full text-sm">
+        <table className="provix-table">
           <thead>
-            <tr className="border-b border-gray-200 bg-gray-50 dark:border-gray-800 dark:bg-[#0a0a0a]">
-              <th className="p-3 text-left font-medium text-gray-500">Descricao</th>
-              <th className="p-3 text-left font-medium text-gray-500">Tipo</th>
-              <th className="p-3 text-left font-medium text-gray-500">Cliente</th>
-              <th className="p-3 text-right font-medium text-gray-500">Valor</th>
-              <th className="p-3 text-left font-medium text-gray-500">Vencimento</th>
-              <th className="p-3 text-left font-medium text-gray-500">Status</th>
-              <th className="p-3 text-left font-medium text-gray-500">Acoes</th>
+            <tr>
+              <th>Descricao</th>
+              <th>Tipo</th>
+              <th>Cliente</th>
+              <th className="text-right">Valor</th>
+              <th>Vencimento</th>
+              <th>Status</th>
+              <th>Acoes</th>
             </tr>
           </thead>
           <tbody>
@@ -216,14 +216,14 @@ export default function ContasReceberPage() {
                 const st = RECEIVABLE_STATUS[String(row.status)] || RECEIVABLE_STATUS.pending;
                 const isPending = row.status === 'pending';
                 return (
-                  <tr key={String(row.id)} className="border-b border-gray-100 dark:border-gray-800">
-                    <td className="p-3 font-medium">{String(row.description)}</td>
-                    <td className="p-3"><StatusBadge label={RECEIVABLE_TYPE[String(row.type)] || String(row.type)} className="bg-gray-500/15 text-gray-300" /></td>
-                    <td className="p-3 text-gray-500">{String(row.client_name || row.linked_client_name || '-')}</td>
-                    <td className="p-3 text-right">{fmtBRL(row.amount as number)}</td>
-                    <td className="p-3">{fmtDate(String(row.due_date))}</td>
-                    <td className="p-3"><StatusBadge label={st.label} className={st.className} /></td>
-                    <td className="p-3">
+                  <tr key={String(row.id)}>
+                    <td className="font-medium">{String(row.description)}</td>
+                    <td><StatusBadge label={RECEIVABLE_TYPE[String(row.type)] || String(row.type)} className="bg-gray-500/15 text-gray-300" /></td>
+                    <td className="text-gray-500">{String(row.client_name || row.linked_client_name || '-')}</td>
+                    <td className="text-right">{fmtBRL(row.amount as number)}</td>
+                    <td>{fmtDate(String(row.due_date))}</td>
+                    <td><StatusBadge label={st.label} className={st.className} /></td>
+                    <td>
                       {isPending && (
                         <div className="flex flex-wrap gap-2">
                           <button type="button" onClick={() => openReceive(row)} className="text-xs text-green-500 hover:underline">Baixar</button>

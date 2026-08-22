@@ -78,7 +78,7 @@ export default function EmpresaDashboardPage() {
       </div>
 
       {periodMode === 'custom' && (
-        <div className="mb-4 flex flex-wrap gap-3 rounded-lg border border-gray-200 bg-white p-4 dark:border-gray-800 dark:bg-[#111111]">
+        <div className="mb-4 flex flex-wrap gap-3 provix-card">
           <div>
             <label className="mb-1 block text-xs text-gray-500">Data inicial</label>
             <input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} className="rounded-md border border-gray-200 px-3 py-2 text-sm dark:border-gray-700 dark:bg-[#0a0a0a]" />
@@ -107,7 +107,7 @@ export default function EmpresaDashboardPage() {
           </div>
 
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-            <div className="rounded-lg border border-gray-200 bg-white p-5 dark:border-gray-800 dark:bg-[#111111]">
+            <div className="provix-card">
               <h2 className="mb-4 text-lg font-semibold text-green-500">Entradas</h2>
               <dl className="space-y-2 text-sm">
                 <div className="flex justify-between"><dt className="text-gray-500">Faturas de clientes pagas</dt><dd>{fmtBRL(data.income.client_invoices)}</dd></div>
@@ -119,7 +119,7 @@ export default function EmpresaDashboardPage() {
               </dl>
             </div>
 
-            <div className="rounded-lg border border-gray-200 bg-white p-5 dark:border-gray-800 dark:bg-[#111111]">
+            <div className="provix-card">
               <h2 className="mb-4 text-lg font-semibold text-red-500">Saidas</h2>
               <dl className="space-y-2 text-sm">
                 <div className="flex justify-between"><dt className="text-gray-500">Contas a pagar baixadas</dt><dd>{fmtBRL(data.expense.accounts_payable)}</dd></div>

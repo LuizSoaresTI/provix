@@ -117,7 +117,8 @@ export default function LancamentosPage() {
         </button>
       </div>
 
-      <div className="mb-4 flex flex-wrap gap-3 rounded-lg border border-gray-200 bg-white p-4 dark:border-gray-800 dark:bg-[#111111]">
+      <div className="provix-table-wrap">
+        <div className="flex flex-wrap gap-3 p-4">
         <select value={type} onChange={(e) => setType(e.target.value)} className={selectClass}>
           <option value="">Todos tipos</option>
           <option value="income">Entrada</option>
@@ -125,19 +126,18 @@ export default function LancamentosPage() {
         </select>
         <input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} className={inputClass} />
         <input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} className={inputClass} />
-      </div>
+        </div>
 
-      <div className="overflow-hidden rounded-lg border border-gray-200 bg-white dark:border-gray-800 dark:bg-[#111111]">
-        <table className="w-full text-sm">
+        <table className="provix-table">
           <thead>
-            <tr className="border-b border-gray-200 bg-gray-50 dark:border-gray-800 dark:bg-[#0a0a0a]">
-              <th className="p-3 text-left font-medium text-gray-500">Data</th>
-              <th className="p-3 text-left font-medium text-gray-500">Descricao</th>
-              <th className="p-3 text-left font-medium text-gray-500">Categoria</th>
-              <th className="p-3 text-left font-medium text-gray-500">Tipo</th>
-              <th className="p-3 text-right font-medium text-gray-500">Valor</th>
-              <th className="p-3 text-left font-medium text-gray-500">Pagamento</th>
-              <th className="p-3 text-left font-medium text-gray-500">Acoes</th>
+            <tr>
+              <th>Data</th>
+              <th>Descricao</th>
+              <th>Categoria</th>
+              <th>Tipo</th>
+              <th className="text-right">Valor</th>
+              <th>Pagamento</th>
+              <th>Acoes</th>
             </tr>
           </thead>
           <tbody>
@@ -149,21 +149,21 @@ export default function LancamentosPage() {
               rows.map((row) => {
                 const isIncome = row.type === 'income';
                 return (
-                  <tr key={String(row.id)} className="border-b border-gray-100 dark:border-gray-800">
-                    <td className="p-3">{fmtDate(String(row.transaction_date))}</td>
-                    <td className="p-3 font-medium">{String(row.description)}</td>
-                    <td className="p-3 text-gray-500">{String(row.category_name || '-')}</td>
-                    <td className="p-3">
+                  <tr key={String(row.id)}>
+                    <td>{fmtDate(String(row.transaction_date))}</td>
+                    <td className="font-medium">{String(row.description)}</td>
+                    <td className="text-gray-500">{String(row.category_name || '-')}</td>
+                    <td>
                       <StatusBadge
                         label={isIncome ? 'Entrada' : 'Saida'}
                         className={isIncome ? 'bg-green-500/15 text-green-500' : 'bg-red-500/15 text-red-500'}
                       />
                     </td>
-                    <td className={`p-3 text-right font-medium ${isIncome ? 'text-green-500' : 'text-red-500'}`}>
+                    <td className={`text-right font-medium ${isIncome ? 'text-green-500' : 'text-red-500'}`}>
                       {fmtBRL(row.amount as number)}
                     </td>
-                    <td className="p-3 text-gray-500">{String(row.payment_method || '-')}</td>
-                    <td className="p-3">
+                    <td className="text-gray-500">{String(row.payment_method || '-')}</td>
+                    <td>
                       <button type="button" onClick={() => handleDelete(Number(row.id))} className="text-red-500 hover:text-red-400">
                         <Trash2 size={16} />
                       </button>
