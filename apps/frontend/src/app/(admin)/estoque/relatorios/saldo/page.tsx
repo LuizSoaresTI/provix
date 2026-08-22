@@ -111,42 +111,6 @@ export default function StockSaldoReportPage() {
         </div>
       </div>
 
-      <div className="mb-6 flex flex-wrap items-end gap-3 rounded-lg border border-gray-200 bg-white p-4 dark:border-gray-800 dark:bg-[#111111]">
-        <div className="min-w-[200px]">
-          <StockFieldLabel>Local</StockFieldLabel>
-          <select
-            value={locationId}
-            onChange={(e) => setLocationId(e.target.value)}
-            className={stockSelectClass}
-          >
-            <option value="">Todos</option>
-            {locations.map((loc) => (
-              <option key={loc.id} value={loc.id}>
-                {loc.name}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div className="min-w-[200px]">
-          <StockFieldLabel>Produto</StockFieldLabel>
-          <select
-            value={productId}
-            onChange={(e) => setProductId(e.target.value)}
-            className={stockSelectClass}
-          >
-            <option value="">Todos</option>
-            {products.map((prod) => (
-              <option key={prod.id} value={prod.id}>
-                {prod.name}
-              </option>
-            ))}
-          </select>
-        </div>
-        <button type="button" onClick={applyFilters} className={stockBtnPrimary}>
-          Filtrar
-        </button>
-      </div>
-
       {belowCount > 0 && !loading && (
         <div className="mb-4 flex items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-600 dark:text-amber-400">
           <AlertTriangle size={16} />
@@ -156,43 +120,77 @@ export default function StockSaldoReportPage() {
         </div>
       )}
 
-      {loading ? (
-        <div className="flex justify-center py-16">
-          <Loader2 className="animate-spin text-gray-400" size={32} />
+      <div className="provix-table-wrap">
+        <div className="flex flex-wrap items-end gap-3 p-4">
+          <div className="min-w-[200px]">
+            <StockFieldLabel>Local</StockFieldLabel>
+            <select
+              value={locationId}
+              onChange={(e) => setLocationId(e.target.value)}
+              className={stockSelectClass}
+            >
+              <option value="">Todos</option>
+              {locations.map((loc) => (
+                <option key={loc.id} value={loc.id}>
+                  {loc.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="min-w-[200px]">
+            <StockFieldLabel>Produto</StockFieldLabel>
+            <select
+              value={productId}
+              onChange={(e) => setProductId(e.target.value)}
+              className={stockSelectClass}
+            >
+              <option value="">Todos</option>
+              {products.map((prod) => (
+                <option key={prod.id} value={prod.id}>
+                  {prod.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <button type="button" onClick={applyFilters} className={stockBtnPrimary}>
+            Filtrar
+          </button>
         </div>
-      ) : rows.length === 0 ? (
-        <div className="rounded-lg border border-gray-200 bg-white px-6 py-12 text-center dark:border-gray-800 dark:bg-[#111111]">
-          <p className="text-sm text-gray-500">Nenhum saldo encontrado para os filtros selecionados.</p>
-        </div>
-      ) : (
-        <div className="overflow-hidden rounded-lg border border-gray-200 bg-white dark:border-gray-800 dark:bg-[#111111]">
-          <table className="w-full text-sm">
+
+        {loading ? (
+          <div className="flex justify-center py-16">
+            <Loader2 className="animate-spin text-gray-400" size={32} />
+          </div>
+        ) : rows.length === 0 ? (
+          <div className="px-6 py-12 text-center">
+            <p className="text-sm text-gray-500">Nenhum saldo encontrado para os filtros selecionados.</p>
+          </div>
+        ) : (
+          <table className="provix-table">
             <thead>
-              <tr className="border-b border-gray-200 bg-gray-50 dark:border-gray-800 dark:bg-[#0a0a0a]">
-                <th className="p-3 text-left font-medium text-gray-500">Local</th>
-                <th className="p-3 text-left font-medium text-gray-500">Produto</th>
-                <th className="p-3 text-left font-medium text-gray-500">Categoria</th>
-                <th className="p-3 text-center font-medium text-gray-500">Tipo</th>
-                <th className="p-3 text-right font-medium text-gray-500">Quantidade</th>
-                <th className="p-3 text-right font-medium text-gray-500">Minimo</th>
+              <tr>
+                <th>Local</th>
+                <th>Produto</th>
+                <th>Categoria</th>
+                <th className="text-center">Tipo</th>
+                <th className="text-right">Quantidade</th>
+                <th className="text-right">Minimo</th>
               </tr>
             </thead>
             <tbody>
               {rows.map((row) => (
                 <tr
                   key={`${row.location_id}-${row.product_id}`}
-                  className={`border-b border-gray-100 dark:border-gray-800 ${
-                    row.below_minimum ? 'bg-red-500/10' : ''
-                  }`}
+                  className={row.below_minimum ? 'bg-red-500/10' : ''}
                 >
-                  <td className="p-3 font-medium">{row.location_name}</td>
-                  <td className="p-3">{row.product_name}</td>
-                  <td className="p-3 text-gray-500">{row.category || '—'}</td>
-                  <td className="p-3 text-center text-xs text-gray-500">
+                  <td className="font-medium">{row.location_name}</td>
+                  <td>{row.product_name}</td>
+                  <td className="text-gray-500">{row.category || '—'}</td>
+                  <td className="text-center text-xs text-gray-500">
                     {row.tracks_serial ? 'Serial' : 'Quantidade'}
                   </td>
                   <td
-                    className={`p-3 text-right font-semibold ${
+                    className={`text-right font-semibold ${
                       row.below_minimum ? 'text-red-500' : ''
                     }`}
                   >
@@ -201,15 +199,15 @@ export default function StockSaldoReportPage() {
                       <AlertTriangle size={14} className="ml-1 inline text-red-500" />
                     )}
                   </td>
-                  <td className="p-3 text-right text-gray-500">
+                  <td className="text-right text-gray-500">
                     {row.min_stock_alert != null ? row.min_stock_alert : '—'}
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
-        </div>
-      )}
+        )}
+      </div>
 
       {totalPages > 1 && (
         <div className="mt-4 flex items-center justify-between">

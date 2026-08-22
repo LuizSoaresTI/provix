@@ -108,7 +108,17 @@ export default function StockPendentesRecolhimentoPage() {
         </div>
       </div>
 
-      <div className="mb-6 flex flex-wrap items-end gap-3 rounded-lg border border-gray-200 bg-white p-4 dark:border-gray-800 dark:bg-[#111111]">
+      {!loading && total > 0 && (
+        <div className="mb-4 flex items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-700 dark:text-amber-300">
+          <AlertTriangle size={16} />
+          <span>
+            {total} equipamento(s) pendente(s) de recolhimento no provedor
+          </span>
+        </div>
+      )}
+
+      <div className="provix-table-wrap overflow-x-auto">
+        <div className="flex flex-wrap items-end gap-3 p-4">
         <div className="min-w-[260px]">
           <label className="mb-1 block text-xs font-medium text-gray-500">
             Ordenar por dias desde a mudanca de status
@@ -127,102 +137,89 @@ export default function StockPendentesRecolhimentoPage() {
         </button>
       </div>
 
-      {!loading && total > 0 && (
-        <div className="mb-4 flex items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-700 dark:text-amber-300">
-          <AlertTriangle size={16} />
-          <span>
-            {total} equipamento(s) pendente(s) de recolhimento no provedor
-          </span>
-        </div>
-      )}
-
       {loading ? (
         <div className="flex justify-center py-16">
           <Loader2 className="animate-spin text-gray-400" size={32} />
         </div>
       ) : rows.length === 0 ? (
-        <div className="rounded-lg border border-gray-200 bg-white px-6 py-12 text-center dark:border-gray-800 dark:bg-[#111111]">
+        <div className="px-6 py-12 text-center">
           <p className="text-sm text-gray-500">
             Nenhum equipamento pendente de recolhimento encontrado.
           </p>
         </div>
       ) : (
-        <div className="overflow-hidden rounded-lg border border-gray-200 bg-white dark:border-gray-800 dark:bg-[#111111]">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-b border-gray-200 bg-gray-50 dark:border-gray-800 dark:bg-[#0a0a0a]">
-                <th className="p-3 text-left font-medium text-gray-500">Produto</th>
-                <th className="p-3 text-left font-medium text-gray-500">Numero de serie</th>
-                <th className="p-3 text-left font-medium text-gray-500">Tombamento</th>
-                <th className="p-3 text-left font-medium text-gray-500">Cliente</th>
-                <th className="p-3 text-left font-medium text-gray-500">Contrato</th>
-                <th className="p-3 text-left font-medium text-gray-500">Status contrato</th>
-                <th className="p-3 text-left font-medium text-gray-500">Status alterado em</th>
-                <th className="p-3 text-right font-medium text-gray-500">Dias</th>
-                <th className="p-3 text-left font-medium text-gray-500">Status item</th>
-                <th className="p-3 text-left font-medium text-gray-500">Acao</th>
+        <table className="provix-table">
+          <thead>
+            <tr>
+              <th>Produto</th>
+              <th>Numero de serie</th>
+              <th>Tombamento</th>
+              <th>Cliente</th>
+              <th>Contrato</th>
+              <th>Status contrato</th>
+              <th>Status alterado em</th>
+              <th className="text-right">Dias</th>
+              <th>Status item</th>
+              <th>Acao</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row) => (
+              <tr key={row.link_id}>
+                <td className="font-medium">{row.product_name}</td>
+                <td className="font-mono text-xs text-gray-500">
+                  {row.serial_number || '—'}
+                </td>
+                <td className="font-mono text-xs">
+                  <Link
+                    href={`/estoque/leitura?codigo=${encodeURIComponent(row.tombamento_code)}`}
+                    className="text-[#DC2626] hover:underline"
+                  >
+                    {row.tombamento_code}
+                  </Link>
+                </td>
+                <td>
+                  <Link
+                    href={`/clientes/${row.client_id}`}
+                    className="text-[#DC2626] hover:underline"
+                  >
+                    {row.client_name}
+                  </Link>
+                </td>
+                <td>
+                  <Link
+                    href={`/clientes/${row.client_id}/contratos/${row.contract_id}`}
+                    className="text-[#DC2626] hover:underline"
+                  >
+                    #{row.contract_id}
+                  </Link>
+                </td>
+                <td>
+                  <ContractStatusBadge status={row.contract_status} />
+                </td>
+                <td className="text-gray-500">
+                  {fmtDate(row.contract_status_changed_at)}
+                </td>
+                <td className="text-right font-semibold text-amber-600 dark:text-amber-400">
+                  {row.days_since_status_change}
+                </td>
+                <td className="text-gray-500">
+                  {STOCK_ITEM_STATUS_LABELS[row.item_status] || row.item_status}
+                </td>
+                <td>
+                  <Link
+                    href={`/estoque/leitura?codigo=${encodeURIComponent(row.tombamento_code)}`}
+                    className="text-xs font-medium text-[#DC2626] hover:underline"
+                  >
+                    Registrar devolucao
+                  </Link>
+                </td>
               </tr>
-            </thead>
-            <tbody>
-              {rows.map((row) => (
-                <tr
-                  key={row.link_id}
-                  className="border-b border-gray-100 dark:border-gray-800"
-                >
-                  <td className="p-3 font-medium">{row.product_name}</td>
-                  <td className="p-3 font-mono text-xs text-gray-500">
-                    {row.serial_number || '—'}
-                  </td>
-                  <td className="p-3 font-mono text-xs">
-                    <Link
-                      href={`/estoque/leitura?codigo=${encodeURIComponent(row.tombamento_code)}`}
-                      className="text-[#DC2626] hover:underline"
-                    >
-                      {row.tombamento_code}
-                    </Link>
-                  </td>
-                  <td className="p-3">
-                    <Link
-                      href={`/clientes/${row.client_id}`}
-                      className="text-[#DC2626] hover:underline"
-                    >
-                      {row.client_name}
-                    </Link>
-                  </td>
-                  <td className="p-3">
-                    <Link
-                      href={`/clientes/${row.client_id}/contratos/${row.contract_id}`}
-                      className="text-[#DC2626] hover:underline"
-                    >
-                      #{row.contract_id}
-                    </Link>
-                  </td>
-                  <td className="p-3">
-                    <ContractStatusBadge status={row.contract_status} />
-                  </td>
-                  <td className="p-3 text-gray-500">
-                    {fmtDate(row.contract_status_changed_at)}
-                  </td>
-                  <td className="p-3 text-right font-semibold text-amber-600 dark:text-amber-400">
-                    {row.days_since_status_change}
-                  </td>
-                  <td className="p-3 text-gray-500">
-                    {STOCK_ITEM_STATUS_LABELS[row.item_status] || row.item_status}
-                  </td>
-                  <td className="p-3">
-                    <Link
-                      href={`/estoque/leitura?codigo=${encodeURIComponent(row.tombamento_code)}`}
-                      className="text-xs font-medium text-[#DC2626] hover:underline"
-                    >
-                      Registrar devolucao
-                    </Link>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+            ))}
+          </tbody>
+        </table>
       )}
+      </div>
 
       {totalPages > 1 && (
         <div className="mt-4 flex items-center justify-between">

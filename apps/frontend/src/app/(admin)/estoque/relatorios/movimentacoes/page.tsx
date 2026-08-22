@@ -146,7 +146,8 @@ export default function StockMovimentacoesReportPage() {
         </div>
       </div>
 
-      <div className="mb-6 flex flex-wrap items-end gap-3 rounded-lg border border-gray-200 bg-white p-4 dark:border-gray-800 dark:bg-[#111111]">
+      <div className="provix-table-wrap overflow-x-auto">
+        <div className="flex flex-wrap items-end gap-3 p-4">
         <div>
           <StockFieldLabel>Data de</StockFieldLabel>
           <input
@@ -231,41 +232,40 @@ export default function StockMovimentacoesReportPage() {
           <Loader2 className="animate-spin text-gray-400" size={32} />
         </div>
       ) : rows.length === 0 ? (
-        <div className="rounded-lg border border-gray-200 bg-white px-6 py-12 text-center dark:border-gray-800 dark:bg-[#111111]">
+        <div className="px-6 py-12 text-center">
           <p className="text-sm text-gray-500">Nenhuma movimentacao encontrada para os filtros selecionados.</p>
         </div>
       ) : (
-        <div className="overflow-x-auto rounded-lg border border-gray-200 bg-white dark:border-gray-800 dark:bg-[#111111]">
-          <table className="w-full min-w-[900px] text-sm">
-            <thead>
-              <tr className="border-b border-gray-200 bg-gray-50 dark:border-gray-800 dark:bg-[#0a0a0a]">
-                <th className="p-3 text-left font-medium text-gray-500">Data</th>
-                <th className="p-3 text-left font-medium text-gray-500">Tipo</th>
-                <th className="p-3 text-left font-medium text-gray-500">Produto / Item</th>
-                <th className="p-3 text-left font-medium text-gray-500">Origem</th>
-                <th className="p-3 text-left font-medium text-gray-500">Destino</th>
-                <th className="p-3 text-left font-medium text-gray-500">Responsavel</th>
+        <table className="provix-table min-w-[900px]">
+          <thead>
+            <tr>
+              <th>Data</th>
+              <th>Tipo</th>
+              <th>Produto / Item</th>
+              <th>Origem</th>
+              <th>Destino</th>
+              <th>Responsavel</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row) => (
+              <tr key={row.id}>
+                <td className="whitespace-nowrap text-gray-500">
+                  {fmtDateTime(row.occurred_at)}
+                </td>
+                <td>
+                  {STOCK_MOVEMENT_TYPE_LABELS[row.movement_type] || row.movement_type}
+                </td>
+                <td>{movementItemLabel(row)}</td>
+                <td className="text-gray-500">{movementOrigin(row)}</td>
+                <td className="text-gray-500">{movementDestination(row)}</td>
+                <td className="text-gray-500">{row.performed_by_name || '—'}</td>
               </tr>
-            </thead>
-            <tbody>
-              {rows.map((row) => (
-                <tr key={row.id} className="border-b border-gray-100 dark:border-gray-800">
-                  <td className="p-3 whitespace-nowrap text-gray-500">
-                    {fmtDateTime(row.occurred_at)}
-                  </td>
-                  <td className="p-3">
-                    {STOCK_MOVEMENT_TYPE_LABELS[row.movement_type] || row.movement_type}
-                  </td>
-                  <td className="p-3">{movementItemLabel(row)}</td>
-                  <td className="p-3 text-gray-500">{movementOrigin(row)}</td>
-                  <td className="p-3 text-gray-500">{movementDestination(row)}</td>
-                  <td className="p-3 text-gray-500">{row.performed_by_name || '—'}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+            ))}
+          </tbody>
+        </table>
       )}
+      </div>
 
       {totalPages > 1 && (
         <div className="mt-4 flex items-center justify-between">

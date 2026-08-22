@@ -90,44 +90,44 @@ export default function StockProdutosPage() {
         )}
       </div>
 
-      <form onSubmit={handleSearch} className="mb-4 flex flex-wrap gap-3">
-        <input
-          value={filters.nome}
-          onChange={(e) => setFilters({ ...filters, nome: e.target.value })}
-          placeholder="Buscar por nome"
-          className={`${stockInputClass} max-w-xs`}
-        />
-        <input
-          value={filters.categoria}
-          onChange={(e) => setFilters({ ...filters, categoria: e.target.value })}
-          placeholder="Categoria"
-          className={`${stockInputClass} max-w-[180px]`}
-        />
-        <select
-          value={filters.ativo}
-          onChange={(e) => setFilters({ ...filters, ativo: e.target.value })}
-          className={`${stockSelectClass} max-w-[160px]`}
-        >
-          <option value="">Todos os status</option>
-          <option value="ativo">Ativos</option>
-          <option value="inativo">Inativos</option>
-        </select>
-        <button type="submit" className={stockBtnPrimary}>
-          Filtrar
-        </button>
-      </form>
+      <div className="provix-table-wrap">
+        <form onSubmit={handleSearch} className="flex flex-wrap gap-3 p-4">
+          <input
+            value={filters.nome}
+            onChange={(e) => setFilters({ ...filters, nome: e.target.value })}
+            placeholder="Buscar por nome"
+            className={`${stockInputClass} max-w-xs`}
+          />
+          <input
+            value={filters.categoria}
+            onChange={(e) => setFilters({ ...filters, categoria: e.target.value })}
+            placeholder="Categoria"
+            className={`${stockInputClass} max-w-[180px]`}
+          />
+          <select
+            value={filters.ativo}
+            onChange={(e) => setFilters({ ...filters, ativo: e.target.value })}
+            className={`${stockSelectClass} max-w-[160px]`}
+          >
+            <option value="">Todos os status</option>
+            <option value="ativo">Ativos</option>
+            <option value="inativo">Inativos</option>
+          </select>
+          <button type="submit" className={stockBtnPrimary}>
+            Filtrar
+          </button>
+        </form>
 
-      <div className="overflow-hidden rounded-xl border border-gray-200 bg-white dark:border-gray-800 dark:bg-[#111111]">
-        <table className="w-full text-sm">
+        <table className="provix-table">
           <thead>
-            <tr className="border-b border-gray-200 bg-gray-50 dark:border-gray-800 dark:bg-[#0a0a0a]">
-              <th className="p-3 text-left font-medium text-gray-500">Nome</th>
-              <th className="p-3 text-left font-medium text-gray-500">Categoria</th>
-              <th className="p-3 text-left font-medium text-gray-500">Fabricante</th>
-              <th className="p-3 text-left font-medium text-gray-500">Controle</th>
-              <th className="p-3 text-left font-medium text-gray-500">Estoque min.</th>
-              <th className="p-3 text-left font-medium text-gray-500">Status</th>
-              <th className="p-3 text-left font-medium text-gray-500">Acoes</th>
+            <tr>
+              <th>Nome</th>
+              <th>Categoria</th>
+              <th>Fabricante</th>
+              <th>Controle</th>
+              <th>Estoque min.</th>
+              <th>Status</th>
+              <th>Acoes</th>
             </tr>
           </thead>
           <tbody>
@@ -148,14 +148,11 @@ export default function StockProdutosPage() {
               products.map((product) => {
                 const tracked = product.tracks_serial === true || product.tracks_serial === 1;
                 return (
-                  <tr
-                    key={product.id}
-                    className="border-b border-gray-100 last:border-0 dark:border-gray-800"
-                  >
-                    <td className="p-3 font-medium">{product.name}</td>
-                    <td className="p-3 text-gray-500">{product.category || '-'}</td>
-                    <td className="p-3 text-gray-500">{product.manufacturer || '-'}</td>
-                    <td className="p-3">
+                  <tr key={product.id}>
+                    <td className="font-medium">{product.name}</td>
+                    <td className="text-gray-500">{product.category || '-'}</td>
+                    <td className="text-gray-500">{product.manufacturer || '-'}</td>
+                    <td>
                       <span
                         className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-medium ${
                           tracked
@@ -166,13 +163,13 @@ export default function StockProdutosPage() {
                         {tracked ? 'Rastreado' : 'Por quantidade'}
                       </span>
                     </td>
-                    <td className="p-3 text-gray-500">
+                    <td className="text-gray-500">
                       {product.min_stock_alert ?? '-'}
                     </td>
-                    <td className="p-3">
+                    <td>
                       <StockStatusBadge active={isActiveFlag(product.is_active)} />
                     </td>
-                    <td className="p-3">
+                    <td>
                       <div className="flex gap-3">
                         {canEdit && (
                         <button

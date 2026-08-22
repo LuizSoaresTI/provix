@@ -131,15 +131,15 @@ export default function StockLocaisPage() {
         )}
       </div>
 
-      <div className="overflow-hidden rounded-xl border border-gray-200 bg-white dark:border-gray-800 dark:bg-[#111111]">
-        <table className="w-full text-sm">
+      <div className="provix-table-wrap">
+        <table className="provix-table">
           <thead>
-            <tr className="border-b border-gray-200 bg-gray-50 dark:border-gray-800 dark:bg-[#0a0a0a]">
-              <th className="p-3 text-left font-medium text-gray-500">Nome</th>
-              <th className="p-3 text-left font-medium text-gray-500">Tipo</th>
-              <th className="p-3 text-left font-medium text-gray-500">Cidade</th>
-              <th className="p-3 text-left font-medium text-gray-500">Status</th>
-              <th className="p-3 text-left font-medium text-gray-500">Acoes</th>
+            <tr>
+              <th>Nome</th>
+              <th>Tipo</th>
+              <th>Cidade</th>
+              <th>Status</th>
+              <th>Acoes</th>
             </tr>
           </thead>
           <tbody>
@@ -158,19 +158,16 @@ export default function StockLocaisPage() {
               </tr>
             ) : (
               locations.map((item) => (
-                <tr
-                  key={item.id}
-                  className="border-b border-gray-100 last:border-0 dark:border-gray-800"
-                >
-                  <td className="p-3 font-medium">{item.name}</td>
-                  <td className="p-3 text-gray-600 dark:text-gray-400">
+                <tr key={item.id}>
+                  <td className="font-medium">{item.name}</td>
+                  <td className="text-gray-600 dark:text-gray-400">
                     {LOCATION_TYPE_LABELS[item.type] || item.type}
                   </td>
-                  <td className="p-3 text-gray-500">{item.city || '-'}</td>
-                  <td className="p-3">
+                  <td className="text-gray-500">{item.city || '-'}</td>
+                  <td>
                     <StockStatusBadge active={isActiveFlag(item.is_active)} />
                   </td>
-                  <td className="p-3">
+                  <td>
                     <div className="flex gap-3">
                       {canEdit && (
                       <button
