@@ -5,6 +5,28 @@ import { Check, FileText, X } from 'lucide-react';
 
 const CHANGELOG = [
   {
+    version: '1.2.0',
+    date: '12/08/2026',
+    features: [
+      'OLT 2Flex — autofind, provisionamento, remocao e consulta de sinal via Telnet',
+      'OLT multi-vendor — Parks e ZTE via Telnet (contexto de provisionamento e remocao idempotente)',
+      'Alertas de sinal optico — Sinal Alto, Sinal Alterado e Retorno alterado (todas as OLTs)',
+      'VPN por NAS — WireGuard/OpenVPN com scripts de provisionamento Mikrotik',
+      'PPPoE IPv6 — prefix/PD em sessoes, logs de autenticacao e extrato de trafego',
+      'Estoque e comodato — vinculo contrato, geolocalizacao e pendentes de recolhimento',
+      'Portadores multi-conta — webhooks por conta, upload de certificado e gestao Sicoob',
+      'Anatel DICI — classificacao no contrato, pendencias e geracao de CSV',
+      'Dashboard por NAS — online, offline, suspensos e cancelados',
+      'Financeiro — baixa com forma de pagamento, desfazer cancelamento e boleto avulso',
+      'Promessa de pagamento libera contrato suspenso automaticamente',
+      'Contrato — opcao Nao cobrar / Nao suspender (cortesia, funcionarios, parcerias)',
+      'NAS — editar e excluir com protecao de contratos ativos',
+      'Modal Alterar Contrato e busca global aprimorada (ID, contrato e endereco)',
+      'Central do Cliente — boleto+PIX hibrido, sem faturas canceladas e sem senha PPPoE',
+      'Deploy com healthcheck e build frontend atomico',
+    ],
+  },
+  {
     version: '1.1.0',
     date: '16/06/2026',
     features: [
@@ -98,8 +120,8 @@ export function ChangelogButton() {
             </div>
 
             <div className="overflow-y-auto p-5">
-              {CHANGELOG.map((entry) => (
-                <div key={entry.version}>
+              {CHANGELOG.map((entry, index) => (
+                <div key={entry.version} className={index < CHANGELOG.length - 1 ? 'mb-6' : undefined}>
                   <div className="mb-3.5 flex items-center justify-between">
                     <div className="flex items-center gap-2.5">
                       <span className="rounded-full bg-[#DC2626] px-2.5 py-0.5 text-xs font-medium text-white">

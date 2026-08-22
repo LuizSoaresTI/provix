@@ -207,9 +207,20 @@ Ao criar uma **promessa de pagamento**, o contrato suspenso e liberado no PPPoE.
 
 ### 5.8 Gerar fatura avulsa
 
-Em **Financeiro → Gerar**, busque o contrato e, se necessario, informe valor/vencimento manual (boleto avulso/retroativo).
+Em **Financeiro → Gerar**, busque o contrato e, se necessario, informe valor/vencimento manual (boleto avulso/retroativo). Contratos marcados como **Nao cobrar / Nao suspender** nao entram no lote e recusam geracao individual com mensagem clara.
 
-### 5.9 Multa e juros em faturas vencidas
+### 5.9 Nao cobrar / Nao suspender (por contrato)
+
+Inspirado na tag "Nao Suspende" do SGP. Marque no modal **Alterar Contrato**:
+
+- Bloqueia geracao automatica de boleto na ativacao
+- Exclui o contrato do lote mensal de faturas
+- Recusa geracao manual/avulsa de fatura
+- Impede suspensao automatica por inadimplencia (cron 09h e rebloqueio apos promessa)
+
+Use para cortesia, funcionarios ou parcerias. Suspensao **manual** pelo operador continua permitida.
+
+### 5.10 Multa e juros em faturas vencidas
 
 O Provix aplica **multa** e **juros diarios** automaticamente em titulos vencidos, conforme os parametros configurados em **Configuracoes → Contas Portadoras**.
 

@@ -57,4 +57,8 @@ export class UpdateContractDto {
   @Transform(({ value }) => (value === undefined || value === null || value === '' ? undefined : parseFormBoolean(value)))
   @IsBoolean()
   installAddressSameAsClient?: boolean;
+  @IsOptional()
+  @Transform(({ value }) => (value === undefined || value === null || value === '' ? undefined : parseFormBoolean(value)))
+  @IsBoolean()
+  skipAutoBilling?: boolean;
 }

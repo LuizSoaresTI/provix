@@ -38,6 +38,7 @@ type ContractLike = {
   install_address_lat?: string | number | null;
   install_address_lng?: string | number | null;
   installation_address?: string | null;
+  skip_auto_billing?: number | boolean | null;
 };
 
 type Props = {
@@ -96,6 +97,7 @@ export default function EditContractModal({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [installAddress, setInstallAddress] = useState<InstallAddressForm>(emptyInstallAddressForm);
+  const [skipAutoBilling, setSkipAutoBilling] = useState(false);
   const wasOpen = useRef(false);
 
   useEffect(() => {
@@ -117,6 +119,7 @@ export default function EditContractModal({
       setPopId(contract.pop_id ? String(contract.pop_id) : '');
       setNasId(contract.nas_id ? String(contract.nas_id) : '');
       setInstallAddress(installAddressFormFromContract(contract as Record<string, unknown>));
+      setSkipAutoBilling(Number(contract.skip_auto_billing) === 1 || contract.skip_auto_billing === true);
     }
 
     let cancelled = false;
@@ -200,6 +203,7 @@ export default function EditContractModal({
       paymentType,
       dueDay: due,
       startDate,
+      skipAutoBilling,
       ...installAddressToUpdatePayload(installAddress),
     };
 
@@ -334,6 +338,25 @@ export default function EditContractModal({
             </div>
           </div>
         )}
+
+        <div className="mt-4 rounded-lg border border-gray-200 p-4 dark:border-gray-700">
+          <label className="flex items-start gap-3 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={skipAutoBilling}
+              onChange={(e) => setSkipAutoBilling(e.target.checked)}
+              className="mt-1 h-4 w-4 rounded border-gray-300 text-[#DC2626] focus:ring-[#DC2626]"
+            />
+            <span>
+              <span className="block text-sm font-medium text-gray-900 dark:text-gray-100">
+                Nao cobrar / Nao suspender este contrato
+              </span>
+              <span className="mt-0.5 block text-xs text-gray-500 dark:text-gray-400">
+                Bloqueia geracao de fatura (automatica ou manual) e suspensao automatica por atraso. Use para contratos de cortesia, funcionarios ou parcerias.
+              </span>
+            </span>
+          </label>
+        </div>
 
         <div className="mt-4">
           <ContractInstallAddressSection

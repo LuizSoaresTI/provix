@@ -176,6 +176,11 @@ export class InvoicesService {
     const schema = `provix_isp_${providerSlug}`;
     const [contract] = await this.dataSource.query(`SELECT * FROM \`${schema}\`.\`contracts\` WHERE id = ? AND status != 'cancelled'`, [dto.contractId]);
     if (!contract) throw new NotFoundException('Contrato não encontrado ou cancelado');
+    if (contract.skip_auto_billing) {
+      throw new BadRequestException(
+        'Este contrato esta marcado como Nao cobrar / Nao suspender. Nao e possivel gerar fatura.',
+      );
+    }
 
     const manualAmount = dto.amount !== undefined && dto.amount !== null;
     const manualDueDate = dto.dueDate !== undefined && dto.dueDate !== null && dto.dueDate !== '';
@@ -260,7 +265,9 @@ export class InvoicesService {
 
   async generateBatch(providerSlug: string, dto: GenerateBatchDto, logContext?: LogContext) {
     const schema = `provix_isp_${providerSlug}`;
-    const contracts = await this.dataSource.query(`SELECT * FROM \`${schema}\`.\`contracts\` WHERE status = 'active'`);
+    const contracts = await this.dataSource.query(
+      `SELECT * FROM \`${schema}\`.\`contracts\` WHERE status = 'active' AND (skip_auto_billing = 0 OR skip_auto_billing IS NULL)`,
+    );
     let generated = 0, skipped = 0, errors = 0;
     for (const contract of contracts) {
       try {

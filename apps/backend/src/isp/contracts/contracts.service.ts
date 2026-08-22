@@ -559,7 +559,7 @@ export class ContractsService {
 
     try {
       const result = await this.dataSource.query(
-        `INSERT INTO \`${schema}\`.\`contracts\` (type, client_id, service_plan_id, pop_id, nas_id, pppoe_username, pppoe_password, mac_address, price, portador, gateway, payment_account_id, payment_method, payment_type, due_day, start_date, end_date, installation_address, install_address_street, install_address_number, install_address_complement, install_address_neighborhood, install_address_city, install_address_state, install_address_ibge_code, install_address_zone, install_address_zip, install_address_lat, install_address_lng, install_address_same_as_client, billing_address, notes, access_medium, access_technology, status, status_changed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'inactive', NOW())`,
+        `INSERT INTO \`${schema}\`.\`contracts\` (type, client_id, service_plan_id, pop_id, nas_id, pppoe_username, pppoe_password, mac_address, price, portador, gateway, payment_account_id, payment_method, payment_type, due_day, start_date, end_date, installation_address, install_address_street, install_address_number, install_address_complement, install_address_neighborhood, install_address_city, install_address_state, install_address_ibge_code, install_address_zone, install_address_zip, install_address_lat, install_address_lng, install_address_same_as_client, billing_address, notes, access_medium, access_technology, skip_auto_billing, status, status_changed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'inactive', NOW())`,
         [
           dto.type,
           dto.clientId,
@@ -584,6 +584,7 @@ export class ContractsService {
           dto.notes || null,
           dto.accessMedium || null,
           dto.accessTechnology || null,
+          dto.skipAutoBilling ? 1 : 0,
         ]
       );
       id = result.insertId;
@@ -736,6 +737,10 @@ export class ContractsService {
     }
     if (dto.accessMedium !== undefined) { fields.push('access_medium = ?'); values.push(dto.accessMedium || null); }
     if (dto.accessTechnology !== undefined) { fields.push('access_technology = ?'); values.push(dto.accessTechnology || null); }
+    if (dto.skipAutoBilling !== undefined) {
+      fields.push('skip_auto_billing = ?');
+      values.push(dto.skipAutoBilling ? 1 : 0);
+    }
     this.applyInstallAddressUpdate(dto, fields, values);
     if (fields.length > 0) { values.push(id); await this.dataSource.query(`UPDATE \`${schema}\`.\`contracts\` SET ${fields.join(', ')} WHERE id = ?`, values); }
 
@@ -1053,7 +1058,7 @@ export class ContractsService {
     const [contract] = await this.dataSource.query(
       `
       SELECT ct.id, ct.client_id, ct.due_day, ct.gateway, ct.payment_account_id,
-             sp.price AS amount, sp.name AS plan_name
+             ct.skip_auto_billing, sp.price AS amount, sp.name AS plan_name
       FROM \`${schema}\`.contracts ct
       JOIN \`${schema}\`.service_plans sp ON sp.id = ct.service_plan_id
       WHERE ct.id = ?
@@ -1062,6 +1067,13 @@ export class ContractsService {
     );
 
     if (!contract) return;
+
+    if (contract.skip_auto_billing) {
+      this.logger.log(
+        `Contrato ${contract.id}: skip_auto_billing ativo, pulando geracao automatica de boleto`,
+      );
+      return;
+    }
 
     let resolved;
     try {

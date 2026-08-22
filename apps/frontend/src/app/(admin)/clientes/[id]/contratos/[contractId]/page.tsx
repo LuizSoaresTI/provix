@@ -271,6 +271,14 @@ export default function ContractDetailPage() {
         badge={
           <div className="flex flex-wrap items-center gap-2">
             <StatusBadge status={contract.status} />
+            {(Number(contract.skip_auto_billing) === 1 || contract.skip_auto_billing === true) && (
+              <span
+                className="inline-flex items-center rounded-full border border-slate-300 bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-700 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200"
+                title="Nao gera fatura e nao suspende automaticamente"
+              >
+                Nao cobra / Nao suspende
+              </span>
+            )}
             {activePromise && (
               <PaymentPromiseBadge promisedDate={activePromise.promised_date} />
             )}

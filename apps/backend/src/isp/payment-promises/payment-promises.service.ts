@@ -431,10 +431,16 @@ export class PaymentPromisesService {
       return { reblocked: false };
     }
     const [contract] = await this.dataSource.query(
-      `SELECT id, status, pppoe_username FROM \`${schema}\`.contracts WHERE id = ? LIMIT 1`,
+      `SELECT id, status, pppoe_username, skip_auto_billing FROM \`${schema}\`.contracts WHERE id = ? LIMIT 1`,
       [contractId],
     );
     if (!contract || contract.status !== 'active' || !contract.pppoe_username) {
+      return { reblocked: false };
+    }
+    if (contract.skip_auto_billing) {
+      this.logger.log(
+        `${providerSlug}: contrato ${contractId} skip_auto_billing ativo — rebloqueio ignorado`,
+      );
       return { reblocked: false };
     }
 

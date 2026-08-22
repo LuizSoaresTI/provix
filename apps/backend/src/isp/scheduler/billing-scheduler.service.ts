@@ -118,6 +118,7 @@ export class BillingSchedulerService {
         AND i.status IN ('pending', 'overdue')
         AND i.due_date < DATE_SUB(CURDATE(), INTERVAL ? DAY)
         AND ct.pppoe_username IS NOT NULL
+        AND (ct.skip_auto_billing = 0 OR ct.skip_auto_billing IS NULL)
       GROUP BY ct.id, ct.client_id
     `,
       [toleranceDays],

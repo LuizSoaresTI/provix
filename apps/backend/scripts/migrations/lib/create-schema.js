@@ -193,6 +193,7 @@ async function createSchema(conn, slug) {
       \`installation_fee\` DECIMAL(10,2) NOT NULL DEFAULT 0.00,
       \`acquisition_mode\` ENUM('comodato','proprio','aluguel') NOT NULL DEFAULT 'comodato',
       \`billing_address\` VARCHAR(500) NULL,
+      \`skip_auto_billing\` TINYINT(1) NOT NULL DEFAULT 0 COMMENT 'Se 1, nao gera fatura (automatica ou manual) nem suspende automaticamente este contrato',
       \`mikrotik_synced\` TINYINT(1) NOT NULL DEFAULT 0,
       \`mikrotik_sync_error\` TEXT NULL,
       \`notes\` TEXT NULL,

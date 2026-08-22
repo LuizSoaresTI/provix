@@ -53,6 +53,10 @@ export class CreateContractDto {
   @IsOptional() @IsObject() comodato?: { equipmentType: string; brand?: string; model?: string; serialNumber?: string; macAddress?: string; deliveredAt?: string; };
   @IsOptional() @IsString() notes?: string;
   @IsOptional() @IsBoolean() generateInstallationOccurrence?: boolean;
+  @IsOptional()
+  @Transform(({ value }) => (value === undefined || value === null || value === '' ? undefined : parseFormBoolean(value)))
+  @IsBoolean()
+  skipAutoBilling?: boolean;
   @IsOptional() @Transform(emptyToUndefined) @IsString() accessMedium?: string;
   @IsOptional() @Transform(emptyToUndefined) @IsString() accessTechnology?: string;
 }

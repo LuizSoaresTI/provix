@@ -162,6 +162,9 @@ export class Contract {
   @Column({ name: 'billing_address', type: 'varchar', length: 500, nullable: true })
   billing_address: string | null;
 
+  @Column({ name: 'skip_auto_billing', type: 'boolean', default: false })
+  skip_auto_billing: boolean;
+
   @Column({ name: 'mikrotik_synced', type: 'boolean', default: false })
   mikrotik_synced: boolean;
 
