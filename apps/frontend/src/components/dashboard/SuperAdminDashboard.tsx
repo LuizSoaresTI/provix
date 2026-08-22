@@ -27,16 +27,16 @@ export default function SuperAdminDashboard() {
         <MetricCard title="Suspensos" value={stats.suspended} icon={<XCircle size={18} />} color="red" />
       </div>
 
-      <div className="bg-white dark:bg-[#111111] border border-gray-200 dark:border-gray-800 rounded-xl overflow-hidden">
+      <div className="provix-table-wrap">
         <div className="p-4 border-b border-gray-200 dark:border-gray-800">
           <h3 className="font-semibold text-gray-900 dark:text-gray-100">Provedores Recentes</h3>
         </div>
-        <table className="w-full text-sm">
+        <table className="provix-table">
           <thead>
-            <tr className="border-b border-gray-200 dark:border-gray-800">
-              <th className="text-left p-3 font-medium text-gray-500 dark:text-gray-400">Nome</th>
-              <th className="text-left p-3 font-medium text-gray-500 dark:text-gray-400">Status</th>
-              <th className="text-left p-3 font-medium text-gray-500 dark:text-gray-400">Cadastro</th>
+            <tr>
+              <th>Nome</th>
+              <th>Status</th>
+              <th>Cadastro</th>
             </tr>
           </thead>
           <tbody>
@@ -44,10 +44,10 @@ export default function SuperAdminDashboard() {
               <tr><td colSpan={3} className="p-4 text-center text-gray-500">Nenhum provedor cadastrado</td></tr>
             ) : (
               providers.map((p: any) => (
-                <tr key={p.id} className="border-b border-gray-100 dark:border-gray-800 last:border-0">
-                  <td className="p-3 font-medium text-gray-900 dark:text-gray-100">{p.company_name}</td>
-                  <td className="p-3"><StatusBadge status={p.status} /></td>
-                  <td className="p-3 text-gray-500">{p.created_at ? new Date(p.created_at).toLocaleDateString('pt-BR') : '-'}</td>
+                <tr key={p.id}>
+                  <td className="font-medium text-gray-900 dark:text-gray-100">{p.company_name}</td>
+                  <td><StatusBadge status={p.status} /></td>
+                  <td className="text-gray-500">{p.created_at ? new Date(p.created_at).toLocaleDateString('pt-BR') : '-'}</td>
                 </tr>
               ))
             )}
