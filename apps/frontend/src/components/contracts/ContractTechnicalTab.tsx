@@ -235,8 +235,9 @@ export default function ContractTechnicalTab({
     try {
       await syncPppoeLogs(contractId);
       await loadHistory(historyLimit);
+      toast.success('Logs sincronizados');
     } catch (e: any) {
-      alert(e.response?.data?.message || 'Erro ao sincronizar logs');
+      toast.error(e.response?.data?.message || 'Erro ao sincronizar logs');
     } finally {
       setSyncing(false);
     }
