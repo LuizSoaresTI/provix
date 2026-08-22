@@ -66,16 +66,16 @@ export default function ClientHistoryTab({ clientId }: { clientId: string }) {
         </div>
       ) : (
         <>
-          <div className="bg-white dark:bg-[#111111] border border-gray-200 dark:border-gray-800 rounded-xl overflow-x-auto">
-            <table className="w-full text-sm min-w-[900px]">
+          <div className="provix-table-wrap overflow-x-auto">
+            <table className="provix-table min-w-[900px]">
               <thead>
-                <tr className="border-b border-gray-200 dark:border-gray-800">
-                  <th className="text-left p-3 text-gray-500 font-medium">Aplicacao</th>
-                  <th className="text-left p-3 text-gray-500 font-medium">Usuario</th>
-                  <th className="text-left p-3 text-gray-500 font-medium">Objeto Relacionado</th>
-                  <th className="text-left p-3 text-gray-500 font-medium">Historico</th>
-                  <th className="text-left p-3 text-gray-500 font-medium">Data/Hora</th>
-                  <th className="text-left p-3 text-gray-500 font-medium">IP</th>
+                <tr>
+                  <th>Aplicacao</th>
+                  <th>Usuario</th>
+                  <th>Objeto Relacionado</th>
+                  <th>Historico</th>
+                  <th>Data/Hora</th>
+                  <th>IP</th>
                 </tr>
               </thead>
               <tbody>
@@ -87,22 +87,19 @@ export default function ClientHistoryTab({ clientId }: { clientId: string }) {
                   </tr>
                 ) : (
                   filtered.map((log) => (
-                    <tr
-                      key={log.id}
-                      className="border-b border-gray-100 dark:border-gray-800 last:border-0"
-                    >
-                      <td className="p-3">{log.application || 'provix'}</td>
-                      <td className="p-3">{log.usuario || 'Sistema'}</td>
-                      <td className="p-3">
+                    <tr key={log.id}>
+                      <td>{log.application || 'provix'}</td>
+                      <td>{log.usuario || 'Sistema'}</td>
+                      <td>
                         {log.objeto_relacionado ? (
                           <span className="text-[#DC2626]">{log.objeto_relacionado}</span>
                         ) : (
                           '—'
                         )}
                       </td>
-                      <td className="p-3 max-w-md">{log.historico}</td>
-                      <td className="p-3 whitespace-nowrap">{formatDate(log.data_hora)}</td>
-                      <td className="p-3">{log.ip || '—'}</td>
+                      <td className="max-w-md">{log.historico}</td>
+                      <td className="whitespace-nowrap">{formatDate(log.data_hora)}</td>
+                      <td>{log.ip || '—'}</td>
                     </tr>
                   ))
                 )}

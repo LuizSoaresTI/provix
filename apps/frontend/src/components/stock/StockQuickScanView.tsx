@@ -84,7 +84,7 @@ export default function StockQuickScanView() {
 
       <form
         onSubmit={handleScan}
-        className="rounded-xl border border-gray-200 bg-white p-4 dark:border-gray-800 dark:bg-[#111111]"
+        className="provix-card"
       >
         <StockFieldLabel>Codigo ou URL do item</StockFieldLabel>
         <div className="flex flex-col gap-2 sm:flex-row">

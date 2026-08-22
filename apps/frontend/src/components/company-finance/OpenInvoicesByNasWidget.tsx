@@ -29,7 +29,7 @@ export function OpenInvoicesByNasWidget() {
   const clientCount = (row: NasSummary) => row.open_clients_count ?? row.clients_count ?? 0;
 
   return (
-    <div className="mt-6 rounded-lg border border-gray-200 bg-white p-5 dark:border-gray-800 dark:bg-[#111111]">
+    <div className="mt-6 provix-card">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-lg font-semibold">Faturas em Aberto por NAS</h2>
         <Link

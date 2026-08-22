@@ -225,7 +225,7 @@ export default function AuthorizedOnusSection({ initialFilterOlt = '' }: Props) 
         </select>
       </div>
 
-      <div className="bg-white dark:bg-[#111111] border border-gray-200 dark:border-gray-800 rounded-xl overflow-hidden">
+      <div className="provix-table-wrap overflow-x-auto">
         {loading ? (
           <div className="flex justify-center py-12">
             <Loader2 className="animate-spin text-gray-400" />
@@ -233,34 +233,30 @@ export default function AuthorizedOnusSection({ initialFilterOlt = '' }: Props) 
         ) : onus.length === 0 ? (
           <p className="text-center text-gray-500 py-12">Nenhuma ONU autorizada registrada</p>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+            <table className="provix-table">
               <thead>
-                <tr className="border-b border-gray-200 dark:border-gray-800 text-left text-gray-500">
-                  <th className="p-3">SN ONU</th>
-                  <th className="p-3">OLT</th>
-                  <th className="p-3">VLAN</th>
-                  <th className="p-3">Slot/Port</th>
-                  <th className="p-3">Cliente</th>
-                  <th className="p-3">Provisionado em</th>
-                  <th className="p-3 text-right">Acoes</th>
+                <tr>
+                  <th>SN ONU</th>
+                  <th>OLT</th>
+                  <th>VLAN</th>
+                  <th>Slot/Port</th>
+                  <th>Cliente</th>
+                  <th>Provisionado em</th>
+                  <th className="text-right">Acoes</th>
                 </tr>
               </thead>
               <tbody>
                 {onus.map((row) => (
-                  <tr
-                    key={row.id}
-                    className="border-b border-gray-100 dark:border-gray-800 last:border-0"
-                  >
-                    <td className="p-3 font-mono text-xs">{row.sn_onu}</td>
-                    <td className="p-3">{row.olt_name}</td>
-                    <td className="p-3">{row.vlan ?? '-'}</td>
-                    <td className="p-3">
+                  <tr key={row.id}>
+                    <td className="font-mono text-xs">{row.sn_onu}</td>
+                    <td>{row.olt_name}</td>
+                    <td>{row.vlan ?? '-'}</td>
+                    <td>
                       {row.slot ?? 0}/{row.port ?? '-'}
                     </td>
-                    <td className="p-3">{row.client_name || '-'}</td>
-                    <td className="p-3">{formatDateTime(row.provisioned_at)}</td>
-                    <td className="p-3 text-right space-x-1 whitespace-nowrap">
+                    <td>{row.client_name || '-'}</td>
+                    <td>{formatDateTime(row.provisioned_at)}</td>
+                    <td className="text-right space-x-1 whitespace-nowrap">
                       <button type="button" style={btnAlterar} onClick={() => openEdit(row)}>
                         Alterar
                       </button>
@@ -275,7 +271,6 @@ export default function AuthorizedOnusSection({ initialFilterOlt = '' }: Props) 
                 ))}
               </tbody>
             </table>
-          </div>
         )}
       </div>
 

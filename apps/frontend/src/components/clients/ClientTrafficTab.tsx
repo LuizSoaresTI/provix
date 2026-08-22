@@ -210,7 +210,7 @@ export default function ClientTrafficTab({ clientId, clientName, contracts }: Pr
         </div>
       </div>
 
-      <div className="rounded-xl border border-gray-200 bg-white p-4 dark:border-gray-800 dark:bg-[#111111] print:border-0 print:p-0">
+      <div className="provix-card print:border-0 print:p-0">
         <h4 className="mb-3 text-sm font-semibold text-gray-700 dark:text-gray-200 print:hidden">
           Consulta
         </h4>
@@ -335,21 +335,21 @@ export default function ClientTrafficTab({ clientId, clientName, contracts }: Pr
             </div>
           )}
 
-          <div className="overflow-x-auto rounded-xl border border-gray-200 bg-white dark:border-gray-800 dark:bg-[#111111]">
-            <table className="w-full min-w-[1000px] text-center text-xs">
+          <div className="provix-table-wrap overflow-x-auto">
+            <table className="provix-table min-w-[1000px] text-center text-xs">
               <thead>
-                <tr className="border-b border-gray-200 dark:border-gray-800">
-                  <th className="p-2 font-medium text-gray-500">Data</th>
-                  <th className="p-2 font-medium text-gray-500">IP</th>
-                  <th className="p-2 font-medium text-gray-500">IPv6 Prefix</th>
-                  <th className="p-2 font-medium text-gray-500">IPv6 PD</th>
-                  <th className="p-2 font-medium text-gray-500">MAC</th>
-                  <th className="p-2 font-medium text-gray-500">Conectou</th>
-                  <th className="p-2 font-medium text-gray-500">Desconectou</th>
-                  <th className="p-2 font-medium text-gray-500">Tempo</th>
-                  <th className="p-2 font-medium text-gray-500">Download</th>
-                  <th className="p-2 font-medium text-gray-500">Upload</th>
-                  <th className="p-2 font-medium text-gray-500">Total</th>
+                <tr>
+                  <th>Data</th>
+                  <th>IP</th>
+                  <th>IPv6 Prefix</th>
+                  <th>IPv6 PD</th>
+                  <th>MAC</th>
+                  <th>Conectou</th>
+                  <th>Desconectou</th>
+                  <th>Tempo</th>
+                  <th>Download</th>
+                  <th>Upload</th>
+                  <th>Total</th>
                 </tr>
               </thead>
               <tbody>

@@ -259,11 +259,7 @@ export default function StockItemScanPanel({
   );
 
   return (
-    <div
-      className={`rounded-xl border border-gray-200 bg-white dark:border-gray-800 dark:bg-[#111111] ${
-        compact ? 'p-4' : 'p-6'
-      }`}
-    >
+    <div className="provix-card">
       <div className="mb-4 flex items-start gap-3">
         <div className="rounded-lg bg-[#DC2626]/10 p-2">
           <Package className="text-[#DC2626]" size={22} />

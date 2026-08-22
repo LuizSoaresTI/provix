@@ -161,15 +161,15 @@ export default function ClientDocumentsTab({
           <Loader2 className="animate-spin text-gray-400" size={24} />
         </div>
       ) : (
-        <div className="bg-white dark:bg-[#111111] border border-gray-200 dark:border-gray-800 rounded-xl overflow-hidden">
-          <table className="w-full text-sm">
+        <div className="provix-table-wrap">
+          <table className="provix-table">
             <thead>
-              <tr className="border-b border-gray-200 dark:border-gray-800">
-                <th className="text-left p-3 text-gray-500 font-medium">Nome</th>
-                <th className="text-left p-3 text-gray-500 font-medium">Contrato</th>
-                <th className="text-left p-3 text-gray-500 font-medium">Descricao</th>
-                <th className="text-left p-3 text-gray-500 font-medium">Data/Hora</th>
-                <th className="text-right p-3 text-gray-500 font-medium">Acoes</th>
+              <tr>
+                <th>Nome</th>
+                <th>Contrato</th>
+                <th>Descricao</th>
+                <th>Data/Hora</th>
+                <th className="text-right">Acoes</th>
               </tr>
             </thead>
             <tbody>

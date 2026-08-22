@@ -139,7 +139,7 @@ export default function ClientNotesTab({
           {notes.map((n) => (
             <div
               key={n.id}
-              className="bg-white dark:bg-[#111111] border border-gray-200 dark:border-gray-800 rounded-xl p-4 flex justify-between gap-4"
+              className="provix-card flex justify-between gap-4"
             >
               <div>
                 <p className="text-xs text-gray-500 mb-2">

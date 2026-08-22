@@ -76,7 +76,7 @@ export default function NasFixedIpPoolCard({ nasId, initialStart, initialEnd, on
   };
 
   return (
-    <div className="bg-white dark:bg-[#111111] border border-gray-200 dark:border-gray-800 rounded-xl p-5 mb-6">
+    <div className="provix-card mb-6">
       <h3 className="font-semibold text-base mb-4">Pool de IP Fixo</h3>
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm mb-4">
         <div>

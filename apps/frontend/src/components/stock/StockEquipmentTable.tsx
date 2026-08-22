@@ -182,7 +182,7 @@ export function StockEquipmentTable({
 
   if (rows.length === 0) {
     return (
-      <div className="rounded-lg border border-gray-200 bg-white px-6 py-10 text-center dark:border-gray-800 dark:bg-[#111111]">
+      <div className="provix-card py-10 text-center">
         <Package className="mx-auto mb-2 text-gray-400" size={32} />
         <p className="text-sm text-gray-500">{emptyMessage}</p>
       </div>

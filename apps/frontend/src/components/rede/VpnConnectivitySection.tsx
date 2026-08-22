@@ -258,7 +258,7 @@ export function VpnConnectivitySection({
       : null;
 
   return (
-    <div className="bg-white dark:bg-[#111111] border border-gray-200 dark:border-gray-800 rounded-xl p-5">
+    <div className="provix-card">
       <div className="flex items-start justify-between gap-4 mb-4">
         <div className="flex items-center gap-2">
           <Shield size={18} className="text-[#DC2626]" />

@@ -27,23 +27,20 @@ export default function StockInstallationHistoryPanel({
       <p className="mb-2 text-sm font-medium text-gray-600 dark:text-gray-300">
         Historico de instalacoes ({episodes.length})
       </p>
-      <div className="overflow-hidden rounded-lg border border-gray-200 dark:border-gray-800">
-        <table className="w-full text-sm">
+      <div className="provix-table-wrap">
+        <table className="provix-table">
           <thead>
-            <tr className="border-b border-gray-200 bg-gray-50 dark:border-gray-800 dark:bg-[#0a0a0a]">
-              <th className="p-2 text-left font-medium text-gray-500">Cliente / contrato</th>
-              <th className="p-2 text-left font-medium text-gray-500">Instalado em</th>
-              <th className="p-2 text-left font-medium text-gray-500">Removido em</th>
-              <th className="p-2 text-left font-medium text-gray-500">Localizacao</th>
+            <tr>
+              <th>Cliente / contrato</th>
+              <th>Instalado em</th>
+              <th>Removido em</th>
+              <th>Localizacao</th>
             </tr>
           </thead>
           <tbody>
             {episodes.map((ep) => (
-              <tr
-                key={ep.link_id}
-                className="border-b border-gray-100 last:border-0 dark:border-gray-800"
-              >
-                <td className="p-2">
+              <tr key={ep.link_id}>
+                <td>
                   <div className="font-medium">{ep.client_name}</div>
                   <div className="text-xs text-gray-500">
                     <Link
