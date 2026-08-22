@@ -242,6 +242,11 @@ export default function ClienteDetailPage() {
                       <td>
                         <div className="flex flex-wrap items-center gap-2">
                           <StatusBadge status={c.status} />
+                          {c.is_online ? (
+                            <StatusBadge status="online" />
+                          ) : (
+                            <StatusBadge status="inactive" labels={{ inactive: 'Offline' }} />
+                          )}
                           {isSkipAutoBilling(c) && (
                             <span
                               className="inline-flex items-center rounded-full border border-slate-300 bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-700 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200"
