@@ -494,6 +494,14 @@ export default function ContractDetailPage() {
                   </>
                 )}
               </div>
+              <div className="sm:col-span-2 lg:col-span-2 lg:justify-self-end">
+                <ContractGatewayFields
+                  contractId={contractId as string}
+                  gateway={contract.gateway}
+                  paymentAccountId={contract.payment_account_id}
+                  onSaved={load}
+                />
+              </div>
               <div>
                 <span className="provix-label block">Tipo de Pagamento</span>
                 <span className="provix-value">{(contract.payment_type || contract.payment_method) ? (PAYMENT_TYPE_LABELS[contract.payment_type || contract.payment_method] || contract.payment_type || contract.payment_method) : '—'}</span>
@@ -501,14 +509,6 @@ export default function ContractDetailPage() {
               <div>
                 <span className="provix-label block">Vencimento</span>
                 <span className="provix-value">Dia {contract.due_day}</span>
-              </div>
-              <div className="sm:col-span-2 lg:col-span-5">
-                <ContractGatewayFields
-                  contractId={contractId as string}
-                  gateway={contract.gateway}
-                  paymentAccountId={contract.payment_account_id}
-                  onSaved={load}
-                />
               </div>
             </div>
           </div>

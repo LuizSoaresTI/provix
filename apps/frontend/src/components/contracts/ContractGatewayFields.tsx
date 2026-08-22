@@ -55,16 +55,16 @@ export default function ContractGatewayFields({
   };
 
   return (
-    <div>
+    <div className="w-full max-w-[280px] lg:ml-auto">
       <span className="provix-label block">Portador de cobranca</span>
-      <div className="mt-1 flex flex-wrap items-start gap-2">
+      <div className="mt-1 flex items-start gap-2">
         {loading ? (
           <div className="flex items-center gap-2 text-sm text-gray-500">
             <Loader2 size={14} className="animate-spin" />
             Carregando...
           </div>
         ) : (
-          <div className="min-w-[220px] flex-1">
+          <div className="min-w-0 w-[200px] shrink-0">
             <PaymentAccountSelect
               value={value}
               onChange={setValue}
@@ -77,7 +77,7 @@ export default function ContractGatewayFields({
           type="button"
           onClick={handleSave}
           disabled={saving || loading || unchanged || showInactiveWarning}
-          className="rounded-lg border border-[#DC2626] px-3 py-2 text-xs font-medium text-[#DC2626] disabled:opacity-50"
+          className="shrink-0 rounded-lg border border-[#DC2626] px-3 py-2 text-xs font-medium text-[#DC2626] disabled:opacity-50"
         >
           {saving ? <Loader2 size={14} className="animate-spin" /> : 'Salvar'}
         </button>
