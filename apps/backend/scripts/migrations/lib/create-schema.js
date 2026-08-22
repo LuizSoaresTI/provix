@@ -656,6 +656,7 @@ async function createSchema(conn, slug) {
         ('fine_percentage', '2.00', 'number', 'Percentual de multa por atraso'),
         ('interest_daily', '0.033', 'number', 'Juros diario por atraso (%)'),
         ('invoice_days_before', '5', 'number', 'Dias antes do vencimento para gerar fatura'),
+        ('skip_weekend_blocking', '0', 'boolean', 'Se 1, nao suspende contratos em sabado/domingo'),
         ('support_email', '', 'string', 'E-mail de suporte ao cliente'),
         ('support_whatsapp', '', 'string', 'WhatsApp de suporte ao cliente')
     `);

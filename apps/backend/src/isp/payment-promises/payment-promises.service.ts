@@ -410,11 +410,26 @@ export class PaymentPromisesService {
     actionNote?: string,
     invoiceId?: number | string,
   ): Promise<{ reblocked: boolean; mikrotikWarning?: string }> {
-    if (await this.hasActivePromise(providerSlug, contractId)) {
+    const schema = this.schema(providerSlug);
+    const [skipSetting] = await this.dataSource.query(
+      `SELECT \`value\` FROM \`${schema}\`.\`isp_settings\`
+       WHERE \`key\` = 'skip_weekend_blocking' LIMIT 1`,
+    );
+    const skipWeekendBlocking =
+      skipSetting?.value === '1' || skipSetting?.value === 'true';
+    const today = new Date();
+    const dayOfWeek = today.getDay();
+    const isWeekend = dayOfWeek === 0 || dayOfWeek === 6;
+    if (isWeekend && skipWeekendBlocking) {
+      this.logger.log(
+        `${providerSlug}: rebloqueio automatico pulado (fim de semana, skip_weekend_blocking ativo)`,
+      );
       return { reblocked: false };
     }
 
-    const schema = this.schema(providerSlug);
+    if (await this.hasActivePromise(providerSlug, contractId)) {
+      return { reblocked: false };
+    }
     const [contract] = await this.dataSource.query(
       `SELECT id, status, pppoe_username FROM \`${schema}\`.contracts WHERE id = ? LIMIT 1`,
       [contractId],

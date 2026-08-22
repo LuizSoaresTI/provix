@@ -5,6 +5,9 @@ import { DataSource } from 'typeorm';
 import { GenerateInvoiceDto } from './dto/generate-invoice.dto';
 import { GenerateBatchDto } from './dto/generate-batch.dto';
 import { PayInvoiceDto } from './dto/pay-invoice.dto';
+import { SaveBillingSettingsDto } from './dto/save-billing-settings.dto';
+import { calculateLateCharges } from './invoice-late-charges.util';
+import { InvoiceChargesService } from './invoice-charges.service';
 import { ServicePlansService } from '../service-plans/service-plans.service';
 import { ActivityLogsService } from '../clients/activity-logs/activity-logs.service';
 import { ClientBillingService } from '../clients/client-billing.service';
@@ -26,6 +29,7 @@ export class InvoicesService {
     private clientBillingService: ClientBillingService,
     private paymentPromisesService: PaymentPromisesService,
     private moduleRef: ModuleRef,
+    private invoiceChargesService: InvoiceChargesService,
   ) {}
 
   private async getSettings(schema: string) {
@@ -33,6 +37,102 @@ export class InvoicesService {
     const settings: Record<string, string> = {};
     rows.forEach((r: any) => { settings[r.key] = r.value; });
     return settings;
+  }
+
+  async getBillingSettings(providerSlug: string) {
+    const settings = await this.getSettings(`provix_isp_${providerSlug}`);
+    return {
+      fine_percentage: +(settings.fine_percentage || '2'),
+      interest_daily: +(settings.interest_daily || '0.033'),
+      skip_weekend_blocking:
+        settings.skip_weekend_blocking === '1' ||
+        settings.skip_weekend_blocking === 'true',
+    };
+  }
+
+  async saveBillingSettings(providerSlug: string, dto: SaveBillingSettingsDto) {
+    const schema = `provix_isp_${providerSlug}`;
+    const fineStr = (+dto.fine_percentage).toFixed(2);
+    const interestStr = (+dto.interest_daily).toFixed(3);
+
+    const upsert = async (key: string, value: string, description: string) => {
+      await this.dataSource.query(
+        `INSERT INTO \`${schema}\`.\`isp_settings\` (\`key\`, \`value\`, \`type\`, \`description\`)
+         VALUES (?, ?, 'number', ?)
+         ON DUPLICATE KEY UPDATE \`value\` = VALUES(\`value\`), \`updated_at\` = NOW()`,
+        [key, value, description],
+      );
+    };
+
+    await upsert('fine_percentage', fineStr, 'Percentual de multa por atraso');
+    await upsert('interest_daily', interestStr, 'Juros diario por atraso (%)');
+
+    if (dto.skip_weekend_blocking !== undefined) {
+      await this.dataSource.query(
+        `INSERT INTO \`${schema}\`.\`isp_settings\` (\`key\`, \`value\`, \`type\`, \`description\`)
+         VALUES (?, ?, 'boolean', ?)
+         ON DUPLICATE KEY UPDATE \`value\` = VALUES(\`value\`), \`type\` = 'boolean', \`updated_at\` = NOW()`,
+        [
+          'skip_weekend_blocking',
+          dto.skip_weekend_blocking ? '1' : '0',
+          'Se 1, nao suspende contratos em sabado/domingo',
+        ],
+      );
+    }
+
+    const hasFine = await this.gatewayColumnExists(schema, 'fine_percent');
+    const hasDaily = await this.gatewayColumnExists(schema, 'daily_interest_percent');
+    if (hasFine || hasDaily) {
+      const updates: string[] = [];
+      const params: number[] = [];
+      if (hasFine) {
+        updates.push('fine_percent = ?');
+        params.push(+fineStr);
+      }
+      if (hasDaily) {
+        updates.push('daily_interest_percent = ?');
+        params.push(+interestStr);
+      }
+      await this.dataSource.query(
+        `UPDATE \`${schema}\`.\`gateway_configs\` SET ${updates.join(', ')}, updated_at = NOW()`,
+        params,
+      );
+    }
+
+    const hasLegacyFine = await this.gatewayColumnExists(schema, 'fine_percent', 'internal_billing_config');
+    const hasLegacyDaily = await this.gatewayColumnExists(schema, 'daily_interest_percent', 'internal_billing_config');
+    if (hasLegacyFine || hasLegacyDaily) {
+      const updates: string[] = [];
+      const params: number[] = [];
+      if (hasLegacyFine) {
+        updates.push('fine_percent = ?');
+        params.push(+fineStr);
+      }
+      if (hasLegacyDaily) {
+        updates.push('daily_interest_percent = ?');
+        params.push(+interestStr);
+      }
+      await this.dataSource.query(
+        `UPDATE \`${schema}\`.\`internal_billing_config\` SET ${updates.join(', ')}, updated_at = NOW()`,
+        params,
+      );
+    }
+
+    return this.getBillingSettings(providerSlug);
+  }
+
+  private async gatewayColumnExists(
+    schema: string,
+    column: string,
+    table = 'gateway_configs',
+  ): Promise<boolean> {
+    const rows = await this.dataSource.query(
+      `SELECT 1 FROM information_schema.COLUMNS
+       WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND COLUMN_NAME = ?
+       LIMIT 1`,
+      [schema, table, column],
+    );
+    return rows.length > 0;
   }
 
   async findAll(providerSlug: string, filters?: { status?: string; clientId?: string; referenceMonth?: string; page?: number; limit?: number }) {
@@ -118,11 +218,9 @@ export class InvoicesService {
     if (dueDateObj < today) {
       status = 'overdue';
       const settings = await this.getSettings(schema);
-      const finePerc = +(settings.fine_percentage || '2');
-      const interestDaily = +(settings.interest_daily || '0.033');
-      const daysLate = Math.floor((today.getTime() - dueDateObj.getTime()) / (1000 * 60 * 60 * 24));
-      fine = amount * (finePerc / 100);
-      interest = amount * (interestDaily / 100) * daysLate;
+      const charges = calculateLateCharges(amount, discount, dueDate, today, settings);
+      fine = charges.fine;
+      interest = charges.interest;
     }
 
     const total = amount - discount + fine + interest;
@@ -186,11 +284,9 @@ export class InvoicesService {
     let fine = 0, interest = 0;
     if (paidDate > dueDate) {
       const settings = await this.getSettings(schema);
-      const finePerc = +(settings.fine_percentage || '2');
-      const interestDaily = +(settings.interest_daily || '0.033');
-      const daysLate = Math.floor((paidDate.getTime() - dueDate.getTime()) / (1000 * 60 * 60 * 24));
-      fine = +inv.amount * (finePerc / 100);
-      interest = +inv.amount * (interestDaily / 100) * daysLate;
+      const charges = calculateLateCharges(+inv.amount, +inv.discount, inv.due_date, paidDate, settings);
+      fine = charges.fine;
+      interest = charges.interest;
     }
     const total = +inv.amount - +inv.discount + fine + interest;
     await this.dataSource.query(
@@ -255,21 +351,7 @@ export class InvoicesService {
   }
 
   async updateOverdueInvoices(providerSlug: string) {
-    const schema = `provix_isp_${providerSlug}`;
-    const today = new Date().toISOString().split('T')[0];
-    const settings = await this.getSettings(schema);
-    const finePerc = +(settings.fine_percentage || '2');
-    const interestDaily = +(settings.interest_daily || '0.033');
-    const pending = await this.dataSource.query(`SELECT * FROM \`${schema}\`.\`invoices\` WHERE status = 'pending' AND due_date < ?`, [today]);
-    for (const inv of pending) {
-      const dueDate = new Date(inv.due_date);
-      const daysLate = Math.floor((new Date().getTime() - dueDate.getTime()) / (1000 * 60 * 60 * 24));
-      const fine = +inv.amount * (finePerc / 100);
-      const interest = +inv.amount * (interestDaily / 100) * daysLate;
-      const total = +inv.amount - +inv.discount + fine + interest;
-      await this.dataSource.query(`UPDATE \`${schema}\`.\`invoices\` SET status = 'overdue', fine = ?, interest = ?, total = ? WHERE id = ?`, [+fine.toFixed(2), +interest.toFixed(2), +total.toFixed(2), inv.id]);
-    }
-    return { updated: pending.length };
+    return this.invoiceChargesService.refreshOverdueForProvider(providerSlug);
   }
 
   /**

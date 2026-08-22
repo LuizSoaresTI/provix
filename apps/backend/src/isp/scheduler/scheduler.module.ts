@@ -6,9 +6,10 @@ import { ClientsModule } from '../clients/clients.module';
 import { PaymentPromisesModule } from '../payment-promises/payment-promises.module';
 import { NfcomModule } from '../nfcom/nfcom.module';
 import { PppoeModule } from '../pppoe/pppoe.module';
+import { InvoiceChargesModule } from '../invoices/invoice-charges.module';
 
 @Module({
-  imports: [ContractsModule, ClientsModule, PaymentPromisesModule, NfcomModule, PppoeModule],
+  imports: [ContractsModule, ClientsModule, PaymentPromisesModule, NfcomModule, PppoeModule, InvoiceChargesModule],
   providers: [BillingSchedulerService, PppoeSessionsSchedulerService],
   exports: [BillingSchedulerService, PppoeSessionsSchedulerService],
 })

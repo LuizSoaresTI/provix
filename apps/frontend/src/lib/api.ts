@@ -28,6 +28,18 @@ export default api;
 export const globalSearch = (query: string) =>
   api.get(`/isp/search?q=${encodeURIComponent(query)}`);
 
+export type BillingSettings = {
+  fine_percentage: number;
+  interest_daily: number;
+  skip_weekend_blocking?: boolean;
+};
+
+export const getBillingSettings = () =>
+  api.get<BillingSettings>('/isp/invoices/billing-settings');
+
+export const saveBillingSettings = (data: BillingSettings) =>
+  api.post<BillingSettings>('/isp/invoices/billing-settings', data);
+
 export const getChangePlanPreview = (contractId: number | string, newPlanId: number) =>
   api.get(`/isp/contracts/${contractId}/change-plan/preview?new_plan_id=${newPlanId}`);
 

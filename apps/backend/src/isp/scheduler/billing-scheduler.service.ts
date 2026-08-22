@@ -6,6 +6,7 @@ import { ContractsService } from '../contracts/contracts.service';
 import { ActivityLogsService } from '../clients/activity-logs/activity-logs.service';
 import { PaymentPromisesService } from '../payment-promises/payment-promises.service';
 import { NfcomService } from '../nfcom/nfcom.service';
+import { InvoiceChargesService } from '../invoices/invoice-charges.service';
 
 @Injectable()
 export class BillingSchedulerService {
@@ -17,7 +18,14 @@ export class BillingSchedulerService {
     private activityLogsService: ActivityLogsService,
     private paymentPromisesService: PaymentPromisesService,
     private nfcomService: NfcomService,
+    private invoiceChargesService: InvoiceChargesService,
   ) {}
+
+  /** Atualiza multa e juros diarios em faturas vencidas (todos os provedores). */
+  @Cron('0 1 * * *')
+  async runDailyLateChargesUpdate() {
+    await this.invoiceChargesService.runDailyForAllProviders();
+  }
 
   @Cron('0 6 * * *')
   async emitirNfcomAutomatico() {
@@ -64,6 +72,22 @@ export class BillingSchedulerService {
 
   private async processProviderBlocking(slug: string) {
     const schema = `provix_isp_${slug}`;
+
+    const [skipSetting] = await this.dataSource.query(
+      `SELECT \`value\` FROM \`${schema}\`.\`isp_settings\`
+       WHERE \`key\` = 'skip_weekend_blocking' LIMIT 1`,
+    );
+    const skipWeekendBlocking =
+      skipSetting?.value === '1' || skipSetting?.value === 'true';
+    const today = new Date();
+    const dayOfWeek = today.getDay();
+    const isWeekend = dayOfWeek === 0 || dayOfWeek === 6;
+    if (isWeekend && skipWeekendBlocking) {
+      this.logger.log(
+        `${slug}: bloqueio automatico pulado (fim de semana, skip_weekend_blocking ativo)`,
+      );
+      return;
+    }
 
     try {
       const expired = await this.paymentPromisesService.expireOverdue(slug);

@@ -12,9 +12,10 @@ import { ClientBillingController } from './client-billing.controller';
 import { SearchController } from './search.controller';
 import { GatewaysModule } from '../gateways/gateways.module';
 import { IspCompanyModule } from '../company/isp-company.module';
+import { InvoiceChargesModule } from '../invoices/invoice-charges.module';
 
 @Module({
-  imports: [forwardRef(() => GatewaysModule), IspCompanyModule],
+  imports: [forwardRef(() => GatewaysModule), IspCompanyModule, InvoiceChargesModule],
   providers: [
     ClientsService,
     DocumentsService,

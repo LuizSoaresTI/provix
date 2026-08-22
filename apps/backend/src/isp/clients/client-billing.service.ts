@@ -23,6 +23,7 @@ import {
   resolvePaymentAccount,
   ResolvedPaymentAccount,
 } from '../gateways/gateway-billing.util';
+import { InvoiceChargesService } from '../invoices/invoice-charges.service';
 
 @Injectable()
 export class ClientBillingService {
@@ -37,6 +38,7 @@ export class ClientBillingService {
     private ispCompanyService: IspCompanyService,
     private activityLogsService: ActivityLogsService,
     private moduleRef: ModuleRef,
+    private invoiceChargesService: InvoiceChargesService,
   ) {}
 
   private assertFinancialRole(role?: string) {
@@ -46,6 +48,8 @@ export class ClientBillingService {
   }
 
   async findAll(slug: string, clientId: string, contractId?: string) {
+    await this.invoiceChargesService.refreshForClient(slug, clientId, contractId);
+
     const whereContract = contractId ? 'AND ct.id = ?' : '';
     const params: any[] = [clientId];
     if (contractId) params.push(contractId);
@@ -171,6 +175,8 @@ export class ClientBillingService {
     resolved: ResolvedPaymentAccount,
     method: 'pix' | 'boleto',
   ) {
+    await this.invoiceChargesService.refreshInvoice(slug, invoiceId);
+
     const accountId = resolved.accountId;
     if (resolved.gateway === 'internal') {
       if (method !== 'pix') {
@@ -325,10 +331,12 @@ export class ClientBillingService {
   }
 
   async generateHybridBoleto(slug: string, invoiceId: string) {
+    await this.invoiceChargesService.refreshInvoice(slug, invoiceId);
     return this.hybridBoletoService.generate(slug, invoiceId);
   }
 
   async generateHybridBoletoPdf(slug: string, invoiceId: string) {
+    await this.invoiceChargesService.refreshInvoice(slug, invoiceId);
     return this.hybridBoletoPdfService.generatePdf(slug, invoiceId);
   }
 

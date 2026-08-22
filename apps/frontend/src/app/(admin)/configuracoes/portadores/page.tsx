@@ -57,6 +57,7 @@ export default function PortadoresPage() {
   const [billingOk, setBillingOk] = useState('');
   const [finePercentage, setFinePercentage] = useState('2');
   const [interestDaily, setInterestDaily] = useState('0.033');
+  const [skipWeekendBlocking, setSkipWeekendBlocking] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -79,6 +80,7 @@ export default function PortadoresPage() {
       const { data } = await getBillingSettings();
       setFinePercentage(String(data.fine_percentage ?? 2));
       setInterestDaily(String(data.interest_daily ?? 0.033));
+      setSkipWeekendBlocking(!!data.skip_weekend_blocking);
     } catch {
       setBillingError('Erro ao carregar multa e juros');
     } finally {
@@ -112,10 +114,12 @@ export default function PortadoresPage() {
       const { data } = await saveBillingSettings({
         fine_percentage: fine,
         interest_daily: interest,
+        skip_weekend_blocking: skipWeekendBlocking,
       });
       setFinePercentage(String(data.fine_percentage));
       setInterestDaily(String(data.interest_daily));
-      setBillingOk('Multa e juros salvos e replicados nas contas portadoras.');
+      setSkipWeekendBlocking(!!data.skip_weekend_blocking);
+      setBillingOk('Configuracoes de cobranca salvas.');
     } catch (err) {
       setBillingError(extractApiError(err, 'Erro ao salvar multa e juros'));
     } finally {
@@ -238,6 +242,10 @@ export default function PortadoresPage() {
             <p className="mt-1 text-xs text-gray-500">
               Referencia usual: multa 2% + juros 0,033% ao dia (aprox. 1% ao mes).
             </p>
+            <p className="mt-1 text-xs text-gray-500">
+              A opcao de nao bloquear no fim de semana vale a partir do proximo sabado/domingo,
+              apos salvar.
+            </p>
           </div>
         </div>
 
@@ -271,6 +279,21 @@ export default function PortadoresPage() {
                 />
               </div>
             </div>
+            <label className="flex items-start gap-3 rounded-lg border border-gray-200 p-3 text-sm dark:border-gray-700">
+              <input
+                type="checkbox"
+                className="mt-1"
+                checked={skipWeekendBlocking}
+                onChange={(e) => setSkipWeekendBlocking(e.target.checked)}
+              />
+              <span>
+                <span className="block font-medium">Nao bloquear em fins de semana</span>
+                <span className="mt-1 block text-xs text-gray-500">
+                  O banco so processa pagamentos em dias uteis — evita suspender clientes que ja
+                  pagaram mas ainda nao tiveram o pagamento confirmado.
+                </span>
+              </span>
+            </label>
             {billingError && <p className="text-sm text-red-500">{billingError}</p>}
             {billingOk && <p className="text-sm text-green-600 dark:text-green-400">{billingOk}</p>}
             <button
@@ -279,7 +302,7 @@ export default function PortadoresPage() {
               className="flex items-center gap-2 rounded-lg bg-[#DC2626] px-4 py-2 text-sm font-medium text-white hover:bg-[#B91C1C] disabled:opacity-50"
             >
               {billingSaving && <Loader2 size={14} className="animate-spin" />}
-              Salvar multa e juros
+              Salvar configuracoes de cobranca
             </button>
           </form>
         )}

@@ -11,6 +11,7 @@ import { GenerateInvoiceDto } from './dto/generate-invoice.dto';
 import { GenerateBatchDto } from './dto/generate-batch.dto';
 import { PayInvoiceDto } from './dto/pay-invoice.dto';
 import { CommitEfiImportDto } from './dto/commit-efi-import.dto';
+import { SaveBillingSettingsDto } from './dto/save-billing-settings.dto';
 
 @Controller('isp/invoices')
 @UseGuards(JwtAuthGuard)
@@ -27,6 +28,20 @@ export class InvoicesController {
 
   @Get('stats')
   getStats(@ProviderSlug() slug: string) { return this.service.getMonthlyStats(slug); }
+
+  @Get('billing-settings')
+  @UseGuards(RolesGuard)
+  @Roles('admin', 'financial')
+  getBillingSettings(@ProviderSlug() slug: string) {
+    return this.service.getBillingSettings(slug);
+  }
+
+  @Post('billing-settings')
+  @UseGuards(RolesGuard)
+  @Roles('admin', 'financial')
+  saveBillingSettings(@ProviderSlug() slug: string, @Body() dto: SaveBillingSettingsDto) {
+    return this.service.saveBillingSettings(slug, dto);
+  }
 
   @Post('import-efi/preview')
   @UseGuards(RolesGuard)
