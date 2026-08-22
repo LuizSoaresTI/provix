@@ -220,7 +220,7 @@ export default function SuportePage() {
       )}
 
       {!hasResults && qLen >= 3 && !searching && !searchError && (
-        <p className="rounded-lg border border-gray-200 px-4 py-6 text-center text-sm text-gray-500 dark:border-gray-700">
+        <p className="provix-card py-6 text-center text-sm text-gray-500">
           Nenhum resultado. Use o slug do provedor ou dados do cliente.
         </p>
       )}
@@ -230,7 +230,7 @@ export default function SuportePage() {
           <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-500">
             Painel administrativo do provedor
           </h2>
-          <ul className="divide-y divide-gray-100 rounded-lg border border-gray-200 dark:divide-gray-800 dark:border-gray-700">
+          <ul className="provix-table-wrap divide-y divide-gray-100 dark:divide-gray-800">
             {providers.map((provider) => (
               <li key={provider.providerSlug}>
                 <button
@@ -262,7 +262,7 @@ export default function SuportePage() {
           <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-500">
             Portal do cliente — acesso auditado
           </h2>
-          <ul className="divide-y divide-gray-100 rounded-lg border border-gray-200 dark:divide-gray-800 dark:border-gray-700">
+          <ul className="provix-table-wrap divide-y divide-gray-100 dark:divide-gray-800">
             {clients.map((item) => (
               <li key={`${item.providerSlug}-${item.clientId}`}>
                 <button

@@ -133,7 +133,7 @@ export default function ProviderDetailPage() {
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="border border-border rounded-lg p-5 bg-card">
+        <div className="provix-card">
           <h3 className="font-semibold mb-4">Informações Gerais</h3>
           <dl className="space-y-3 text-sm">
             <div className="flex justify-between"><dt className="text-muted-foreground">Nome</dt><dd>{provider.company_name}</dd></div>
@@ -147,7 +147,7 @@ export default function ProviderDetailPage() {
         </div>
 
         <div className="space-y-6">
-          <div className="border border-border rounded-lg p-5 bg-card">
+          <div className="provix-card">
             <h3 className="font-semibold mb-4">Faixa de Preco Atual</h3>
             {billingLoading ? (
               <p className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -176,7 +176,7 @@ export default function ProviderDetailPage() {
             ) : null}
           </div>
 
-          <div className="border border-border rounded-lg p-5 bg-card">
+          <div className="provix-card">
             <h3 className="font-semibold mb-4">Logo</h3>
             {provider.logo_url && (
               <img src={`${process.env.NEXT_PUBLIC_API_URL?.replace('/api', '')}${provider.logo_url}`} alt="Logo" className="h-16 mb-3 rounded" />
@@ -196,7 +196,7 @@ export default function ProviderDetailPage() {
             </div>
           </div>
 
-          <div className="border border-border rounded-lg p-5 bg-card">
+          <div className="provix-card">
             <h3 className="font-semibold mb-4">Datas</h3>
             <dl className="space-y-2 text-sm">
               <div className="flex justify-between"><dt className="text-muted-foreground">Cadastro</dt><dd>{new Date(provider.created_at).toLocaleDateString('pt-BR')}</dd></div>

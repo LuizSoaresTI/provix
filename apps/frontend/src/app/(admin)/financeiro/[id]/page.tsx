@@ -130,7 +130,7 @@ export default function InvoiceDetailPage() {
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
-        <div className="bg-white dark:bg-[#111111] border border-gray-200 dark:border-gray-800 rounded-xl p-5 space-y-3 text-sm">
+        <div className="provix-card space-y-3 text-sm">
           <h3 className="font-semibold text-base mb-3">Informações</h3>
           <div className="flex justify-between"><span className="text-gray-500">Cliente</span><span>{inv.client_name}</span></div>
           <div className="flex justify-between"><span className="text-gray-500">Plano</span><span>{inv.service_plan_name}</span></div>
@@ -139,7 +139,7 @@ export default function InvoiceDetailPage() {
           {inv.paid_at && <div className="flex justify-between"><span className="text-gray-500">Pago em</span><span>{new Date(inv.paid_at).toLocaleDateString('pt-BR')}</span></div>}
           {inv.payment_method && <div className="flex justify-between"><span className="text-gray-500">Forma</span><span className="capitalize">{inv.payment_method}</span></div>}
         </div>
-        <div className="bg-white dark:bg-[#111111] border border-gray-200 dark:border-gray-800 rounded-xl p-5 space-y-3 text-sm">
+        <div className="provix-card space-y-3 text-sm">
           <h3 className="font-semibold text-base mb-3">Valores</h3>
           <div className="flex justify-between"><span className="text-gray-500">Valor original</span><span>{fmt(+inv.amount)}</span></div>
           <div className="flex justify-between"><span className="text-gray-500">Desconto</span><span className="text-green-500">-{fmt(+inv.discount)}</span></div>
@@ -150,7 +150,7 @@ export default function InvoiceDetailPage() {
       </div>
 
       {/* Seção de Cobrança */}
-      <div className="bg-white dark:bg-[#111111] border border-gray-200 dark:border-gray-800 rounded-xl p-5">
+      <div className="provix-card">
         <h3 className="font-semibold text-base mb-4">Cobrança</h3>
 
         {inv.status === 'paid' ? (

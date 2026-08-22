@@ -89,7 +89,7 @@ export default function NasDetailPage() {
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
-        <div className="bg-white dark:bg-[#111111] border border-gray-200 dark:border-gray-800 rounded-xl p-5 space-y-3 text-sm">
+        <div className="provix-card space-y-3 text-sm">
           <h3 className="font-semibold text-base mb-3">Informações</h3>
           <div className="flex justify-between"><span className="text-gray-500">Tipo</span><span>{nas.type}</span></div>
           <div className="flex justify-between"><span className="text-gray-500">Host</span><span className="font-mono">{nas.host}:{nas.port}</span></div>
@@ -118,7 +118,7 @@ export default function NasDetailPage() {
         onSaved={load}
       />
 
-      {nas.type === 'mikrotik_api' && <div className="bg-white dark:bg-[#111111] border border-gray-200 dark:border-gray-800 rounded-xl p-5">
+      {nas.type === 'mikrotik_api' && <div className="provix-card">
         <div className="flex items-center justify-between mb-4">
           <h3 className="font-semibold">Sessões PPPoE</h3>
           <button onClick={loadSessions} className="text-sm text-primary hover:underline">Carregar sessões</button>

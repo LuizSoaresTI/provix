@@ -111,7 +111,7 @@ export default function SaasInvoiceDetailPage() {
         </div>
       </div>
 
-      <div className="border border-border rounded-lg p-5 bg-card space-y-3 text-sm max-w-lg">
+      <div className="provix-card space-y-3 text-sm max-w-lg">
         <div className="flex justify-between"><span className="text-muted-foreground">Provedor</span><span>{inv.provider?.company_name}</span></div>
         <div className="flex justify-between"><span className="text-muted-foreground">Mes referencia</span><span>{inv.reference_month}</span></div>
         <div className="flex justify-between"><span className="text-muted-foreground">Valor</span><span className="font-bold">{fmt(+inv.amount)}</span></div>
