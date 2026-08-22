@@ -138,51 +138,52 @@ export default function FinanceiroPage() {
 
       {stats && (
         <div className="mb-6 grid grid-cols-1 gap-4 md:grid-cols-4">
-          <div className="rounded-lg border border-gray-200 bg-white p-4 dark:border-gray-800 dark:bg-[#111111]">
+          <div className="provix-card">
             <span className="text-sm text-gray-500">Total Faturado</span>
             <p className="mt-1 text-2xl font-bold">{fmt(stats.totalInvoiced)}</p>
           </div>
-          <div className="rounded-lg border border-gray-200 bg-white p-4 dark:border-gray-800 dark:bg-[#111111]">
+          <div className="provix-card">
             <span className="text-sm text-gray-500">Recebido</span>
             <p className="mt-1 text-2xl font-bold text-green-500">{fmt(stats.totalPaid)}</p>
           </div>
-          <div className="rounded-lg border border-gray-200 bg-white p-4 dark:border-gray-800 dark:bg-[#111111]">
+          <div className="provix-card">
             <span className="text-sm text-gray-500">Pendente</span>
             <p className="mt-1 text-2xl font-bold text-amber-500">{fmt(stats.totalPending)}</p>
           </div>
-          <div className="rounded-lg border border-gray-200 bg-white p-4 dark:border-gray-800 dark:bg-[#111111]">
+          <div className="provix-card">
             <span className="text-sm text-gray-500">Vencido</span>
             <p className="mt-1 text-2xl font-bold text-red-500">{fmt(stats.totalOverdue)}</p>
           </div>
         </div>
       )}
 
-      <div className="mb-4 rounded-xl border border-gray-200 bg-white p-4 dark:border-gray-800 dark:bg-[#111111]">
-        <div className="flex items-center gap-2.5 rounded-lg border border-gray-200 bg-gray-50 px-3.5 py-2.5 dark:border-gray-700 dark:bg-[#0a0a0a]">
-          <Search size={16} className="flex-shrink-0 text-gray-400" aria-hidden="true" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => handleSearch(e.target.value)}
-            placeholder="Pesquisar por nome ou ID do cliente..."
-            className="w-full border-none bg-transparent text-sm text-gray-900 outline-none dark:text-gray-100"
-          />
-          {searchLoading && <Loader2 size={14} className="animate-spin text-gray-400" aria-hidden="true" />}
-          {searchQuery && !searchLoading && (
-            <button
-              type="button"
-              onClick={clearSearch}
-              className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
-              aria-label="Limpar pesquisa"
-            >
-              <X size={14} />
-            </button>
-          )}
+      <div className="provix-table-wrap">
+        <div className="p-4">
+          <div className="flex items-center gap-2.5 rounded-lg border border-gray-200 bg-gray-50 px-3.5 py-2.5 dark:border-gray-700 dark:bg-[#0a0a0a]">
+            <Search size={16} className="flex-shrink-0 text-gray-400" aria-hidden="true" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => handleSearch(e.target.value)}
+              placeholder="Pesquisar por nome ou ID do cliente..."
+              className="w-full border-none bg-transparent text-sm text-gray-900 outline-none dark:text-gray-100"
+            />
+            {searchLoading && <Loader2 size={14} className="animate-spin text-gray-400" aria-hidden="true" />}
+            {searchQuery && !searchLoading && (
+              <button
+                type="button"
+                onClick={clearSearch}
+                className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
+                aria-label="Limpar pesquisa"
+              >
+                <X size={14} />
+              </button>
+            )}
+          </div>
         </div>
-      </div>
 
       {!showTable && (
-        <div className="rounded-xl border border-gray-200 bg-white px-6 py-12 text-center dark:border-gray-800 dark:bg-[#111111]">
+        <div className="px-6 py-12 text-center">
           <Search size={32} className="mx-auto mb-3 text-gray-300 dark:text-gray-600" aria-hidden="true" />
           <p className="m-0 text-sm font-medium text-gray-600 dark:text-gray-300">Pesquise um cliente</p>
           <p className="m-0 mt-1 text-sm text-gray-400">
@@ -192,18 +193,17 @@ export default function FinanceiroPage() {
       )}
 
       {showTable && (
-        <div className="overflow-hidden rounded-lg border border-gray-200 bg-white dark:border-gray-800 dark:bg-[#111111]">
-          <table className="w-full text-sm">
+          <table className="provix-table">
             <thead>
-              <tr className="border-b border-gray-200 bg-gray-50 dark:border-gray-800 dark:bg-[#0a0a0a]">
-                <th className="p-3 text-left font-medium text-gray-500">Cliente</th>
-                <th className="p-3 text-left font-medium text-gray-500">Plano</th>
-                <th className="p-3 text-left font-medium text-gray-500">Mes</th>
-                <th className="p-3 text-left font-medium text-gray-500">Vencimento</th>
-                <th className="p-3 text-right font-medium text-gray-500">Valor</th>
-                <th className="p-3 text-right font-medium text-gray-500">Total</th>
-                <th className="p-3 text-left font-medium text-gray-500">Status</th>
-                <th className="p-3 text-left font-medium text-gray-500">Acoes</th>
+              <tr>
+                <th>Cliente</th>
+                <th>Plano</th>
+                <th>Mes</th>
+                <th>Vencimento</th>
+                <th className="text-right">Valor</th>
+                <th className="text-right">Total</th>
+                <th>Status</th>
+                <th>Acoes</th>
               </tr>
             </thead>
             <tbody>
@@ -222,20 +222,17 @@ export default function FinanceiroPage() {
                 </tr>
               ) : (
                 invoices.map((inv) => (
-                  <tr
-                    key={inv.id}
-                    className="border-b border-gray-100 last:border-0 hover:bg-gray-50 dark:border-gray-800 dark:hover:bg-[#0a0a0a]"
-                  >
-                    <td className="p-3 font-medium">{inv.client_name}</td>
-                    <td className="p-3 text-gray-500">{inv.service_plan_name}</td>
-                    <td className="p-3">{inv.reference_month}</td>
-                    <td className="p-3">{new Date(inv.due_date).toLocaleDateString('pt-BR')}</td>
-                    <td className="p-3 text-right">{fmt(inv.amount)}</td>
-                    <td className="p-3 text-right font-medium">{fmt(inv.total)}</td>
-                    <td className="p-3">
+                  <tr key={inv.id}>
+                    <td className="font-medium">{inv.client_name}</td>
+                    <td className="text-gray-500">{inv.service_plan_name}</td>
+                    <td>{inv.reference_month}</td>
+                    <td>{new Date(inv.due_date).toLocaleDateString('pt-BR')}</td>
+                    <td className="text-right">{fmt(inv.amount)}</td>
+                    <td className="text-right font-medium">{fmt(inv.total)}</td>
+                    <td>
                       <InvoiceStatusBadge status={inv.status} />
                     </td>
-                    <td className="p-3">
+                    <td>
                       <div className="flex flex-wrap gap-1.5">
                         <button
                           type="button"
@@ -260,8 +257,8 @@ export default function FinanceiroPage() {
               )}
             </tbody>
           </table>
-        </div>
       )}
+      </div>
     </div>
   );
 }

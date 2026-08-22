@@ -53,15 +53,17 @@ export default function PlanosServicoPage() {
       {loading ? (
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">{Array.from({length:3}).map((_,i) => <div key={i} className="h-40 bg-gray-100 dark:bg-gray-800 rounded-xl animate-pulse"></div>)}</div>
       ) : plans.length === 0 ? (
-        <div className="text-center py-12 text-gray-500">
-          <Wifi size={40} className="mx-auto mb-2 opacity-50" />
-          <p>Nenhum plano cadastrado.</p>
-          <p className="text-sm mt-1">Sem planos não é possível gerar faturas.</p>
+        <div className="provix-table-wrap">
+          <div className="text-center py-12 text-gray-500">
+            <Wifi size={40} className="mx-auto mb-2 opacity-50" />
+            <p>Nenhum plano cadastrado.</p>
+            <p className="text-sm mt-1">Sem planos não é possível gerar faturas.</p>
+          </div>
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {plans.map(plan => (
-            <div key={plan.id} className="bg-white dark:bg-[#111111] border border-gray-200 dark:border-gray-800 rounded-xl p-5">
+            <div key={plan.id} className="provix-card">
               <div className="flex items-center justify-between mb-3">
                 <h3 className="font-semibold">{plan.name}</h3>
                 <button onClick={() => handleToggle(plan.id)} className={`px-2 py-0.5 rounded text-xs font-medium ${plan.is_active ? 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-300' : 'bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-400'}`}>{plan.is_active ? 'Ativo' : 'Inativo'}</button>

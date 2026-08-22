@@ -408,23 +408,23 @@ export default function NfcomPage() {
       </div>
 
       <div className="mb-6 grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-5">
-        <div className="rounded-lg border border-gray-200 bg-white p-4 dark:border-gray-800 dark:bg-[#111111]">
+        <div className="provix-card">
           <span className="text-sm text-gray-500">Total</span>
           <p className="mt-1 text-2xl font-bold">{stats.total}</p>
         </div>
-        <div className="rounded-lg border border-gray-200 bg-white p-4 dark:border-gray-800 dark:bg-[#111111]">
+        <div className="provix-card">
           <span className="text-sm text-gray-500">Autorizadas</span>
           <p className="mt-1 text-2xl font-bold text-green-500">{stats.autorizadas}</p>
         </div>
-        <div className="rounded-lg border border-gray-200 bg-white p-4 dark:border-gray-800 dark:bg-[#111111]">
+        <div className="provix-card">
           <span className="text-sm text-gray-500">Rejeitadas</span>
           <p className="mt-1 text-2xl font-bold text-red-500">{stats.rejeitadas}</p>
         </div>
-        <div className="rounded-lg border border-gray-200 bg-white p-4 dark:border-gray-800 dark:bg-[#111111]">
+        <div className="provix-card">
           <span className="text-sm text-gray-500">Pendentes</span>
           <p className="mt-1 text-2xl font-bold text-amber-500">{stats.pendentes}</p>
         </div>
-        <div className="rounded-lg border border-orange-200 bg-orange-50 p-4 dark:border-orange-900/50 dark:bg-orange-950/20">
+        <div className="provix-card border-orange-200 bg-orange-50 dark:border-orange-900/50 dark:bg-orange-950/20">
           <span className="text-sm text-orange-700 dark:text-orange-400">Aguardando Aprovacao</span>
           <p className="mt-1 text-2xl font-bold text-orange-600 dark:text-orange-400">
             {stats.aguardandoAprovacao}
@@ -432,7 +432,7 @@ export default function NfcomPage() {
         </div>
       </div>
 
-      <div className="mb-6 overflow-hidden rounded-lg border border-orange-200 bg-white dark:border-orange-900/40 dark:bg-[#111111]">
+      <div className="provix-table-wrap mb-6">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-orange-200 bg-orange-50 px-4 py-3 dark:border-orange-900/40 dark:bg-orange-950/20">
           <div className="flex items-center gap-2">
             <h2 className="font-semibold text-gray-900 dark:text-gray-100">Aguardando Aprovacao</h2>
@@ -469,10 +469,10 @@ export default function NfcomPage() {
             </button>
           </div>
         </div>
-        <table className="w-full text-sm">
+        <table className="provix-table">
           <thead>
-            <tr className="border-b border-gray-200 bg-gray-50 dark:border-gray-800 dark:bg-[#0a0a0a]">
-              <th className="w-10 p-3">
+            <tr>
+              <th className="w-10">
                 <input
                   type="checkbox"
                   checked={
@@ -554,8 +554,8 @@ export default function NfcomPage() {
         </table>
       </div>
 
-      <div className="mb-4 rounded-xl border border-gray-200 bg-white p-4 dark:border-gray-800 dark:bg-[#111111]">
-        <div className="flex flex-wrap items-end gap-3">
+      <div className="provix-table-wrap">
+        <div className="flex flex-wrap items-end gap-3 p-4">
           <div className="min-w-[160px] flex-1">
             <label className="mb-1 block text-sm font-medium text-gray-600 dark:text-gray-400">Competencia</label>
             <input
@@ -590,21 +590,18 @@ export default function NfcomPage() {
             Buscar
           </button>
         </div>
-      </div>
-
-      <div className="overflow-hidden rounded-lg border border-gray-200 bg-white dark:border-gray-800 dark:bg-[#111111]">
-        <table className="w-full text-sm">
+        <table className="provix-table">
           <thead>
-            <tr className="border-b border-gray-200 bg-gray-50 dark:border-gray-800 dark:bg-[#0a0a0a]">
-              <th className="p-3 text-left font-medium text-gray-500">Cliente</th>
-              <th className="p-3 text-left font-medium text-gray-500">CPF/CNPJ</th>
-              <th className="p-3 text-left font-medium text-gray-500">Competencia</th>
-              <th className="p-3 text-left font-medium text-gray-500">Numero/Serie</th>
-              <th className="p-3 text-right font-medium text-gray-500">Valor</th>
-              <th className="p-3 text-left font-medium text-gray-500">Status</th>
-              <th className="p-3 text-left font-medium text-gray-500">Tipo</th>
-              <th className="p-3 text-left font-medium text-gray-500">Emitida em</th>
-              <th className="p-3 text-left font-medium text-gray-500">Acoes</th>
+            <tr>
+              <th>Cliente</th>
+              <th>CPF/CNPJ</th>
+              <th>Competencia</th>
+              <th>Numero/Serie</th>
+              <th className="text-right">Valor</th>
+              <th>Status</th>
+              <th>Tipo</th>
+              <th>Emitida em</th>
+              <th>Acoes</th>
             </tr>
           </thead>
           <tbody>
