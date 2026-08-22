@@ -610,6 +610,7 @@ export default function ContractDetailPage() {
           currentPlanId={contract.service_plan_id}
           currentPlanName={contract.plan_name}
           currentPrice={contract.price}
+          popId={contract.pop_id}
           onSuccess={load}
         />
       )}

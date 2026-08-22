@@ -3,6 +3,7 @@ import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { Loader2 } from 'lucide-react';
 import api, { getNfcomGruposFiscais, vincularGrupoFiscalPlano } from '@/lib/api';
+import { getPops } from '@/lib/isp-api';
 import { buildMikrotikRateLimitPreview } from '@/lib/mikrotik-rate-limit';
 
 interface Props {
@@ -15,7 +16,15 @@ export default function ServicePlanForm({ mode, planId }: Props) {
   const [loading, setLoading] = useState(false);
   const [gruposFiscais, setGruposFiscais] = useState<{ id: number; nome: string }[]>([]);
   const [nfcomGrupoFiscalId, setNfcomGrupoFiscalId] = useState<string>('');
+  const [pops, setPops] = useState<{ id: number; name: string }[]>([]);
+  const [popIds, setPopIds] = useState<number[]>([]);
   const [form, setForm] = useState({ name: '', description: '', downloadMbps: 100, uploadMbps: 50, price: 0, mikrotikProfile: '', promoEnabled: false, promoPrice: 0, promoMonths: 3, earlyPaymentDiscount: 0 });
+
+  useEffect(() => {
+    getPops()
+      .then((r) => setPops(Array.isArray(r.data) ? r.data : []))
+      .catch(() => setPops([]));
+  }, []);
 
   useEffect(() => {
     getNfcomGruposFiscais()
@@ -28,6 +37,7 @@ export default function ServicePlanForm({ mode, planId }: Props) {
       api.get(`/isp/service-plans/${planId}`).then(r => {
         const p = r.data;
         setForm({ name: p.name, description: p.description || '', downloadMbps: p.download_mbps, uploadMbps: p.upload_mbps, price: +p.price, mikrotikProfile: p.mikrotik_profile || '', promoEnabled: !!p.promo_enabled, promoPrice: +p.promo_price || 0, promoMonths: p.promo_months || 3, earlyPaymentDiscount: +p.early_payment_discount || 0 });
+        setPopIds(Array.isArray(p.pop_ids) ? p.pop_ids.map((id: number) => Number(id)) : []);
         setNfcomGrupoFiscalId(p.nfcom_grupo_fiscal_id ? String(p.nfcom_grupo_fiscal_id) : '');
       }).catch(() => {});
     }
@@ -36,9 +46,9 @@ export default function ServicePlanForm({ mode, planId }: Props) {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault(); setLoading(true);
     try {
-      if (mode === 'create') await api.post('/isp/service-plans', form);
+      if (mode === 'create') await api.post('/isp/service-plans', { ...form, popIds });
       else {
-        await api.patch(`/isp/service-plans/${planId}`, form);
+        await api.patch(`/isp/service-plans/${planId}`, { ...form, popIds });
         const grupoId = nfcomGrupoFiscalId ? Number(nfcomGrupoFiscalId) : null;
         await vincularGrupoFiscalPlano(Number(planId), grupoId);
       }
@@ -83,6 +93,35 @@ export default function ServicePlanForm({ mode, planId }: Props) {
               className={inp}
             />
             <p className="text-xs text-gray-500 mt-1">Usado na reativação do contrato após suspensão. Se vazio, o sistema deriva do nome do plano.</p>
+          </div>
+          <div className="md:col-span-2">
+            <label className="block text-sm font-medium mb-1">Disponivel nos POPs</label>
+            <p className="text-xs text-gray-500 mb-2">Se nenhum POP for selecionado, o plano fica disponivel em todos.</p>
+            {pops.length === 0 ? (
+              <p className="text-xs text-gray-500">Nenhum POP cadastrado.</p>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 rounded-lg border border-gray-200 dark:border-gray-700 p-3">
+                {pops.map((pop) => {
+                  const checked = popIds.includes(Number(pop.id));
+                  return (
+                    <label key={pop.id} className="flex items-center gap-2 text-sm cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => {
+                          const id = Number(pop.id);
+                          setPopIds((prev) =>
+                            prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
+                          );
+                        }}
+                        className="w-4 h-4 accent-primary"
+                      />
+                      {pop.name}
+                    </label>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </div>
       </section>

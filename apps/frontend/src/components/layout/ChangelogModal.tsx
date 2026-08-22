@@ -20,6 +20,7 @@ const CHANGELOG = [
       'Financeiro — baixa com forma de pagamento, desfazer cancelamento e boleto avulso',
       'Promessa de pagamento libera contrato suspenso automaticamente',
       'Contrato — opcao Nao cobrar / Nao suspender (cortesia, funcionarios, parcerias)',
+      'Planos por POP — disponibilidade regional (sem vinculo = todos os POPs)',
       'NAS — editar e excluir com protecao de contratos ativos',
       'Modal Alterar Contrato e busca global aprimorada (ID, contrato e endereco)',
       'Central do Cliente — boleto+PIX hibrido, sem faturas canceladas e sem senha PPPoE',

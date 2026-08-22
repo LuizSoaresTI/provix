@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Loader2 } from 'lucide-react';
-import { createContract, getClients, getServicePlans, getPops } from '@/lib/isp-api';
+import { createContract, getClients, getServicePlansByPop, getPops } from '@/lib/isp-api';
 import api from '@/lib/api';
 import ContractDiciFields from '@/components/contracts/ContractDiciFields';
 import ContractInstallAddressSection from '@/components/contracts/ContractInstallAddressSection';
@@ -42,7 +42,6 @@ export default function NovoContratoPage() {
 
   useEffect(() => {
     getClients({ limit: 200 }).then(r => setClients(r.data.data)).catch(() => {});
-    getServicePlans().then(r => setPlans(r.data)).catch(() => {});
     getPops().then(r => setPops(r.data)).catch(() => {});
   }, []);
 
@@ -54,13 +53,19 @@ export default function NovoContratoPage() {
   };
 
   const handlePopChange = async (popId: string) => {
-    setForm(f => ({ ...f, popId, nasId: '' }));
+    setForm(f => ({ ...f, popId, nasId: '', servicePlanId: '', price: 0 }));
+    setPlans([]);
     if (popId) {
       try {
-        const r = await api.get(`/isp/nas/by-pop/${popId}`);
-        setNasList(r.data);
+        const [nasRes, plansRes] = await Promise.all([
+          api.get(`/isp/nas/by-pop/${popId}`),
+          getServicePlansByPop(popId),
+        ]);
+        setNasList(nasRes.data);
+        setPlans(Array.isArray(plansRes.data) ? plansRes.data : []);
       } catch {
         setNasList([]);
+        setPlans([]);
       }
     } else {
       setNasList([]);
@@ -125,7 +130,19 @@ export default function NovoContratoPage() {
           <div><label className="block text-sm font-medium mb-1">Cliente *</label><select required value={form.clientId} onChange={e => set('clientId', e.target.value)} className="w-full px-3 py-2 rounded-md border border-border bg-background text-sm"><option value="">Selecione...</option>{clients.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></div>
           <div><label className="block text-sm font-medium mb-1">POP *</label><select required value={form.popId} onChange={e => handlePopChange(e.target.value)} className={selectClass}><option value="">Selecione...</option>{pops.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></div>
           <div><label className="block text-sm font-medium mb-1">NAS *</label><select required value={form.nasId} onChange={e => set('nasId', e.target.value)} disabled={!form.popId} className={selectClass}><option value="">{form.popId ? 'Selecione...' : 'Selecione um POP primeiro'}</option>{nasList.map(n => <option key={n.id} value={n.id}>{n.name}</option>)}</select></div>
-          <div><label className="block text-sm font-medium mb-1">Plano *</label><select required value={form.servicePlanId} onChange={e => handlePlanChange(e.target.value)} className="w-full px-3 py-2 rounded-md border border-border bg-background text-sm"><option value="">Selecione...</option>{plans.map(p => <option key={p.id} value={p.id}>{p.name} - R${(+p.price).toFixed(2)}</option>)}</select></div>
+          <div>
+            <label className="block text-sm font-medium mb-1">Plano *</label>
+            <select
+              required
+              value={form.servicePlanId}
+              onChange={e => handlePlanChange(e.target.value)}
+              disabled={!form.popId}
+              className="w-full px-3 py-2 rounded-md border border-border bg-background text-sm disabled:opacity-60"
+            >
+              <option value="">{form.popId ? 'Selecione...' : 'Selecione um POP primeiro'}</option>
+              {plans.map(p => <option key={p.id} value={p.id}>{p.name} - R${(+p.price).toFixed(2)}</option>)}
+            </select>
+          </div>
           <div>
             <label className="block text-sm font-medium mb-1">Valor (R$)</label>
             <input

@@ -128,6 +128,20 @@ async function createSchema(conn, slug) {
       PRIMARY KEY (\`id\`)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 
+    `CREATE TABLE IF NOT EXISTS \`${schema}\`.\`service_plan_pops\` (
+      \`id\` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+      \`service_plan_id\` INT UNSIGNED NOT NULL,
+      \`pop_id\` INT UNSIGNED NOT NULL,
+      \`created_at\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (\`id\`),
+      UNIQUE KEY \`uq_plan_pop\` (\`service_plan_id\`, \`pop_id\`),
+      KEY \`idx_spp_pop\` (\`pop_id\`),
+      CONSTRAINT \`fk_spp_plan\` FOREIGN KEY (\`service_plan_id\`)
+        REFERENCES \`${schema}\`.\`service_plans\` (\`id\`) ON DELETE CASCADE,
+      CONSTRAINT \`fk_spp_pop\` FOREIGN KEY (\`pop_id\`)
+        REFERENCES \`${schema}\`.\`pops\` (\`id\`) ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
     `CREATE TABLE IF NOT EXISTS \`${schema}\`.\`nas\` (
       \`id\` INT UNSIGNED NOT NULL AUTO_INCREMENT,
       \`pop_id\` INT UNSIGNED NULL,

@@ -79,7 +79,7 @@ A tela inicial exibe:
 
 1. Clique em **Novo Cliente** no dashboard ou menu Clientes
 2. Preencha os dados pessoais (nome, CPF/CNPJ, telefone, endereco)
-3. Preencha os dados do contrato (POP, NAS, plano, login PPPoE, senha PPPoE)
+3. Preencha os dados do contrato: escolha o **POP primeiro** (o select de plano so habilita depois), depois NAS, plano, login PPPoE e senha PPPoE
 4. Informe o **portador** (gateway/conta de pagamento) e tipo (**Boleto** ou **Carne**)
 5. Selecione o **dia de vencimento** e a **data de inicio**
 6. Marque **Gerar Ocorrencia de instalacao** se desejar criar uma OS automaticamente
@@ -412,7 +412,7 @@ O cliente acessa faturas, boleto e PIX. Faturas canceladas nao aparecem. Senha P
 
 | Item | Funcao |
 |------|--------|
-| Planos de Servico | Cadastrar e editar planos de internet |
+| Planos de Servico | Cadastrar e editar planos. Campo opcional **Disponivel nos POPs**: se nenhum POP for marcado, o plano vale em todos |
 | Gateway de Pagamento | Visao geral dos gateways e link para portadores |
 | Contas Portadoras | Contas multiplas (Efi, Asaas, Sicoob, Interna), **multa e juros**, tolerancia de bloqueio, webhooks e certificados |
 | Usuarios | Cadastrar operadores, tecnicos, financeiro |

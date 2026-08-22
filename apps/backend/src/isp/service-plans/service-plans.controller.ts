@@ -19,6 +19,14 @@ export class ServicePlansController {
     return this.service.findAll(slug, showInactive);
   }
 
+  @Get('by-pop/:popId')
+  findByPop(
+    @ProviderSlug() slug: string,
+    @Param('popId', ParseIntPipe) popId: number,
+  ) {
+    return this.service.findByPop(slug, popId);
+  }
+
   @Get(':id')
   findOne(@ProviderSlug() slug: string, @Param('id', ParseIntPipe) id: number) { return this.service.findOne(slug, id); }
 

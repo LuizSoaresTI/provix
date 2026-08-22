@@ -12,7 +12,7 @@ import {
   type AddressZone,
   type PersonType,
 } from '@/lib/client-dici';
-import { getServicePlans, getPops } from '@/lib/isp-api';
+import { getServicePlansByPop } from '@/lib/isp-api';
 import api from '@/lib/api';
 import ContractDiciFields from '@/components/contracts/ContractDiciFields';
 import PaymentAccountSelect, { usePaymentAccountSelection } from '@/components/contracts/PaymentAccountSelect';
@@ -85,15 +85,27 @@ export default function NovoClientePage() {
   const [comodato, setComodato] = useState({ equipmentType: '', brand: '', model: '', serialNumber: '', macAddress: '', deliveredAt: '' });
 
   useEffect(() => {
-    getServicePlans().then(r => setPlans(r.data)).catch(() => {});
     api.get('/isp/pops').then(r => setPops(r.data)).catch(() => {});
   }, []);
 
   const handlePopChange = async (popId: string) => {
-    setContract(c => ({ ...c, popId, nasId: '' }));
+    setContract(c => ({ ...c, popId, nasId: '', servicePlanId: '', price: 0 }));
+    setPlans([]);
     if (popId) {
-      try { const r = await api.get(`/isp/nas/by-pop/${popId}`); setNasList(r.data); } catch { setNasList([]); }
-    } else { setNasList([]); }
+      try {
+        const [nasRes, plansRes] = await Promise.all([
+          api.get(`/isp/nas/by-pop/${popId}`),
+          getServicePlansByPop(popId),
+        ]);
+        setNasList(nasRes.data);
+        setPlans(Array.isArray(plansRes.data) ? plansRes.data : []);
+      } catch {
+        setNasList([]);
+        setPlans([]);
+      }
+    } else {
+      setNasList([]);
+    }
   };
 
   const handlePlanChange = (planId: string) => {
@@ -281,7 +293,19 @@ export default function NovoClientePage() {
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div><label className="block text-sm font-medium mb-1">POP *</label><select required value={contract.popId} onChange={e => handlePopChange(e.target.value)} className={inp}><option value="">Selecione...</option>{pops.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></div>
             <div><label className="block text-sm font-medium mb-1">NAS *</label><select required value={contract.nasId} onChange={e => setContract({...contract, nasId: e.target.value})} disabled={!contract.popId} className={inp}><option value="">{contract.popId ? 'Selecione...' : 'Selecione um POP primeiro'}</option>{nasList.map(n => <option key={n.id} value={n.id}>{n.name}</option>)}</select></div>
-            <div><label className="block text-sm font-medium mb-1">Plano *</label><select required value={contract.servicePlanId} onChange={e => handlePlanChange(e.target.value)} className={inp}><option value="">Selecione...</option>{plans.map(p => <option key={p.id} value={p.id}>{p.name} — {p.download_mbps}/{p.upload_mbps} Mbps</option>)}</select></div>
+            <div>
+              <label className="block text-sm font-medium mb-1">Plano *</label>
+              <select
+                required
+                value={contract.servicePlanId}
+                onChange={e => handlePlanChange(e.target.value)}
+                disabled={!contract.popId}
+                className={`${inp} disabled:opacity-60`}
+              >
+                <option value="">{contract.popId ? 'Selecione...' : 'Selecione um POP primeiro'}</option>
+                {plans.map(p => <option key={p.id} value={p.id}>{p.name} — {p.download_mbps}/{p.upload_mbps} Mbps</option>)}
+              </select>
+            </div>
             <div><label className="block text-sm font-medium mb-1">Login PPPoE *</label><input required value={contract.pppoeUsername} onChange={e => setContract({...contract, pppoeUsername: e.target.value})} className={inp} /></div>
             <div><label className="block text-sm font-medium mb-1">Senha PPPoE *</label><input required value={contract.pppoePassword} onChange={e => setContract({...contract, pppoePassword: e.target.value})} className={inp} /></div>
             <div><label className="block text-sm font-medium mb-1">MAC Address</label><input value={contract.macAddress} onChange={e => setContract({...contract, macAddress: e.target.value})} placeholder="AA:BB:CC:DD:EE:FF" className={inp} /></div>

@@ -15,6 +15,7 @@ import {
   listAssignableIpsInRange,
   listAvailableIpsInRange,
 } from './fixed-ip-pool.util';
+import { servicePlanAvailableForPopSql } from '../service-plans/service-plan-pop.util';
 
 const execFileAsync = promisify(execFile);
 
@@ -286,7 +287,7 @@ export class NasService {
 
         if (testResult.success) {
           await this.mikrotikService.ensureSuspensionSetup(dto.host, dto.port || 8728, dto.username, dto.password);
-          const plans = await this.dataSource.query(`SELECT name, download_mbps as downloadMbps, upload_mbps as uploadMbps, mikrotik_profile as mikrotikProfile FROM \`${schema}\`.\`service_plans\` WHERE is_active = 1`);
+          const plans = await this.queryActivePlansForMikrotik(schema, dto.popId || null);
           if (plans.length > 0) await this.mikrotikService.syncPlans(dto.host, dto.port || 8728, dto.username, dto.password, plans);
           await this.dataSource.query(`UPDATE \`${schema}\`.\`nas\` SET last_sync_at = NOW() WHERE id = ?`, [id]);
         }
@@ -650,7 +651,7 @@ export class NasService {
       password,
       mikrotikVpnOptionsFromNas(nas),
     );
-    const plans = await this.dataSource.query(`SELECT name, download_mbps as downloadMbps, upload_mbps as uploadMbps, mikrotik_profile as mikrotikProfile FROM \`${schema}\`.\`service_plans\` WHERE is_active = 1`);
+    const plans = await this.queryActivePlansForMikrotik(schema, nas.pop_id || null);
     const result = await this.mikrotikService.syncPlans(
       nas.host,
       nas.port,
@@ -687,5 +688,22 @@ export class NasService {
     const newStatus = nas.is_active ? 0 : 1;
     await this.dataSource.query(`UPDATE \`${schema}\`.\`nas\` SET is_active = ? WHERE id = ?`, [newStatus, id]);
     return this.findOne(providerSlug, id);
+  }
+
+  /** Planos ativos do POP do NAS; sem pop_id = todos (compatibilidade). */
+  private queryActivePlansForMikrotik(schema: string, popId: number | string | null) {
+    const fields = `sp.name, sp.download_mbps as downloadMbps, sp.upload_mbps as uploadMbps, sp.mikrotik_profile as mikrotikProfile`;
+    if (!popId) {
+      return this.dataSource.query(
+        `SELECT ${fields} FROM \`${schema}\`.\`service_plans\` sp WHERE sp.is_active = 1`,
+      );
+    }
+    return this.dataSource.query(
+      `SELECT ${fields}
+       FROM \`${schema}\`.\`service_plans\` sp
+       WHERE sp.is_active = 1
+         AND ${servicePlanAvailableForPopSql(schema, 'sp')}`,
+      [popId],
+    );
   }
 }

@@ -3,6 +3,7 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { CreateServicePlanDto } from './dto/create-service-plan.dto';
 import { UpdateServicePlanDto } from './dto/update-service-plan.dto';
+import { servicePlanAvailableForPopSql } from './service-plan-pop.util';
 
 @Injectable()
 export class ServicePlansService {
@@ -16,10 +17,35 @@ export class ServicePlansService {
     );
   }
 
+  async findByPop(providerSlug: string, popId: number) {
+    const schema = `provix_isp_${providerSlug}`;
+    const [pop] = await this.dataSource.query(
+      `SELECT id FROM \`${schema}\`.\`pops\` WHERE id = ? LIMIT 1`,
+      [popId],
+    );
+    if (!pop) throw new NotFoundException('POP nao encontrado');
+
+    return this.dataSource.query(
+      `SELECT sp.id, sp.name, sp.description, sp.download_mbps, sp.upload_mbps, sp.price,
+              sp.mikrotik_profile, sp.promo_enabled, sp.promo_price, sp.promo_months,
+              sp.early_payment_discount, sp.is_active
+       FROM \`${schema}\`.\`service_plans\` sp
+       WHERE sp.is_active = 1
+         AND ${servicePlanAvailableForPopSql(schema, 'sp')}
+       ORDER BY sp.price ASC`,
+      [popId],
+    );
+  }
+
   async findOne(providerSlug: string, id: number | string) {
     const schema = `provix_isp_${providerSlug}`;
     const [plan] = await this.dataSource.query(`SELECT * FROM \`${schema}\`.\`service_plans\` WHERE id = ?`, [id]);
     if (!plan) throw new NotFoundException('Plano não encontrado');
+    const links = await this.dataSource.query(
+      `SELECT pop_id FROM \`${schema}\`.\`service_plan_pops\` WHERE service_plan_id = ? ORDER BY pop_id ASC`,
+      [id],
+    );
+    plan.pop_ids = links.map((row: { pop_id: number }) => Number(row.pop_id));
     return plan;
   }
 
@@ -34,7 +60,11 @@ export class ServicePlansService {
       `INSERT INTO \`${schema}\`.\`service_plans\` (name, description, download_mbps, upload_mbps, price, promo_enabled, promo_price, promo_months, mikrotik_profile, early_payment_discount, is_active) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
       [dto.name, dto.description || null, dto.downloadMbps, dto.uploadMbps, dto.price, dto.promoEnabled ? 1 : 0, dto.promoEnabled ? dto.promoPrice : null, dto.promoEnabled ? dto.promoMonths : null, dto.mikrotikProfile?.trim() || null, dto.earlyPaymentDiscount ?? null]
     );
-    return this.findOne(providerSlug, result.insertId);
+    const planId = result.insertId;
+    if (dto.popIds !== undefined) {
+      await this.syncPopLinks(providerSlug, planId, dto.popIds);
+    }
+    return this.findOne(providerSlug, planId);
   }
 
   async update(providerSlug: string, id: number, dto: UpdateServicePlanDto) {
@@ -63,6 +93,9 @@ export class ServicePlansService {
     if (dto.mikrotikProfile !== undefined) { fields.push('mikrotik_profile = ?'); values.push(dto.mikrotikProfile?.trim() || null); }
     if (dto.earlyPaymentDiscount !== undefined) { fields.push('early_payment_discount = ?'); values.push(dto.earlyPaymentDiscount || null); }
     if (fields.length > 0) { values.push(id); await this.dataSource.query(`UPDATE \`${schema}\`.\`service_plans\` SET ${fields.join(', ')} WHERE id = ?`, values); }
+    if (dto.popIds !== undefined) {
+      await this.syncPopLinks(providerSlug, id, dto.popIds);
+    }
     return this.findOne(providerSlug, id);
   }
 
@@ -108,5 +141,40 @@ export class ServicePlansService {
     const monthsDiff = (ref.getFullYear() - start.getFullYear()) * 12 + (ref.getMonth() - start.getMonth());
     if (monthsDiff < plan.promo_months) return Number(plan.promo_price);
     return Number(plan.price);
+  }
+
+  private async syncPopLinks(providerSlug: string, planId: number, popIds: number[]) {
+    const schema = `provix_isp_${providerSlug}`;
+    const unique = [
+      ...new Set(
+        (popIds || [])
+          .map((id) => Number(id))
+          .filter((id) => Number.isInteger(id) && id > 0),
+      ),
+    ];
+
+    if (unique.length > 0) {
+      const placeholders = unique.map(() => '?').join(',');
+      const rows = await this.dataSource.query(
+        `SELECT id FROM \`${schema}\`.\`pops\` WHERE id IN (${placeholders})`,
+        unique,
+      );
+      if (rows.length !== unique.length) {
+        throw new BadRequestException('Um ou mais POPs nao foram encontrados');
+      }
+    }
+
+    await this.dataSource.transaction(async (manager) => {
+      await manager.query(
+        `DELETE FROM \`${schema}\`.\`service_plan_pops\` WHERE service_plan_id = ?`,
+        [planId],
+      );
+      for (const popId of unique) {
+        await manager.query(
+          `INSERT INTO \`${schema}\`.\`service_plan_pops\` (service_plan_id, pop_id) VALUES (?, ?)`,
+          [planId, popId],
+        );
+      }
+    });
   }
 }

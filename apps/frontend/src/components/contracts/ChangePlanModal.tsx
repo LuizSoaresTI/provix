@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { changePlan, getChangePlanPreview } from '@/lib/api';
-import { getServicePlans } from '@/lib/isp-api';
+import { getServicePlans, getServicePlansByPop } from '@/lib/isp-api';
 
 type Plan = {
   id: number;
@@ -37,6 +37,7 @@ type Props = {
   currentPlanId: number;
   currentPlanName: string;
   currentPrice: number | string;
+  popId?: number | null;
   onSuccess: () => void;
 };
 
@@ -58,6 +59,7 @@ export default function ChangePlanModal({
   currentPlanId,
   currentPlanName,
   currentPrice,
+  popId,
   onSuccess,
 }: Props) {
   const [step, setStep] = useState<'select' | 'preview' | 'success'>('select');
@@ -77,10 +79,13 @@ export default function ChangePlanModal({
       setError('');
       return;
     }
-    getServicePlans()
+    const request = popId
+      ? getServicePlansByPop(popId)
+      : getServicePlans();
+    request
       .then((r) => setPlans((r.data || []).filter((p: Plan) => Number(p.id) !== Number(currentPlanId))))
       .catch(() => setPlans([]));
-  }, [open, currentPlanId]);
+  }, [open, currentPlanId, popId]);
 
   const handlePreview = async () => {
     if (!newPlanId) {

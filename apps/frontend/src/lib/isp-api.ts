@@ -19,6 +19,8 @@ export const getServicePlans = (params?: { includeInactive?: boolean }) =>
   api.get('/isp/service-plans', {
     params: params?.includeInactive ? { includeInactive: '1' } : undefined,
   });
+export const getServicePlansByPop = (popId: string | number) =>
+  api.get(`/isp/service-plans/by-pop/${popId}`);
 export const getServicePlan = (id: string) => api.get(`/isp/service-plans/${id}`);
 export const createServicePlan = (data: object) => api.post('/isp/service-plans', data);
 export const updateServicePlan = (id: string, data: object) => api.patch(`/isp/service-plans/${id}`, data);
