@@ -1,7 +1,7 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
-import { Loader2, FileText, Settings, Wifi, Activity, History, Package, MapPin } from 'lucide-react';
+import { Loader2, FileText, Settings, Wifi, Activity, History, Package, User } from 'lucide-react';
 import {
   updateContractStatus,
   syncContractMikrotik,
@@ -455,33 +455,20 @@ export default function ContractDetailPage() {
             <div><span className="provix-label block">NAS</span><span className="provix-value">{contract.nas_name || '—'}</span></div>
             <div className="provix-card md:col-span-2">
               <h3 className="provix-card-title">
-                <MapPin size={16} className="provix-card-title-icon" />
-                Endereco de instalacao
+                <User size={16} className="provix-card-title-icon" />
+                Endereco
               </h3>
               {installAddress.freeText && !installAddress.street ? (
                 <p className="provix-value text-[13px]">{installAddress.freeText}</p>
-              ) : installAddress.street ? (
+              ) : (
                 <>
                   <p className="provix-value text-[13px]">
-                    {installAddress.street}
-                    {installAddress.number ? `, ${installAddress.number}` : ''}
-                    {installAddress.complement ? ` - ${installAddress.complement}` : ''}
+                    {installAddress.street}{installAddress.number ? `, ${installAddress.number}` : ''}{installAddress.complement ? ` - ${installAddress.complement}` : ''}
                   </p>
                   <p className="provix-label mt-1 text-[13px]">
-                    {installAddress.neighborhood}
-                    {installAddress.city ? `, ${installAddress.city}` : ''}
-                    {installAddress.state ? ` - ${installAddress.state}` : ''}
-                    {installAddress.zip ? ` ${installAddress.zip}` : ''}
+                    {installAddress.neighborhood}{installAddress.city ? `, ${installAddress.city}` : ''}{installAddress.state ? ` - ${installAddress.state}` : ''} {installAddress.zip}
                   </p>
                 </>
-              ) : (
-                <p className="provix-value text-[13px]">{installAddress.line}</p>
-              )}
-              {installAddress.source === 'contract' && (
-                <p className="mt-1 text-[12px] text-gray-500">Ponto de internet diferente do cadastro do cliente</p>
-              )}
-              {installAddress.source === 'client' && installAddress.street && (
-                <p className="mt-1 text-[12px] text-gray-500">Mesmo endereco do cadastro do cliente</p>
               )}
             </div>
             <div><span className="provix-label block">Modelo contrato</span><span className="provix-value">{contract.contract_model_id ? 'Vinculado' : 'Nao vinculado'}</span></div>
