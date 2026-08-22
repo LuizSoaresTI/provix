@@ -478,8 +478,8 @@ export default function ContractDetailPage() {
               <User size={16} className="provix-card-title-icon" />
               Endereco e Cobranca
             </h3>
-            <div className="flex flex-col gap-6 lg:flex-row lg:items-start lg:justify-between lg:gap-10">
-              <div className="min-w-0 flex-1 space-y-4">
+            <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-2 lg:gap-8">
+              <div className="min-w-0 space-y-4">
                 <div>
                   <span className="provix-label block">Endereco</span>
                   {installAddress.freeText && !installAddress.street ? (
@@ -495,7 +495,7 @@ export default function ContractDetailPage() {
                     </>
                   )}
                 </div>
-                <div className="grid max-w-md grid-cols-2 gap-4">
+                <div className="grid grid-cols-2 gap-4">
                   <div>
                     <span className="provix-label block">Tipo de Pagamento</span>
                     <span className="provix-value">{(contract.payment_type || contract.payment_method) ? (PAYMENT_TYPE_LABELS[contract.payment_type || contract.payment_method] || contract.payment_type || contract.payment_method) : '—'}</span>
