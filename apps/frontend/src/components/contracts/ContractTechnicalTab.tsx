@@ -1,12 +1,11 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Loader2, RefreshCw, RotateCcw, KeyRound, Activity, History, Wifi, ScrollText, X, Unlink, FileSearch } from 'lucide-react';
+import { Loader2, RefreshCw, RotateCcw, KeyRound, Activity, History, Wifi, ScrollText, X, Unlink } from 'lucide-react';
 import {
   getPppoeSession,
   getPppoeHistory,
   syncPppoeLogs,
-  pullMikrotikLogs,
   getRadiusLogs,
   unbindRadiusMac,
   restartPppoeSession,
@@ -116,7 +115,6 @@ export default function ContractTechnicalTab({
   const [loadingSession, setLoadingSession] = useState(false);
   const [loadingHistory, setLoadingHistory] = useState(false);
   const [syncing, setSyncing] = useState(false);
-  const [pullingMikrotikLogs, setPullingMikrotikLogs] = useState(false);
   const [historyLimit, setHistoryLimit] = useState(50);
   const [sessionError, setSessionError] = useState('');
   const [showRemoteAccessModal, setShowRemoteAccessModal] = useState(false);
@@ -243,31 +241,11 @@ export default function ContractTechnicalTab({
     }
   };
 
-  const handlePullMikrotikLogs = async () => {
-    setPullingMikrotikLogs(true);
-    try {
-      const { data } = await pullMikrotikLogs(contractId);
-      const n = Number(data?.captured || 0);
-      if (n > 0) {
-        toast.success(
-          `${n} evento(s) capturado(s). Veja o relatorio Logs de Autenticacao.`,
-        );
-      } else {
-        toast.success(data?.message || 'Nenhum evento PPP novo no log do Mikrotik');
-      }
-    } catch (e: any) {
-      toast.error(e.response?.data?.message || 'Erro ao buscar logs do Mikrotik');
-    } finally {
-      setPullingMikrotikLogs(false);
-    }
-  };
-
   const handleRefreshHistory = async () => {
     await loadHistory(historyLimit);
   };
 
   const isRadiusNas = session?.nas_type === 'radius_nas';
-  const isMikrotikNas = session?.nas_type === 'mikrotik_api';
   const historyNasName = session?.nas_name || null;
 
   const openRadiusLogs = async () => {
@@ -412,22 +390,6 @@ export default function ContractTechnicalTab({
               <span className="text-gray-500">Sem dados de sessão</span>
             )}
             <div className="flex items-center gap-2">
-              {isMikrotikNas && (
-                <button
-                  type="button"
-                  onClick={handlePullMikrotikLogs}
-                  disabled={pullingMikrotikLogs || loadingSession}
-                  className="btn-neutral disabled:opacity-50"
-                  title="Busca logs PPP do Mikrotik e grava login/logout/falha em Logs de Autenticacao"
-                >
-                  {pullingMikrotikLogs ? (
-                    <Loader2 size={14} className="animate-spin" />
-                  ) : (
-                    <FileSearch size={14} />
-                  )}
-                  Buscar Logs do Mikrotik
-                </button>
-              )}
               {isRadiusNas && (
                 <button
                   type="button"
@@ -601,33 +563,15 @@ export default function ContractTechnicalTab({
                 Atualizar
               </button>
             ) : (
-              <div className="flex items-center gap-2">
-                {isMikrotikNas && (
-                  <button
-                    type="button"
-                    onClick={handlePullMikrotikLogs}
-                    disabled={pullingMikrotikLogs || syncing || loadingHistory}
-                    className="btn-neutral disabled:opacity-50"
-                    title="Busca logs PPP do Mikrotik e grava login/logout/falha em Logs de Autenticacao"
-                  >
-                    {pullingMikrotikLogs ? (
-                      <Loader2 size={14} className="animate-spin" />
-                    ) : (
-                      <FileSearch size={14} />
-                    )}
-                    Buscar Logs do Mikrotik
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={handleSync}
-                  disabled={syncing || loadingHistory}
-                  className="btn-neutral disabled:opacity-50"
-                >
-                  <RefreshCw size={14} className={syncing ? 'animate-spin' : ''} />
-                  Sincronizar
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={handleSync}
+                disabled={syncing || loadingHistory}
+                className="btn-neutral disabled:opacity-50"
+              >
+                <RefreshCw size={14} className={syncing ? 'animate-spin' : ''} />
+                Sincronizar
+              </button>
             )}
           </div>
 

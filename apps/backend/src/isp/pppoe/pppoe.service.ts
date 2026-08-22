@@ -888,8 +888,8 @@ export class PppoeService {
   }
 
   /**
-   * Busca logs PPP do Mikrotik (topics ppp), classifica login/logout/failed
-   * e grava em pppoe_auth_logs. NAO altera pppoe_sessions (isso e o syncLogs).
+   * Endpoint manual de emergencia/debug (por contrato). O cron de 5 min
+   * chama pullMikrotikAuthLogsForNas diretamente, por NAS.
    */
   async pullMikrotikAuthLogs(slug: string, contractId: number | string) {
     const contract = await this.getContract(slug, contractId);
@@ -902,8 +902,52 @@ export class PppoeService {
         'Busca de logs do Mikrotik disponivel apenas para NAS mikrotik_api',
       );
     }
+    try {
+      return await this.pullMikrotikAuthLogsForNas(slug, nas);
+    } catch (err: any) {
+      if (err instanceof BadRequestException) throw err;
+      throw new BadRequestException(
+        err?.message || 'Falha ao buscar logs do Mikrotik',
+      );
+    }
+  }
+
+  /**
+   * Captura logs PPP do Mikrotik (login/logout/failed) em pppoe_auth_logs.
+   * Por NAS, cursor nas.mikrotik_last_log_id. NAO altera pppoe_sessions.
+   *
+   * Abre conexao propria para /log/print: listActivePppoeSessions ja abre e
+   * fecha internamente; reutilizar exigiria refatorar o MikrotikService.
+   * Segunda conexao curta isola falha de log da reconciliacao de sessoes.
+   */
+  async pullMikrotikAuthLogsForNas(
+    slug: string,
+    nas: {
+      id: number | string;
+      name?: string;
+      host: string;
+      port?: number;
+      username: string;
+      password_encrypted?: string;
+      connection_type?: string;
+      vpn_tunnel_ip?: string | null;
+      mikrotik_last_log_id?: string | null;
+      type?: string;
+    },
+  ): Promise<{
+    captured: number;
+    scanned: number;
+    total_logs: number;
+    last_log_id: string | null;
+    message: string;
+  }> {
+    if (nas.type && nas.type !== 'mikrotik_api') {
+      throw new Error(
+        'Busca de logs do Mikrotik disponivel apenas para NAS mikrotik_api',
+      );
+    }
     if (!nas.password_encrypted) {
-      throw new BadRequestException('NAS Mikrotik sem senha de API configurada');
+      throw new Error('NAS Mikrotik sem senha de API configurada');
     }
 
     const creds = this.nasCredentials(nas);
@@ -912,8 +956,16 @@ export class PppoeService {
       mikrotikVpnOptionsFromNas(nas),
     );
     if (!resolvedHost) {
-      throw new BadRequestException('Mikrotik VPN: IP do tunel nao configurado');
+      throw new Error('Mikrotik VPN: IP do tunel nao configurado');
     }
+
+    const [cursorRow] = await this.dataSource.query(
+      `SELECT mikrotik_last_log_id FROM \`${this.schema(slug)}\`.\`nas\` WHERE id = ? LIMIT 1`,
+      [nas.id],
+    );
+    const lastIdRaw = String(
+      cursorRow?.mikrotik_last_log_id || nas.mikrotik_last_log_id || '',
+    ).trim();
 
     let api: RouterOSAPI | null = null;
     try {
@@ -927,7 +979,6 @@ export class PppoeService {
       await api.connect();
 
       const logs = await api.write('/log/print', ['?topics~"ppp"']);
-      const lastIdRaw = String(nas.mikrotik_last_log_id || '').trim();
       const lastIdNum = this.mikrotikLogIdToNumber(lastIdRaw);
       const bufferMaxNum = (logs || []).reduce((max: number, log: any) => {
         const n = this.mikrotikLogIdToNumber(log['.id'] || log.id);
@@ -1000,9 +1051,7 @@ export class PppoeService {
       };
     } catch (err: any) {
       if (err instanceof BadRequestException) throw err;
-      throw new BadRequestException(
-        err?.message || 'Falha ao buscar logs do Mikrotik',
-      );
+      throw new Error(err?.message || 'Falha ao buscar logs do Mikrotik');
     } finally {
       if (api) api.close();
     }
@@ -1426,11 +1475,17 @@ export class PppoeService {
       ok: boolean;
       error?: string;
       stats?: { opened: number; closed: number; updated: number; mikrotik_active: number };
+      auth_logs?: {
+        ok: boolean;
+        captured?: number;
+        scanned?: number;
+        error?: string;
+      };
     }>
   > {
     const s = this.schema(slug);
     const nasList = await this.dataSource.query(
-      `SELECT id, name, host, port, username, password_encrypted, connection_type, vpn_tunnel_ip
+      `SELECT id, name, host, port, username, password_encrypted, connection_type, vpn_tunnel_ip, mikrotik_last_log_id
        FROM \`${s}\`.\`nas\`
        WHERE is_active = 1 AND type = 'mikrotik_api'`,
     );
@@ -1441,25 +1496,47 @@ export class PppoeService {
       ok: boolean;
       error?: string;
       stats?: { opened: number; closed: number; updated: number; mikrotik_active: number };
+      auth_logs?: {
+        ok: boolean;
+        captured?: number;
+        scanned?: number;
+        error?: string;
+      };
     }> = [];
 
     for (const nas of nasList) {
+      const row: (typeof results)[number] = {
+        nas_id: Number(nas.id),
+        nas_name: String(nas.name || ''),
+        ok: false,
+      };
+
       try {
-        const stats = await this.reconcileNasSessions(slug, nas);
-        results.push({
-          nas_id: Number(nas.id),
-          nas_name: String(nas.name || ''),
-          ok: true,
-          stats,
-        });
+        row.stats = await this.reconcileNasSessions(slug, nas);
+        row.ok = true;
       } catch (err: any) {
-        results.push({
-          nas_id: Number(nas.id),
-          nas_name: String(nas.name || ''),
+        row.ok = false;
+        row.error = err?.message || String(err);
+      }
+
+      try {
+        const auth = await this.pullMikrotikAuthLogsForNas(slug, nas);
+        row.auth_logs = {
+          ok: true,
+          captured: auth.captured,
+          scanned: auth.scanned,
+        };
+      } catch (err: any) {
+        this.logger.error(
+          `${slug} NAS ${nas.name} (${nas.id}): falha na leitura de Mikrotik logs PPP — ${err?.message || err}`,
+        );
+        row.auth_logs = {
           ok: false,
           error: err?.message || String(err),
-        });
+        };
       }
+
+      results.push(row);
     }
 
     return results;

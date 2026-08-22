@@ -50,8 +50,6 @@ export const getPppoeHistory = (contractId: string, limit = 50) =>
   api.get(`/isp/contracts/${contractId}/pppoe/history`, { params: { limit } });
 export const syncPppoeLogs = (contractId: string) =>
   api.post(`/isp/contracts/${contractId}/pppoe/sync-logs`);
-export const pullMikrotikLogs = (contractId: string) =>
-  api.post(`/isp/contracts/${contractId}/pppoe/pull-mikrotik-logs`);
 export const getRadiusLogs = (contractId: string, limit = 100) =>
   api.get(`/isp/contracts/${contractId}/pppoe/radius-logs`, { params: { limit } });
 export const unbindRadiusMac = (contractId: string) =>

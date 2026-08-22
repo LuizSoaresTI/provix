@@ -38,6 +38,7 @@ export class PppoeController {
     return this.pppoeService.syncLogs(slug, contractId);
   }
 
+  /** Emergencia/debug: o cron de 5 min ja captura logs PPP automaticamente. */
   @Post('pull-mikrotik-logs')
   pullMikrotikLogs(
     @ProviderSlug() slug: string,

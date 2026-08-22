@@ -34,11 +34,20 @@ export class PppoeSessionsSchedulerService {
         for (const row of results) {
           if (row.ok && row.stats) {
             this.logger.log(
-              `${slug} NAS ${row.nas_name} (${row.nas_id}): mikrotik=${row.stats.mikrotik_active} abertas=${row.stats.opened} atualizadas=${row.stats.updated} fechadas=${row.stats.closed}`,
+              `${slug} NAS ${row.nas_name} (${row.nas_id}): pppoe_sessions mikrotik=${row.stats.mikrotik_active} abertas=${row.stats.opened} atualizadas=${row.stats.updated} fechadas=${row.stats.closed}`,
             );
           } else if (!row.ok) {
             this.logger.error(
               `${slug} NAS ${row.nas_name} (${row.nas_id}): falha na sincronizacao — ${row.error}`,
+            );
+          }
+          if (row.auth_logs?.ok) {
+            this.logger.log(
+              `${slug} NAS ${row.nas_name} (${row.nas_id}): Mikrotik logs PPP capturados=${row.auth_logs.captured ?? 0} lidos=${row.auth_logs.scanned ?? 0}`,
+            );
+          } else if (row.auth_logs && !row.auth_logs.ok) {
+            this.logger.error(
+              `${slug} NAS ${row.nas_name} (${row.nas_id}): falha na leitura de Mikrotik logs PPP — ${row.auth_logs.error}`,
             );
           }
         }
