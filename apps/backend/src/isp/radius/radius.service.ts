@@ -11,6 +11,7 @@ import {
   FRAMED_IP_ADDRESS,
   FRAMED_POOL,
   HUAWEI_FRAMED_POOL,
+  RADIUS_ACCT_NOT_STALE_SQL,
   RADIUS_BLOCKED_POOL,
   RADIUS_SUSPENDED_PROFILE_MBPS,
   buildHuaweiBandwidthAttributes,
@@ -675,6 +676,7 @@ export class RadiusService {
 
   /**
    * Sessao RADIUS ainda aberta (acctstoptime IS NULL) para montar Disconnect preciso.
+   * Ignora fantasmas: accounting parado ha mais de 3h (RADIUS_ACCT_NOT_STALE_SQL).
    *
    * Limitacao NAT: nas.host no Provix deve ser o NAS-IP-Address do accounting
    * (ex. 10.200.30.2). O destino UDP do Disconnect usa radius_incoming_host
@@ -698,6 +700,7 @@ export class RadiusService {
          WHERE username = ?
            AND provider_slug = ?
            AND acctstoptime IS NULL
+           AND ${RADIUS_ACCT_NOT_STALE_SQL}
            AND nasipaddress = ?
          ORDER BY radacctid DESC LIMIT 1`,
         [username, providerSlug, host],
@@ -715,6 +718,7 @@ export class RadiusService {
          WHERE username = ?
            AND provider_slug = ?
            AND acctstoptime IS NULL
+           AND ${RADIUS_ACCT_NOT_STALE_SQL}
          ORDER BY radacctid DESC LIMIT 1`,
         [username, providerSlug],
       );

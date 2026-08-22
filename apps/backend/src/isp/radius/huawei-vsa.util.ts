@@ -24,6 +24,18 @@ export const HUAWEI_FRAMED_POOL = 'Huawei-Framed-Pool';
 export const FRAMED_IP_ADDRESS = 'Framed-IP-Address';
 /** Faixa default de bloqueio quando o NAS nao tem radius_bloqueio_cidr. */
 export const DEFAULT_BLOCKED_CIDR = '10.24.0.0/22';
+/**
+ * Janela para tratar radacct como sessao ativa (Disconnect / sessao atual).
+ * 3 horas — nao 15 minutos. No carlos-net uma sessao genuina ficou ~2h30
+ * sem Interim-Update e ainda podia estar viva na NE20; 15 min geraria falso
+ * positivo e o Disconnect da sessao real seria ignorado. O objetivo e so
+ * descartar fantasmas de dias parados (ex.: bflink 17/08, Accounting-Stop
+ * ausente). COALESCE: NAS sem Interim-Update cai no acctstarttime, para nao
+ * zerar sessao recem-aberta so porque acctupdatetime e NULL.
+ */
+export const RADIUS_ACTIVE_SESSION_MAX_STALE_HOURS = 3;
+export const RADIUS_ACCT_NOT_STALE_SQL =
+  `COALESCE(acctupdatetime, acctstarttime) > DATE_SUB(NOW(), INTERVAL ${RADIUS_ACTIVE_SESSION_MAX_STALE_HOURS} HOUR)`;
 
 export type HuaweiBandwidthAttribute = {
   attribute: string;

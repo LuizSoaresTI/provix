@@ -19,6 +19,7 @@ import {
   formatHuaweiPortId,
   HUAWEI_INPUT_AVERAGE_RATE,
   HUAWEI_OUTPUT_AVERAGE_RATE,
+  RADIUS_ACCT_NOT_STALE_SQL,
 } from '../radius/huawei-vsa.util';
 
 @Injectable()
@@ -170,6 +171,7 @@ export class PppoeService {
 
   /**
    * Sessao ativa via FreeRADIUS (radacct/radreply).
+   * Ignora radacct aberto sem accounting recente (fantasmas > 3h).
    * Bytes: acctoutputoctets -> bytes_in (download UI); acctinputoctets -> bytes_out (upload UI).
    */
   private async getRadiusActiveSession(
@@ -192,6 +194,7 @@ export class PppoeService {
        WHERE username = ?
          AND provider_slug = ?
          AND acctstoptime IS NULL
+         AND ${RADIUS_ACCT_NOT_STALE_SQL}
        ORDER BY radacctid DESC
        LIMIT 1`,
       [radiusUsername, providerSlug],
@@ -433,6 +436,7 @@ export class PppoeService {
        WHERE username = ?
          AND provider_slug = ?
          AND acctstoptime IS NULL
+         AND ${RADIUS_ACCT_NOT_STALE_SQL}
        ORDER BY radacctid DESC LIMIT 1`,
       [radiusUsername, slug],
     );
