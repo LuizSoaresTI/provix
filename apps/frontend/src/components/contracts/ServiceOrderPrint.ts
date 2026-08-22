@@ -25,6 +25,60 @@ function shortContractId(id: string | null | undefined): string {
   return s.length > 12 ? `…${s.slice(-8)}` : s;
 }
 
+function resolvePrintInstallation(data: any): {
+  formatted: string;
+  cityLine: string;
+  source: string;
+} {
+  if (data?.resolved_installation_formatted) {
+    const r = data.resolved_installation || {};
+    return {
+      formatted: String(data.resolved_installation_formatted),
+      cityLine: '',
+      source: String(data.resolved_installation_source || r.source || ''),
+    };
+  }
+
+  const sameAsClient = !(
+    data?.install_address_same_as_client === false
+    || data?.install_address_same_as_client === 0
+    || data?.install_address_same_as_client === '0'
+  );
+  if (!sameAsClient && data?.install_address_street) {
+    const line = [
+      data.install_address_street,
+      data.install_address_number,
+      data.install_address_complement,
+      data.install_address_neighborhood,
+    ]
+      .filter(Boolean)
+      .join(', ');
+    return {
+      formatted: line,
+      cityLine: [data.install_address_city, data.install_address_state].filter(Boolean).join(' / '),
+      source: 'contract',
+    };
+  }
+
+  if (data?.installation_address) {
+    return { formatted: String(data.installation_address), cityLine: '', source: 'legacy' };
+  }
+
+  const line = [
+    data.address_street,
+    data.address_number,
+    data.address_complement,
+    data.address_neighborhood,
+  ]
+    .filter(Boolean)
+    .join(', ');
+  return {
+    formatted: line,
+    cityLine: [data.address_city, data.address_state].filter(Boolean).join(' / '),
+    source: 'client',
+  };
+}
+
 function field(label: string, value: unknown) {
   const v = value == null || value === '' ? '—' : esc(value);
   return `<div class="field"><span class="lbl">${label}</span><span class="val">${v}</span></div>`;
@@ -86,17 +140,13 @@ export function openServiceOrderPrint(data: any) {
         .join('')
     : '<tr><td colspan="4" class="empty">Nenhum item registrado</td></tr>';
 
-  const address = [
-    data.address_street,
-    data.address_number,
-    data.address_complement,
-    data.address_neighborhood,
-  ]
-    .filter(Boolean)
-    .join(', ');
-
-  const cityLine = [data.address_city, data.address_state].filter(Boolean).join(' / ');
-  const installAddr = data.installation_address ? esc(data.installation_address) : '';
+  const resolvedInstall = resolvePrintInstallation(data);
+  const address = resolvedInstall.formatted;
+  const cityLine = resolvedInstall.cityLine;
+  const installLabel =
+    resolvedInstall.source === 'contract' || resolvedInstall.source === 'legacy'
+      ? 'Endereço de instalação'
+      : 'Endereço';
   const contact = [data.phone, data.whatsapp && data.whatsapp !== data.phone ? data.whatsapp : null]
     .filter(Boolean)
     .join(' · ');
@@ -370,8 +420,7 @@ export function openServiceOrderPrint(data: any) {
     <div class="grid cols-2">
       ${field('Cliente', data.client_name)}
       ${field('CPF / CNPJ', data.cpf_cnpj)}
-      <div class="field span-2"><span class="lbl">Endereço</span><span class="val">${address || '—'}${cityLine ? ` — ${esc(cityLine)}` : ''}</span></div>
-      ${installAddr ? `<div class="field span-2"><span class="lbl">Endereço de instalação (contrato)</span><span class="val">${installAddr}</span></div>` : ''}
+      <div class="field span-2"><span class="lbl">${installLabel}</span><span class="val">${address ? esc(address) : '—'}${cityLine && resolvedInstall.source !== 'legacy' ? ` — ${esc(cityLine)}` : ''}</span></div>
       ${field('Contato', contact)}
       <div class="field"><span class="lbl">Contrato</span><span class="val mono" title="${esc(data.contract_id)}">${shortContractId(data.contract_id)}</span></div>
       ${field('Ponto de referência', data.reference_point)}

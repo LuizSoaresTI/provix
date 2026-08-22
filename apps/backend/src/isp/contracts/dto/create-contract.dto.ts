@@ -1,5 +1,6 @@
-import { IsString, IsEnum, IsOptional, IsInt, IsNumber, Min, Max, IsDateString, IsObject, IsBoolean } from 'class-validator';
+import { IsString, IsEnum, IsOptional, IsInt, IsNumber, Min, Max, IsDateString, IsObject, IsBoolean, MaxLength, Length, Matches } from 'class-validator';
 import { Transform, Type } from 'class-transformer';
+import { parseFormBoolean } from '../../../common/utils/parse-form-boolean';
 
 const emptyToUndefined = ({ value }: { value: unknown }) =>
   value === '' || value === null ? undefined : value;
@@ -30,6 +31,21 @@ export class CreateContractDto {
   @IsOptional() @IsDateString() endDate?: string;
   @IsOptional() @IsString() billingAddress?: string;
   @IsOptional() @IsString() installationAddress?: string;
+  @IsOptional() @Transform(emptyToUndefined) @IsString() @MaxLength(200) installAddressStreet?: string;
+  @IsOptional() @Transform(emptyToUndefined) @IsString() @MaxLength(20) installAddressNumber?: string;
+  @IsOptional() @Transform(emptyToUndefined) @IsString() @MaxLength(100) installAddressComplement?: string;
+  @IsOptional() @Transform(emptyToUndefined) @IsString() @MaxLength(100) installAddressNeighborhood?: string;
+  @IsOptional() @Transform(emptyToUndefined) @IsString() @MaxLength(100) installAddressCity?: string;
+  @IsOptional() @Transform(emptyToUndefined) @IsString() @Length(2, 2) @Matches(/^[A-Za-z]{2}$/) installAddressState?: string;
+  @IsOptional() @Transform(emptyToUndefined) @IsString() @MaxLength(7) installAddressIbgeCode?: string;
+  @IsOptional() @Transform(emptyToUndefined) @IsEnum(['urbana', 'rural']) installAddressZone?: string;
+  @IsOptional() @Transform(emptyToUndefined) @IsString() @MaxLength(9) @Matches(/^\d{5}-?\d{3}$/) installAddressZip?: string;
+  @IsOptional() @Transform(emptyToNumber) @IsNumber() @Min(-90) @Max(90) installAddressLat?: number;
+  @IsOptional() @Transform(emptyToNumber) @IsNumber() @Min(-180) @Max(180) installAddressLng?: number;
+  @IsOptional()
+  @Transform(({ value }) => (value === undefined || value === null || value === '' ? undefined : parseFormBoolean(value)))
+  @IsBoolean()
+  installAddressSameAsClient?: boolean;
   @IsOptional() @IsInt() @Type(() => Number) technicianId?: number;
   @IsOptional() @IsString() technicianName?: string;
   @IsOptional() @IsDateString() scheduledAt?: string;

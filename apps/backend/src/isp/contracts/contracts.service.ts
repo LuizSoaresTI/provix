@@ -4,6 +4,10 @@ import { DataSource } from 'typeorm';
 import * as crypto from 'crypto';
 import { CreateContractDto } from './dto/create-contract.dto';
 import { UpdateContractDto } from './dto/update-contract.dto';
+import {
+  formatResolvedAddress,
+  resolveContractInstallationAddress,
+} from './contract-installation-address.util';
 import { contractNasNameExpr } from '../common/contract-nas-name.sql';
 import { ServiceOrdersService } from '../service-orders/service-orders.service';
 import {
@@ -528,7 +532,7 @@ export class ContractsService {
 
     try {
       const result = await this.dataSource.query(
-        `INSERT INTO \`${schema}\`.\`contracts\` (type, client_id, service_plan_id, pop_id, nas_id, pppoe_username, pppoe_password, mac_address, price, portador, gateway, payment_account_id, payment_method, payment_type, due_day, start_date, end_date, installation_address, billing_address, notes, access_medium, access_technology, status, status_changed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'inactive', NOW())`,
+        `INSERT INTO \`${schema}\`.\`contracts\` (type, client_id, service_plan_id, pop_id, nas_id, pppoe_username, pppoe_password, mac_address, price, portador, gateway, payment_account_id, payment_method, payment_type, due_day, start_date, end_date, installation_address, install_address_street, install_address_number, install_address_complement, install_address_neighborhood, install_address_city, install_address_state, install_address_ibge_code, install_address_zone, install_address_zip, install_address_lat, install_address_lng, install_address_same_as_client, billing_address, notes, access_medium, access_technology, status, status_changed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'inactive', NOW())`,
         [
           dto.type,
           dto.clientId,
@@ -548,6 +552,7 @@ export class ContractsService {
           dto.startDate,
           dto.endDate || null,
           dto.installationAddress || null,
+          ...this.installAddressCreateValues(dto),
           dto.billingAddress || null,
           dto.notes || null,
           dto.accessMedium || null,
@@ -704,6 +709,7 @@ export class ContractsService {
     }
     if (dto.accessMedium !== undefined) { fields.push('access_medium = ?'); values.push(dto.accessMedium || null); }
     if (dto.accessTechnology !== undefined) { fields.push('access_technology = ?'); values.push(dto.accessTechnology || null); }
+    this.applyInstallAddressUpdate(dto, fields, values);
     if (fields.length > 0) { values.push(id); await this.dataSource.query(`UPDATE \`${schema}\`.\`contracts\` SET ${fields.join(', ')} WHERE id = ?`, values); }
 
     if (dto.pppoeUsername !== undefined && dto.pppoeUsername !== contract.pppoe_username) {
@@ -1380,12 +1386,10 @@ export class ContractsService {
     }
 
     const schema = `provix_isp_${providerSlug}`;
-    await this.dataSource.query(
-      `UPDATE \`${schema}\`.\`contracts\` SET pppoe_username = ?, pppoe_password = ?, updated_at = NOW() WHERE id = ?`,
-      [username, password, contractId],
-    );
-
     let mikrotikWarning: string | undefined;
+
+    // RADIUS primeiro: se falhar, o contrato permanece com o login antigo
+    // (evita Access-Reject por radcheck orfao no login novo).
     if (nas?.type === 'radius_nas') {
       try {
         await this.radiusService.renameRadiusUsername(
@@ -1400,9 +1404,16 @@ export class ContractsService {
           `RADIUS SYNC FALHOU ao alterar login contrato=${contractId} ` +
             `'${oldUsername}' -> '${username}' (MAC=${boundMac || 'nenhum'}): ${e?.message || e}`,
         );
-        mikrotikWarning = e?.message || 'Erro ao sincronizar RADIUS';
+        throw new BadRequestException(e?.message || 'Erro ao sincronizar RADIUS');
       }
-    } else if (oldUsername) {
+    }
+
+    await this.dataSource.query(
+      `UPDATE \`${schema}\`.\`contracts\` SET pppoe_username = ?, pppoe_password = ?, updated_at = NOW() WHERE id = ?`,
+      [username, password, contractId],
+    );
+
+    if (nas?.type !== 'radius_nas' && oldUsername) {
       const result = await this.applyMikrotik(providerSlug, { ...contract, id: contractId }, async (mkNas, nasPass) => {
         await this.mikrotikService.updatePppoeCredentials(
           mkNas.host,
@@ -1523,6 +1534,80 @@ export class ContractsService {
       mikrotikWarning,
       ...updated,
     };
+  }
+
+  private nullIfEmpty(value: unknown): string | null {
+    if (value === undefined || value === null) return null;
+    const s = String(value).trim();
+    return s ? s : null;
+  }
+
+  private installAddressCreateValues(dto: CreateContractDto): any[] {
+    return [
+      this.nullIfEmpty(dto.installAddressStreet),
+      this.nullIfEmpty(dto.installAddressNumber),
+      this.nullIfEmpty(dto.installAddressComplement),
+      this.nullIfEmpty(dto.installAddressNeighborhood),
+      this.nullIfEmpty(dto.installAddressCity),
+      dto.installAddressState ? String(dto.installAddressState).toUpperCase() : null,
+      this.nullIfEmpty(dto.installAddressIbgeCode),
+      dto.installAddressZone || null,
+      this.nullIfEmpty(dto.installAddressZip),
+      dto.installAddressLat != null ? dto.installAddressLat : null,
+      dto.installAddressLng != null ? dto.installAddressLng : null,
+      dto.installAddressSameAsClient === false ? 0 : 1,
+    ];
+  }
+
+  private applyInstallAddressUpdate(dto: UpdateContractDto, fields: string[], values: any[]) {
+    if (dto.installAddressStreet !== undefined) {
+      fields.push('install_address_street = ?');
+      values.push(this.nullIfEmpty(dto.installAddressStreet));
+    }
+    if (dto.installAddressNumber !== undefined) {
+      fields.push('install_address_number = ?');
+      values.push(this.nullIfEmpty(dto.installAddressNumber));
+    }
+    if (dto.installAddressComplement !== undefined) {
+      fields.push('install_address_complement = ?');
+      values.push(this.nullIfEmpty(dto.installAddressComplement));
+    }
+    if (dto.installAddressNeighborhood !== undefined) {
+      fields.push('install_address_neighborhood = ?');
+      values.push(this.nullIfEmpty(dto.installAddressNeighborhood));
+    }
+    if (dto.installAddressCity !== undefined) {
+      fields.push('install_address_city = ?');
+      values.push(this.nullIfEmpty(dto.installAddressCity));
+    }
+    if (dto.installAddressState !== undefined) {
+      fields.push('install_address_state = ?');
+      values.push(dto.installAddressState ? String(dto.installAddressState).toUpperCase() : null);
+    }
+    if (dto.installAddressIbgeCode !== undefined) {
+      fields.push('install_address_ibge_code = ?');
+      values.push(this.nullIfEmpty(dto.installAddressIbgeCode));
+    }
+    if (dto.installAddressZone !== undefined) {
+      fields.push('install_address_zone = ?');
+      values.push(dto.installAddressZone || null);
+    }
+    if (dto.installAddressZip !== undefined) {
+      fields.push('install_address_zip = ?');
+      values.push(this.nullIfEmpty(dto.installAddressZip));
+    }
+    if (dto.installAddressLat !== undefined) {
+      fields.push('install_address_lat = ?');
+      values.push(dto.installAddressLat != null ? dto.installAddressLat : null);
+    }
+    if (dto.installAddressLng !== undefined) {
+      fields.push('install_address_lng = ?');
+      values.push(dto.installAddressLng != null ? dto.installAddressLng : null);
+    }
+    if (dto.installAddressSameAsClient !== undefined) {
+      fields.push('install_address_same_as_client = ?');
+      values.push(dto.installAddressSameAsClient ? 1 : 0);
+    }
   }
 
   private formatCollectionField(value: unknown, fallback = 'nao informado'): string {
@@ -1655,7 +1740,7 @@ export class ContractsService {
     }
 
     const [client] = await this.dataSource.query(
-      `SELECT address_street, address_number, address_neighborhood, address_city
+      `SELECT address_street, address_number, address_complement, address_neighborhood, address_city, address_state, address_zip, address_ibge_code, address_zone, address_lat, address_lng
        FROM \`${schema}\`.\`clients\` WHERE id = ?`,
       [contract.client_id],
     );
@@ -1672,10 +1757,11 @@ export class ContractsService {
     }));
 
     const clientAddress = this.buildClientAddressLine(client || {});
+    const resolvedInstall = resolveContractInstallationAddress(contract, client || {});
     const description = this.buildCollectionDescription(
       mappedItems,
       clientAddress,
-      contract.installation_address,
+      formatResolvedAddress(resolvedInstall) || null,
     );
     const complaint = this.buildCollectionComplaint(mappedItems);
     const equipment = mappedItems.map((item) => ({

@@ -104,6 +104,47 @@ export class Contract {
   @Column({ name: 'installation_address', type: 'varchar', length: 500, nullable: true })
   installation_address: string | null;
 
+  @Column({ name: 'install_address_street', type: 'varchar', length: 200, nullable: true })
+  install_address_street: string | null;
+
+  @Column({ name: 'install_address_number', type: 'varchar', length: 20, nullable: true })
+  install_address_number: string | null;
+
+  @Column({ name: 'install_address_complement', type: 'varchar', length: 100, nullable: true })
+  install_address_complement: string | null;
+
+  @Column({ name: 'install_address_neighborhood', type: 'varchar', length: 100, nullable: true })
+  install_address_neighborhood: string | null;
+
+  @Column({ name: 'install_address_city', type: 'varchar', length: 100, nullable: true })
+  install_address_city: string | null;
+
+  @Column({ name: 'install_address_state', type: 'char', length: 2, nullable: true })
+  install_address_state: string | null;
+
+  @Column({ name: 'install_address_ibge_code', type: 'varchar', length: 7, nullable: true })
+  install_address_ibge_code: string | null;
+
+  @Column({
+    name: 'install_address_zone',
+    type: 'enum',
+    enum: ['urbana', 'rural'],
+    nullable: true,
+  })
+  install_address_zone: 'urbana' | 'rural' | null;
+
+  @Column({ name: 'install_address_zip', type: 'varchar', length: 9, nullable: true })
+  install_address_zip: string | null;
+
+  @Column({ name: 'install_address_lat', type: 'decimal', precision: 10, scale: 7, nullable: true })
+  install_address_lat: string | null;
+
+  @Column({ name: 'install_address_lng', type: 'decimal', precision: 10, scale: 7, nullable: true })
+  install_address_lng: string | null;
+
+  @Column({ name: 'install_address_same_as_client', type: 'boolean', default: true })
+  install_address_same_as_client: boolean;
+
   @Column({ name: 'reference_point', type: 'varchar', length: 200, nullable: true })
   reference_point: string | null;
 

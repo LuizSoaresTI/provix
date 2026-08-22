@@ -4,6 +4,10 @@ import { DataSource } from 'typeorm';
 import { CreateOccurrenceServiceOrderDto } from './dto/create-occurrence-service-order.dto';
 import { UpdateOccurrenceServiceOrderDto } from './dto/update-occurrence-service-order.dto';
 import { ActivityLogsService } from '../clients/activity-logs/activity-logs.service';
+import {
+  formatResolvedAddress,
+  resolveContractInstallationAddress,
+} from '../contracts/contract-installation-address.util';
 
 @Injectable()
 export class OccurrenceServiceOrdersService {
@@ -209,6 +213,18 @@ export class OccurrenceServiceOrdersService {
         ct.status AS contract_status,
         ct.type AS contract_type,
         ct.installation_address,
+        ct.install_address_street,
+        ct.install_address_number,
+        ct.install_address_complement,
+        ct.install_address_neighborhood,
+        ct.install_address_city,
+        ct.install_address_state,
+        ct.install_address_ibge_code,
+        ct.install_address_zone,
+        ct.install_address_zip,
+        ct.install_address_lat,
+        ct.install_address_lng,
+        ct.install_address_same_as_client,
         sp.name AS plan_name,
         sp.download_mbps AS download_speed,
         sp.upload_mbps AS upload_speed,
@@ -223,6 +239,11 @@ export class OccurrenceServiceOrdersService {
         cl.address_neighborhood,
         cl.address_city,
         cl.address_state,
+        cl.address_zip,
+        cl.address_ibge_code,
+        cl.address_zone,
+        cl.address_lat,
+        cl.address_lng,
         cl.notes AS reference_point,
         n.name AS nas_name,
         n.host AS nas_host,
@@ -245,6 +266,13 @@ export class OccurrenceServiceOrdersService {
       [slug, soId],
     );
     if (!so) throw new NotFoundException('OS não encontrada');
-    return this.mapRow(so);
+    const mapped = this.mapRow(so);
+    const resolved = resolveContractInstallationAddress(mapped, mapped);
+    return {
+      ...mapped,
+      resolved_installation: resolved,
+      resolved_installation_formatted: formatResolvedAddress(resolved),
+      resolved_installation_source: resolved.source,
+    };
   }
 }

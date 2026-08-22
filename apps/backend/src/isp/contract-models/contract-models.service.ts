@@ -4,6 +4,10 @@ import { DataSource } from 'typeorm';
 import { CreateContractModelDto } from './dto/create-contract-model.dto';
 import { UpdateContractModelDto } from './dto/update-contract-model.dto';
 import { PdfService } from '../../shared/pdf/pdf.service';
+import {
+  resolveContractInstallationAddress,
+  toServiceAddressVars,
+} from '../contracts/contract-installation-address.util';
 
 @Injectable()
 export class ContractModelsService {
@@ -68,7 +72,8 @@ export class ContractModelsService {
     const [contract] = await this.dataSource.query(
       `SELECT co.*, cl.name as client_name, cl.cpf_cnpj, cl.rg, cl.phone, cl.whatsapp, cl.email as client_email,
        cl.address_street, cl.address_number, cl.address_complement, cl.address_neighborhood,
-       cl.address_city, cl.address_state, cl.address_zip,
+       cl.address_city, cl.address_state, cl.address_zip, cl.address_ibge_code, cl.address_zone,
+       cl.address_lat, cl.address_lng,
        sp.name as plan_name, sp.download_mbps, sp.upload_mbps
        FROM \`${schema}\`.\`contracts\` co
        LEFT JOIN \`${schema}\`.\`clients\` cl ON cl.id = co.client_id
@@ -92,6 +97,9 @@ export class ContractModelsService {
     // Comodato
     const [comodato] = await this.dataSource.query(`SELECT * FROM \`${schema}\`.\`comodatos\` WHERE contract_id = ? AND status = 'active' LIMIT 1`, [contractId]);
 
+    const resolvedInstall = resolveContractInstallationAddress(contract, contract);
+    const serviceAddr = toServiceAddressVars(resolvedInstall);
+
     const variables: Record<string, string> = {
       EMPRESA_NOME: provider?.company_name || '',
       EMPRESA_FANTASIA: provider?.trade_name || provider?.company_name || '',
@@ -109,13 +117,13 @@ export class ContractModelsService {
       CLIENTE_RGIE: contract.rg || '',
       CLIENTE_TELEFONES: contract.whatsapp || contract.phone || '',
       CLIENTE_EMAIL: contract.client_email || '',
-      SERVICO_ENDERECO: contract.installation_address || contract.address_street || '',
-      SERVICO_NUMERO: contract.address_number || '',
-      SERVICO_BAIRRO: contract.address_neighborhood || '',
-      SERVICO_CEP: contract.address_zip || '',
-      SERVICO_CIDADE: contract.address_city || '',
-      SERVICO_UF: contract.address_state || '',
-      SERVICO_COMPLEMENTO: contract.address_complement || '',
+      SERVICO_ENDERECO: serviceAddr.SERVICO_ENDERECO,
+      SERVICO_NUMERO: serviceAddr.SERVICO_NUMERO,
+      SERVICO_BAIRRO: serviceAddr.SERVICO_BAIRRO,
+      SERVICO_CEP: serviceAddr.SERVICO_CEP,
+      SERVICO_CIDADE: serviceAddr.SERVICO_CIDADE,
+      SERVICO_UF: serviceAddr.SERVICO_UF,
+      SERVICO_COMPLEMENTO: serviceAddr.SERVICO_COMPLEMENTO,
       SERVICO_PONTOREFERENCIA: contract.reference_point || '',
       PLANO_DESCRICAO: contract.plan_name || '',
       PLANO_UPLOAD_VELOCIDADE: `${contract.upload_mbps || 0} Mbps`,

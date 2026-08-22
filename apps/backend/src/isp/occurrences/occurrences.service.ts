@@ -4,6 +4,10 @@ import { DataSource } from 'typeorm';
 import { CreateOccurrenceDto } from './dto/create-occurrence.dto';
 import { UpdateOccurrenceDto } from './dto/update-occurrence.dto';
 import { ActivityLogsService } from '../clients/activity-logs/activity-logs.service';
+import {
+  formatResolvedAddress,
+  resolveContractInstallationAddress,
+} from '../contracts/contract-installation-address.util';
 
 @Injectable()
 export class OccurrencesService {
@@ -39,6 +43,18 @@ export class OccurrencesService {
         ct.pppoe_username,
         ct.pppoe_password,
         ct.installation_address,
+        ct.install_address_street,
+        ct.install_address_number,
+        ct.install_address_complement,
+        ct.install_address_neighborhood,
+        ct.install_address_city,
+        ct.install_address_state,
+        ct.install_address_ibge_code,
+        ct.install_address_zone,
+        ct.install_address_zip,
+        ct.install_address_lat,
+        ct.install_address_lng,
+        ct.install_address_same_as_client,
         sp.name AS plan_name,
         sp.download_mbps AS download_speed,
         sp.upload_mbps AS upload_speed,
@@ -49,13 +65,22 @@ export class OccurrencesService {
         cl.email,
         cl.phone,
         cl.whatsapp,
+        cl.address_street,
         cl.address_street AS address,
         cl.address_number,
         cl.address_complement,
+        cl.address_neighborhood,
         cl.address_neighborhood AS neighborhood,
+        cl.address_city,
         cl.address_city AS city,
+        cl.address_state,
         cl.address_state AS state,
+        cl.address_zip,
         cl.address_zip AS zip_code,
+        cl.address_ibge_code,
+        cl.address_zone,
+        cl.address_lat,
+        cl.address_lng,
         cl.notes AS reference_point,
         n.name AS nas_name,
         n.host AS nas_ip
@@ -67,7 +92,12 @@ export class OccurrencesService {
       [contractId],
     );
     if (!data) throw new NotFoundException('Contrato não encontrado');
-    return data;
+    const resolved = resolveContractInstallationAddress(data, data);
+    return {
+      ...data,
+      resolved_installation: resolved,
+      resolved_installation_formatted: formatResolvedAddress(resolved),
+    };
   }
 
   async findAll(slug: string, contractId: string) {
