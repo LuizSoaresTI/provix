@@ -478,37 +478,41 @@ export default function ContractDetailPage() {
               <User size={16} className="provix-card-title-icon" />
               Endereco e Cobranca
             </h3>
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
-              <div className="sm:col-span-2 lg:col-span-3">
-                <span className="provix-label block">Endereco</span>
-                {installAddress.freeText && !installAddress.street ? (
-                  <p className="provix-value text-[13px]">{installAddress.freeText}</p>
-                ) : (
-                  <>
-                    <p className="provix-value text-[13px]">
-                      {installAddress.street}{installAddress.number ? `, ${installAddress.number}` : ''}{installAddress.complement ? ` - ${installAddress.complement}` : ''}
-                    </p>
-                    <p className="provix-label mt-1 text-[13px]">
-                      {installAddress.neighborhood}{installAddress.city ? `, ${installAddress.city}` : ''}{installAddress.state ? ` - ${installAddress.state}` : ''} {installAddress.zip}
-                    </p>
-                  </>
-                )}
+            <div className="flex flex-col gap-6 lg:flex-row lg:items-start lg:justify-between lg:gap-10">
+              <div className="min-w-0 flex-1 space-y-4">
+                <div>
+                  <span className="provix-label block">Endereco</span>
+                  {installAddress.freeText && !installAddress.street ? (
+                    <p className="provix-value text-[13px]">{installAddress.freeText}</p>
+                  ) : (
+                    <>
+                      <p className="provix-value text-[13px]">
+                        {installAddress.street}{installAddress.number ? `, ${installAddress.number}` : ''}{installAddress.complement ? ` - ${installAddress.complement}` : ''}
+                      </p>
+                      <p className="provix-label mt-1 text-[13px]">
+                        {installAddress.neighborhood}{installAddress.city ? `, ${installAddress.city}` : ''}{installAddress.state ? ` - ${installAddress.state}` : ''} {installAddress.zip}
+                      </p>
+                    </>
+                  )}
+                </div>
+                <div className="grid max-w-md grid-cols-2 gap-4">
+                  <div>
+                    <span className="provix-label block">Tipo de Pagamento</span>
+                    <span className="provix-value">{(contract.payment_type || contract.payment_method) ? (PAYMENT_TYPE_LABELS[contract.payment_type || contract.payment_method] || contract.payment_type || contract.payment_method) : '—'}</span>
+                  </div>
+                  <div>
+                    <span className="provix-label block">Vencimento</span>
+                    <span className="provix-value">Dia {contract.due_day}</span>
+                  </div>
+                </div>
               </div>
-              <div className="sm:col-span-2 lg:col-span-2 lg:justify-self-end">
+              <div className="shrink-0">
                 <ContractGatewayFields
                   contractId={contractId as string}
                   gateway={contract.gateway}
                   paymentAccountId={contract.payment_account_id}
                   onSaved={load}
                 />
-              </div>
-              <div>
-                <span className="provix-label block">Tipo de Pagamento</span>
-                <span className="provix-value">{(contract.payment_type || contract.payment_method) ? (PAYMENT_TYPE_LABELS[contract.payment_type || contract.payment_method] || contract.payment_type || contract.payment_method) : '—'}</span>
-              </div>
-              <div>
-                <span className="provix-label block">Vencimento</span>
-                <span className="provix-value">Dia {contract.due_day}</span>
               </div>
             </div>
           </div>

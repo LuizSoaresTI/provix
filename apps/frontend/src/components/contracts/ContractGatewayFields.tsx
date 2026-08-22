@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { updateContract } from '@/lib/isp-api';
 import PaymentAccountSelect, { usePaymentAccountSelection } from './PaymentAccountSelect';
@@ -55,7 +55,7 @@ export default function ContractGatewayFields({
   };
 
   return (
-    <div className="w-full max-w-[280px] lg:ml-auto">
+    <div>
       <span className="provix-label block">Portador de cobranca</span>
       <div className="mt-1 flex items-start gap-2">
         {loading ? (
@@ -64,7 +64,7 @@ export default function ContractGatewayFields({
             Carregando...
           </div>
         ) : (
-          <div className="min-w-0 w-[200px] shrink-0">
+          <div className="w-64">
             <PaymentAccountSelect
               value={value}
               onChange={setValue}
