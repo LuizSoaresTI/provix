@@ -1,17 +1,9 @@
 'use client';
 import { useEffect, useState, type MouseEvent } from 'react';
-import { useParams, useRouter } from 'next/navigation';
+import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import {
   Pencil,
   User,
-  FileText,
-  DollarSign,
-  AlertCircle,
-  Paperclip,
-  StickyNote,
-  History,
-  Package,
-  Activity,
   Copy,
   Check,
 } from 'lucide-react';
@@ -20,6 +12,7 @@ import { StatusBadge } from '@/components/ui/StatusBadge';
 import { TabBar } from '@/components/ui/TabBar';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { formatContractInstallAddress } from '@/lib/contract-install-address';
+import { CLIENT_FICHA_TABS, clientFichaPath, isClientFichaTabId } from '@/lib/client-ficha-tabs';
 import ClientDocumentsTab from '@/components/clients/ClientDocumentsTab';
 import ClientNotesTab from '@/components/clients/ClientNotesTab';
 import ClientHistoryTab from '@/components/clients/ClientHistoryTab';
@@ -32,27 +25,17 @@ import { useAuth } from '@/hooks/useAuth';
 import { hasModulePermission } from '@/lib/permissions';
 import api, { getActivePaymentPromises } from '@/lib/api';
 
-const CLIENT_TABS = [
-  { id: 'dados', label: 'Dados', icon: User },
-  { id: 'contratos', label: 'Contratos', icon: FileText },
-  { id: 'equipamentos', label: 'Equipamentos', icon: Package },
-  { id: 'financeiro', label: 'Titulos', icon: DollarSign },
-  { id: 'trafego', label: 'Extrato de Trafego', icon: Activity },
-  { id: 'ocorrencias', label: 'Ocorrencias', icon: AlertCircle },
-  { id: 'documentos', label: 'Documentos', icon: Paperclip },
-  { id: 'anotacoes', label: 'Anotacoes', icon: StickyNote },
-  { id: 'historico', label: 'Historico', icon: History },
-];
-
 export default function ClienteDetailPage() {
   const { id } = useParams();
   const router = useRouter();
+  const searchParams = useSearchParams();
   const { permissions } = useAuth();
   const canViewStock = hasModulePermission(permissions, 'stock', 'view');
   const [client, setClient] = useState<any>(null);
   const [contracts, setContracts] = useState<any[]>([]);
   const [contractPromises, setContractPromises] = useState<Record<string, { promised_date: string }>>({});
-  const [tab, setTab] = useState('dados');
+  const tabFromUrl = searchParams.get('tab') || 'dados';
+  const [tab, setTab] = useState(tabFromUrl);
   const [copiedContractId, setCopiedContractId] = useState<number | string | null>(null);
   const [loadState, setLoadState] = useState<'loading' | 'ok' | 'not-found' | 'error'>('loading');
 
@@ -83,6 +66,12 @@ export default function ClienteDetailPage() {
       })
       .catch(() => setContractPromises({}));
   }, [contracts.length]);
+
+  useEffect(() => {
+    const next = isClientFichaTabId(tabFromUrl) ? tabFromUrl : 'dados';
+    const allowed = next === 'equipamentos' && !canViewStock ? 'dados' : next;
+    setTab(allowed);
+  }, [tabFromUrl, canViewStock]);
 
   if (loadState === 'loading') {
     return (
@@ -143,9 +132,14 @@ export default function ClienteDetailPage() {
     }
   };
 
-  const visibleTabs = CLIENT_TABS.filter(
+  const visibleTabs = CLIENT_FICHA_TABS.filter(
     (t) => t.id !== 'equipamentos' || canViewStock,
   );
+
+  const handleClientTabChange = (tabId: string) => {
+    setTab(tabId);
+    router.push(clientFichaPath(id as string, tabId), { scroll: false });
+  };
 
   return (
     <div>
@@ -162,7 +156,7 @@ export default function ClienteDetailPage() {
         }
       />
 
-      <TabBar tabs={visibleTabs} active={tab} onChange={setTab} />
+      <TabBar tabs={visibleTabs} active={tab} onChange={handleClientTabChange} />
 
       {tab === 'dados' && (
         <div className="grid grid-cols-1 gap-6 md:grid-cols-2">

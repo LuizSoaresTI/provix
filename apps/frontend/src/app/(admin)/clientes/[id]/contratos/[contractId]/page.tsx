@@ -1,7 +1,7 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
-import { Loader2, FileText, Settings, Wifi, Activity, History, Package, User } from 'lucide-react';
+import { Loader2, FileText, Settings, Wifi, Package, User } from 'lucide-react';
 import {
   updateContractStatus,
   syncContractMikrotik,
@@ -35,6 +35,7 @@ import EditContractModal from '@/components/contracts/EditContractModal';
 import { getInternalConfig, getPaymentPromisesByContract } from '@/lib/api';
 import PaymentPromiseBadge from '@/components/clients/PaymentPromiseBadge';
 import { formatContractInstallAddress } from '@/lib/contract-install-address';
+import { CLIENT_FICHA_TABS, clientFichaPath } from '@/lib/client-ficha-tabs';
 
 const PAYMENT_TYPE_LABELS: Record<string, string> = {
   boleto: 'Boleto',
@@ -263,9 +264,14 @@ export default function ContractDetailPage() {
     { id: 'tecnico', label: 'Informacoes Tecnicas', icon: Settings },
   ].filter((t) => t.id !== 'equipamentos' || canViewStock);
 
+  const clientTabs = CLIENT_FICHA_TABS.filter(
+    (t) => t.id !== 'equipamentos' || canViewStock,
+  );
+
   return (
     <div>
       <PageHeader
+        avatar={contract.plan_name?.slice(0, 2).toUpperCase()}
         title={contract.plan_name}
         subtitle={contract.client_name}
         badge={
@@ -363,6 +369,12 @@ export default function ContractDetailPage() {
         </div>
       )}
 
+      <TabBar
+        tabs={clientTabs}
+        active="contratos"
+        onChange={(tabId) => router.push(clientFichaPath(id as string, tabId))}
+        className="!mb-3"
+      />
       <TabBar tabs={tabs} active={tab} onChange={setTab} />
 
       {tab === 'servico' && (

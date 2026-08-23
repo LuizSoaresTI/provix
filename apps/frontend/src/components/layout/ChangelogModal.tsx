@@ -21,6 +21,7 @@ const CHANGELOG = [
       'Promessa de pagamento libera contrato suspenso automaticamente',
       'Contrato — opcao Nao cobrar / Nao suspender (cortesia, funcionarios, parcerias)',
       'Planos por POP — disponibilidade regional (sem vinculo = todos os POPs)',
+      'Ficha do contrato com as mesmas abas da ficha do cliente',
       'NAS — editar e excluir com protecao de contratos ativos',
       'Modal Alterar Contrato e busca global aprimorada (ID, contrato e endereco)',
       'Central do Cliente — boleto+PIX hibrido, sem faturas canceladas e sem senha PPPoE',

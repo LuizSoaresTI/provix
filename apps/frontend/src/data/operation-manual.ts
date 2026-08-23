@@ -114,6 +114,10 @@ Use a caixa de pesquisa na sidebar para buscar por:
 
 ### 4.1 Abas do contrato
 
+Na ficha do contrato aparecem as mesmas abas da ficha do cliente (Dados, Contratos, Titulos, etc.). A aba Contratos fica destacada. Clicar em outra aba volta para o cliente naquela secao.
+
+Abaixo, as abas do proprio contrato:
+
 | Aba | Conteudo |
 |-----|----------|
 | Servico | Dados do plano, PPPoE, gateway, MAC |
