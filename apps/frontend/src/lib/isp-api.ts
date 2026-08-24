@@ -107,3 +107,12 @@ export const getOnlineUsers = () => api.get('/isp/access-logs/online');
 
 // --- POPs (re-export for convenience) ---
 export const getPops = () => api.get('/isp/pops');
+
+export type GeocodeSearchResult = {
+  lat: number;
+  lng: number;
+  displayName: string;
+};
+
+export const searchGeocode = (q: string) =>
+  api.get<GeocodeSearchResult | null>('/geocoding/search', { params: { q } });
