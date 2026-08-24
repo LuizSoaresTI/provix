@@ -8,6 +8,8 @@ import {
   Check,
 } from 'lucide-react';
 import { getClient } from '@/lib/isp-api';
+import MapLocationPicker from '@/components/common/MapLocationPicker';
+import { parseCoord } from '@/lib/map-address-query';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import { TabBar } from '@/components/ui/TabBar';
 import { PageHeader } from '@/components/ui/PageHeader';
@@ -190,6 +192,13 @@ export default function ClienteDetailPage() {
             <p className="provix-label mt-1 text-[13px]">
               {client.address_neighborhood}{client.address_city ? `, ${client.address_city}` : ''}{client.address_state ? ` - ${client.address_state}` : ''} {client.address_zip}
             </p>
+          </div>
+          <div className="md:col-span-2">
+            <MapLocationPicker
+              readOnly
+              initialLat={parseCoord(client.address_lat)}
+              initialLng={parseCoord(client.address_lng)}
+            />
           </div>
         </div>
       )}

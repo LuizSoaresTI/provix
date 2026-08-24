@@ -20,8 +20,9 @@ export type MapLocationPickerProps = {
   addressQuery?: string;
   initialLat?: number;
   initialLng?: number;
-  onChange: (lat: number, lng: number) => void;
+  onChange?: (lat: number, lng: number) => void;
   height?: string;
+  readOnly?: boolean;
 };
 
 type LatLng = { lat: number; lng: number };
@@ -45,10 +46,18 @@ type MapCanvasProps = {
   center: LatLng;
   marker: LatLng;
   geocoding: boolean;
+  markerDraggable: boolean;
   onMarkerDragEnd: (event: MarkerDragEvent) => void;
 };
 
-function MapCanvas({ height, center, marker, geocoding, onMarkerDragEnd }: MapCanvasProps) {
+function MapCanvas({
+  height,
+  center,
+  marker,
+  geocoding,
+  markerDraggable,
+  onMarkerDragEnd,
+}: MapCanvasProps) {
   const mapsKey = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY || '';
   const { isLoaded, loadError } = useJsApiLoader({
     id: 'provix-google-maps',
@@ -71,7 +80,11 @@ function MapCanvas({ height, center, marker, geocoding, onMarkerDragEnd }: MapCa
           zoom={16}
           options={MAP_OPTIONS}
         >
-          <Marker position={marker} draggable onDragEnd={onMarkerDragEnd} />
+          <Marker
+            position={marker}
+            draggable={markerDraggable}
+            onDragEnd={onMarkerDragEnd}
+          />
         </GoogleMap>
       ) : (
         <div className="flex h-full items-center justify-center bg-[var(--muted)] text-xs text-[var(--muted-foreground)]">
@@ -95,6 +108,7 @@ export default function MapLocationPicker({
   initialLng,
   onChange,
   height = DEFAULT_HEIGHT,
+  readOnly = false,
 }: MapLocationPickerProps) {
   const saved = parseCoords(initialLat, initialLng);
   const [mapOpen, setMapOpen] = useState(false);
@@ -116,7 +130,7 @@ export default function MapLocationPicker({
     setMarker(next);
     if (notify) {
       setHasCoords(true);
-      onChangeRef.current(lat, lng);
+      onChangeRef.current?.(lat, lng);
       return;
     }
     setHasCoords(false);
@@ -161,6 +175,7 @@ export default function MapLocationPicker({
   );
 
   useEffect(() => {
+    if (readOnly) return;
     if (skipFirstQuery.current) {
       skipFirstQuery.current = false;
       return;
@@ -172,7 +187,7 @@ export default function MapLocationPicker({
     return () => {
       if (debounceRef.current) clearTimeout(debounceRef.current);
     };
-  }, [addressQuery, geocodeAddress]);
+  }, [addressQuery, geocodeAddress, readOnly]);
 
   const onMarkerDragEnd = (event: MarkerDragEvent) => {
     const lat = event.latLng?.lat();
@@ -181,7 +196,7 @@ export default function MapLocationPicker({
     setMarker({ lat, lng });
     setHasCoords(true);
     setError(null);
-    onChangeRef.current(lat, lng);
+    onChangeRef.current?.(lat, lng);
   };
 
   return (
@@ -205,9 +220,10 @@ export default function MapLocationPicker({
         <button
           type="button"
           onClick={() => setMapOpen((open) => !open)}
+          disabled={readOnly && !hasCoords}
           aria-expanded={mapOpen}
           aria-label={mapOpen ? 'Fechar mapa' : 'Abrir mapa'}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-gray-200 px-3 py-1.5 text-xs font-medium hover:bg-gray-50 dark:border-gray-700 dark:hover:bg-gray-800"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-gray-200 px-3 py-1.5 text-xs font-medium hover:bg-gray-50 disabled:opacity-50 dark:border-gray-700 dark:hover:bg-gray-800"
         >
           <MapPin size={14} />
           {mapOpen ? 'Fechar mapa' : 'Ver mapa'}
@@ -218,24 +234,29 @@ export default function MapLocationPicker({
       )}
       {mapOpen && (
         <>
-          <p className="mb-3 text-xs text-[var(--muted-foreground)]">
-            O pino segue o endereco digitado. Arraste para ajustar a posicao exata.
-          </p>
-          <div className="mb-3 flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => void geocodeAddress(addressQuery || '')}
-              disabled={geocoding}
-              className="rounded-lg border border-gray-200 px-3 py-1.5 text-xs font-medium hover:bg-gray-50 disabled:opacity-50 dark:border-gray-700 dark:hover:bg-gray-800"
-            >
-              {geocoding ? 'Buscando...' : 'Buscar endereco no mapa'}
-            </button>
-          </div>
+          {!readOnly && (
+            <>
+              <p className="mb-3 text-xs text-[var(--muted-foreground)]">
+                O pino segue o endereco digitado. Arraste para ajustar a posicao exata.
+              </p>
+              <div className="mb-3 flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void geocodeAddress(addressQuery || '')}
+                  disabled={geocoding}
+                  className="rounded-lg border border-gray-200 px-3 py-1.5 text-xs font-medium hover:bg-gray-50 disabled:opacity-50 dark:border-gray-700 dark:hover:bg-gray-800"
+                >
+                  {geocoding ? 'Buscando...' : 'Buscar endereco no mapa'}
+                </button>
+              </div>
+            </>
+          )}
           <MapCanvas
             height={height}
             center={center}
             marker={marker}
             geocoding={geocoding}
+            markerDraggable={!readOnly}
             onMarkerDragEnd={onMarkerDragEnd}
           />
         </>
