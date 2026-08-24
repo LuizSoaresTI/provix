@@ -44,6 +44,7 @@ import { ComodatoModule } from './isp/comodato/comodato.module';
 import { HealthModule } from './health/health.module';
 import { PublicApiModule } from './public-api/public-api.module';
 import { IspApiKeysModule } from './isp/api-keys/isp-api-keys.module';
+import { GeocodingModule } from './geocoding/geocoding.module';
 
 @Module({
   imports: [
@@ -109,6 +110,7 @@ import { IspApiKeysModule } from './isp/api-keys/isp-api-keys.module';
     HealthModule,
     PublicApiModule,
     IspApiKeysModule,
+    GeocodingModule,
   ],
 })
 export class AppModule {}

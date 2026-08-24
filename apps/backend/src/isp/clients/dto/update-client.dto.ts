@@ -1,4 +1,11 @@
-import { IsString, IsEmail, IsOptional, IsEnum, IsDateString, MinLength } from 'class-validator';
+import { IsString, IsEmail, IsOptional, IsEnum, IsDateString, MinLength, IsNumber, Min, Max } from 'class-validator';
+import { Transform } from 'class-transformer';
+
+const emptyToNumber = ({ value }: { value: unknown }) => {
+  if (value === '' || value === null || value === undefined) return undefined;
+  const n = Number(value);
+  return Number.isNaN(n) ? undefined : n;
+};
 
 export class UpdateClientDto {
   @IsOptional() @IsString() @MinLength(3) name?: string;
@@ -18,5 +25,7 @@ export class UpdateClientDto {
   @IsOptional() @IsString() addressIbgeCode?: string;
   @IsOptional() @IsEnum(['urbana', 'rural']) addressZone?: string;
   @IsOptional() @IsString() addressZip?: string;
+  @IsOptional() @Transform(emptyToNumber) @IsNumber() @Min(-90) @Max(90) addressLat?: number;
+  @IsOptional() @Transform(emptyToNumber) @IsNumber() @Min(-180) @Max(180) addressLng?: number;
   @IsOptional() @IsString() notes?: string;
 }
