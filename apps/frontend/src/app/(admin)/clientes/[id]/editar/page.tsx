@@ -4,6 +4,8 @@ import { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { Loader2 } from 'lucide-react';
 import { getClient, updateClient } from '@/lib/isp-api';
+import MapLocationPicker from '@/components/common/MapLocationPicker';
+import { buildMapAddressQuery, parseCoord } from '@/lib/map-address-query';
 import {
   ADDRESS_ZONE_OPTIONS,
   PERSON_TYPE_OPTIONS,
@@ -31,6 +33,8 @@ type ClientForm = {
   addressIbgeCode: string;
   addressZone: AddressZone;
   addressZip: string;
+  addressLat: number | null;
+  addressLng: number | null;
   notes: string;
 };
 
@@ -52,6 +56,8 @@ const emptyForm: ClientForm = {
   addressIbgeCode: '',
   addressZone: '',
   addressZip: '',
+  addressLat: null,
+  addressLng: null,
   notes: '',
 };
 
@@ -84,13 +90,15 @@ export default function EditarClientePage() {
           addressIbgeCode: c.address_ibge_code || '',
           addressZone: (c.address_zone || '') as AddressZone,
           addressZip: c.address_zip || '',
+          addressLat: parseCoord(c.address_lat) ?? null,
+          addressLng: parseCoord(c.address_lng) ?? null,
           notes: c.notes || '',
         });
       })
       .catch(() => {});
   }, [id]);
 
-  const set = (k: keyof ClientForm, v: string) =>
+  const set = (k: Exclude<keyof ClientForm, 'addressLat' | 'addressLng'>, v: string) =>
     setForm((f) => (f ? { ...f, [k]: v } : f));
 
   const handleCepSearch = async () => {
@@ -125,6 +133,8 @@ export default function EditarClientePage() {
         personType: form.personType || undefined,
         addressIbgeCode: form.addressIbgeCode || undefined,
         addressZone: form.addressZone || undefined,
+        addressLat: form.addressLat ?? undefined,
+        addressLng: form.addressLng ?? undefined,
       });
       router.push(`/clientes/${id}`);
     } catch (err: unknown) {
@@ -336,6 +346,22 @@ export default function EditarClientePage() {
                 ))}
               </select>
             </div>
+          </div>
+          <div className="mt-4">
+            <MapLocationPicker
+              addressQuery={buildMapAddressQuery({
+                street: form.addressStreet,
+                number: form.addressNumber,
+                neighborhood: form.addressNeighborhood,
+                city: form.addressCity,
+                state: form.addressState,
+              })}
+              initialLat={form.addressLat ?? undefined}
+              initialLng={form.addressLng ?? undefined}
+              onChange={(lat, lng) =>
+                setForm((f) => (f ? { ...f, addressLat: lat, addressLng: lng } : f))
+              }
+            />
           </div>
         </section>
 

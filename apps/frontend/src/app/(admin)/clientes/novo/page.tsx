@@ -16,6 +16,8 @@ import { getServicePlansByPop } from '@/lib/isp-api';
 import api from '@/lib/api';
 import ContractDiciFields from '@/components/contracts/ContractDiciFields';
 import PaymentAccountSelect, { usePaymentAccountSelection } from '@/components/contracts/PaymentAccountSelect';
+import MapLocationPicker from '@/components/common/MapLocationPicker';
+import { buildMapAddressQuery } from '@/lib/map-address-query';
 import type { AccessMedium } from '@/lib/contract-dici';
 
 export default function NovoClientePage() {
@@ -50,6 +52,8 @@ export default function NovoClientePage() {
     addressIbgeCode: '',
     addressZone: '' as AddressZone,
     addressZip: '',
+    addressLat: null as number | null,
+    addressLng: null as number | null,
     notes: '',
   });
 
@@ -165,6 +169,8 @@ export default function NovoClientePage() {
         personType: client.personType || undefined,
         addressIbgeCode: client.addressIbgeCode || undefined,
         addressZone: client.addressZone || undefined,
+        addressLat: client.addressLat ?? undefined,
+        addressLng: client.addressLng ?? undefined,
       });
       const clientId = clientRes.data.id;
 
@@ -277,6 +283,20 @@ export default function NovoClientePage() {
                 ))}
               </select>
             </div>
+          </div>
+          <div className="mt-4">
+            <MapLocationPicker
+              addressQuery={buildMapAddressQuery({
+                street: client.addressStreet,
+                number: client.addressNumber,
+                neighborhood: client.addressNeighborhood,
+                city: client.addressCity,
+                state: client.addressState,
+              })}
+              initialLat={client.addressLat ?? undefined}
+              initialLng={client.addressLng ?? undefined}
+              onChange={(lat, lng) => setClient((c) => ({ ...c, addressLat: lat, addressLng: lng }))}
+            />
           </div>
         </section>
 

@@ -6,6 +6,8 @@ import {
   lookupViaCep,
   type InstallAddressForm,
 } from '@/lib/contract-install-address';
+import MapLocationPicker from '@/components/common/MapLocationPicker';
+import { buildMapAddressQuery, parseCoord } from '@/lib/map-address-query';
 
 type Props = {
   value: InstallAddressForm;
@@ -144,24 +146,22 @@ export default function ContractInstallAddressSection({ value, onChange, inputCl
               ))}
             </select>
           </div>
-          <div>
-            <label className="mb-1 block text-sm font-medium">Latitude</label>
-            <input
-              value={value.lat}
-              onChange={(e) => set({ lat: e.target.value })}
-              placeholder="Opcional"
-              className={inputClass}
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-sm font-medium">Longitude</label>
-            <input
-              value={value.lng}
-              onChange={(e) => set({ lng: e.target.value })}
-              placeholder="Opcional"
-              className={inputClass}
-            />
-          </div>
+        </div>
+      )}
+      {!value.sameAsClient && (
+        <div className="mt-4">
+          <MapLocationPicker
+            addressQuery={buildMapAddressQuery({
+              street: value.street,
+              number: value.number,
+              neighborhood: value.neighborhood,
+              city: value.city,
+              state: value.state,
+            })}
+            initialLat={parseCoord(value.lat)}
+            initialLng={parseCoord(value.lng)}
+            onChange={(lat, lng) => set({ lat: String(lat), lng: String(lng) })}
+          />
         </div>
       )}
     </section>
