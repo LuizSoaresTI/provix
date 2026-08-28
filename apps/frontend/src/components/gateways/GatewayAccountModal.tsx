@@ -12,6 +12,7 @@ import {
   updateGatewayAccount,
   updateGatewayAccountJson,
 } from '@/lib/gateway-accounts';
+import { getJwtProviderSlug } from '@/lib/provider-context';
 
 type Props = {
   open: boolean;
@@ -116,6 +117,15 @@ export default function GatewayAccountModal({
   const isEdit = mode === 'edit';
   const effectiveGateway = isEdit ? detail?.gateway || gateway : gateway;
   const certConfigured = detail?.cert_configured;
+  const apiBase = (process.env.NEXT_PUBLIC_API_URL || 'https://app.provixisp.com.br/api').replace(
+    /\/$/,
+    '',
+  );
+  const providerSlug = getJwtProviderSlug();
+  const lytexWebhookUrl =
+    effectiveGateway === 'lytex' && providerSlug
+      ? `${apiBase}/webhooks/lytex/${providerSlug}`
+      : '';
 
   const appendBilling = (fd: FormData) => {
     fd.append('block_days_after_due', blockDays || '1');
@@ -461,6 +471,27 @@ export default function GatewayAccountModal({
                 {isEdit && (
                   <p className="text-xs text-gray-500">Deixe o Client Secret em branco para manter o valor atual.</p>
                 )}
+                {lytexWebhookUrl && (
+                  <div className="rounded-lg border border-gray-200 bg-gray-50 p-3 dark:border-gray-700 dark:bg-gray-900/50">
+                    <p className="mb-1 text-sm font-medium">URL de webhook</p>
+                    <p className="mb-2 text-xs text-gray-500">
+                      Cole esta URL no painel Lytex em Configuracoes &gt; Integracoes &gt; API
+                      (notificacao de pagamentos). Nao ha registro automatico via API.
+                    </p>
+                    <div className="flex items-start gap-2">
+                      <p className="min-w-0 flex-1 break-all text-xs">{lytexWebhookUrl}</p>
+                      <button
+                        type="button"
+                        onClick={() => copyWebhook('payment', lytexWebhookUrl)}
+                        className="shrink-0 rounded border border-gray-200 p-1.5 hover:bg-white dark:border-gray-700 dark:hover:bg-gray-800"
+                        title="Copiar URL"
+                      >
+                        <Copy size={14} />
+                      </button>
+                      {copiedKey === 'payment' && <span className="text-xs text-green-600">Copiado</span>}
+                    </div>
+                  </div>
+                )}
               </>
             )}
 
@@ -492,7 +523,10 @@ export default function GatewayAccountModal({
               <input className={inp} value={blockDays} onChange={(e) => setBlockDays(e.target.value)} />
             </div>
 
-            {isEdit && detail?.webhook_urls && Object.keys(detail.webhook_urls).length > 0 && (
+            {isEdit &&
+              effectiveGateway !== 'lytex' &&
+              detail?.webhook_urls &&
+              Object.keys(detail.webhook_urls).length > 0 && (
               <div className="rounded-lg border border-gray-200 bg-gray-50 p-3 dark:border-gray-700 dark:bg-gray-900/50">
                 <p className="mb-2 text-sm font-medium">URLs de webhook desta conta</p>
                 <p className="mb-3 text-xs text-gray-500">

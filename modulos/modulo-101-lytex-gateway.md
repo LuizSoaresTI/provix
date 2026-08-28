@@ -1,8 +1,18 @@
 # Modulo 101 — Integracao Lytex (gateway de pagamento)
 
 **Data:** 28/08/2026
-**Status:** isolado em srv-dev (sem deploy VPS-APP)
+**Status:** codigo em producao (VPS-APP) com migration v064 so em bflink
 **Relacionado:** Parte 1 (inspecao OpenAPI + padrao Sicoob)
+
+---
+
+## Parte 3c/4 — URL de webhook no detalhe da conta Lytex
+
+O modal de Portadores (`GatewayAccountModal`) exibe webhooks de efi/asaas/sicoob so no modo editar, no rodape, a partir de `detail.webhook_urls` (backend `buildAccountWebhookUrls`). A Lytex ja estava nesse util desde a Parte 2.5, mas a URL ficava abaixo de multa/juros (facil de nao ver) e nao aparecia no cadastro — a Lytex precisa da URL para colar manualmente no painel (sem registro via API).
+
+Correcao: bloco proprio junto de Client ID/Secret (criar e editar), URL montada com `NEXT_PUBLIC_API_URL` + slug do JWT (`/webhooks/lytex/{slug}`). Sem alterar o bloco de efi/asaas/sicoob.
+
+Arquivo: `apps/frontend/src/components/gateways/GatewayAccountModal.tsx`
 
 ---
 
