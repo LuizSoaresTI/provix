@@ -26,6 +26,16 @@ O aviso do Chrome "Password field is not contained in a form" e so console; o bl
 
 ---
 
+## Parte 3c-fix2 — vincular Lytex ao contrato (Tipo de gateway invalido)
+
+Salvar a conta portadora Lytex no contrato (`PATCH` paymentAccountId) falhava: `assertActivePaymentAccountForContract` so aceitava efi/asaas/sicoob/internal, e o ENUM de `contracts.gateway` nao tinha `lytex`.
+
+- `assertActivePaymentAccountForContract` passa a aceitar `lytex` (vinculo no contrato).
+- `resolvePaymentAccount` / `generateCharge` continuam SEM lytex (emissao de cobranca = Parte 4).
+- Migration `v066`: ENUM de `contracts.gateway` e `invoices.gateway` incluem `lytex`. Producao: so `--slug=bflink`.
+
+---
+
 ## Parte 2.5/4 — Frontend: cadastro de conta portadora
 
 Inspecao confirmou lista hardcoded no frontend (`GATEWAY_TYPE_LABELS` / `GATEWAY_TYPE_ORDER` em `apps/frontend/src/lib/gateway-accounts.ts`) e whitelist separada no backend (`GATEWAY_ACCOUNT_TYPES` + `validateCreateFields`). Nenhuma das duas incluia `lytex`; o POST `/isp/gateways/accounts` recusaria o tipo mesmo se o select fosse so no React.

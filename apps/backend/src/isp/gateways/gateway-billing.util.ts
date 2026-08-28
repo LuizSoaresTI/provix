@@ -2,9 +2,10 @@ import { BadRequestException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 
 export const MULTI_ACTIVE_ACCOUNT_BLOCK_MESSAGE =
-  'Existem multiplas contas ativas do tipo {tipo} para este provedor. A geracao de cobranca fica bloqueada nesse cenario ate o roteamento de webhook por conta estar disponivel. Desative uma das contas em Portadores antes de continuar.';
+  'Existem multiplas contas ativas do tipo {tipo} sem conta padrao definida. Defina uma conta padrao em Portadores ou vincule uma conta portadora ao contrato antes de gerar a cobranca.';
 
 export type GatewayChargeType = 'efi' | 'asaas' | 'sicoob' | 'internal';
+export type ContractPaymentGateway = GatewayChargeType | 'lytex';
 
 export interface ResolvedPaymentAccount {
   accountId: number;
@@ -15,26 +16,40 @@ export function formatMultiActiveAccountError(gatewayType: string): string {
   return MULTI_ACTIVE_ACCOUNT_BLOCK_MESSAGE.replace('{tipo}', gatewayType);
 }
 
+/**
+ * Bloqueia cobranca apenas quando nao ha como resolver qual conta usar:
+ * - contrato sem payment_account_id
+ * - mais de uma conta ativa do mesmo tipo
+ * - nenhuma delas marcada como padrao (is_default)
+ *
+ * Com payment_account_id no contrato ou conta padrao definida, multi-conta e permitido
+ * (webhooks Efi/Asaas/Sicoob ja roteiam por accountId na URL).
+ */
 export async function assertSingleActiveAccountOrThrow(
   dataSource: DataSource,
   slug: string,
   gatewayType: string,
+  paymentAccountId?: number | null,
 ): Promise<void> {
   if (gatewayType === 'internal') return;
+  if (paymentAccountId) return;
 
   const schema = `provix_isp_${slug}`;
-  const [row] = await dataSource.query(
+  const rows = await dataSource.query(
     `
-    SELECT COUNT(*) AS total
+    SELECT id, is_default
     FROM \`${schema}\`.gateway_configs
     WHERE gateway = ? AND active = 1
   `,
     [gatewayType],
   );
 
-  if (Number(row?.total ?? 0) > 1) {
-    throw new BadRequestException(formatMultiActiveAccountError(gatewayType));
-  }
+  if (rows.length <= 1) return;
+
+  const hasDefault = rows.some((row: { is_default: number }) => Number(row.is_default) === 1);
+  if (hasDefault) return;
+
+  throw new BadRequestException(formatMultiActiveAccountError(gatewayType));
 }
 
 export async function loadGatewayAccountById(
@@ -128,15 +143,15 @@ export async function assertActivePaymentAccountForContract(
   dataSource: DataSource,
   slug: string,
   accountId: number,
-): Promise<ResolvedPaymentAccount> {
+): Promise<{ accountId: number; gateway: ContractPaymentGateway }> {
   const account = await loadGatewayAccountById(dataSource, slug, accountId);
   if (!account.active) {
     throw new BadRequestException(
       'A conta portadora selecionada esta inativa. Escolha uma conta ativa ou reative a conta em Portadores.',
     );
   }
-  const gateway = account.gateway as GatewayChargeType;
-  const allowed: GatewayChargeType[] = ['efi', 'asaas', 'sicoob', 'internal'];
+  const gateway = account.gateway as ContractPaymentGateway;
+  const allowed: ContractPaymentGateway[] = ['efi', 'asaas', 'sicoob', 'internal', 'lytex'];
   if (!allowed.includes(gateway)) {
     throw new BadRequestException('Tipo de gateway invalido na conta portadora');
   }

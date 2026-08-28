@@ -8,7 +8,7 @@ import {
 
 export type ContractType = 'residencial' | 'residencial_comodato' | 'empresarial';
 export type ContractStatus = 'inactive' | 'active' | 'suspended' | 'cancelled';
-export type ContractGateway = 'efi' | 'asaas' | 'internal' | 'sicoob';
+export type ContractGateway = 'efi' | 'asaas' | 'internal' | 'sicoob' | 'lytex';
 export type ContractPaymentMethod = 'boleto' | 'carne';
 export type ContractAcquisitionMode = 'comodato' | 'proprio' | 'aluguel';
 export type ContractDeviceType =
@@ -62,7 +62,7 @@ export class Contract {
 
   @Column({
     type: 'enum',
-    enum: ['efi', 'asaas', 'internal', 'sicoob'],
+    enum: ['efi', 'asaas', 'internal', 'sicoob', 'lytex'],
     nullable: true,
   })
   gateway: ContractGateway | null;
