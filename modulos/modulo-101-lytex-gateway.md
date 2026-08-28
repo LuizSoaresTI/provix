@@ -16,6 +16,16 @@ Arquivo: `apps/frontend/src/components/gateways/GatewayAccountModal.tsx`
 
 ---
 
+## Parte 3c-fix — client_secret TEXT (500 ao cadastrar Lytex)
+
+Cadastro da conta Lytex em bflink-producao falhava com HTTP 500: `Data too long for column 'client_secret'` (VARCHAR 255). O Client Secret OAuth da Lytex ultrapassa 255 caracteres.
+
+Migration `v065`: `gateway_configs.client_id` e `client_secret` passam a TEXT (NULL/NOT NULL preservados). Rodar so `--slug=bflink` em producao, igual a v064.
+
+O aviso do Chrome "Password field is not contained in a form" e so console; o bloco Lytex do modal foi envolvido em `<form>` para silenciar. Nao altera efi/asaas/sicoob.
+
+---
+
 ## Parte 2.5/4 — Frontend: cadastro de conta portadora
 
 Inspecao confirmou lista hardcoded no frontend (`GATEWAY_TYPE_LABELS` / `GATEWAY_TYPE_ORDER` em `apps/frontend/src/lib/gateway-accounts.ts`) e whitelist separada no backend (`GATEWAY_ACCOUNT_TYPES` + `validateCreateFields`). Nenhuma das duas incluia `lytex`; o POST `/isp/gateways/accounts` recusaria o tipo mesmo se o select fosse so no React.

@@ -459,11 +459,19 @@ export default function GatewayAccountModal({
             )}
 
             {effectiveGateway === 'lytex' && (
-              <>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void handleSave();
+                }}
+                autoComplete="off"
+                className="space-y-3"
+              >
                 <input className={inp} placeholder="Client ID" value={clientId} onChange={(e) => setClientId(e.target.value)} />
                 <input
                   className={inp}
                   type="password"
+                  autoComplete="new-password"
                   placeholder={isEdit ? 'Client Secret (vazio = mantem atual)' : 'Client Secret'}
                   value={clientSecret}
                   onChange={(e) => setClientSecret(e.target.value)}
@@ -492,7 +500,7 @@ export default function GatewayAccountModal({
                     </div>
                   </div>
                 )}
-              </>
+              </form>
             )}
 
             <div className="grid gap-3 sm:grid-cols-2">
