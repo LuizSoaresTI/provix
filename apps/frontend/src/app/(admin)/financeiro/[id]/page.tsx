@@ -17,10 +17,11 @@ export default function InvoiceDetailPage() {
   const [showPay, setShowPay] = useState(false);
   const [showCharge, setShowCharge] = useState(false);
   const [chargeMethod, setChargeMethod] = useState<'pix' | 'boleto'>('pix');
-  const [chargeGateway, setChargeGateway] = useState<'efi' | 'asaas' | 'sicoob' | 'internal'>('internal');
+  const [chargeGateway, setChargeGateway] = useState<'efi' | 'asaas' | 'sicoob' | 'internal' | 'lytex'>('internal');
   const [efiConfigured, setEfiConfigured] = useState(false);
   const [asaasConfigured, setAsaasConfigured] = useState(false);
   const [sicoobConfigured, setSicoobConfigured] = useState(false);
+  const [lytexConfigured, setLytexConfigured] = useState(false);
   const [internalConfigured, setInternalConfigured] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [chargeResult, setChargeResult] = useState<any>(null);
@@ -46,7 +47,9 @@ export default function InvoiceDetailPage() {
     try {
       const result = await cancelInvoice(id as string, reason.trim());
       if (result.data?.gateway_warning) {
-        alert(`Titulo cancelado.\n\nAviso portador: ${result.data.gateway_warning}`);
+        alert(`Cancelamento Realizado com Sucesso.\n\nAviso portador: ${result.data.gateway_warning}`);
+      } else {
+        alert('Cancelamento Realizado com Sucesso');
       }
       load();
     } catch (e: any) { alert(e.response?.data?.message || 'Erro'); }
@@ -69,22 +72,24 @@ export default function InvoiceDetailPage() {
       const hasEfi = !!efiRes.data || configuredValues.has('efi');
       const hasAsaas = !!asaasRes.data || configuredValues.has('asaas');
       const hasSicoob = !!sicoobRes.data || configuredValues.has('sicoob');
+      const hasLytex = configuredValues.has('lytex');
       // Internal vive em gateway_configs (modelo atual); getInternalConfig sozinho lia so a tabela legada
       const hasInternal = !!internalRes.data || configuredValues.has('internal');
       setEfiConfigured(hasEfi);
       setAsaasConfigured(hasAsaas);
       setSicoobConfigured(hasSicoob);
+      setLytexConfigured(hasLytex);
       setInternalConfigured(hasInternal);
       const defaultGateway = pickGatewayForContract(
         inv?.contract_id,
         [],
-        { internal: hasInternal, efi: hasEfi, asaas: hasAsaas, sicoob: hasSicoob },
+        { internal: hasInternal, efi: hasEfi, asaas: hasAsaas, sicoob: hasSicoob, lytex: hasLytex },
         inv?.contract_gateway,
-      ) as 'efi' | 'asaas' | 'sicoob' | 'internal';
+      ) as 'efi' | 'asaas' | 'sicoob' | 'internal' | 'lytex';
       setChargeGateway(defaultGateway);
       if (defaultGateway === 'internal') {
         setChargeMethod('pix');
-      } else if (defaultGateway === 'sicoob' || defaultGateway === 'efi' || defaultGateway === 'asaas') {
+      } else if (defaultGateway === 'sicoob' || defaultGateway === 'efi' || defaultGateway === 'asaas' || defaultGateway === 'lytex') {
         setChargeMethod('boleto');
       }
       setShowCharge(true);
@@ -280,6 +285,19 @@ export default function InvoiceDetailPage() {
                   />
                   <span>Sicoob {!sicoobConfigured && '(nao configurado)'}</span>
                 </label>
+                <label className={`flex items-center gap-2 text-sm ${lytexConfigured ? 'cursor-pointer' : 'opacity-50 cursor-not-allowed'}`}>
+                  <input
+                    type="radio"
+                    checked={chargeGateway === 'lytex'}
+                    disabled={!lytexConfigured}
+                    onChange={() => {
+                      setChargeGateway('lytex');
+                      setChargeMethod('boleto');
+                    }}
+                    className="accent-primary"
+                  />
+                  <span>Lytex {!lytexConfigured && '(nao configurado)'}</span>
+                </label>
                 <label className={`flex items-center gap-2 text-sm ${internalConfigured ? 'cursor-pointer' : 'opacity-50 cursor-not-allowed'}`}>
                   <input
                     type="radio"
@@ -310,14 +328,14 @@ export default function InvoiceDetailPage() {
                     <span>
                       {m === 'pix'
                         ? 'Somente PIX (sem boleto PDF)'
-                        : chargeGateway === 'sicoob' || chargeGateway === 'efi' || chargeGateway === 'asaas'
+                        : chargeGateway === 'sicoob' || chargeGateway === 'efi' || chargeGateway === 'asaas' || chargeGateway === 'lytex'
                           ? 'Boleto + PIX (hibrido — inclui PDF e chave PIX)'
                           : 'Boleto Bancario'}
                     </span>
                   </label>
                 ))}
               </div>
-              {(chargeGateway === 'sicoob' || chargeGateway === 'efi' || chargeGateway === 'asaas') && chargeMethod === 'boleto' && (
+              {(chargeGateway === 'sicoob' || chargeGateway === 'efi' || chargeGateway === 'asaas' || chargeGateway === 'lytex') && chargeMethod === 'boleto' && (
                 <p className="mt-2 text-xs text-gray-500">
                   O boleto bancario ja gera a chave PIX (copia e cola) na mesma cobranca.
                 </p>
@@ -325,7 +343,7 @@ export default function InvoiceDetailPage() {
             </div>
             <div className="flex gap-3">
               <button onClick={() => setShowCharge(false)} className="px-4 py-2 border border-gray-200 dark:border-gray-700 rounded-lg text-sm hover:bg-gray-50 dark:hover:bg-gray-800">Cancelar</button>
-              <button onClick={handleGenerateCharge} disabled={generating || (!efiConfigured && !asaasConfigured && !sicoobConfigured && !internalConfigured)} className="px-4 py-2 bg-[#DC2626] hover:bg-[#B91C1C] text-white rounded-lg text-sm font-medium disabled:opacity-50 flex items-center gap-2">
+              <button onClick={handleGenerateCharge} disabled={generating || (!efiConfigured && !asaasConfigured && !sicoobConfigured && !lytexConfigured && !internalConfigured)} className="px-4 py-2 bg-[#DC2626] hover:bg-[#B91C1C] text-white rounded-lg text-sm font-medium disabled:opacity-50 flex items-center gap-2">
                 {generating && <Loader2 size={14} className="animate-spin" />}Gerar
               </button>
             </div>

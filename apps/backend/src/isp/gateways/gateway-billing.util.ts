@@ -4,8 +4,8 @@ import { DataSource } from 'typeorm';
 export const MULTI_ACTIVE_ACCOUNT_BLOCK_MESSAGE =
   'Existem multiplas contas ativas do tipo {tipo} sem conta padrao definida. Defina uma conta padrao em Portadores ou vincule uma conta portadora ao contrato antes de gerar a cobranca.';
 
-export type GatewayChargeType = 'efi' | 'asaas' | 'sicoob' | 'internal';
-export type ContractPaymentGateway = GatewayChargeType | 'lytex';
+export type GatewayChargeType = 'efi' | 'asaas' | 'sicoob' | 'internal' | 'lytex';
+export type ContractPaymentGateway = GatewayChargeType;
 
 export interface ResolvedPaymentAccount {
   accountId: number;
@@ -101,7 +101,7 @@ export async function resolvePaymentAccount(
   paymentAccountId: number | null | undefined,
   gatewayType: string | null | undefined,
 ): Promise<ResolvedPaymentAccount> {
-  const allowed: GatewayChargeType[] = ['efi', 'asaas', 'sicoob', 'internal'];
+  const allowed: GatewayChargeType[] = ['efi', 'asaas', 'sicoob', 'internal', 'lytex'];
   let account: { id: number; gateway: string; active: number } | null = null;
 
   if (paymentAccountId) {

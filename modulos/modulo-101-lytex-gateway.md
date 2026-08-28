@@ -36,6 +36,18 @@ Salvar a conta portadora Lytex no contrato (`PATCH` paymentAccountId) falhava: `
 
 ---
 
+## Parte 4-parcial — gerar boleto avulso Lytex
+
+`POST /isp/gateways/charge` e o boleto avulso em `/financeiro/:id` falhavam com "Tipo de gateway invalido na conta portadora" porque `resolvePaymentAccount` e o switch de `generateCharge` nao tinham `lytex`.
+
+- `LytexService.generateBoleto` / `generatePix` emitem fatura na API (boleto turbinado = pix+boleto) e gravam barcode/link/pix na fatura Provix.
+- `getConfigured` passa a listar Lytex no modal de cobranca.
+- Tela `/financeiro/[id]` inclui radio Lytex.
+
+Webhook de baixa automatica ainda nao parseia payload (logger cru da Parte 2).
+
+---
+
 ## Parte 2.5/4 — Frontend: cadastro de conta portadora
 
 Inspecao confirmou lista hardcoded no frontend (`GATEWAY_TYPE_LABELS` / `GATEWAY_TYPE_ORDER` em `apps/frontend/src/lib/gateway-accounts.ts`) e whitelist separada no backend (`GATEWAY_ACCOUNT_TYPES` + `validateCreateFields`). Nenhuma das duas incluia `lytex`; o POST `/isp/gateways/accounts` recusaria o tipo mesmo se o select fosse so no React.

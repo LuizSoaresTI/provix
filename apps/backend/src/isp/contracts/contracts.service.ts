@@ -23,6 +23,7 @@ import { RadiusService } from '../radius/radius.service';
 import { ActivityLogsService } from '../clients/activity-logs/activity-logs.service';
 import { EfiService } from '../gateways/efi/efi.service';
 import { AsaasService } from '../gateways/asaas/asaas.service';
+import { LytexService } from '../gateways/lytex/lytex.service';
 import { GatewaysService } from '../gateways/gateways.service';
 import {
   assertActivePaymentAccountForContract,
@@ -67,6 +68,7 @@ export class ContractsService {
     private activityLogsService: ActivityLogsService,
     private efiService: EfiService,
     private asaasService: AsaasService,
+    private lytexService: LytexService,
     private gatewaysService: GatewaysService,
     private onuService: OnuService,
     private occurrencesService: OccurrencesService,
@@ -1179,7 +1181,12 @@ export class ContractsService {
     if (!gatewayConfig?.auto_boleto) return;
 
     try {
-      await assertSingleActiveAccountOrThrow(this.dataSource, providerSlug, resolved.gateway);
+      await assertSingleActiveAccountOrThrow(
+        this.dataSource,
+        providerSlug,
+        resolved.gateway,
+        contract.payment_account_id,
+      );
       await assertPaymentAccountActive(this.dataSource, providerSlug, resolved.accountId);
     } catch {
       return;
@@ -1223,6 +1230,8 @@ export class ContractsService {
           await this.asaasService.generateBoleto(providerSlug, invoiceId, resolved.accountId);
         } else if (resolved.gateway === 'efi') {
           await this.efiService.generateBoleto(providerSlug, invoiceId, resolved.accountId);
+        } else if (resolved.gateway === 'lytex') {
+          await this.lytexService.generateBoleto(providerSlug, invoiceId, resolved.accountId);
         }
       } catch {
         // Erro em uma fatura nao interrompe as demais

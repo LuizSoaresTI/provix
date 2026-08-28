@@ -3,6 +3,7 @@ export type GatewayFlags = {
   efi: boolean;
   asaas: boolean;
   sicoob: boolean;
+  lytex?: boolean;
 };
 
 export type ContractGatewaySource = {
@@ -25,13 +26,14 @@ export function pickGatewayForContract(
     : contracts[0];
   const gw = contract?.gateway || contractGatewayHint;
 
-  if (gw === 'sicoob' || gw === 'efi' || gw === 'asaas' || gw === 'internal') {
+  if (gw === 'sicoob' || gw === 'efi' || gw === 'asaas' || gw === 'internal' || gw === 'lytex') {
     return gw;
   }
 
   if (flags.sicoob) return 'sicoob';
   if (flags.efi) return 'efi';
   if (flags.asaas) return 'asaas';
+  if (flags.lytex) return 'lytex';
   if (flags.internal) return 'internal';
   return 'sicoob';
 }

@@ -10,6 +10,7 @@ import { DataSource } from 'typeorm';
 import { EfiService } from '../gateways/efi/efi.service';
 import { AsaasService } from '../gateways/asaas/asaas.service';
 import { SicoobService } from '../gateways/sicoob/sicoob.service';
+import { LytexService } from '../gateways/lytex/lytex.service';
 import { InternalBillingService } from '../gateways/internal/internal-billing.service';
 import { HybridBoletoService } from '../gateways/internal/hybrid-boleto.service';
 import { HybridBoletoPdfService } from '../gateways/internal/hybrid-boleto-pdf.service';
@@ -32,6 +33,7 @@ export class ClientBillingService {
     private efiService: EfiService,
     private asaasService: AsaasService,
     private sicoobService: SicoobService,
+    private lytexService: LytexService,
     private internalBillingService: InternalBillingService,
     private hybridBoletoService: HybridBoletoService,
     private hybridBoletoPdfService: HybridBoletoPdfService,
@@ -151,7 +153,7 @@ export class ClientBillingService {
 
     let gatewayType = String(row.contract_gateway || '').trim() || undefined;
     const req = String(requested || '').trim();
-    const allowed = ['efi', 'asaas', 'internal', 'sicoob'];
+    const allowed = ['efi', 'asaas', 'internal', 'sicoob', 'lytex'];
     if (!gatewayType && allowed.includes(req)) {
       gatewayType = req;
     }
@@ -163,7 +165,12 @@ export class ClientBillingService {
       gatewayType,
     );
 
-    await assertSingleActiveAccountOrThrow(this.dataSource, slug, resolved.gateway);
+    await assertSingleActiveAccountOrThrow(
+      this.dataSource,
+      slug,
+      resolved.gateway,
+      row.payment_account_id,
+    );
     await assertPaymentAccountActive(this.dataSource, slug, resolved.accountId);
 
     return resolved;
@@ -199,10 +206,15 @@ export class ClientBillingService {
         ? this.sicoobService.generatePix(slug, invoiceId, accountId)
         : this.sicoobService.generateBoleto(slug, invoiceId, accountId);
     }
+    if (resolved.gateway === 'lytex') {
+      return method === 'pix'
+        ? this.lytexService.generatePix(slug, invoiceId, accountId)
+        : this.lytexService.generateBoleto(slug, invoiceId, accountId);
+    }
     throw new BadRequestException('Gateway invalido');
   }
 
-  async generatePix(slug: string, invoiceId: string, gateway: 'efi' | 'asaas' | 'internal' | 'sicoob') {
+  async generatePix(slug: string, invoiceId: string, gateway: 'efi' | 'asaas' | 'internal' | 'sicoob' | 'lytex') {
     const resolved = await this.resolveAccountForInvoice(slug, invoiceId, gateway);
     return this.dispatchChargeGeneration(slug, invoiceId, resolved, 'pix');
   }
@@ -210,7 +222,7 @@ export class ClientBillingService {
   async generateBoleto(
     slug: string,
     invoiceId: string,
-    gateway: 'efi' | 'asaas' | 'internal' | 'sicoob',
+    gateway: 'efi' | 'asaas' | 'internal' | 'sicoob' | 'lytex',
     userRole?: string,
   ) {
     this.assertFinancialRole(userRole);
@@ -445,6 +457,10 @@ export class ClientBillingService {
         await this.sicoobService.cancelarTituloGateway(slug, invoice);
         return null;
       }
+      if (gateway === 'efi') {
+        await this.efiService.cancelarTituloGateway(slug, invoice);
+        return null;
+      }
       return `Portador ${gateway || 'desconhecido'}: cancelamento no gateway ainda nao integrado`;
     } catch (err: any) {
       return err?.message || 'Erro ao cancelar cobranca no gateway';
@@ -474,6 +490,7 @@ export class ClientBillingService {
         i.contract_id,
         i.gateway,
         i.gateway_charge_id,
+        i.payment_account_id,
         i.payment_method,
         i.pix_qrcode,
         i.boleto_barcode,

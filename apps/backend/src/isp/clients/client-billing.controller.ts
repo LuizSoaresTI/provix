@@ -15,12 +15,16 @@ import { Response } from 'express';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { ProviderSlug } from '../../common/decorators/provider-slug.decorator';
 import { ClientBillingService } from './client-billing.service';
+import { CarnePdfService } from '../financial/carne-pdf.service';
 import { getClientIp } from '../../common/client-ip';
 
 @UseGuards(JwtAuthGuard)
 @Controller('isp/clients/:clientId/billing')
 export class ClientBillingController {
-  constructor(private clientBillingService: ClientBillingService) {}
+  constructor(
+    private clientBillingService: ClientBillingService,
+    private carnePdfService: CarnePdfService,
+  ) {}
 
   @Get()
   findAll(
@@ -44,16 +48,36 @@ export class ClientBillingController {
   generatePix(
     @ProviderSlug() slug: string,
     @Body('invoice_id') invoiceId: string | number,
-    @Body('gateway') gateway: 'efi' | 'asaas' | 'internal' | 'sicoob',
+    @Body('gateway') gateway: 'efi' | 'asaas' | 'internal' | 'sicoob' | 'lytex',
   ) {
     return this.clientBillingService.generatePix(slug, String(invoiceId), gateway);
+  }
+
+  @Post('print-pdf')
+  async printSelectedPdf(
+    @ProviderSlug() slug: string,
+    @Param('clientId') clientId: string,
+    @Body('invoice_ids') invoiceIds: number[],
+    @Res() res: Response,
+  ) {
+    const { buffer, filename } = await this.carnePdfService.generatePdfForInvoices(
+      slug,
+      parseInt(clientId, 10),
+      Array.isArray(invoiceIds) ? invoiceIds : [],
+    );
+    res.set({
+      'Content-Type': 'application/pdf',
+      'Content-Disposition': `inline; filename="${filename}"`,
+      'Content-Length': buffer.length,
+    });
+    res.end(buffer);
   }
 
   @Post('boleto')
   generateBoleto(
     @ProviderSlug() slug: string,
     @Body('invoice_id') invoiceId: string,
-    @Body('gateway') gateway: 'efi' | 'asaas' | 'internal' | 'sicoob',
+    @Body('gateway') gateway: 'efi' | 'asaas' | 'internal' | 'sicoob' | 'lytex',
     @Request() req: any,
   ) {
     return this.clientBillingService.generateBoleto(slug, invoiceId, gateway, req.user?.role);

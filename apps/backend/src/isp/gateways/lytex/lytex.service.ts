@@ -278,8 +278,9 @@ export class LytexService {
   async generateInvoice(
     slug: string,
     params: LytexGenerateInvoiceParams,
+    accountId?: number,
   ): Promise<LytexInvoiceResult> {
-    const config = await this.getConfig(slug);
+    const config = await this.resolveConfig(slug, accountId);
     const token = await this.getAccessToken(slug, config);
     const baseUrl = this.getBaseUrl(config.sandbox === 1);
 
@@ -347,6 +348,168 @@ export class LytexService {
       this.logger.error(`Lytex generateInvoice: ${err?.message || err}`);
       throw new BadRequestException(`Erro ao criar fatura Lytex: ${err?.message || err}`);
     }
+  }
+
+  async resolveConfig(slug: string, accountId?: number): Promise<LytexConfig> {
+    if (accountId != null) {
+      const [config] = await this.dataSource.query(
+        `
+        SELECT id, client_id, client_secret, sandbox, active
+        FROM \`provix_isp_${slug}\`.gateway_configs
+        WHERE id = ? AND gateway = 'lytex'
+        LIMIT 1
+      `,
+        [accountId],
+      );
+      if (!config) {
+        throw new BadRequestException('Conta Lytex nao encontrada para este provedor');
+      }
+      if (!config.active) {
+        throw new BadRequestException('A conta Lytex selecionada esta inativa');
+      }
+      if (!config.client_id || !config.client_secret) {
+        throw new BadRequestException('Configuracao Lytex incompleta (client_id/client_secret)');
+      }
+      return config;
+    }
+    return this.getConfig(slug);
+  }
+
+  private async getInvoiceData(slug: string, invoiceId: string) {
+    const [invoice] = await this.dataSource.query(
+      `
+      SELECT
+        i.id, i.amount, i.total, i.due_date, i.status, i.contract_id,
+        i.gateway, i.payment_method, i.gateway_charge_id, i.payment_account_id,
+        cl.name AS client_name,
+        cl.cpf_cnpj AS client_document,
+        cl.email AS client_email,
+        cl.phone AS client_phone,
+        cl.person_type AS client_person_type,
+        cl.address_street AS client_address,
+        cl.address_number AS client_address_number,
+        cl.address_complement AS client_address_complement,
+        cl.address_neighborhood AS client_neighborhood,
+        cl.address_city AS client_city,
+        cl.address_state AS client_state,
+        cl.address_zip AS client_zip,
+        cl.address_zone AS client_address_zone,
+        sp.name AS plan_name
+      FROM \`provix_isp_${slug}\`.invoices i
+      JOIN \`provix_isp_${slug}\`.contracts ct ON ct.id = i.contract_id
+      JOIN \`provix_isp_${slug}\`.clients cl ON cl.id = ct.client_id
+      JOIN \`provix_isp_${slug}\`.service_plans sp ON sp.id = ct.service_plan_id
+      WHERE i.id = ?
+      LIMIT 1
+    `,
+      [invoiceId],
+    );
+    if (!invoice) throw new BadRequestException('Fatura nao encontrada');
+    if (invoice.status === 'paid') throw new BadRequestException('Fatura ja esta paga');
+    return invoice;
+  }
+
+  async generatePix(slug: string, invoiceId: string, accountId?: number) {
+    return this.emitProvixInvoice(slug, invoiceId, accountId, { pix: true, boleto: false });
+  }
+
+  async generateBoleto(slug: string, invoiceId: string, accountId?: number) {
+    return this.emitProvixInvoice(slug, invoiceId, accountId, { pix: true, boleto: true });
+  }
+
+  private async emitProvixInvoice(
+    slug: string,
+    invoiceId: string,
+    accountId: number | undefined,
+    methods: { pix: boolean; boleto: boolean },
+  ) {
+    const config = await this.resolveConfig(slug, accountId);
+    const invoice = await this.getInvoiceData(slug, invoiceId);
+    const docClean = String(invoice.client_document || '').replace(/\D/g, '');
+    const isPj = docClean.length === 14 || invoice.client_person_type === 'pj';
+    const dueDate = invoice.due_date
+      ? new Date(invoice.due_date).toISOString().split('T')[0]
+      : new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
+    const amount = parseFloat(invoice.total || invoice.amount);
+
+    const result = await this.generateInvoice(
+      slug,
+      {
+        client: {
+          type: isPj ? 'pj' : 'pf',
+          name: invoice.client_name,
+          cpfCnpj: docClean,
+          email: invoice.client_email || undefined,
+          cellphone: invoice.client_phone || undefined,
+          address: {
+            zip: invoice.client_zip || '',
+            city: invoice.client_city || 'Nao informado',
+            street: invoice.client_address || 'Nao informado',
+            state: invoice.client_state || 'RN',
+            zone: invoice.client_neighborhood || invoice.client_address_zone || 'Centro',
+            number: invoice.client_address_number || undefined,
+            complement: invoice.client_address_complement || undefined,
+          },
+        },
+        items: [
+          {
+            name: `Fatura ${invoice.id} - ${invoice.plan_name || 'Servico'}`,
+            quantity: 1,
+            value: amount,
+          },
+        ],
+        dueDate,
+        paymentMethods: {
+          pix: { enable: methods.pix },
+          boleto: { enable: methods.boleto },
+          creditCard: { enable: false },
+        },
+        referenceId: `provix-${slug}-${invoice.id}`,
+      },
+      config.id,
+    );
+
+    const pixEmv =
+      result.paymentMethods.pix.qrcode ||
+      result.paymentMethods.boleto.qrCode?.emv ||
+      null;
+    const barcode =
+      result.paymentMethods.boleto.barcode ||
+      result.paymentMethods.boleto.digitableLine ||
+      null;
+
+    await this.dataSource.query(
+      `
+      UPDATE \`provix_isp_${slug}\`.invoices SET
+        gateway = 'lytex',
+        payment_account_id = ?,
+        gateway_charge_id = ?,
+        payment_method = ?,
+        boleto_barcode = ?,
+        boleto_link = ?,
+        pix_qrcode = ?,
+        updated_at = NOW()
+      WHERE id = ?
+    `,
+      [
+        config.id,
+        result._id,
+        methods.boleto ? 'boleto' : 'pix',
+        barcode,
+        result.linkBoleto,
+        pixEmv,
+        invoiceId,
+      ],
+    );
+
+    return {
+      charge_id: result._id,
+      barcode,
+      linha_digitavel: result.paymentMethods.boleto.digitableLine,
+      link: result.linkBoleto,
+      pix_qrcode: pixEmv,
+      expire_at: dueDate,
+    };
   }
 
   async consultarFatura(slug: string, invoiceId: string): Promise<LytexInvoiceResult> {

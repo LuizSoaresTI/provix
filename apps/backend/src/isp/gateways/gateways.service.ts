@@ -7,10 +7,16 @@ import { SaveSicoobConfigDto } from './dto/save-sicoob-config.dto';
 import { EfiService } from './efi/efi.service';
 import { AsaasService } from './asaas/asaas.service';
 import { SicoobService } from './sicoob/sicoob.service';
+import { LytexService } from './lytex/lytex.service';
 import { InternalBillingService } from './internal/internal-billing.service';
 import { encrypt } from '../../common/utils/crypto.util';
 import { verifyPfxPassword } from '../../common/utils/verify-pfx.util';
 import { saveGatewayCertFile } from '../../common/utils/cert-storage.util';
+import {
+  assertPaymentAccountActive,
+  assertSingleActiveAccountOrThrow,
+  resolvePaymentAccount,
+} from './gateway-billing.util';
 
 @Injectable()
 export class GatewaysService {
@@ -19,6 +25,7 @@ export class GatewaysService {
     private efiService: EfiService,
     private asaasService: AsaasService,
     private sicoobService: SicoobService,
+    private lytexService: LytexService,
     private internalBillingService: InternalBillingService,
   ) {}
 
@@ -338,6 +345,14 @@ export class GatewaysService {
       gateways.push({ value: 'sicoob', label: 'Sicoob', sandbox: sicoob.sandbox });
     }
 
+    const [lytex] = await this.dataSource.query(
+      `SELECT id, gateway, sandbox FROM \`${schema}\`.gateway_configs
+       WHERE gateway = 'lytex' AND active = 1 LIMIT 1`,
+    );
+    if (lytex) {
+      gateways.push({ value: 'lytex', label: 'Lytex', sandbox: lytex.sandbox });
+    }
+
     const [internalGateway] = await this.dataSource.query(
       `SELECT id FROM \`${schema}\`.gateway_configs
        WHERE gateway = 'internal' AND active = 1 LIMIT 1`,
@@ -387,25 +402,67 @@ export class GatewaysService {
     slug: string,
     invoiceId: string,
     method: 'pix' | 'boleto',
-    gateway: 'efi' | 'asaas' | 'internal' | 'sicoob',
+    gateway: 'efi' | 'asaas' | 'internal' | 'sicoob' | 'lytex',
   ) {
+    const [row] = await this.dataSource.query(
+      `
+      SELECT ct.payment_account_id, ct.gateway AS contract_gateway
+      FROM \`provix_isp_${slug}\`.invoices i
+      JOIN \`provix_isp_${slug}\`.contracts ct ON ct.id = i.contract_id
+      WHERE i.id = ?
+      LIMIT 1
+    `,
+      [invoiceId],
+    );
+    if (!row) {
+      throw new BadRequestException('Fatura nao encontrada');
+    }
+
+    const gatewayType =
+      String(row.contract_gateway || '').trim() || String(gateway || '').trim();
+    const resolved = await resolvePaymentAccount(
+      this.dataSource,
+      slug,
+      row.payment_account_id,
+      gatewayType,
+    );
+
+    await assertSingleActiveAccountOrThrow(
+      this.dataSource,
+      slug,
+      resolved.gateway,
+      row.payment_account_id,
+    );
+    await assertPaymentAccountActive(this.dataSource, slug, resolved.accountId);
+
+    if (resolved.gateway !== gateway) {
+      throw new BadRequestException(
+        `O contrato esta vinculado ao portador ${resolved.gateway} (conta #${resolved.accountId}). Selecione o gateway correto ou altere o portador do contrato.`,
+      );
+    }
+
+    const accountId = resolved.accountId;
     if (gateway === 'internal') {
       if (method !== 'pix') {
         throw new BadRequestException('Cobranca Interna suporta apenas PIX');
       }
-      return this.internalBillingService.generatePix(slug, invoiceId);
+      return this.internalBillingService.generatePix(slug, invoiceId, undefined, accountId);
     }
     if (gateway === 'efi') {
-      if (method === 'pix') return this.efiService.generatePix(slug, invoiceId);
-      if (method === 'boleto') return this.efiService.generateBoleto(slug, invoiceId);
+      if (method === 'pix') return this.efiService.generatePix(slug, invoiceId, accountId);
+      if (method === 'boleto') return this.efiService.generateBoleto(slug, invoiceId, accountId);
     }
     if (gateway === 'asaas') {
-      if (method === 'pix') return this.asaasService.generatePix(slug, invoiceId);
-      if (method === 'boleto') return this.asaasService.generateBoleto(slug, invoiceId);
+      if (method === 'pix') return this.asaasService.generatePix(slug, invoiceId, accountId);
+      if (method === 'boleto') return this.asaasService.generateBoleto(slug, invoiceId, accountId);
     }
     if (gateway === 'sicoob') {
-      if (method === 'pix') return this.sicoobService.generatePix(slug, invoiceId);
-      if (method === 'boleto') return this.sicoobService.generateBoleto(slug, invoiceId);
+      if (method === 'pix') return this.sicoobService.generatePix(slug, invoiceId, accountId);
+      if (method === 'boleto') return this.sicoobService.generateBoleto(slug, invoiceId, accountId);
+    }
+    if (gateway === 'lytex') {
+      if (method === 'pix') return this.lytexService.generatePix(slug, invoiceId, accountId);
+      if (method === 'boleto') return this.lytexService.generateBoleto(slug, invoiceId, accountId);
     }
     throw new BadRequestException('Gateway ou metodo invalido');
   }
