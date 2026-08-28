@@ -88,6 +88,19 @@ export class GatewayAccountsService {
     };
   }
 
+  private assertEfiCredentialFormat(clientId?: string, clientSecret?: string): void {
+    if (clientId?.trim() && !clientId.trim().startsWith('Client_Id_')) {
+      throw new BadRequestException(
+        'Client ID da Efí deve comecar com Client_Id_ (copie do painel Efí > API)',
+      );
+    }
+    if (clientSecret?.trim() && !clientSecret.trim().startsWith('Client_Secret_')) {
+      throw new BadRequestException(
+        'Client Secret da Efí deve comecar com Client_Secret_ (nao use senha do certificado .p12)',
+      );
+    }
+  }
+
   private validateCreateFields(dto: CreateGatewayAccountDto, hasCertFile: boolean): void {
     switch (dto.gateway) {
       case 'efi':
@@ -97,6 +110,7 @@ export class GatewayAccountsService {
         if (!dto.client_secret?.trim()) {
           throw new BadRequestException('client_secret e obrigatorio para conta Efi');
         }
+        this.assertEfiCredentialFormat(dto.client_id, dto.client_secret);
         break;
       case 'asaas':
         if (!dto.api_key?.trim()) {
@@ -134,6 +148,14 @@ export class GatewayAccountsService {
           throw new BadRequestException(
             'pix_holder_name e obrigatorio para conta Internal (nome do titular da chave Pix)',
           );
+        }
+        break;
+      case 'lytex':
+        if (!dto.client_id?.trim()) {
+          throw new BadRequestException('client_id e obrigatorio para conta Lytex');
+        }
+        if (!dto.client_secret?.trim()) {
+          throw new BadRequestException('client_secret e obrigatorio para conta Lytex');
         }
         break;
       default:
@@ -224,6 +246,15 @@ export class GatewayAccountsService {
       };
     }
 
+    if (row.gateway === 'lytex') {
+      return {
+        ...base,
+        client_id: row.client_id,
+        fine_percent: row.fine_percent ?? null,
+        daily_interest_percent: row.daily_interest_percent ?? null,
+      };
+    }
+
     return {
       ...base,
       pix_key: row.pix_key,
@@ -275,7 +306,7 @@ export class GatewayAccountsService {
     const pixHolderCol = hasPixHolderName ? ', pix_holder_name' : '';
 
     if (type) {
-      if (!['efi', 'asaas', 'sicoob', 'internal'].includes(type)) {
+      if (!['efi', 'asaas', 'sicoob', 'internal', 'lytex'].includes(type)) {
         throw new BadRequestException('Filtro type invalido');
       }
       typeFilter = ' AND gateway = ?';
@@ -462,6 +493,47 @@ export class GatewayAccountsService {
       return this.getAccount(slug, accountId);
     }
 
+    if (dto.gateway === 'lytex') {
+      const cols = [
+        'gateway',
+        'apelido',
+        'sandbox',
+        'client_id',
+        'client_secret',
+        'auto_boleto',
+        'auto_boleto_months',
+        'block_days_after_due',
+        'active',
+        'is_default',
+      ];
+      const vals: unknown[] = [
+        'lytex',
+        dto.apelido.trim(),
+        dto.sandbox ? 1 : 0,
+        dto.client_id!.trim(),
+        dto.client_secret!.trim(),
+        billing.auto_boleto,
+        billing.auto_boleto_months,
+        billing.block_days_after_due,
+        active,
+        isDefault,
+      ];
+      if (hasFine) {
+        cols.push('fine_percent');
+        vals.push(dto.fine_percent ?? 2.0);
+      }
+      if (hasDaily) {
+        cols.push('daily_interest_percent');
+        vals.push(dto.daily_interest_percent ?? 0.033);
+      }
+      const result = await this.dataSource.query(
+        `INSERT INTO \`${schema}\`.gateway_configs (${cols.map((c) => `\`${c}\``).join(', ')})
+         VALUES (${cols.map(() => '?').join(', ')})`,
+        vals,
+      );
+      return this.getAccount(slug, result.insertId);
+    }
+
     const cols = [
       'gateway',
       'apelido',
@@ -590,6 +662,10 @@ export class GatewayAccountsService {
         updates.push('client_secret = ?');
         params.push(dto.client_secret.trim());
       }
+      this.assertEfiCredentialFormat(
+        dto.client_id !== undefined ? dto.client_id : existing.client_id,
+        dto.client_secret?.trim() ? dto.client_secret : undefined,
+      );
       if (dto.pix_key !== undefined) {
         updates.push('pix_key = ?');
         params.push(dto.pix_key?.trim() || null);
@@ -602,6 +678,26 @@ export class GatewayAccountsService {
       if (dto.api_key?.trim()) {
         updates.push('client_secret = ?');
         params.push(dto.api_key.trim());
+      }
+    } else if (existing.gateway === 'lytex') {
+      if (dto.client_id !== undefined) {
+        updates.push('client_id = ?');
+        params.push(dto.client_id.trim());
+      }
+      if (dto.client_secret?.trim()) {
+        updates.push('client_secret = ?');
+        params.push(dto.client_secret.trim());
+      }
+      if (dto.fine_percent !== undefined && (await this.columnExists(slug, 'fine_percent'))) {
+        updates.push('fine_percent = ?');
+        params.push(dto.fine_percent);
+      }
+      if (
+        dto.daily_interest_percent !== undefined &&
+        (await this.columnExists(slug, 'daily_interest_percent'))
+      ) {
+        updates.push('daily_interest_percent = ?');
+        params.push(dto.daily_interest_percent);
       }
     } else if (existing.gateway === 'sicoob') {
       if (dto.client_id !== undefined) {

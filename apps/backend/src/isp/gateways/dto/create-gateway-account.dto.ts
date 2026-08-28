@@ -11,7 +11,7 @@ import { Transform, Type } from 'class-transformer';
 import { GatewayBillingOptionsDto } from './gateway-billing-options.dto';
 import { parseFormBoolean } from '../../../common/utils/parse-form-boolean';
 
-export const GATEWAY_ACCOUNT_TYPES = ['efi', 'asaas', 'sicoob', 'internal'] as const;
+export const GATEWAY_ACCOUNT_TYPES = ['efi', 'asaas', 'sicoob', 'internal', 'lytex'] as const;
 export type GatewayAccountType = (typeof GATEWAY_ACCOUNT_TYPES)[number];
 
 export class CreateGatewayAccountDto extends GatewayBillingOptionsDto {

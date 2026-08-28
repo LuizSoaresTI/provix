@@ -61,6 +61,12 @@ export function buildAccountWebhookUrls(
     };
   }
 
+  if (gateway === 'lytex') {
+    return {
+      payment: `${base}/webhooks/lytex/${slug}`,
+    };
+  }
+
   return {};
 }
 
@@ -84,6 +90,12 @@ export function buildLegacyWebhookUrls(gateway: string, slug: string): Record<st
     return {
       pix: `${base}/webhooks/sicoob/pix/${slug}`,
       boleto: `${base}/webhooks/sicoob/boleto/${slug}`,
+    };
+  }
+
+  if (gateway === 'lytex') {
+    return {
+      payment: `${base}/webhooks/lytex/${slug}`,
     };
   }
 

@@ -1,0 +1,76 @@
+# Modulo 101 — Integracao Lytex (gateway de pagamento)
+
+**Data:** 28/08/2026
+**Status:** isolado em srv-dev (sem deploy VPS-APP)
+**Relacionado:** Parte 1 (inspecao OpenAPI + padrao Sicoob)
+
+---
+
+## Parte 2.5/4 — Frontend: cadastro de conta portadora
+
+Inspecao confirmou lista hardcoded no frontend (`GATEWAY_TYPE_LABELS` / `GATEWAY_TYPE_ORDER` em `apps/frontend/src/lib/gateway-accounts.ts`) e whitelist separada no backend (`GATEWAY_ACCOUNT_TYPES` + `validateCreateFields`). Nenhuma das duas incluia `lytex`; o POST `/isp/gateways/accounts` recusaria o tipo mesmo se o select fosse so no React.
+
+### O que foi alterado nesta etapa
+
+- Opcao `lytex` / label "Lytex" no menu Nova conta (Portadores) e no select do modal, no mesmo formato das opcoes existentes.
+- Campos do formulario: apenas os genericos `client_id`, `client_secret`, `sandbox` (+ apelido, ativo, multa/juros). Sem certificado e sem campos extras.
+- Backend: DTO, create/update/list/mapDetail aceitam `lytex` e persistem `client_id`/`client_secret` reais (nao o placeholder `internal`).
+- URL de webhook exibida no detalhe: `POST /api/webhooks/lytex/:slug` (logger da Parte 2; sem `:accountId` porque o controller atual so tem `:slug`).
+
+### O que NAO foi alterado
+
+- Comportamento de efi/asaas/sicoob/internal.
+- `GatewaysService.generateCharge` e `gateway-billing.util.ts` (Parte 4).
+- ENUM de `contracts.gateway` / `invoices.gateway`.
+- Nenhum icone novo: pasta `/icones` nao existe neste checkout; a lista de tipos e so texto (lucide `CreditCard` so no empty state da tela).
+
+### Arquivos modificados (Parte 2.5)
+
+- `apps/frontend/src/lib/gateway-accounts.ts`
+- `apps/frontend/src/components/gateways/GatewayAccountModal.tsx`
+- `apps/backend/src/isp/gateways/dto/create-gateway-account.dto.ts`
+- `apps/backend/src/isp/gateways/gateway-accounts.service.ts`
+- `apps/backend/src/isp/gateways/gateway-webhook.util.ts`
+
+Tela: `apps/frontend/src/app/(admin)/configuracoes/portadores/page.tsx` (usa `GATEWAY_TYPE_ORDER`; nao precisou de patch proprio).
+
+---
+
+## Parte 2/4 — service base + migration + webhook logger
+
+## Nome e descricao
+
+Base da integracao Lytex como gateway generico (mesmo padrao Sicoob), fase boleto + Pix (boleto turbinado). Esta etapa NAO liga o gateway no resolver/switch de cobranca e NAO altera ENUM de `contracts.gateway` / `invoices.gateway`.
+
+## O que foi implementado
+
+- Migration `v064`: ENUM `gateway_configs.gateway` passa a incluir `lytex`; tabela `gateway_webhook_logs` para capturar payload cru.
+- `LytexService`: token OAuth2 (`obtain_token` + `refresh_token` 30s antes de expirar), criar/consultar/cancelar fatura via `/v2/invoices`.
+- `LytexWebhookController`: POST `/api/webhooks/lytex/:slug` grava payload/headers e responde 200 mesmo se a gravacao falhar.
+- Endpoint temporario `POST /api/isp/gateways/lytex/test-invoice` (JWT + `@ProviderSlug`) para emitir fatura sandbox de R$ 5,00 com CPF ficticio da doc. Marcado `// TEMPORARIO - remover na Parte 4`.
+
+**Webhook payload ainda nao documentado pela Lytex — capturado via teste real na Parte 3.**
+
+## Arquivos criados
+
+- `apps/backend/scripts/migrations/v064_lytex_gateway.js`
+- `apps/backend/src/isp/gateways/lytex/lytex.service.ts`
+- `apps/backend/src/isp/gateways/lytex/lytex-webhook.controller.ts`
+
+## Arquivos modificados
+
+- `apps/backend/src/isp/gateways/gateways.module.ts` (registra LytexService + LytexWebhookController)
+- `apps/backend/src/isp/gateways/gateways.controller.ts` (endpoint temporario de teste)
+
+## Endpoints
+
+- `POST /api/webhooks/lytex/:slug` — logger cru (sem auth JWT, igual Sicoob/Efi/Asaas)
+- `POST /api/isp/gateways/lytex/test-invoice` — JWT; slug pelo decorator (padrao do modulo; nao usa `:slug` no path)
+
+## Observacoes importantes
+
+- Migration v064 rodada SOMENTE em `bflink` nesta etapa. Nao rodar `--all` nem em producao.
+- `GatewaysService.generateCharge` / `gateway-billing.util.ts` / ENUM de contratos e faturas NAO foram alterados.
+- Valores de item/total no service entram em REAIS e sao convertidos para centavos antes do POST (contrato OpenAPI).
+- Header `Authorization: Bearer {accessToken}` segue o securityScheme oauth2 clientCredentials do OpenAPI; a intro nao escreve a palavra Bearer.
+- Tabela de log de webhook nao existia em nenhum schema; foi criada nesta migration.

@@ -1,6 +1,6 @@
 import api from './api';
 
-export type GatewayAccountType = 'efi' | 'asaas' | 'sicoob' | 'internal';
+export type GatewayAccountType = 'efi' | 'asaas' | 'sicoob' | 'internal' | 'lytex';
 
 export type GatewayAccountListItem = {
   id: number;
@@ -41,9 +41,10 @@ export const GATEWAY_TYPE_LABELS: Record<GatewayAccountType, string> = {
   asaas: 'Asaas',
   sicoob: 'Sicoob',
   internal: 'Cobranca Interna',
+  lytex: 'Lytex',
 };
 
-export const GATEWAY_TYPE_ORDER: GatewayAccountType[] = ['efi', 'asaas', 'sicoob', 'internal'];
+export const GATEWAY_TYPE_ORDER: GatewayAccountType[] = ['efi', 'asaas', 'sicoob', 'internal', 'lytex'];
 
 export function extractApiError(err: unknown, fallback = 'Erro na operacao'): string {
   const apiErr = err as { response?: { data?: { message?: string | string[] } } };

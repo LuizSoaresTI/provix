@@ -56,6 +56,8 @@ export default function GatewayAccountModal({
   const [sicoobCedente, setSicoobCedente] = useState('');
   const [sicoobContrato, setSicoobContrato] = useState('');
   const [blockDays, setBlockDays] = useState('1');
+  const [finePercent, setFinePercent] = useState('2');
+  const [dailyInterestPercent, setDailyInterestPercent] = useState('0.033');
 
   useEffect(() => {
     if (!open) return;
@@ -79,6 +81,8 @@ export default function GatewayAccountModal({
       setSicoobCedente('');
       setSicoobContrato('');
       setBlockDays('1');
+      setFinePercent('2');
+      setDailyInterestPercent('0.033');
       setDetail(null);
       return;
     }
@@ -100,6 +104,8 @@ export default function GatewayAccountModal({
         setSicoobCedente(data.sicoob_conta_cedente || '');
         setSicoobContrato(data.sicoob_numero_contrato_cobranca || '');
         setBlockDays(String(data.block_days_after_due ?? 1));
+        setFinePercent(String(data.fine_percent ?? 2));
+        setDailyInterestPercent(String(data.daily_interest_percent ?? 0.033));
       })
       .catch((err) => setError(extractApiError(err, 'Erro ao carregar conta')))
       .finally(() => setLoading(false));
@@ -113,6 +119,21 @@ export default function GatewayAccountModal({
 
   const appendBilling = (fd: FormData) => {
     fd.append('block_days_after_due', blockDays || '1');
+    const fine = parseFloat(finePercent.replace(',', '.'));
+    const daily = parseFloat(dailyInterestPercent.replace(',', '.'));
+    if (!Number.isNaN(fine)) fd.append('fine_percent', String(fine));
+    if (!Number.isNaN(daily)) fd.append('daily_interest_percent', String(daily));
+  };
+
+  const billingJsonFields = () => {
+    const fine = parseFloat(finePercent.replace(',', '.'));
+    const daily = parseFloat(dailyInterestPercent.replace(',', '.'));
+    const fields: Record<string, number> = {
+      block_days_after_due: Number(blockDays) || 1,
+    };
+    if (!Number.isNaN(fine)) fields.fine_percent = fine;
+    if (!Number.isNaN(daily)) fields.daily_interest_percent = daily;
+    return fields;
   };
 
   const buildEfiFormData = (): FormData => {
@@ -172,6 +193,10 @@ export default function GatewayAccountModal({
       if (!pixKey.trim()) return 'Informe a chave PIX';
       if (!pixHolderName.trim()) return 'Informe o nome do titular da chave Pix';
     }
+    if (effectiveGateway === 'lytex') {
+      if (!clientId.trim()) return 'Informe o Client ID';
+      if (!isEdit && !clientSecret.trim()) return 'Informe o Client Secret';
+    }
     return null;
   };
 
@@ -198,6 +223,16 @@ export default function GatewayAccountModal({
           fd.append('api_key', apiKey.trim());
           appendBilling(fd);
           await createGatewayAccount(fd);
+        } else if (effectiveGateway === 'lytex') {
+          const fd = new FormData();
+          fd.append('gateway', 'lytex');
+          fd.append('apelido', apelido.trim());
+          fd.append('sandbox', sandbox ? 'true' : 'false');
+          fd.append('active', active ? 'true' : 'false');
+          fd.append('client_id', clientId.trim());
+          fd.append('client_secret', clientSecret.trim());
+          appendBilling(fd);
+          await createGatewayAccount(fd);
         } else {
           const fd = new FormData();
           fd.append('gateway', 'internal');
@@ -218,9 +253,19 @@ export default function GatewayAccountModal({
             apelido: apelido.trim(),
             sandbox,
             active,
-            block_days_after_due: Number(blockDays) || 1,
+            ...billingJsonFields(),
           };
           if (apiKey.trim()) payload.api_key = apiKey.trim();
+          await updateGatewayAccountJson(accountId, payload);
+        } else if (effectiveGateway === 'lytex') {
+          const payload: Record<string, unknown> = {
+            apelido: apelido.trim(),
+            sandbox,
+            active,
+            client_id: clientId.trim(),
+            ...billingJsonFields(),
+          };
+          if (clientSecret.trim()) payload.client_secret = clientSecret.trim();
           await updateGatewayAccountJson(accountId, payload);
         } else {
           await updateGatewayAccountJson(accountId, {
@@ -229,7 +274,7 @@ export default function GatewayAccountModal({
             active,
             pix_key: pixKey.trim(),
             pix_holder_name: pixHolderName.trim(),
-            block_days_after_due: Number(blockDays) || 1,
+            ...billingJsonFields(),
           });
         }
       }
@@ -402,6 +447,45 @@ export default function GatewayAccountModal({
                 </div>
               </>
             )}
+
+            {effectiveGateway === 'lytex' && (
+              <>
+                <input className={inp} placeholder="Client ID" value={clientId} onChange={(e) => setClientId(e.target.value)} />
+                <input
+                  className={inp}
+                  type="password"
+                  placeholder={isEdit ? 'Client Secret (vazio = mantem atual)' : 'Client Secret'}
+                  value={clientSecret}
+                  onChange={(e) => setClientSecret(e.target.value)}
+                />
+                {isEdit && (
+                  <p className="text-xs text-gray-500">Deixe o Client Secret em branco para manter o valor atual.</p>
+                )}
+              </>
+            )}
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-sm font-medium">Multa por atraso (%)</label>
+                <input
+                  className={inp}
+                  inputMode="decimal"
+                  value={finePercent}
+                  onChange={(e) => setFinePercent(e.target.value)}
+                  placeholder="2"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-sm font-medium">Juros diario (%)</label>
+                <input
+                  className={inp}
+                  inputMode="decimal"
+                  value={dailyInterestPercent}
+                  onChange={(e) => setDailyInterestPercent(e.target.value)}
+                  placeholder="0.033"
+                />
+              </div>
+            </div>
 
             <div>
               <label className="mb-1 block text-sm font-medium">Dias tolerancia bloqueio</label>
