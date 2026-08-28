@@ -14,6 +14,7 @@ import { GenerateInternalPixDto } from './dto/generate-internal-pix.dto';
 import { CreateGatewayAccountDto } from './dto/create-gateway-account.dto';
 import { UpdateGatewayAccountDto } from './dto/update-gateway-account.dto';
 import { InternalBillingService } from './internal/internal-billing.service';
+import { LytexService } from './lytex/lytex.service';
 
 @UseGuards(JwtAuthGuard)
 @Controller('isp/gateways')
@@ -22,6 +23,7 @@ export class GatewaysController {
     private gatewaysService: GatewaysService,
     private gatewayAccountsService: GatewayAccountsService,
     private internalBillingService: InternalBillingService,
+    private lytexService: LytexService,
   ) {}
 
   @Get('efi/config')
@@ -101,6 +103,37 @@ export class GatewaysController {
   @Post('charge')
   generateCharge(@ProviderSlug() slug: string, @Body() dto: GenerateChargeDto) {
     return this.gatewaysService.generateCharge(slug, dto.invoice_id, dto.payment_method, dto.gateway);
+  }
+
+  // TEMPORARIO - remover na Parte 4
+  // Padrao do modulo: slug vem do JWT (@ProviderSlug), nao do path.
+  @Post('lytex/test-invoice')
+  async testLytexInvoice(@ProviderSlug() slug: string) {
+    return this.lytexService.generateInvoice(slug, {
+      client: {
+        treatmentPronoun: 'you',
+        name: 'Valerio de Aguiar Zorzato',
+        type: 'pf',
+        cpfCnpj: '96050176876',
+        email: 'valerio@gmail.com',
+        cellphone: '78798798798',
+        address: {
+          zip: '35170128',
+          city: 'Coronel Fabriciano',
+          street: 'Rua Doutor Moacir Byrro',
+          state: 'MG',
+          zone: 'Centro',
+        },
+      },
+      items: [{ name: 'Teste sandbox Lytex Provix', quantity: 1, value: 5 }],
+      dueDate: '2026-09-15',
+      paymentMethods: {
+        pix: { enable: true },
+        boleto: { enable: true },
+        creditCard: { enable: false },
+      },
+      referenceId: `provix-lytex-test-${Date.now()}`,
+    });
   }
 
   @Get('accounts')
