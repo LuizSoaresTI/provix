@@ -623,7 +623,7 @@ export class ContractsService {
    * API Publica v1 — allow-list de colunas de contrato.
    * Revisao: 2026-07-05 — omitidos: pppoe_password, portal_password_hash, mikrotik_sync_error, etc.
    * Expostos: id, type, status, start_date, end_date, price, due_day, pppoe_username,
-   * ip_address, service_plan_id, pop_id, mikrotik_synced, created_at, notes
+   * ip_address, service_plan_id, pop_id, mikrotik_synced, created_at, notes, is_online
    */
   private contractPublicSelect(schema: string) {
     return `
@@ -635,30 +635,56 @@ export class ContractsService {
 
   async findByClientPublic(providerSlug: string, clientId: number | string) {
     const schema = `provix_isp_${providerSlug}`;
-    return this.dataSource.query(
+    const rows = await this.dataSource.query(
       `
-      SELECT ${this.contractPublicSelect(schema)}
+      SELECT ${this.contractPublicSelect(schema)}, n.type AS nas_type
       FROM \`${schema}\`.\`contracts\` co
+      LEFT JOIN \`${schema}\`.\`nas\` n ON n.id = co.nas_id
       WHERE co.client_id = ?
       ORDER BY co.created_at DESC
     `,
       [clientId],
     );
+    return this.attachOnlineFlagsSafe(providerSlug, schema, rows);
   }
 
   async findOnePublic(providerSlug: string, id: number | string) {
     const schema = `provix_isp_${providerSlug}`;
     const [contract] = await this.dataSource.query(
       `
-      SELECT ${this.contractPublicSelect(schema)}
+      SELECT ${this.contractPublicSelect(schema)}, n.type AS nas_type
       FROM \`${schema}\`.\`contracts\` co
+      LEFT JOIN \`${schema}\`.\`nas\` n ON n.id = co.nas_id
       WHERE co.id = ?
       LIMIT 1
     `,
       [id],
     );
     if (!contract) throw new NotFoundException('Contrato não encontrado');
-    return contract;
+    const [withFlag] = await this.attachOnlineFlagsSafe(providerSlug, schema, [contract]);
+    return withFlag;
+  }
+
+  /**
+   * Falha em radacct/pppoe_sessions nao pode derrubar a API publica.
+   * is_online=null sinaliza status indisponivel; o restante do contrato segue.
+   */
+  private async attachOnlineFlagsSafe(
+    providerSlug: string,
+    schema: string,
+    rows: any[],
+  ): Promise<any[]> {
+    try {
+      return await this.attachOnlineFlags(providerSlug, schema, rows);
+    } catch (err: any) {
+      this.logger.warn(
+        `attachOnlineFlags falhou slug=${providerSlug}: ${err?.message || err}`,
+      );
+      return rows.map((row) => {
+        row.is_online = null;
+        return row;
+      });
+    }
   }
 
   async create(providerSlug: string, dto: CreateContractDto, userId?: string) {

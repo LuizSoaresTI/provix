@@ -19,6 +19,7 @@ const CONTRACT_PUBLIC_FIELDS = [
   'pop_id',
   'mikrotik_synced',
   'created_at',
+  'is_online',
 ] as const;
 
 export function sanitizeClientDetail(client: Record<string, unknown>) {
