@@ -13,6 +13,7 @@ import { ActivityLogsService } from '../clients/activity-logs/activity-logs.serv
 import { ClientBillingService } from '../clients/client-billing.service';
 import { PaymentPromisesService } from '../payment-promises/payment-promises.service';
 import { ContractsService } from '../contracts/contracts.service';
+import { getUnifiedBillingGroup } from '../contracts/unified-billing.util';
 
 interface LogContext {
   userId?: string;
@@ -182,6 +183,13 @@ export class InvoicesService {
       );
     }
 
+    const unifiedGroup = await getUnifiedBillingGroup(this.dataSource, providerSlug, contract.id);
+    if (unifiedGroup?.isChild) {
+      throw new BadRequestException(
+        `Este contrato esta na cobranca unificada do contrato #${unifiedGroup.parentId}. Gere a fatura no contrato principal.`,
+      );
+    }
+
     const manualAmount = dto.amount !== undefined && dto.amount !== null;
     const manualDueDate = dto.dueDate !== undefined && dto.dueDate !== null && dto.dueDate !== '';
     // Boleto avulso (valor + vencimento manuais): permite multiplas cobrancas no mesmo mes
@@ -198,6 +206,20 @@ export class InvoicesService {
     let amount: number;
     if (manualAmount) {
       amount = dto.amount!;
+    } else if (unifiedGroup?.isParent) {
+      amount = 0;
+      for (const member of unifiedGroup.members) {
+        const plans = await this.dataSource.query(
+          `SELECT * FROM \`${schema}\`.\`service_plans\` WHERE id = (SELECT service_plan_id FROM \`${schema}\`.\`contracts\` WHERE id = ?) LIMIT 1`,
+          [member.id],
+        );
+        if (!plans.length) throw new NotFoundException(`Plano de servico nao encontrado no contrato #${member.id}.`);
+        amount += this.servicePlansService.getPriceForMonth(
+          plans[0],
+          new Date(member.start_date),
+          dto.referenceMonth,
+        );
+      }
     } else {
       const plans = await this.dataSource.query(`SELECT * FROM \`${schema}\`.\`service_plans\` WHERE id = ? LIMIT 1`, [contract.service_plan_id]);
       if (!plans.length) throw new NotFoundException('Plano de serviço não encontrado.');
@@ -236,6 +258,10 @@ export class InvoicesService {
       invoiceNotes = invoiceNotes
         ? `${invoiceNotes}\n${manualAuditNote}`
         : manualAuditNote;
+    } else if (unifiedGroup?.isParent && unifiedGroup.boletoMessage) {
+      invoiceNotes = invoiceNotes
+        ? `${invoiceNotes}\n${unifiedGroup.boletoMessage}`
+        : unifiedGroup.boletoMessage;
     }
 
     const result = await this.dataSource.query(
@@ -266,7 +292,7 @@ export class InvoicesService {
   async generateBatch(providerSlug: string, dto: GenerateBatchDto, logContext?: LogContext) {
     const schema = `provix_isp_${providerSlug}`;
     const contracts = await this.dataSource.query(
-      `SELECT * FROM \`${schema}\`.\`contracts\` WHERE status = 'active' AND (skip_auto_billing = 0 OR skip_auto_billing IS NULL)`,
+      `SELECT * FROM \`${schema}\`.\`contracts\` WHERE status = 'active' AND (skip_auto_billing = 0 OR skip_auto_billing IS NULL) AND unified_billing_parent_id IS NULL`,
     );
     let generated = 0, skipped = 0, errors = 0;
     for (const contract of contracts) {

@@ -61,8 +61,25 @@ Modificados:
   - Body: `{ "enabled": true, "contract_ids": [54, 55] }`
   - `enabled: false` limpa a unificacao do cliente
 
+## Atualizacao 30/08/2026 — formalizacao git (controller, DTO, faturamento, frontend)
+
+A cascata de suspensao (`unified-billing.util.ts` + `suspendContract`/`suspendUnifiedPeers`) e a migration v068 ja estavam no git (`ed232c1` e `d130571`). Esta etapa commitou o restante da feature que ainda estava so como WIP (srv-dev = VPS-APP, md5 identicos):
+
+- `apps/backend/src/isp/contracts/contracts.controller.ts` — `PUT /isp/contracts/client/:clientId/cobranca-unificada`
+- `apps/backend/src/isp/contracts/contract.entity.ts` — coluna TypeORM `unified_billing_parent_id`
+- `apps/backend/src/isp/contracts/dto/set-unified-billing.dto.ts`
+- `apps/backend/scripts/migrations/lib/create-schema.js` — coluna + indice em schema novo
+- `apps/backend/src/isp/invoices/invoices.service.ts` — filho nao gera fatura; pai soma o grupo; lote ignora filhos
+- `apps/backend/src/isp/scheduler/billing-scheduler.service.ts` — `{ cascadeUnified: true }` (redundante pos-ed232c1, inofensivo)
+- `apps/backend/src/isp/payment-promises/payment-promises.service.ts` — idem
+- `apps/frontend/src/app/(admin)/clientes/[id]/page.tsx` — Unificar cobranca
+- `apps/frontend/src/app/(admin)/clientes/[id]/contratos/[contractId]/page.tsx` — badge Unificado no #N
+- `apps/frontend/src/app/(admin)/configuracoes/cobranca/page.tsx` — redirect legado para portadores
+
+Ainda **nao** entram neste commit (WIP misturado com Lytex/outros): `carne.service.ts`, `reports.service.ts`, e os gateways (`efi`, `asaas`, `sicoob`, `lytex`, `hybrid-boleto`) que aplicam `applyUnifiedPlanName` no texto do boleto. Ficam para tarefa futura, sem `git add` conjunto.
+
 ## Observacoes
 
 - Tabela de contratos na ficha ganhou a coluna **Data de Cadastro** (`created_at`) para identificar o mais antigo.
-- Relatorio "Clientes sem fatura" ignora filhos unificados (a cobranca fica no principal).
+- Relatorio "Clientes sem fatura" ignora filhos unificados (a cobranca fica no principal) — hunk ainda so no working tree de `reports.service.ts`.
 - Exemplo SuperGet: Valeria (cliente 52) — contrato 54 principal (R$ 60) + 55 (R$ 70) = fatura unica R$ 130 no 54.

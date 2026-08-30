@@ -150,7 +150,7 @@ export class BillingSchedulerService {
 
         await this.contractsService.suspendContract(slug, row.contract_id, {
           userName: 'Sistema',
-        });
+        }, { cascadeUnified: true });
 
         const dueStr = row.oldest_due_date
           ? new Date(row.oldest_due_date).toLocaleDateString('pt-BR')

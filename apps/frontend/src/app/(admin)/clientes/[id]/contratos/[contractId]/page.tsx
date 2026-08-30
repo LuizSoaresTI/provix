@@ -285,6 +285,14 @@ export default function ContractDetailPage() {
                 Nao cobra / Nao suspende
               </span>
             )}
+            {contract.unified_billing_parent_id != null && contract.unified_billing_parent_id !== '' && (
+              <span
+                className="inline-flex items-center rounded-full border border-orange-300 bg-orange-50 px-2 py-0.5 text-[10px] font-medium text-orange-800 dark:border-orange-700 dark:bg-orange-950 dark:text-orange-200"
+                title={`Cobranca no contrato #${contract.unified_billing_parent_id}`}
+              >
+                Unificado no #{contract.unified_billing_parent_id}
+              </span>
+            )}
             {activePromise && (
               <PaymentPromiseBadge promisedDate={activePromise.promised_date} />
             )}

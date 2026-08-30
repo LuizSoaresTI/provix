@@ -3,6 +3,7 @@ import {
   Get,
   Post,
   Patch,
+  Put,
   Param,
   Body,
   Query,
@@ -22,6 +23,7 @@ import { getClientIp } from '../../common/client-ip';
 import { CreateContractDto } from './dto/create-contract.dto';
 import { UpdateContractDto } from './dto/update-contract.dto';
 import { SetFixedIpDto } from './dto/set-fixed-ip.dto';
+import { SetUnifiedBillingDto } from './dto/set-unified-billing.dto';
 import { CarneService } from '../financial/carne.service';
 import { CarnePdfService } from '../financial/carne-pdf.service';
 import { ContractStockService } from '../stock/contract-stock.service';
@@ -58,6 +60,20 @@ export class ContractsController {
   @Get('client/:clientId')
   findByClient(@ProviderSlug() slug: string, @Param('clientId', ParseIntPipe) clientId: number) {
     return this.service.findByClient(slug, clientId);
+  }
+
+  @Put('client/:clientId/cobranca-unificada')
+  setUnifiedBilling(
+    @ProviderSlug() slug: string,
+    @Param('clientId', ParseIntPipe) clientId: number,
+    @Body() dto: SetUnifiedBillingDto,
+    @Request() req: any,
+  ) {
+    return this.service.setUnifiedBilling(slug, clientId, dto, {
+      userId: req.user?.id,
+      userName: req.user?.name,
+      ipAddress: getClientIp(req) || undefined,
+    });
   }
 
   @Get(':contractId/carne/preview')

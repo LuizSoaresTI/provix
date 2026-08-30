@@ -27,6 +27,22 @@ import { useAuth } from '@/hooks/useAuth';
 import { hasModulePermission } from '@/lib/permissions';
 import api, { getActivePaymentPromises } from '@/lib/api';
 
+function formatContractCreatedAt(value: unknown): string {
+  if (!value) return '-';
+  const raw = value instanceof Date ? value : new Date(String(value).replace(' ', 'T'));
+  if (Number.isNaN(raw.getTime())) return '-';
+  return raw.toLocaleDateString('pt-BR');
+}
+
+function unifiedGroupIds(list: any[]): number[] {
+  const children = list.filter((c) => c.unified_billing_parent_id != null && c.unified_billing_parent_id !== '');
+  if (!children.length) return [];
+  const parentId = Number(children[0].unified_billing_parent_id);
+  return list
+    .filter((c) => Number(c.id) === parentId || Number(c.unified_billing_parent_id) === parentId)
+    .map((c) => Number(c.id));
+}
+
 export default function ClienteDetailPage() {
   const { id } = useParams();
   const router = useRouter();
@@ -40,6 +56,10 @@ export default function ClienteDetailPage() {
   const [tab, setTab] = useState(tabFromUrl);
   const [copiedContractId, setCopiedContractId] = useState<number | string | null>(null);
   const [loadState, setLoadState] = useState<'loading' | 'ok' | 'not-found' | 'error'>('loading');
+  const [unifiedEnabled, setUnifiedEnabled] = useState(false);
+  const [unifiedSelectedIds, setUnifiedSelectedIds] = useState<number[]>([]);
+  const [unifiedSaving, setUnifiedSaving] = useState(false);
+  const [unifiedMessage, setUnifiedMessage] = useState<string | null>(null);
 
   useEffect(() => {
     if (!id) return;
@@ -56,6 +76,12 @@ export default function ClienteDetailPage() {
       });
     api.get(`/isp/contracts/client/${id}`).then((r) => setContracts(r.data)).catch(() => {});
   }, [id]);
+
+  useEffect(() => {
+    const ids = unifiedGroupIds(contracts);
+    setUnifiedEnabled(ids.length > 0);
+    setUnifiedSelectedIds(ids);
+  }, [contracts]);
 
   useEffect(() => {
     getActivePaymentPromises()
@@ -113,6 +139,28 @@ export default function ClienteDetailPage() {
 
   const isSkipAutoBilling = (c: { skip_auto_billing?: number | boolean | null }) =>
     Number(c.skip_auto_billing) === 1 || c.skip_auto_billing === true;
+
+  const unifyableContracts = contracts.filter((c: any) => c.status !== 'cancelled');
+
+  const saveUnifiedBilling = async () => {
+    if (!id) return;
+    setUnifiedSaving(true);
+    setUnifiedMessage(null);
+    try {
+      const res = await api.put(`/isp/contracts/client/${id}/cobranca-unificada`, {
+        enabled: unifiedEnabled,
+        contract_ids: unifiedEnabled ? unifiedSelectedIds : [],
+      });
+      setUnifiedMessage(res.data?.message || 'Cobranca unificada salva');
+      const r = await api.get(`/isp/contracts/client/${id}`);
+      setContracts(r.data);
+    } catch (err: any) {
+      const msg = err?.response?.data?.message;
+      setUnifiedMessage(Array.isArray(msg) ? msg.join(', ') : msg || 'Nao foi possivel salvar a cobranca unificada');
+    } finally {
+      setUnifiedSaving(false);
+    }
+  };
 
   const copyContractSummary = async (e: MouseEvent, c: any) => {
     e.stopPropagation();
@@ -210,12 +258,73 @@ export default function ClienteDetailPage() {
               Novo contrato
             </button>
           </div>
+          {unifyableContracts.length >= 2 && (
+            <div className="provix-card mb-4 space-y-3">
+              <label className="flex items-center gap-2 text-sm font-medium">
+                <input
+                  type="checkbox"
+                  checked={unifiedEnabled}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setUnifiedEnabled(checked);
+                    setUnifiedMessage(null);
+                    if (checked && unifiedSelectedIds.length === 0) {
+                      setUnifiedSelectedIds(unifyableContracts.map((c: any) => Number(c.id)));
+                    }
+                  }}
+                />
+                Unificar cobranca
+              </label>
+              {unifiedEnabled && (
+                <>
+                  <p className="text-xs text-gray-500 dark:text-gray-400">
+                    O contrato mais antigo do grupo e o principal (vencimento, portador e forma de cobranca).
+                    Os demais deixam de emitir titulo proprio; o valor entra na fatura unica.
+                    Atraso bloqueia todos os PPPoE do grupo; a baixa libera todos.
+                  </p>
+                  <label className="block text-xs font-medium text-gray-600 dark:text-gray-300">
+                    Contratos a unificar
+                    <select
+                      multiple
+                      size={Math.min(Math.max(unifyableContracts.length, 2), 8)}
+                      className="mt-1 w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm dark:border-gray-700 dark:bg-[#0a0a0a] dark:text-gray-100"
+                      value={unifiedSelectedIds.map(String)}
+                      onChange={(e) => {
+                        const selected = Array.from(e.target.selectedOptions).map((opt) => Number(opt.value));
+                        setUnifiedSelectedIds(selected);
+                      }}
+                    >
+                      {unifyableContracts.map((c: any) => (
+                        <option key={c.id} value={c.id}>
+                          ID {c.id} — {c.plan_name || 'Plano'} — R$ {(+c.price).toFixed(2)} — cadastro {formatContractCreatedAt(c.created_at)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </>
+              )}
+              <div className="flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  className="btn-primary text-sm"
+                  disabled={unifiedSaving}
+                  onClick={saveUnifiedBilling}
+                >
+                  {unifiedSaving ? 'Salvando...' : 'Salvar cobranca unificada'}
+                </button>
+                {unifiedMessage && (
+                  <span className="text-xs text-gray-600 dark:text-gray-300">{unifiedMessage}</span>
+                )}
+              </div>
+            </div>
+          )}
           <div className="provix-table-wrap">
             <table className="provix-table">
               <thead>
                 <tr>
                   <th>ID</th>
                   <th>Plano</th>
+                  <th>Data de Cadastro</th>
                   <th>Login PPPoE</th>
                   <th>Valor</th>
                   <th>Venc.</th>
@@ -225,11 +334,15 @@ export default function ClienteDetailPage() {
               </thead>
               <tbody>
                 {contracts.length === 0 ? (
-                  <tr><td colSpan={7} className="py-8 text-center provix-label">Nenhum contrato</td></tr>
+                  <tr><td colSpan={8} className="py-8 text-center provix-label">Nenhum contrato</td></tr>
                 ) : (
                   contracts.map((c: any) => {
                     const installLine = formatContractInstallAddress(c).line;
                     const copied = copiedContractId === c.id;
+                    const isChild = c.unified_billing_parent_id != null && c.unified_billing_parent_id !== '';
+                    const isParent = !isChild && contracts.some(
+                      (other: any) => Number(other.unified_billing_parent_id) === Number(c.id),
+                    );
                     return (
                     <tr key={c.id} className="cursor-pointer" onClick={() => router.push(`/clientes/${id}/contratos/${c.id}`)}>
                       <td className="font-mono text-xs text-gray-500">{c.id}</td>
@@ -238,6 +351,9 @@ export default function ClienteDetailPage() {
                         <span className="mt-0.5 block text-xs text-gray-500 dark:text-gray-400">
                           {installLine || '-'}
                         </span>
+                      </td>
+                      <td className="whitespace-nowrap text-xs text-gray-600 dark:text-gray-300">
+                        {formatContractCreatedAt(c.created_at)}
                       </td>
                       <td className="font-mono text-xs">{c.pppoe_username || '-'}</td>
                       <td>R$ {(+c.price).toFixed(2)}</td>
@@ -249,6 +365,22 @@ export default function ClienteDetailPage() {
                             <StatusBadge status="online" />
                           ) : (
                             <StatusBadge status="inactive" labels={{ inactive: 'Offline' }} />
+                          )}
+                          {isParent && (
+                            <span
+                              className="inline-flex items-center rounded-full border border-orange-300 bg-orange-50 px-2 py-0.5 text-[10px] font-medium text-orange-800 dark:border-orange-700 dark:bg-orange-950 dark:text-orange-200"
+                              title="Contrato principal da cobranca unificada"
+                            >
+                              Principal unificado
+                            </span>
+                          )}
+                          {isChild && (
+                            <span
+                              className="inline-flex items-center rounded-full border border-orange-300 bg-orange-50 px-2 py-0.5 text-[10px] font-medium text-orange-800 dark:border-orange-700 dark:bg-orange-950 dark:text-orange-200"
+                              title={`Cobranca no contrato #${c.unified_billing_parent_id}`}
+                            >
+                              Unificado no #{c.unified_billing_parent_id}
+                            </span>
                           )}
                           {isSkipAutoBilling(c) && (
                             <span

@@ -165,6 +165,9 @@ export class Contract {
   @Column({ name: 'skip_auto_billing', type: 'boolean', default: false })
   skip_auto_billing: boolean;
 
+  @Column({ name: 'unified_billing_parent_id', type: 'int', unsigned: true, nullable: true })
+  unified_billing_parent_id: number | null;
+
   @Column({ name: 'mikrotik_synced', type: 'boolean', default: false })
   mikrotik_synced: boolean;
 

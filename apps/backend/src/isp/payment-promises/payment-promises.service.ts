@@ -488,7 +488,7 @@ export class PaymentPromisesService {
         action:
           actionNote ||
           'Contrato suspenso — promessa de pagamento encerrada com fatura ainda em atraso',
-      });
+      }, { cascadeUnified: true });
       this.logger.log(
         `${providerSlug}: contrato ${contractId} rebloqueado apos fim da promessa${
           result?.mikrotikWarning ? ` (aviso: ${result.mikrotikWarning})` : ''
