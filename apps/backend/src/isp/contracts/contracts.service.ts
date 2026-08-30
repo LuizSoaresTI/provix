@@ -47,6 +47,10 @@ import {
   buildRadiusUsername,
   RADIUS_ACCT_NOT_STALE_SQL,
 } from '../radius/huawei-vsa.util';
+import {
+  getUnifiedBillingGroup,
+  saveUnifiedBillingGroup,
+} from './unified-billing.util';
 
 interface LogContext {
   userId?: string;
@@ -505,6 +509,48 @@ export class ContractsService {
     return this.attachOnlineFlags(providerSlug, schema, withAddress);
   }
 
+  async setUnifiedBilling(
+    providerSlug: string,
+    clientId: number,
+    dto: { enabled: boolean; contract_ids?: number[] },
+    logContext?: LogContext,
+  ) {
+    const result = await saveUnifiedBillingGroup(
+      this.dataSource,
+      providerSlug,
+      clientId,
+      Boolean(dto.enabled),
+      dto.contract_ids || [],
+    );
+
+    try {
+      await this.activityLogsService.log(providerSlug, {
+        clientId,
+        contractId: result.parentId || undefined,
+        application: 'provix',
+        userId: logContext?.userId,
+        userName: logContext?.userName,
+        relatedObject: result.parentId
+          ? `Contrato #${result.parentId}`
+          : `Cliente #${clientId}`,
+        action: result.parentId
+          ? `Cobranca unificada ativada — principal #${result.parentId} — contratos ${result.memberIds.join(', ')}`
+          : 'Cobranca unificada desativada',
+        ipAddress: logContext?.ipAddress,
+      });
+    } catch (logError: any) {
+      console.error('[ActivityLog] Falha ao registrar log de auditoria:', logError?.message);
+    }
+
+    return {
+      message: result.parentId
+        ? `Cobranca unificada ativada. Principal: contrato #${result.parentId}`
+        : 'Cobranca unificada desativada',
+      parent_id: result.parentId,
+      contract_ids: result.memberIds,
+    };
+  }
+
   /**
    * Online/offline so no banco — sem chamada ao vivo ao equipamento.
    * radius_nas: radacct aberto + provider_slug + janela anti-fantasma (3h).
@@ -842,7 +888,12 @@ export class ContractsService {
     return this.findOne(providerSlug, id);
   }
 
-  async suspendContract(providerSlug: string, contractId: number | string, logContext?: LogContext) {
+  async suspendContract(
+    providerSlug: string,
+    contractId: number | string,
+    logContext?: LogContext,
+    options?: { cascadeUnified?: boolean; skipUnifiedCascade?: boolean },
+  ) {
     const schema = `provix_isp_${providerSlug}`;
     const contract = await this.findOne(providerSlug, contractId);
     if (contract.status !== 'active') {
@@ -961,7 +1012,7 @@ export class ContractsService {
     }
 
     const updated = await this.findOne(providerSlug, contractId);
-    return {
+    const result = {
       message: mikrotikWarning
         ? 'Contrato suspenso no sistema, mas houve problema no Mikrotik'
         : 'Contrato suspenso com sucesso',
@@ -969,6 +1020,43 @@ export class ContractsService {
       mikrotikWarning,
       ...updated,
     };
+
+    if (!options?.skipUnifiedCascade) {
+      await this.suspendUnifiedPeers(providerSlug, contractId, logContext);
+    }
+
+    return result;
+  }
+
+  private async suspendUnifiedPeers(
+    providerSlug: string,
+    contractId: number | string,
+    logContext?: LogContext,
+  ) {
+    const group = await getUnifiedBillingGroup(this.dataSource, providerSlug, contractId);
+    if (!group || group.members.length < 2) return;
+
+    for (const member of group.members) {
+      if (Number(member.id) === Number(contractId)) continue;
+      if (member.status !== 'active') continue;
+      try {
+        await this.suspendContract(
+          providerSlug,
+          member.id,
+          {
+            ...logContext,
+            action:
+              logContext?.action ||
+              `Contrato suspenso com a cobranca unificada do contrato #${group.parentId}`,
+          },
+          { skipUnifiedCascade: true },
+        );
+      } catch (err: any) {
+        this.logger.error(
+          `${providerSlug}: falha ao suspender ponto unificado ${member.id}: ${err?.message || err}`,
+        );
+      }
+    }
   }
 
   /**
@@ -981,13 +1069,11 @@ export class ContractsService {
     logContext?: LogContext,
   ): Promise<{ released: boolean; mikrotikWarning?: string }> {
     const schema = `provix_isp_${providerSlug}`;
-    const [contract] = await this.dataSource.query(
-      `SELECT id, status FROM \`${schema}\`.\`contracts\` WHERE id = ? LIMIT 1`,
-      [contractId],
-    );
-    if (!contract || contract.status !== 'suspended') {
-      return { released: false };
-    }
+    const group = await getUnifiedBillingGroup(this.dataSource, providerSlug, contractId);
+    const billingContractId = group?.parentId ?? Number(contractId);
+    const memberIds = group?.members?.length
+      ? group.members.map((m) => Number(m.id))
+      : [Number(contractId)];
 
     const [overdue] = await this.dataSource.query(
       `
@@ -997,19 +1083,31 @@ export class ContractsService {
         AND status IN ('pending', 'overdue', 'open')
         AND (status = 'overdue' OR due_date < CURDATE())
     `,
-      [contractId],
+      [billingContractId],
     );
     if (Number(overdue?.cnt || 0) > 0) {
       return { released: false };
     }
 
-    const result = await this.reactivateContract(providerSlug, contractId, {
-      ...logContext,
-      action:
-        logContext?.action ||
-        'Contrato reativado apos quitacao das faturas em atraso — perfil PPPoE restaurado no Mikrotik',
-    });
-    return { released: true, mikrotikWarning: result?.mikrotikWarning };
+    let released = false;
+    let mikrotikWarning: string | undefined;
+    for (const memberId of memberIds) {
+      const [row] = await this.dataSource.query(
+        `SELECT id, status FROM \`${schema}\`.\`contracts\` WHERE id = ? LIMIT 1`,
+        [memberId],
+      );
+      if (!row || row.status !== 'suspended') continue;
+      const result = await this.reactivateContract(providerSlug, memberId, {
+        ...logContext,
+        action:
+          logContext?.action ||
+          'Contrato reativado apos quitacao das faturas em atraso — perfil PPPoE restaurado no Mikrotik',
+      });
+      released = true;
+      if (result?.mikrotikWarning) mikrotikWarning = result.mikrotikWarning;
+    }
+
+    return { released, mikrotikWarning };
   }
 
   async reactivateContract(providerSlug: string, contractId: number | string, logContext?: LogContext) {
@@ -1140,7 +1238,8 @@ export class ContractsService {
     const [contract] = await this.dataSource.query(
       `
       SELECT ct.id, ct.client_id, ct.due_day, ct.gateway, ct.payment_account_id,
-             ct.skip_auto_billing, sp.price AS amount, sp.name AS plan_name
+             ct.skip_auto_billing, ct.unified_billing_parent_id, ct.price,
+             sp.price AS amount, sp.name AS plan_name
       FROM \`${schema}\`.contracts ct
       JOIN \`${schema}\`.service_plans sp ON sp.id = ct.service_plan_id
       WHERE ct.id = ?
@@ -1153,6 +1252,13 @@ export class ContractsService {
     if (contract.skip_auto_billing) {
       this.logger.log(
         `Contrato ${contract.id}: skip_auto_billing ativo, pulando geracao automatica de boleto`,
+      );
+      return;
+    }
+
+    if (contract.unified_billing_parent_id) {
+      this.logger.log(
+        `Contrato ${contract.id}: cobranca unificada no contrato ${contract.unified_billing_parent_id}, pulando geracao propria`,
       );
       return;
     }
@@ -1194,7 +1300,11 @@ export class ContractsService {
     }
 
     const months = gatewayConfig.auto_boleto_months === 12 ? 12 : 6;
-    const amount = parseFloat(contract.amount || contract.price || 0);
+    const group = await getUnifiedBillingGroup(this.dataSource, providerSlug, contractId);
+    const amount =
+      group && group.members.length > 1
+        ? group.totalContractPrice
+        : parseFloat(contract.amount || contract.price || 0);
 
     for (let i = 0; i < months; i++) {
       const dueDate = new Date();
