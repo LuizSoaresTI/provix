@@ -78,6 +78,21 @@ export class MigrationsService {
       );
     }
 
+    const [bflinkSuccess] = await this.dataSource.query(
+      `
+      SELECT id FROM provix_core.schema_migrations
+      WHERE version = ? AND slug = 'bflink' AND status = 'success'
+      LIMIT 1
+    `,
+      [version],
+    );
+
+    if (!bflinkSuccess) {
+      throw new BadRequestException(
+        `Não é possível liberar a versão ${version}: o schema bflink (homologação) ainda não tem aplicação com sucesso registrada. Teste primeiro no bflink.`,
+      );
+    }
+
     await this.dataSource.query(
       `
       UPDATE provix_core.schema_migration_versions SET
