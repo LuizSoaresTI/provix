@@ -69,7 +69,7 @@ export default function CancelTituloModal({ open, tituloLabel, onClose, onConfir
           <select
             value={reason}
             onChange={(e) => setReason(e.target.value)}
-            className="w-full rounded-lg border border-gray-200 bg-transparent px-3 py-2 text-sm dark:border-gray-700"
+            className="w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm text-gray-900 [color-scheme:light] dark:border-gray-700 dark:bg-[#1a1a1a] dark:text-gray-100 dark:[color-scheme:dark]"
           >
             <option value="">Selecione...</option>
             {MOTIVOS.map((m) => (
@@ -84,7 +84,7 @@ export default function CancelTituloModal({ open, tituloLabel, onClose, onConfir
               onChange={(e) => setCustomReason(e.target.value)}
               placeholder="Descreva o motivo..."
               rows={3}
-              className="w-full rounded-lg border border-gray-200 bg-transparent px-3 py-2 text-sm dark:border-gray-700"
+              className="w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm text-gray-900 [color-scheme:light] dark:border-gray-700 dark:bg-[#1a1a1a] dark:text-gray-100 dark:[color-scheme:dark]"
             />
           )}
         </div>

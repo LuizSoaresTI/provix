@@ -90,7 +90,9 @@ export default function FinanceiroPage() {
     try {
       const result = await cancelTitulo(inv.client_id, inv.id, reason.trim());
       if (result.data?.gateway_warning) {
-        alert(`Titulo cancelado.\n\nAviso portador: ${result.data.gateway_warning}`);
+        alert(`Cancelamento Realizado com Sucesso.\n\nAviso portador: ${result.data.gateway_warning}`);
+      } else {
+        alert('Cancelamento Realizado com Sucesso');
       }
       setInvoices((prev) => prev.filter((i) => i.id !== inv.id));
       fetchStats();

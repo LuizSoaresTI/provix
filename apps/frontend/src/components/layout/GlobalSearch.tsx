@@ -136,7 +136,10 @@ export function GlobalSearch() {
         <Search size={14} style={{ color: 'rgba(255,255,255,0.35)', flexShrink: 0 }} aria-hidden="true" />
         <input
           ref={inputRef}
-          type="text"
+          type="search"
+          name="global-search"
+          autoComplete="off"
+          spellCheck={false}
           value={query}
           onChange={(e) => handleSearch(e.target.value)}
           onFocus={() => {

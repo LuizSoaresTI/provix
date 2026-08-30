@@ -146,8 +146,8 @@ export default function EditarNasPage() {
 
         {isMikrotikApi && <div className="grid grid-cols-1 md:grid-cols-2 gap-4 border-t border-gray-200 dark:border-gray-700 pt-4">
           <div><label className="block text-sm font-medium mb-1">Porta</label><input type="number" value={form.port} onChange={e => setForm({ ...form, port: +e.target.value })} className={inp} /></div>
-          <div><label className="block text-sm font-medium mb-1">Usuário</label><input value={form.username} onChange={e => setForm({ ...form, username: e.target.value })} className={inp} /></div>
-          <div><label className="block text-sm font-medium mb-1">Senha</label><input type="password" value={form.password} onChange={e => setForm({ ...form, password: e.target.value })} placeholder="Deixe em branco para manter" className={inp} /></div>
+          <div><label className="block text-sm font-medium mb-1">Usuário</label><input autoComplete="username" value={form.username} onChange={e => setForm({ ...form, username: e.target.value })} className={inp} /></div>
+          <div><label className="block text-sm font-medium mb-1">Senha</label><input type="password" autoComplete="new-password" value={form.password} onChange={e => setForm({ ...form, password: e.target.value })} placeholder="Deixe em branco para manter" className={inp} /></div>
           <div><label className="block text-sm font-medium mb-1">Profile de bloqueio</label><input value={form.blockingProfile} onChange={e => setForm({ ...form, blockingProfile: e.target.value })} className={inp} /></div>
           <div className="md:col-span-2"><label className="block text-sm font-medium mb-1">Pool de bloqueio</label><input value={form.blockingPool} onChange={e => setForm({ ...form, blockingPool: e.target.value })} className={inp} /></div>
           <div><label className="block text-sm font-medium mb-1">Faixa IP fixo (início)</label><input value={form.fixedIpRangeStart} onChange={e => setForm({ ...form, fixedIpRangeStart: e.target.value })} placeholder="ex: 10.10.0.2" className={inp} /></div>

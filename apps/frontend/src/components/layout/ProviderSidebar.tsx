@@ -79,6 +79,17 @@ const configItems: Array<{
   { href: '/configuracoes/manual', label: 'Manual de Operacao' },
 ];
 
+type SidebarSection = 'financeiro' | 'relatorios' | 'anatel' | 'estoque' | 'configuracoes';
+
+function sectionFromPath(pathname: string): SidebarSection | null {
+  if (pathname.startsWith('/financeiro')) return 'financeiro';
+  if (pathname.startsWith('/relatorios')) return 'relatorios';
+  if (pathname.startsWith('/anatel')) return 'anatel';
+  if (pathname.startsWith('/estoque')) return 'estoque';
+  if (pathname.startsWith('/configuracoes')) return 'configuracoes';
+  return null;
+}
+
 type Props = {
   onNavigate?: () => void;
 };
@@ -87,11 +98,17 @@ export default function ProviderSidebar({ onNavigate }: Props) {
   const pathname = usePathname();
   const { user, logout } = useAuth();
   const { canView: canViewStock, canCreate: canCreateStock } = useStockPermission();
-  const [finOpen, setFinOpen] = useState(pathname.startsWith('/financeiro'));
-  const [relOpen, setRelOpen] = useState(pathname.startsWith('/relatorios'));
-  const [anatelOpen, setAnatelOpen] = useState(pathname.startsWith('/anatel'));
-  const [estoqueOpen, setEstoqueOpen] = useState(pathname.startsWith('/estoque'));
-  const [configOpen, setConfigOpen] = useState(pathname.startsWith('/configuracoes'));
+  const [openSection, setOpenSection] = useState<SidebarSection | null>(() => sectionFromPath(pathname));
+
+  const finOpen = openSection === 'financeiro';
+  const relOpen = openSection === 'relatorios';
+  const anatelOpen = openSection === 'anatel';
+  const estoqueOpen = openSection === 'estoque';
+  const configOpen = openSection === 'configuracoes';
+
+  const toggleSection = (section: SidebarSection) => {
+    setOpenSection((current) => (current === section ? null : section));
+  };
 
   const isActive = (href: string) => pathname === href || pathname.startsWith(href + '/');
 
@@ -158,7 +175,7 @@ export default function ProviderSidebar({ onNavigate }: Props) {
         </Link>
 
         <div className="min-w-0">
-          <button type="button" onClick={() => setFinOpen(!finOpen)} className="sidebar-item w-full text-left">
+          <button type="button" onClick={() => toggleSection('financeiro')} className="sidebar-item w-full text-left">
             <Receipt size={18} className="flex-shrink-0" />
             <span>Financeiro</span>
             <ChevronDown size={14} className={`ml-auto flex-shrink-0 transition-transform ${finOpen ? 'rotate-180' : ''}`} />
@@ -199,7 +216,7 @@ export default function ProviderSidebar({ onNavigate }: Props) {
         </div>
 
         <div className="min-w-0">
-          <button type="button" onClick={() => setRelOpen(!relOpen)} className="sidebar-item w-full text-left">
+          <button type="button" onClick={() => toggleSection('relatorios')} className="sidebar-item w-full text-left">
             <BarChart3 size={18} className="flex-shrink-0" />
             <span>Relatorios</span>
             <ChevronDown size={14} className={`ml-auto flex-shrink-0 transition-transform ${relOpen ? 'rotate-180' : ''}`} />
@@ -228,7 +245,7 @@ export default function ProviderSidebar({ onNavigate }: Props) {
         </div>
 
         <div className="min-w-0">
-          <button type="button" onClick={() => setAnatelOpen(!anatelOpen)} className="sidebar-item w-full text-left">
+          <button type="button" onClick={() => toggleSection('anatel')} className="sidebar-item w-full text-left">
             <Scale size={18} className="flex-shrink-0" />
             <span>Anatel</span>
             <ChevronDown size={14} className={`ml-auto flex-shrink-0 transition-transform ${anatelOpen ? 'rotate-180' : ''}`} />
@@ -251,7 +268,7 @@ export default function ProviderSidebar({ onNavigate }: Props) {
 
         {visibleEstoqueItems.length > 0 && (
         <div className="min-w-0">
-          <button type="button" onClick={() => setEstoqueOpen(!estoqueOpen)} className="sidebar-item w-full text-left">
+          <button type="button" onClick={() => toggleSection('estoque')} className="sidebar-item w-full text-left">
             <Package size={18} className="flex-shrink-0" />
             <span>Estoque</span>
             <ChevronDown size={14} className={`ml-auto flex-shrink-0 transition-transform ${estoqueOpen ? 'rotate-180' : ''}`} />
@@ -304,7 +321,7 @@ export default function ProviderSidebar({ onNavigate }: Props) {
         </Link>
 
         <div className="min-w-0">
-          <button type="button" onClick={() => setConfigOpen(!configOpen)} className="sidebar-item w-full text-left">
+          <button type="button" onClick={() => toggleSection('configuracoes')} className="sidebar-item w-full text-left">
             <Settings size={18} className="flex-shrink-0" />
             <span>Configuracoes</span>
             <ChevronDown size={14} className={`ml-auto flex-shrink-0 transition-transform ${configOpen ? 'rotate-180' : ''}`} />

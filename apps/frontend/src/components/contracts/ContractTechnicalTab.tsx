@@ -365,7 +365,7 @@ export default function ContractTechnicalTab({
       {subTab === 'conexao' && (
         <div className="provix-card text-sm">
           <div className="flex items-center justify-between mb-4">
-            {loadingSession ? (
+            {loadingSession && !session ? (
               <span className="flex items-center gap-2 text-gray-500">
                 <Loader2 size={16} className="animate-spin" /> Consultando Mikrotik...
               </span>
