@@ -56,8 +56,8 @@ Nenhum endpoint novo. `POST /api/webhooks/lytex/:slug` passa a processar o paylo
 ## Pendencias
 
 1. **Chamado suporte Lytex** (`suporte@lytex.com.br`): pedir especificacao oficial do algoritmo de `signature` (HMAC, chave, canonicalizacao). Quando houver resposta, adicionar essa camada **extra** (nao substitui a consulta autenticada).
-2. **Cron de conciliacao** ainda nao existe. Webhooks cuja consulta autenticada falhou ficam com `processed=0` para retry futuro.
-3. **Deploy em producao** deste commit: carlos-net ja depende do parser rodando; subir so apos confirmacao explicita de Luiz. Esta tarefa nao rodou `./deploy.sh`.
+2. **Cron de conciliacao:** implementado no modulo-106 (`LytexReconciliationService`, a cada 15 min). Webhooks com consulta autenticada falha (`processed=0`) passam a ser cobertos por esse fallback apos o deploy.
+3. **Deploy em producao** do parser (f302c62): feito em 30/08/2026. O cron do modulo-106 ainda aguarda deploy separado.
 
 ## Observacoes
 

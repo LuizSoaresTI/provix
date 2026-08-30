@@ -63,6 +63,22 @@ export interface LytexInvoiceResult {
   raw: Record<string, unknown>;
 }
 
+export type LytexLocalInvoice = {
+  id: number;
+  status: string;
+  total?: number | string;
+  amount?: number | string;
+  payment_account_id?: number | string | null;
+  gateway_charge_id?: string | null;
+};
+
+export type LytexConfirmSettleResult =
+  | 'settled'
+  | 'already_paid'
+  | 'not_paid'
+  | 'failed'
+  | 'ignored';
+
 interface LytexTokenCache {
   accessToken: string;
   refreshToken: string;
@@ -673,6 +689,107 @@ export class LytexService {
   }
 
   /**
+   * GET autenticado + conferencia de status/valor + baixa.
+   * Usado pelo webhook e pelo cron de conciliacao — nao baixar sem confirmar na API.
+   */
+  async confirmAndSettleInvoice(
+    slug: string,
+    invoice: LytexLocalInvoice,
+    lytexInvoiceId: string,
+    opts?: {
+      source?: 'webhook' | 'reconciliation';
+      webhookStatus?: string;
+      paidAtRaw?: unknown;
+      paidAtSql?: string | null;
+    },
+  ): Promise<LytexConfirmSettleResult> {
+    const source = opts?.source === 'reconciliation' ? 'reconciliation' : 'webhook';
+    const logPrefix = source === 'webhook' ? 'Lytex webhook' : 'Lytex conciliacao';
+
+    const parsedAccount = Number(invoice.payment_account_id);
+    const consultAccountId =
+      invoice.payment_account_id != null && Number.isInteger(parsedAccount) && parsedAccount > 0
+        ? parsedAccount
+        : undefined;
+
+    let confirmed: LytexInvoiceResult;
+    try {
+      confirmed = await this.consultarFatura(slug, lytexInvoiceId, consultAccountId);
+    } catch (err: any) {
+      const retryHint =
+        source === 'webhook' ? ' — baixa nao aplicada (retry via conciliacao)' : ' — sem baixa';
+      this.logger.error(
+        `${logPrefix}: consulta autenticada falhou slug=${slug} invoiceId=${lytexInvoiceId} fatura=#${invoice.id}: ${err?.message || err}${retryHint}`,
+      );
+      return 'failed';
+    }
+
+    if (!this.isLytexPaidStatus(confirmed.status)) {
+      if (source === 'webhook') {
+        this.logger.error(
+          `Lytex webhook SUSPEITO: payload diz paid mas API autenticada nao confirma. slug=${slug} invoiceId=${lytexInvoiceId} fatura=#${invoice.id} webhookStatus=${opts?.webhookStatus ?? '-'} apiStatus=${confirmed.status ?? '-'}`,
+        );
+      } else {
+        this.logger.log(
+          `Lytex conciliacao: ainda nao paga na API slug=${slug} invoiceId=${lytexInvoiceId} fatura=#${invoice.id} apiStatus=${confirmed.status ?? '-'}`,
+        );
+      }
+      return 'not_paid';
+    }
+
+    const apiAmount = this.extractLytexAmountRaw(confirmed);
+    const localCents = Math.round(Number(invoice.total ?? invoice.amount) * 100);
+    if (apiAmount == null || !Number.isFinite(localCents)) {
+      this.logger.error(
+        `${logPrefix}: valor indisponivel para conferencia slug=${slug} invoiceId=${lytexInvoiceId} fatura=#${invoice.id} apiAmount=${apiAmount ?? '-'} localCents=${localCents}`,
+      );
+      return 'failed';
+    }
+    if (!this.lytexAmountsMatch(apiAmount, localCents)) {
+      this.logger.error(
+        `${logPrefix} SUSPEITO: valor diverge. slug=${slug} invoiceId=${lytexInvoiceId} fatura=#${invoice.id} localCents=${localCents} apiAmount=${apiAmount}`,
+      );
+      return 'failed';
+    }
+
+    if (invoice.status === 'paid') {
+      this.logger.log(
+        `${logPrefix} idempotente: fatura #${invoice.id} ja paga slug=${slug} invoiceId=${lytexInvoiceId} apiStatus=${confirmed.status}`,
+      );
+      return 'already_paid';
+    }
+    if (invoice.status !== 'pending' && invoice.status !== 'overdue') {
+      this.logger.warn(
+        `${logPrefix} pago ignorado fatura #${invoice.id} status=${invoice.status}`,
+      );
+      return 'ignored';
+    }
+
+    let paidAtSql: string | null = opts?.paidAtSql ?? null;
+    if (source === 'webhook') {
+      paidAtSql = paidAtSql || this.lytexDateToSql(opts?.paidAtRaw);
+    } else if (!paidAtSql) {
+      const raw = confirmed.raw || {};
+      const paymentData =
+        raw.paymentData && typeof raw.paymentData === 'object'
+          ? (raw.paymentData as Record<string, unknown>)
+          : {};
+      const lastPayment =
+        raw.lastPayment && typeof raw.lastPayment === 'object'
+          ? (raw.lastPayment as Record<string, unknown>)
+          : {};
+      paidAtSql =
+        this.lytexDateToSql(paymentData.payedAt) || this.lytexDateToSql(lastPayment.payedAt);
+    }
+
+    await this.markInvoicePaidFromGateway(slug, invoice.id, paidAtSql);
+    this.logger.log(
+      `${logPrefix}: baixa aplicada fatura #${invoice.id} slug=${slug} invoiceId=${lytexInvoiceId}`,
+    );
+    return 'settled';
+  }
+
+  /**
    * Payload real (bflink): webhookType liquidateInvoice, data.status paid,
    * data.invoiceId = gateway_charge_id, data.referenceId = provix-{slug}-{invoiceId}.
    * scheduleInvoicePayment / status processing nao baixa.
@@ -706,60 +823,12 @@ export class LytexService {
         return false;
       }
 
-      const parsedAccount = Number(invoice.payment_account_id);
-      const consultAccountId =
-        invoice.payment_account_id != null && Number.isInteger(parsedAccount) && parsedAccount > 0
-          ? parsedAccount
-          : undefined;
-
-      let confirmed: LytexInvoiceResult;
-      try {
-        confirmed = await this.consultarFatura(slug, lytexInvoiceId, consultAccountId);
-      } catch (err: any) {
-        this.logger.error(
-          `Lytex webhook: consulta autenticada falhou slug=${slug} invoiceId=${lytexInvoiceId} fatura=#${invoice.id}: ${err?.message || err} — baixa nao aplicada (retry via conciliacao)`,
-        );
-        return false;
-      }
-
-      if (!this.isLytexPaidStatus(confirmed.status)) {
-        this.logger.error(
-          `Lytex webhook SUSPEITO: payload diz paid mas API autenticada nao confirma. slug=${slug} invoiceId=${lytexInvoiceId} fatura=#${invoice.id} webhookStatus=${webhookStatus} apiStatus=${confirmed.status ?? '-'}`,
-        );
-        return false;
-      }
-
-      const apiAmount = this.extractLytexAmountRaw(confirmed);
-      const localCents = Math.round(Number(invoice.total ?? invoice.amount) * 100);
-      if (apiAmount == null || !Number.isFinite(localCents)) {
-        this.logger.error(
-          `Lytex webhook: valor indisponivel para conferencia slug=${slug} invoiceId=${lytexInvoiceId} fatura=#${invoice.id} apiAmount=${apiAmount ?? '-'} localCents=${localCents}`,
-        );
-        return false;
-      }
-      if (!this.lytexAmountsMatch(apiAmount, localCents)) {
-        this.logger.error(
-          `Lytex webhook SUSPEITO: valor diverge. slug=${slug} invoiceId=${lytexInvoiceId} fatura=#${invoice.id} localCents=${localCents} apiAmount=${apiAmount}`,
-        );
-        return false;
-      }
-
-      if (invoice.status === 'paid') {
-        this.logger.log(
-          `Lytex webhook idempotente: fatura #${invoice.id} ja paga slug=${slug} invoiceId=${lytexInvoiceId} apiStatus=${confirmed.status}`,
-        );
-        return true;
-      }
-      if (invoice.status !== 'pending' && invoice.status !== 'overdue') {
-        this.logger.warn(
-          `Lytex webhook pago ignorado fatura #${invoice.id} status=${invoice.status}`,
-        );
-        return true;
-      }
-
-      const paidAtSql = this.lytexDateToSql(data.payedAt) || this.lytexDateToSql(data.paidAt);
-      await this.markInvoicePaidFromGateway(slug, invoice.id, paidAtSql);
-      return true;
+      const result = await this.confirmAndSettleInvoice(slug, invoice, lytexInvoiceId, {
+        source: 'webhook',
+        webhookStatus,
+        paidAtSql: this.lytexDateToSql(data.payedAt) || this.lytexDateToSql(data.paidAt),
+      });
+      return result === 'settled' || result === 'already_paid' || result === 'ignored';
     } catch (err: any) {
       this.logger.error(
         `Lytex processWebhook falhou slug=${slug}: ${err?.message || err}`,
