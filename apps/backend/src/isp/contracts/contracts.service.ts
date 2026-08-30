@@ -44,9 +44,9 @@ import {
 } from '../anatel/anatel-dici-access.constants';
 import { normalizeMacAddress } from '../../common/utils/normalize-mac.util';
 import {
-  buildRadiusUsername,
-  RADIUS_ACCT_NOT_STALE_SQL,
-} from '../radius/huawei-vsa.util';
+  attachOnlineFlags,
+  attachOnlineFlagsSafe,
+} from '../common/attach-online-flags.util';
 import {
   getUnifiedBillingGroup,
   saveUnifiedBillingGroup,
@@ -506,7 +506,7 @@ export class ContractsService {
       [clientId],
     );
     const withAddress = rows.map((row: any) => this.attachResolvedInstallation(row));
-    return this.attachOnlineFlags(providerSlug, schema, withAddress);
+    return attachOnlineFlags(this.dataSource, providerSlug, schema, withAddress);
   }
 
   async setUnifiedBilling(
@@ -552,74 +552,6 @@ export class ContractsService {
   }
 
   /**
-   * Online/offline so no banco — sem chamada ao vivo ao equipamento.
-   * radius_nas: radacct aberto + provider_slug + janela anti-fantasma (3h).
-   * mikrotik_api: pppoe_sessions com disconnected_at IS NULL.
-   */
-  private async attachOnlineFlags(
-    providerSlug: string,
-    schema: string,
-    rows: any[],
-  ): Promise<any[]> {
-    if (!rows.length) return rows;
-
-    const radiusUsernames = [
-      ...new Set(
-        rows
-          .filter((r) => r.nas_type === 'radius_nas' && String(r.pppoe_username || '').trim())
-          .map((r) => buildRadiusUsername(r.pppoe_username, providerSlug)),
-      ),
-    ].filter(Boolean);
-
-    const mikrotikIds = rows
-      .filter((r) => r.nas_type === 'mikrotik_api')
-      .map((r) => r.id)
-      .filter((id) => id != null);
-
-    const onlineRadius = new Set<string>();
-    const onlineMikrotik = new Set<string>();
-
-    if (radiusUsernames.length) {
-      const placeholders = radiusUsernames.map(() => '?').join(',');
-      const onlineRows = await this.dataSource.query(
-        `SELECT DISTINCT username FROM \`provix_radius\`.\`radacct\`
-         WHERE provider_slug = ?
-           AND acctstoptime IS NULL
-           AND ${RADIUS_ACCT_NOT_STALE_SQL}
-           AND username IN (${placeholders})`,
-        [providerSlug, ...radiusUsernames],
-      );
-      for (const row of onlineRows) {
-        if (row?.username) onlineRadius.add(String(row.username));
-      }
-    }
-
-    if (mikrotikIds.length) {
-      const placeholders = mikrotikIds.map(() => '?').join(',');
-      const sessRows = await this.dataSource.query(
-        `SELECT DISTINCT contract_id FROM \`${schema}\`.\`pppoe_sessions\`
-         WHERE disconnected_at IS NULL AND contract_id IN (${placeholders})`,
-        mikrotikIds,
-      );
-      for (const row of sessRows) {
-        if (row?.contract_id != null) onlineMikrotik.add(String(row.contract_id));
-      }
-    }
-
-    return rows.map((row) => {
-      let is_online = false;
-      if (row.nas_type === 'radius_nas') {
-        const username = buildRadiusUsername(row.pppoe_username, providerSlug);
-        is_online = !!username && onlineRadius.has(username);
-      } else if (row.nas_type === 'mikrotik_api') {
-        is_online = onlineMikrotik.has(String(row.id));
-      }
-      row.is_online = is_online;
-      return row;
-    });
-  }
-
-  /**
    * API Publica v1 — allow-list de colunas de contrato.
    * Revisao: 2026-07-05 — omitidos: pppoe_password, portal_password_hash, mikrotik_sync_error, etc.
    * Expostos: id, type, status, start_date, end_date, price, due_day, pppoe_username,
@@ -645,7 +577,7 @@ export class ContractsService {
     `,
       [clientId],
     );
-    return this.attachOnlineFlagsSafe(providerSlug, schema, rows);
+    return attachOnlineFlagsSafe(this.dataSource, providerSlug, schema, rows, this.logger);
   }
 
   async findOnePublic(providerSlug: string, id: number | string) {
@@ -661,30 +593,14 @@ export class ContractsService {
       [id],
     );
     if (!contract) throw new NotFoundException('Contrato não encontrado');
-    const [withFlag] = await this.attachOnlineFlagsSafe(providerSlug, schema, [contract]);
+    const [withFlag] = await attachOnlineFlagsSafe(
+      this.dataSource,
+      providerSlug,
+      schema,
+      [contract],
+      this.logger,
+    );
     return withFlag;
-  }
-
-  /**
-   * Falha em radacct/pppoe_sessions nao pode derrubar a API publica.
-   * is_online=null sinaliza status indisponivel; o restante do contrato segue.
-   */
-  private async attachOnlineFlagsSafe(
-    providerSlug: string,
-    schema: string,
-    rows: any[],
-  ): Promise<any[]> {
-    try {
-      return await this.attachOnlineFlags(providerSlug, schema, rows);
-    } catch (err: any) {
-      this.logger.warn(
-        `attachOnlineFlags falhou slug=${providerSlug}: ${err?.message || err}`,
-      );
-      return rows.map((row) => {
-        row.is_online = null;
-        return row;
-      });
-    }
   }
 
   async create(providerSlug: string, dto: CreateContractDto, userId?: string) {

@@ -1,14 +1,22 @@
 import {
   BadRequestException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import * as bcrypt from 'bcrypt';
+import { attachOnlineFlagsSafe } from '../isp/common/attach-online-flags.util';
+import {
+  buildRadiusUsername,
+  RADIUS_ACCT_NOT_STALE_SQL,
+} from '../isp/radius/huawei-vsa.util';
 
 @Injectable()
 export class PortalService {
+  private readonly logger = new Logger(PortalService.name);
+
   constructor(@InjectDataSource() private dataSource: DataSource) {}
 
   private schema(slug: string) {
@@ -17,13 +25,63 @@ export class PortalService {
 
   private resolveConnectionStatus(
     contractStatus: string,
-    hasSession: boolean,
+    isOnline: boolean | null,
   ): 'online' | 'offline' | 'suspended' | 'inactive' {
     if (contractStatus === 'suspended') return 'suspended';
     if (contractStatus === 'inactive') return 'inactive';
-    if (contractStatus === 'active' && hasSession) return 'online';
-    if (contractStatus === 'active') return 'offline';
+    if (contractStatus === 'active' && isOnline === true) return 'online';
     return 'offline';
+  }
+
+  private async getConnectionIp(
+    slug: string,
+    schema: string,
+    row: {
+      id: number;
+      nas_type?: string | null;
+      pppoe_username?: string | null;
+      is_online?: boolean | null;
+    },
+  ): Promise<string | null> {
+    if (row.is_online !== true) return null;
+    try {
+      if (row.nas_type === 'mikrotik_api') {
+        const [sess] = await this.dataSource.query(
+          `
+          SELECT ip_address
+          FROM \`${schema}\`.pppoe_sessions
+          WHERE contract_id = ? AND disconnected_at IS NULL
+          ORDER BY connected_at DESC
+          LIMIT 1
+        `,
+          [row.id],
+        );
+        return sess?.ip_address || null;
+      }
+      if (row.nas_type === 'radius_nas') {
+        const username = buildRadiusUsername(String(row.pppoe_username || ''), slug);
+        if (!username) return null;
+        const [acct] = await this.dataSource.query(
+          `
+          SELECT framedipaddress
+          FROM \`provix_radius\`.\`radacct\`
+          WHERE provider_slug = ?
+            AND username = ?
+            AND acctstoptime IS NULL
+            AND ${RADIUS_ACCT_NOT_STALE_SQL}
+          ORDER BY acctstarttime DESC
+          LIMIT 1
+        `,
+          [slug, username],
+        );
+        return acct?.framedipaddress || null;
+      }
+    } catch (err: any) {
+      this.logger.warn(
+        `getConnectionIp falhou slug=${slug} contract=${row.id}: ${err?.message || err}`,
+      );
+    }
+    return null;
   }
 
   private invoicePaymentSelect(alias?: string) {
@@ -51,7 +109,7 @@ export class PortalService {
     return pendingInvoice || null;
   }
 
-  private async getContractBilling(s: string, contractId: number, contractStatus: string) {
+  private async getContractBilling(s: string, contractId: number) {
     const [pendingInvoice] = await this.dataSource.query(
       `
       SELECT
@@ -75,22 +133,9 @@ export class PortalService {
       [contractId],
     );
 
-    const [activeSession] = await this.dataSource.query(
-      `
-      SELECT id, ip_address, connected_at
-      FROM \`${s}\`.pppoe_sessions
-      WHERE contract_id = ? AND disconnected_at IS NULL
-      ORDER BY connected_at DESC
-      LIMIT 1
-    `,
-      [contractId],
-    );
-
     return {
       pending_invoice: pendingInvoice || null,
       last_paid: lastPaid || null,
-      connection_status: this.resolveConnectionStatus(contractStatus, !!activeSession),
-      connection_ip: activeSession?.ip_address || null,
     };
   }
 
@@ -133,22 +178,36 @@ export class PortalService {
       throw new NotFoundException('Contrato nao encontrado');
     }
 
-    const primaryBilling = await this.getContractBilling(s, contractId, data.contract_status);
-
     data.provider_logo = data.company_logo || data.provider_logo;
-    data.connection_status = primaryBilling.connection_status;
-    data.connection_ip = primaryBilling.connection_ip;
 
     const pendingInvoice = await this.getClientPendingInvoice(s, clientId);
-    const lastPaid = primaryBilling.last_paid;
 
-    const contractsList = await this.getContracts(slug, clientId);
+    const contractsList = await this.listContracts(slug, clientId);
+    const flagged = await attachOnlineFlagsSafe(
+      this.dataSource,
+      slug,
+      s,
+      contractsList,
+      this.logger,
+    );
     const contracts = await Promise.all(
-      contractsList.map(async (ct: any) => {
-        const billing = await this.getContractBilling(s, ct.id, ct.status);
-        return { ...ct, ...billing };
+      flagged.map(async (ct: any) => {
+        const billing = await this.getContractBilling(s, ct.id);
+        const connection_status = this.resolveConnectionStatus(ct.status, ct.is_online);
+        const connection_ip = await this.getConnectionIp(slug, s, ct);
+        const { nas_type, is_online, ...publicCt } = ct;
+        void nas_type;
+        void is_online;
+        return { ...publicCt, ...billing, connection_status, connection_ip };
       }),
     );
+
+    const primary = contracts.find((ct: any) => Number(ct.id) === Number(contractId));
+    data.connection_status = primary?.connection_status
+      ?? this.resolveConnectionStatus(data.contract_status, false);
+    data.connection_ip = primary?.connection_ip ?? null;
+
+    const lastPaid = primary?.last_paid ?? null;
 
     const invoices = await this.dataSource.query(
       `
@@ -231,7 +290,7 @@ export class PortalService {
     };
   }
 
-  async getContracts(slug: string, clientId: number) {
+  private async listContracts(slug: string, clientId: number) {
     const s = this.schema(slug);
     return this.dataSource.query(
       `
@@ -248,7 +307,8 @@ export class PortalService {
         sp.download_mbps    AS download_speed,
         sp.upload_mbps      AS upload_speed,
         sp.price            AS plan_price,
-        n.name              AS nas_name
+        n.name              AS nas_name,
+        n.type              AS nas_type
       FROM \`${s}\`.contracts ct
       JOIN \`${s}\`.service_plans sp ON sp.id = ct.service_plan_id
       LEFT JOIN \`${s}\`.nas n ON n.id = ct.nas_id
@@ -264,6 +324,15 @@ export class PortalService {
     `,
       [clientId],
     );
+  }
+
+  async getContracts(slug: string, clientId: number) {
+    const rows = await this.listContracts(slug, clientId);
+    return rows.map((row: { nas_type?: string }) => {
+      const { nas_type, ...rest } = row;
+      void nas_type;
+      return rest;
+    });
   }
 
   async getTickets(slug: string, contractId: number) {
