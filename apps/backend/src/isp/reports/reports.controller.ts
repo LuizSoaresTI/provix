@@ -57,6 +57,22 @@ export class ReportsController {
     );
   }
 
+
+  @Get('financeiro/clientes-sem-fatura')
+  clientesSemFatura(
+    @ProviderSlug() slug: string,
+    @Query('pop_id') popId?: string,
+    @Query('situation') situation?: string,
+    @Request() req?: any,
+  ) {
+    return this.reportsService.clientesSemFatura(
+      slug,
+      popId ? parseInt(popId, 10) : undefined,
+      situation,
+      req?.user?.id,
+    );
+  }
+
   @Get('contratos/ativacoes')
   ativacoes(
     @ProviderSlug() slug: string,

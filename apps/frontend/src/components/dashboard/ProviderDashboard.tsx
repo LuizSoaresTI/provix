@@ -30,6 +30,7 @@ import { getAccessLogsRecent } from '@/lib/isp-api';
 import { formatAccessLogDate } from '@/lib/access-logs-utils';
 import { PendingCollectionWidget } from '@/components/dashboard/PendingCollectionWidget';
 import { NasConnectionsWidget } from '@/components/dashboard/NasConnectionsWidget';
+import { ClientsWithoutInvoiceWidget } from '@/components/dashboard/ClientsWithoutInvoiceWidget';
 import {
   fmtCurrency,
   formatDashboardDate,
@@ -189,6 +190,10 @@ export default function ProviderDashboard() {
           iconBg="#f5f3ff"
           iconColor="#7c3aed"
         />
+      </div>
+
+      <div className="mb-4">
+        <ClientsWithoutInvoiceWidget />
       </div>
 
       <div className="mb-4 grid grid-cols-1 gap-4 lg:grid-cols-2">

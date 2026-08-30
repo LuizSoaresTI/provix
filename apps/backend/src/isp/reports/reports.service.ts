@@ -1314,6 +1314,224 @@ export class ReportsService {
     return { rows, total: rows.length };
   }
 
+  /**
+   * Contratos ativos (com cobranca) sem fatura util:
+   * sem titulos, titulos em aberto sem boleto/PIX gerado, ou so titulos cancelados.
+   */
+  private clientesSemFaturaInvoiceJoin(schema: string) {
+    return `
+      LEFT JOIN (
+        SELECT
+          i.contract_id,
+          COUNT(i.id) AS total_invoices,
+          SUM(CASE
+            WHEN i.status IN ('pending', 'overdue', 'open')
+              AND (i.gateway_charge_id IS NULL OR i.gateway_charge_id = '')
+              AND (i.boleto_pdf IS NULL OR i.boleto_pdf = '')
+              AND (i.pix_qrcode IS NULL OR i.pix_qrcode = '')
+            THEN 1 ELSE 0 END) AS open_without_boleto,
+          SUM(CASE
+            WHEN i.status IN ('pending', 'overdue', 'open')
+              AND (
+                (i.gateway_charge_id IS NOT NULL AND i.gateway_charge_id != '')
+                OR (i.boleto_pdf IS NOT NULL AND i.boleto_pdf != '')
+                OR (i.pix_qrcode IS NOT NULL AND i.pix_qrcode != '')
+              )
+            THEN 1 ELSE 0 END) AS open_with_boleto,
+          SUM(CASE WHEN i.status = 'paid' THEN 1 ELSE 0 END) AS paid_count,
+          SUM(CASE
+            WHEN i.status IN ('pending', 'overdue', 'open')
+              AND (i.gateway_charge_id IS NULL OR i.gateway_charge_id = '')
+              AND (i.boleto_pdf IS NULL OR i.boleto_pdf = '')
+              AND (i.pix_qrcode IS NULL OR i.pix_qrcode = '')
+            THEN COALESCE(i.total, i.amount) ELSE 0 END) AS open_without_amount
+        FROM \`${schema}\`.invoices i
+        GROUP BY i.contract_id
+      ) inv ON inv.contract_id = ct.id
+    `;
+  }
+
+  private clientesSemFaturaBaseWhere(situation?: string) {
+    const sit = String(situation || '').trim();
+    if (sit === 'sem_titulo') {
+      return 'inv.total_invoices IS NULL';
+    }
+    if (sit === 'sem_boleto') {
+      return 'inv.open_without_boleto > 0';
+    }
+    if (sit === 'somente_cancelados') {
+      return `inv.total_invoices IS NOT NULL
+        AND COALESCE(inv.open_without_boleto, 0) = 0
+        AND COALESCE(inv.open_with_boleto, 0) = 0
+        AND COALESCE(inv.paid_count, 0) = 0`;
+    }
+    return `(
+      inv.total_invoices IS NULL
+      OR inv.open_without_boleto > 0
+      OR (
+        COALESCE(inv.open_with_boleto, 0) = 0
+        AND COALESCE(inv.paid_count, 0) = 0
+      )
+    )`;
+  }
+
+  async clientesSemFaturaSummary(slug: string) {
+    const schema = this.schema(slug);
+    const rows = await this.dataSource.query(
+      `
+      SELECT
+        p.id AS pop_id,
+        COALESCE(p.name, 'Sem POP') AS pop_name,
+        COUNT(DISTINCT ct.client_id) AS clients,
+        COUNT(ct.id) AS contracts
+      FROM \`${schema}\`.contracts ct
+      ${this.clientesSemFaturaInvoiceJoin(schema)}
+      LEFT JOIN \`${schema}\`.pops p ON p.id = ct.pop_id
+      WHERE ct.status = 'active'
+        AND (ct.skip_auto_billing = 0 OR ct.skip_auto_billing IS NULL)
+        AND ct.unified_billing_parent_id IS NULL
+        AND ${this.clientesSemFaturaBaseWhere()}
+      GROUP BY p.id, p.name
+      ORDER BY clients DESC, pop_name ASC
+    `,
+    );
+
+    const byPop = rows.map((row: {
+      pop_id: number | null;
+      pop_name: string;
+      clients: string | number;
+      contracts: string | number;
+    }) => ({
+      pop_id: row.pop_id == null ? 0 : Number(row.pop_id),
+      pop_name: row.pop_name,
+      clients: Number(row.clients) || 0,
+      contracts: Number(row.contracts) || 0,
+    }));
+
+    const [totals] = await this.dataSource.query(
+      `
+      SELECT
+        COUNT(DISTINCT ct.client_id) AS clients,
+        COUNT(ct.id) AS contracts
+      FROM \`${schema}\`.contracts ct
+      ${this.clientesSemFaturaInvoiceJoin(schema)}
+      WHERE ct.status = 'active'
+        AND (ct.skip_auto_billing = 0 OR ct.skip_auto_billing IS NULL)
+        AND ct.unified_billing_parent_id IS NULL
+        AND ${this.clientesSemFaturaBaseWhere()}
+    `,
+    );
+
+    return {
+      total_clients: Number(totals?.clients) || 0,
+      total_contracts: Number(totals?.contracts) || 0,
+      by_pop: byPop,
+    };
+  }
+
+  async clientesSemFatura(
+    slug: string,
+    popId?: number,
+    situation?: string,
+    userId?: number | string,
+  ) {
+    const schema = this.schema(slug);
+    const allowed = ['sem_titulo', 'sem_boleto', 'somente_cancelados'];
+    const sit = String(situation || '').trim();
+    if (sit && !allowed.includes(sit)) {
+      throw new BadRequestException('Filtro de situacao invalido');
+    }
+
+    const params: number[] = [];
+    let popFilter = '';
+    if (popId != null && Number.isFinite(popId) && popId > 0) {
+      popFilter = ' AND ct.pop_id = ?';
+      params.push(popId);
+    }
+
+    const rows = await this.dataSource.query(
+      `
+      SELECT
+        cl.id AS client_id,
+        cl.name AS client_name,
+        cl.cpf_cnpj,
+        cl.phone,
+        ct.id AS contract_id,
+        p.id AS pop_id,
+        COALESCE(p.name, 'Sem POP') AS pop_name,
+        sp.name AS plan_name,
+        COALESCE(NULLIF(gc.apelido, ''), ct.gateway, '—') AS account_name,
+        CASE COALESCE(gc.gateway, ct.gateway)
+          WHEN 'efi' THEN 'Gerencianet Efi'
+          WHEN 'asaas' THEN 'Asaas'
+          WHEN 'sicoob' THEN 'Sicoob'
+          WHEN 'internal' THEN 'Cobranca Interna'
+          WHEN 'lytex' THEN 'Lytex'
+          ELSE COALESCE(gc.gateway, ct.gateway, '—')
+        END AS gateway_label,
+        CASE
+          WHEN inv.total_invoices IS NULL THEN 'Sem titulos'
+          WHEN inv.open_without_boleto > 0 THEN 'Titulos sem boleto'
+          ELSE 'Somente cancelados'
+        END AS situation,
+        COALESCE(inv.open_without_boleto, 0) AS titulos_sem_boleto,
+        COALESCE(inv.total_invoices, 0) AS total_titulos,
+        COALESCE(inv.open_without_amount, 0) AS valor_sem_boleto
+      FROM \`${schema}\`.contracts ct
+      JOIN \`${schema}\`.clients cl ON cl.id = ct.client_id
+      LEFT JOIN \`${schema}\`.pops p ON p.id = ct.pop_id
+      LEFT JOIN \`${schema}\`.service_plans sp ON sp.id = ct.service_plan_id
+      LEFT JOIN \`${schema}\`.gateway_configs gc ON gc.id = ct.payment_account_id
+      ${this.clientesSemFaturaInvoiceJoin(schema)}
+      WHERE ct.status = 'active'
+        AND (ct.skip_auto_billing = 0 OR ct.skip_auto_billing IS NULL)
+        AND ct.unified_billing_parent_id IS NULL
+        AND ${this.clientesSemFaturaBaseWhere(sit)}
+        ${popFilter}
+      ORDER BY pop_name ASC, cl.name ASC, ct.id ASC
+    `,
+      params,
+    );
+
+    const mapped = rows.map((row: Record<string, unknown>) => ({
+      ...row,
+      client_id: Number(row.client_id),
+      contract_id: Number(row.contract_id),
+      pop_id: row.pop_id == null ? 0 : Number(row.pop_id),
+      titulos_sem_boleto: Number(row.titulos_sem_boleto) || 0,
+      total_titulos: Number(row.total_titulos) || 0,
+      valor_sem_boleto: parseFloat(String(row.valor_sem_boleto ?? 0)) || 0,
+    }));
+
+    const clientIds = new Set(mapped.map((row) => row.client_id));
+    const byPopMap = new Map<string, { pop_name: string; count: number }>();
+    for (const row of mapped) {
+      const key = String(row.pop_id);
+      const current = byPopMap.get(key) || { pop_name: String(row.pop_name), count: 0 };
+      current.count += 1;
+      byPopMap.set(key, current);
+    }
+
+    await this.saveReport(
+      slug,
+      'financeiro_clientes_sem_fatura',
+      'Clientes sem Fatura por POP',
+      { popId: popId || null, situation: sit || null },
+      mapped.length,
+      userId,
+    );
+
+    return {
+      rows: mapped,
+      total: mapped.length,
+      total_clients: clientIds.size,
+      totals_by_pop: Array.from(byPopMap.values()).map((item) => ({
+        pop_name: item.pop_name,
+        count: item.count,
+      })),
+    };
+  }
+
   async getSavedReports(slug: string, type?: string) {
     const where = type ? 'WHERE r.type = ?' : '';
     const params = type ? [type] : [];

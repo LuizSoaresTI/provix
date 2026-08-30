@@ -97,6 +97,7 @@ export const getDashboardMetrics = () => api.get('/isp/dashboard/metrics');
 export const getDashboardActivity = (limit = 5) => api.get('/isp/dashboard/activity', { params: { limit } });
 export const getDashboardRecentClients = (limit = 5) => api.get('/isp/dashboard/recent-clients', { params: { limit } });
 export const getDashboardNasConnections = () => api.get('/isp/dashboard/nas-connections');
+export const getDashboardClientesSemFatura = () => api.get('/isp/dashboard/clientes-sem-fatura');
 
 // --- Logs de Acesso ---
 export const getAccessLogs = (limit = 100) =>

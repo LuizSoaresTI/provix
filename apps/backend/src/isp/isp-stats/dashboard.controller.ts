@@ -1,12 +1,16 @@
 import { Controller, Get, Query, UseGuards } from '@nestjs/common';
 import { IspStatsService } from './isp-stats.service';
+import { ReportsService } from '../reports/reports.service';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { ProviderSlug } from '../../common/decorators/provider-slug.decorator';
 
 @Controller('isp/dashboard')
 @UseGuards(JwtAuthGuard)
 export class DashboardController {
-  constructor(private readonly service: IspStatsService) {}
+  constructor(
+    private readonly service: IspStatsService,
+    private readonly reportsService: ReportsService,
+  ) {}
 
   @Get('metrics')
   getMetrics(@ProviderSlug() slug: string) {
@@ -26,5 +30,10 @@ export class DashboardController {
   @Get('nas-connections')
   getNasConnections(@ProviderSlug() slug: string) {
     return this.service.getNasConnections(slug);
+  }
+
+  @Get('clientes-sem-fatura')
+  getClientesSemFatura(@ProviderSlug() slug: string) {
+    return this.reportsService.clientesSemFaturaSummary(slug);
   }
 }
