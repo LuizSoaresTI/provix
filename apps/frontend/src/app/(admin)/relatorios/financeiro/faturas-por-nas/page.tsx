@@ -17,6 +17,7 @@ import InvoiceStatusBadge from '@/components/invoices/InvoiceStatusBadge';
 type NasOption = { id: number; name: string };
 
 type InvoiceRow = {
+  client_id?: number;
   client_name: string;
   invoice_id?: number;
   id?: number;
@@ -163,7 +164,19 @@ export default function FaturasPorNasReportPage() {
                   ) : (
                     group.invoices.map((inv) => (
                       <tr key={`${group.nas_id}-${invoiceId(inv)}`}>
-                        <td className="font-medium">{inv.client_name}</td>
+                        <td className="font-medium">
+                          {inv.client_id ? (
+                            <Link
+                              href={`/clientes/${inv.client_id}`}
+                              className="hover:underline"
+                              style={{ color: 'var(--foreground)' }}
+                            >
+                              {inv.client_name}
+                            </Link>
+                          ) : (
+                            inv.client_name
+                          )}
+                        </td>
                         <td className="text-gray-500">#{invoiceId(inv)}</td>
                         <td>{inv.reference_month}</td>
                         <td className="text-right">{fmtBRL(invoiceTotal(inv))}</td>

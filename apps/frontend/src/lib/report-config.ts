@@ -26,6 +26,9 @@ export type ReportDef = {
   statusParam?: string;
   nasFilter?: boolean;
   oltFilter?: boolean;
+  popFilter?: boolean;
+  /** Gera o relatorio ao abrir a pagina */
+  autoLoad?: boolean;
   formalHeader?: boolean;
   columns: ReportColumn[];
 };
@@ -102,6 +105,34 @@ const reports: Record<string, ReportDef> = {
       { key: 'gateway', label: 'Portador' },
       { key: 'paid_by', label: 'Baixado por' },
       { key: 'origin', label: 'Origem' },
+    ],
+  },
+  'financeiro/clientes-sem-fatura': {
+    title: 'Clientes sem Fatura por POP',
+    endpoint: '/isp/reports/financeiro/clientes-sem-fatura',
+    type: 'financeiro_clientes_sem_fatura',
+    popFilter: true,
+    autoLoad: true,
+    statusLabel: 'Situacao',
+    statusParam: 'situation',
+    statusOptions: [
+      { value: '', label: 'Todas' },
+      { value: 'sem_titulo', label: 'Sem titulos' },
+      { value: 'sem_boleto', label: 'Titulos sem boleto' },
+      { value: 'somente_cancelados', label: 'Somente cancelados' },
+    ],
+    defaultStatus: '',
+    columns: [
+      { key: 'pop_name', label: 'POP' },
+      { key: 'client_name', label: 'Cliente' },
+      { key: 'cpf_cnpj', label: 'CPF/CNPJ' },
+      { key: 'contract_id', label: 'Contrato' },
+      { key: 'plan_name', label: 'Plano' },
+      { key: 'gateway_label', label: 'Gateway' },
+      { key: 'account_name', label: 'Conta' },
+      { key: 'situation', label: 'Situacao' },
+      { key: 'titulos_sem_boleto', label: 'Titulos sem boleto' },
+      { key: 'valor_sem_boleto', label: 'Valor', format: 'money' },
     ],
   },
   'financeiro/promessas-pagamento': {
@@ -351,6 +382,7 @@ export const REPORT_MENU = [
       { href: '/relatorios/financeiro/boletos-baixados', label: 'Boletos Baixados' },
       { href: '/relatorios/financeiro/baixas-por-nas', label: 'Baixas / Recebimentos por NAS' },
       { href: '/relatorios/financeiro/faturas-por-nas', label: 'Faturas por NAS' },
+      { href: '/relatorios/financeiro/clientes-sem-fatura', label: 'Clientes sem Fatura por POP' },
       { href: '/relatorios/financeiro/promessas-pagamento', label: 'Promessas de Pagamento' },
     ],
   },

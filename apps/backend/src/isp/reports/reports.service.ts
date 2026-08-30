@@ -37,7 +37,7 @@ export class ReportsService {
         i.id,
         COALESCE(i.total, i.amount) AS amount,
         i.paid_at, i.gateway, i.payment_method,
-        cl.name AS client_name, cl.cpf_cnpj,
+        cl.id AS client_id, cl.name AS client_name, cl.cpf_cnpj,
         sp.name AS plan_name,
         ct.pppoe_username
       FROM \`${this.schema(slug)}\`.invoices i
@@ -78,7 +78,7 @@ export class ReportsService {
         i.cancelled_by,
         i.cancellation_reason,
         i.gateway,
-        cl.name AS client_name,
+        cl.id AS client_id, cl.name AS client_name,
         cl.cpf_cnpj,
         sp.name AS plan_name
       FROM \`${this.schema(slug)}\`.invoices i
@@ -113,7 +113,7 @@ export class ReportsService {
         i.paid_at,
         i.paid_by,
         i.gateway,
-        cl.name AS client_name,
+        cl.id AS client_id, cl.name AS client_name,
         cl.cpf_cnpj,
         sp.name AS plan_name
       FROM \`${this.schema(slug)}\`.invoices i
@@ -188,7 +188,7 @@ export class ReportsService {
         i.payment_method,
         i.gateway,
         i.paid_by,
-        cl.name AS client_name,
+        cl.id AS client_id, cl.name AS client_name,
         cl.cpf_cnpj,
         sp.name AS plan_name,
         ct.pppoe_username,
@@ -271,7 +271,7 @@ export class ReportsService {
         ct.id,
         ct.start_date,
         ct.pppoe_username,
-        cl.name AS client_name,
+        cl.id AS client_id, cl.name AS client_name,
         cl.cpf_cnpj,
         cl.phone,
         sp.name AS plan_name,
@@ -307,7 +307,7 @@ export class ReportsService {
         ct.id,
         ct.updated_at AS cancelled_at,
         ct.pppoe_username,
-        cl.name AS client_name,
+        cl.id AS client_id, cl.name AS client_name,
         cl.cpf_cnpj,
         sp.name AS plan_name
       FROM \`${this.schema(slug)}\`.contracts ct
@@ -344,7 +344,7 @@ export class ReportsService {
         o.opened_at,
         o.closed_at,
         u.name AS opened_by_name,
-        cl.name AS client_name,
+        cl.id AS client_id, cl.name AS client_name,
         cl.phone,
         sp.name AS plan_name
       FROM \`${this.schema(slug)}\`.occurrences o
@@ -381,7 +381,7 @@ export class ReportsService {
         os.scheduled_at,
         os.closed_at,
         t.name AS technician_name,
-        cl.name AS client_name,
+        cl.id AS client_id, cl.name AS client_name,
         cl.phone,
         sp.name AS plan_name
       FROM \`${this.schema(slug)}\`.occurrence_service_orders os
@@ -537,7 +537,7 @@ export class ReportsService {
         SELECT
           pa.id,
           pa.username,
-          cl.name AS client_name,
+          cl.id AS client_id, cl.name AS client_name,
           CASE WHEN pa.reply LIKE '%Accept%' THEN 'login' ELSE 'failed' END AS event_type,
           NULL AS ip_address,
           NULL AS ipv6_prefix,
@@ -598,7 +598,7 @@ export class ReportsService {
         SELECT
           ra.radacctid AS id,
           ra.username,
-          cl.name AS client_name,
+          cl.id AS client_id, cl.name AS client_name,
           'logout' AS event_type,
           ra.framedipaddress AS ip_address,
           ra.framedipv6prefix AS ipv6_prefix,
@@ -697,7 +697,8 @@ export class ReportsService {
         SELECT
           pal.id,
           pal.username,
-          pal.client_name,
+          cl.id AS client_id,
+          COALESCE(cl.name, pal.client_name) AS client_name,
           pal.event_type,
           pal.ip_address,
           pal.ipv6_prefix,
@@ -710,6 +711,8 @@ export class ReportsService {
           pal.nas_name,
           pal.event_at
         FROM \`${s}\`.pppoe_auth_logs pal
+        LEFT JOIN \`${s}\`.contracts ct ON ct.pppoe_username = pal.username
+        LEFT JOIN \`${s}\`.clients cl ON cl.id = ct.client_id
         WHERE ${authWhere.join(' AND ')}
         ORDER BY pal.event_at DESC
         LIMIT 2000
@@ -754,7 +757,7 @@ export class ReportsService {
           SELECT
             ps.id,
             ps.pppoe_username AS username,
-            cl.name AS client_name,
+            cl.id AS client_id, cl.name AS client_name,
             IF(ps.disconnected_at IS NULL, 'login', 'logout') AS event_type,
             ps.ip_address,
             ps.ipv6_prefix,
@@ -857,7 +860,7 @@ export class ReportsService {
           ps.connected_at,
           ps.interface_name,
           n.name AS nas_name,
-          cl.name AS client_name,
+          cl.id AS client_id, cl.name AS client_name,
           cl.phone,
           sp.name AS plan_name,
           'Online' AS connection_status
@@ -885,7 +888,7 @@ export class ReportsService {
           NULL AS connected_at,
           NULL AS interface_name,
           n.name AS nas_name,
-          cl.name AS client_name,
+          cl.id AS client_id, cl.name AS client_name,
           cl.phone,
           sp.name AS plan_name,
           'Offline' AS connection_status
@@ -917,7 +920,7 @@ export class ReportsService {
           ps.connected_at,
           ps.interface_name,
           n.name AS nas_name,
-          cl.name AS client_name,
+          cl.id AS client_id, cl.name AS client_name,
           cl.phone,
           sp.name AS plan_name,
           ? AS connection_status
@@ -944,7 +947,7 @@ export class ReportsService {
         ps.connected_at,
         ps.interface_name,
         n.name AS nas_name,
-        cl.name AS client_name,
+        cl.id AS client_id, cl.name AS client_name,
         cl.phone,
         sp.name AS plan_name,
         CASE
@@ -994,7 +997,7 @@ export class ReportsService {
       SELECT
         ct.pppoe_username,
         ct.ip_address,
-        cl.name AS client_name,
+        cl.id AS client_id, cl.name AS client_name,
         cl.phone,
         sp.name AS plan_name,
         ${nasName} AS nas_name
@@ -1031,7 +1034,7 @@ export class ReportsService {
         co.lineprofile,
         co.srvprofile,
         o.name AS olt_name,
-        cl.name AS client_name,
+        cl.id AS client_id, cl.name AS client_name,
         cl.phone,
         sp.name AS plan_name,
         ct.pppoe_username
@@ -1063,7 +1066,7 @@ export class ReportsService {
         co.slot,
         co.port,
         o.name AS olt_name,
-        cl.name AS client_name,
+        cl.id AS client_id, cl.name AS client_name,
         CASE
           WHEN co.last_signal >= -20 THEN 'Otimo'
           WHEN co.last_signal >= -25 THEN 'Bom'
@@ -1105,7 +1108,7 @@ export class ReportsService {
     const rows = await this.dataSource.query(
       `
       SELECT
-        cl.name AS client_name,
+        cl.id AS client_id, cl.name AS client_name,
         cl.cpf_cnpj,
         ct.id AS contract_number,
         COALESCE(i.total, i.amount) AS invoice_amount,
@@ -1171,7 +1174,7 @@ export class ReportsService {
       SELECT
         n.id, n.numero, n.serie, n.competencia, n.chave_acesso, n.protocolo,
         n.valor, n.ambiente, n.emitida_at,
-        c.name AS client_name, c.cpf_cnpj,
+        c.id AS client_id, c.name AS client_name, c.cpf_cnpj,
         i.reference_month
       FROM \`${this.schema(slug)}\`.nfcoms n
       LEFT JOIN \`${this.schema(slug)}\`.clients c ON c.id = n.client_id
@@ -1215,7 +1218,7 @@ export class ReportsService {
       SELECT
         n.id, n.numero, n.serie, n.competencia, n.valor, n.ambiente,
         n.erro_codigo, n.erro_mensagem, n.created_at,
-        c.name AS client_name, c.cpf_cnpj,
+        c.id AS client_id, c.name AS client_name, c.cpf_cnpj,
         i.reference_month
       FROM \`${this.schema(slug)}\`.nfcoms n
       LEFT JOIN \`${this.schema(slug)}\`.clients c ON c.id = n.client_id
@@ -1249,7 +1252,7 @@ export class ReportsService {
       SELECT
         n.id, n.numero, n.serie, n.competencia, n.chave_acesso, n.protocolo,
         n.valor, n.ambiente, n.motivo_cancelamento, n.cancelada_at,
-        c.name AS client_name, c.cpf_cnpj
+        c.id AS client_id, c.name AS client_name, c.cpf_cnpj
       FROM \`${this.schema(slug)}\`.nfcoms n
       LEFT JOIN \`${this.schema(slug)}\`.clients c ON c.id = n.client_id
       WHERE n.status = 'cancelada' AND DATE(n.cancelada_at) BETWEEN ? AND ?
@@ -1313,6 +1316,7 @@ export class ReportsService {
 
     return { rows, total: rows.length };
   }
+
 
   /**
    * Contratos ativos (com cobranca) sem fatura util:

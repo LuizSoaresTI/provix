@@ -1,11 +1,13 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import { useReactToPrint } from 'react-to-print';
 import { Loader2, FileSpreadsheet, Printer } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import { getCompanySettings } from '@/lib/api';
-import { getNasList } from '@/lib/network-api';
+import { getNasList, getPops } from '@/lib/network-api';
 import { getOlts } from '@/lib/olt-api';
 import { fetchReport } from '@/lib/reports-api';
 import { exportToExcel } from '@/lib/report-export';
@@ -59,6 +61,11 @@ function formatCell(value: unknown, format?: string) {
   return String(value);
 }
 
+function clientFichaHref(row: Record<string, unknown>): string | null {
+  const id = Number(row.client_id);
+  return id > 0 ? `/clientes/${id}` : null;
+}
+
 function signalBadge(quality?: string) {
   if (!quality) return null;
   const map: Record<string, string> = {
@@ -77,6 +84,7 @@ function signalBadge(quality?: string) {
 
 export default function ReportView({ def }: Props) {
   const { user } = useAuth();
+  const searchParams = useSearchParams();
   const printRef = useRef<HTMLDivElement>(null);
   const dates = defaultDates();
   const dateTimes = defaultDateTimes();
@@ -84,6 +92,7 @@ export default function ReportView({ def }: Props) {
   const [endDate, setEndDate] = useState(def.authSearchForm ? dateTimes.end : dates.end);
   const [status, setStatus] = useState(def.defaultStatus ?? '');
   const [nasId, setNasId] = useState('');
+  const [popId, setPopId] = useState(searchParams.get('pop_id') || '');
   const [oltId, setOltId] = useState('');
   const [authOnline, setAuthOnline] = useState(false);
   const [authIp, setAuthIp] = useState('');
@@ -92,6 +101,7 @@ export default function ReportView({ def }: Props) {
   const [authUsername, setAuthUsername] = useState('');
   const [authUserDetail, setAuthUserDetail] = useState(false);
   const [nasList, setNasList] = useState<any[]>([]);
+  const [popList, setPopList] = useState<any[]>([]);
   const [oltList, setOltList] = useState<any[]>([]);
   const [company, setCompany] = useState<any>(null);
   const [loading, setLoading] = useState(false);
@@ -100,9 +110,10 @@ export default function ReportView({ def }: Props) {
 
   useEffect(() => {
     if (def.nasFilter) getNasList().then((r) => setNasList(r.data || [])).catch(() => {});
+    if (def.popFilter) getPops().then((r) => setPopList(r.data || [])).catch(() => {});
     if (def.oltFilter) getOlts().then((r) => setOltList(r.data || [])).catch(() => {});
     if (def.formalHeader) getCompanySettings().then((r) => setCompany(r.data)).catch(() => {});
-  }, [def.nasFilter, def.oltFilter, def.formalHeader]);
+  }, [def.nasFilter, def.popFilter, def.oltFilter, def.formalHeader]);
 
   const handlePrint = useReactToPrint({ contentRef: printRef });
 
@@ -144,6 +155,7 @@ export default function ReportView({ def }: Props) {
         }
       }
       if (def.nasFilter && nasId) params.nas_id = nasId;
+      if (def.popFilter && popId) params.pop_id = popId;
       if (def.oltFilter && oltId) params.olt_id = oltId;
 
       const { data } = await fetchReport(def.endpoint, params);
@@ -154,6 +166,13 @@ export default function ReportView({ def }: Props) {
     }
     setLoading(false);
   };
+
+  useEffect(() => {
+    if (!def.autoLoad) return;
+    void generate();
+    // Gera uma vez ao abrir (ex.: atalho do dashboard)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [def.autoLoad]);
 
   const exportExcel = useCallback(() => {
     if (!result?.rows?.length) return;
@@ -371,6 +390,23 @@ export default function ReportView({ def }: Props) {
                 </select>
               </div>
             )}
+            {def.popFilter && (
+              <div>
+                <label className="provix-label mb-1 block">POP</label>
+                <select
+                  value={popId}
+                  onChange={(e) => setPopId(e.target.value)}
+                  className="rounded-lg border border-gray-200 px-3 py-2 text-sm dark:border-gray-700 dark:bg-gray-900"
+                >
+                  <option value="">Todos</option>
+                  {popList.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
             {def.oltFilter && (
               <div>
                 <label className="provix-label mb-1 block">OLT</label>
@@ -410,6 +446,16 @@ export default function ReportView({ def }: Props) {
               <p className="text-sm font-medium">
                 Total: {result.total ?? rows.length} registro(s)
               </p>
+              {result.total_clients != null && (
+                <p className="text-sm provix-label">
+                  Clientes: {Number(result.total_clients).toLocaleString('pt-BR')}
+                </p>
+              )}
+              {result.total_invoices != null && (
+                <p className="text-sm provix-label">
+                  Faturas geradas: {Number(result.total_invoices).toLocaleString('pt-BR')}
+                </p>
+              )}
               {result.total_value != null && (
                 <p className="text-sm provix-label">
                   Valor total:{' '}
@@ -429,6 +475,17 @@ export default function ReportView({ def }: Props) {
                           style: 'currency',
                           currency: 'BRL',
                         })})`,
+                    )
+                    .join(' | ')}
+                </p>
+              )}
+              {Array.isArray(result.totals_by_pop) && result.totals_by_pop.length > 0 && (
+                <p className="mt-1 text-xs text-gray-500">
+                  Por POP:{' '}
+                  {result.totals_by_pop
+                    .map(
+                      (t: { pop_name: string; count: number }) =>
+                        `${t.pop_name} (${t.count})`,
                     )
                     .join(' | ')}
                 </p>
@@ -492,7 +549,9 @@ export default function ReportView({ def }: Props) {
             )}
 
             {rows.length === 0 ? (
-              <p className="py-6 text-center text-sm provix-label">Nenhum registro no periodo</p>
+              <p className="py-6 text-center text-sm provix-label">
+                {def.dateRange ? 'Nenhum registro no periodo' : 'Nenhum registro encontrado'}
+              </p>
             ) : (
               <table className="provix-table w-full min-w-[640px] text-sm">
                 <thead>
@@ -511,6 +570,16 @@ export default function ReportView({ def }: Props) {
                         <td key={col.key}>
                           {col.key === 'signal_quality'
                             ? signalBadge(String(row[col.key] || ''))
+                            : col.key === 'client_name' && clientFichaHref(row)
+                              ? (
+                                <Link
+                                  href={clientFichaHref(row) as string}
+                                  className="hover:underline"
+                                  style={{ color: 'var(--foreground)' }}
+                                >
+                                  {formatCell(row[col.key], col.format)}
+                                </Link>
+                              )
                             : col.key === 'connection_status'
                               ? (
                                 <span className={`inline-block rounded-full border px-2 py-0.5 text-[10px] font-medium ${
