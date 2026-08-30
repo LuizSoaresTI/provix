@@ -201,18 +201,24 @@ export class MikrotikService {
     await this.ensureSuspendedProfile(host, port, username, password, vpnOptions);
   }
 
+  /** RouterOS 7 trata nome de pool como case-sensitive (BLOQUEIO != bloqueio). */
+  private actualPoolName(pool: MikrotikRow | null): string {
+    const name = String(pool?.name || '').trim();
+    return name || MIKROTIK_BLOCKING_POOL;
+  }
+
   async ensureBlockingPool(
     host: string,
     port: number,
     username: string,
     password: string,
     vpnOptions?: MikrotikVpnOptions,
-  ): Promise<void> {
+  ): Promise<string> {
     let api: RouterOSAPI | undefined;
     try {
       api = await this.connect(host, port, username, password, vpnOptions);
       const pool = await this.findByName(api, '/ip/pool/print', MIKROTIK_BLOCKING_POOL);
-      if (pool) return;
+      if (pool) return this.actualPoolName(pool);
 
       await api.write('/ip/pool/add', [
         `=name=${MIKROTIK_BLOCKING_POOL}`,
@@ -220,6 +226,7 @@ export class MikrotikService {
         '=comment=Pool de bloqueio - gerado pelo Provix',
       ]);
       this.logger.log(`IP Pool '${MIKROTIK_BLOCKING_POOL}' criado em ${host}`);
+      return MIKROTIK_BLOCKING_POOL;
     } catch (error: any) {
       this.logger.error(`Erro ao criar pool bloqueio em ${host}: ${error.message}`);
       throw error;
@@ -241,14 +248,25 @@ export class MikrotikService {
       const profile = await this.findByName(api, '/ppp/profile/print', MIKROTIK_SUSPENDED_PROFILE);
       if (profile) return;
 
+      let pool = await this.findByName(api, '/ip/pool/print', MIKROTIK_BLOCKING_POOL);
+      if (!pool) {
+        await api.write('/ip/pool/add', [
+          `=name=${MIKROTIK_BLOCKING_POOL}`,
+          '=ranges=10.24.0.2-10.24.3.254',
+          '=comment=Pool de bloqueio - gerado pelo Provix',
+        ]);
+        pool = await this.findByName(api, '/ip/pool/print', MIKROTIK_BLOCKING_POOL);
+      }
+      const poolName = this.actualPoolName(pool);
+
       await api.write('/ppp/profile/add', [
         `=name=${MIKROTIK_SUSPENDED_PROFILE}`,
         '=local-address=10.24.0.1',
-        `=remote-address=${MIKROTIK_BLOCKING_POOL}`,
+        `=remote-address=${poolName}`,
         '=rate-limit=512k/512k',
         '=comment=Perfil de suspensao - gerado pelo Provix',
       ]);
-      this.logger.log(`Perfil '${MIKROTIK_SUSPENDED_PROFILE}' criado em ${host}`);
+      this.logger.log(`Perfil '${MIKROTIK_SUSPENDED_PROFILE}' criado em ${host} (remote-address=${poolName})`);
     } catch (error: any) {
       this.logger.error(`Erro ao criar perfil suspenso em ${host}: ${error.message}`);
       throw error;
@@ -393,13 +411,16 @@ export class MikrotikService {
   }
 
   private async resolvePppoeServerInterface(api: RouterOSAPI, pppoeLogin: string): Promise<string> {
-    const login = pppoeLogin.trim().toLowerCase();
-    const bindings = await this.tryWriteAll(api, '/interface/pppoe-server/print');
-    for (const binding of bindings) {
-      const user = String(binding.user || '').trim().toLowerCase();
-      if (user !== login) continue;
-      const serviceName = String(binding.service || binding['service-name'] || '').trim();
-      if (serviceName) return formatPppoeServerInterfaceLabel(serviceName);
+    const login = pppoeLogin.trim();
+    if (!login) return '';
+    const queries = [login];
+    if (login.toLowerCase() !== login) queries.push(login.toLowerCase());
+    for (const user of queries) {
+      const bindings = await this.tryWriteAll(api, '/interface/pppoe-server/print', [`?user=${user}`]);
+      for (const binding of bindings) {
+        const serviceName = String(binding.service || binding['service-name'] || '').trim();
+        if (serviceName) return formatPppoeServerInterfaceLabel(serviceName);
+      }
     }
     return '';
   }
@@ -415,7 +436,7 @@ export class MikrotikService {
     const cached = profileByLogin?.get(pppoeLogin.trim().toLowerCase());
     if (cached) return cached;
     try {
-      const secret = await this.findByName(api, '/ppp/secret/print', pppoeLogin);
+      const secret = await this.findPppoeSecret(api, pppoeLogin);
       const fromSecret = String(secret?.profile || '').trim();
       return fromSecret || undefined;
     } catch {
@@ -470,9 +491,17 @@ export class MikrotikService {
     }
 
     try {
-      const bindings =
-        caches?.bindings ||
-        (await this.tryWriteAll(api, '/ipv6/dhcp-server/binding/print'));
+      let bindings = caches?.bindings;
+      if (!bindings) {
+        bindings = await this.tryWriteAll(api, '/ipv6/dhcp-server/binding/print', [
+          `?active-server=${interfaceName}`,
+        ]);
+        if (!bindings.length) {
+          bindings = await this.tryWriteAll(api, '/ipv6/dhcp-server/binding/print', [
+            `?server=${interfaceName}`,
+          ]);
+        }
+      }
       for (const binding of bindings) {
         if (binding.disabled === 'true') continue;
         const server = String(binding['active-server'] || binding.server || '').trim();
@@ -491,8 +520,21 @@ export class MikrotikService {
     }
 
     try {
-      const routes =
-        caches?.routes || (await this.tryWriteAll(api, '/ipv6/route/print'));
+      let routes = caches?.routes;
+      if (!routes) {
+        routes = await this.tryWriteAll(api, '/ipv6/route/print', [
+          `?gateway=${interfaceName}`,
+        ]);
+        const hasGlobal = routes.some((route) => {
+          const dst = String(route['dst-address'] || '').trim().toLowerCase();
+          return !!dst && !dst.startsWith('fe80:');
+        });
+        if (!hasGlobal) {
+          routes = await this.tryWriteAll(api, '/ipv6/route/print', [
+            `?vrf-interface=${interfaceName}`,
+          ]);
+        }
+      }
       for (const route of routes) {
         if (route.active === 'false' || route.inactive === 'true') continue;
         const dst = String(route['dst-address'] || '').trim();
@@ -556,13 +598,7 @@ export class MikrotikService {
         `?name=${interfaceName}`,
         '=.proplist=name,rx-byte,tx-byte',
       ]);
-      let row = rows[0];
-      if (!row) {
-        const all = await this.tryWriteAll(api, '/interface/print', [
-          '=.proplist=name,rx-byte,tx-byte',
-        ]);
-        row = all.find((r) => String(r.name || '').trim() === interfaceName);
-      }
+      const row = rows[0];
       if (!row) return { downloadBytes: 0, uploadBytes: 0 };
       return {
         downloadBytes: this.parseMikrotikNumber(row['tx-byte']),
@@ -633,6 +669,21 @@ export class MikrotikService {
     return result;
   }
 
+  private async findActivePppSession(
+    api: RouterOSAPI,
+    pppoeLogin: string,
+  ): Promise<MikrotikRow | null> {
+    const login = pppoeLogin.trim();
+    if (!login) return null;
+    const queries = [login];
+    if (login.toLowerCase() !== login) queries.push(login.toLowerCase());
+    for (const name of queries) {
+      const rows = await this.tryWriteAll(api, '/ppp/active/print', [`?name=${name}`]);
+      if (rows.length > 0) return rows[0];
+    }
+    return null;
+  }
+
   async getActiveSession(
     host: string,
     port: number,
@@ -641,12 +692,11 @@ export class MikrotikService {
     pppoeLogin: string,
     vpnOptions?: MikrotikVpnOptions,
   ): Promise<MikrotikActiveSessionResult> {
+    const started = Date.now();
     let api: RouterOSAPI | undefined;
     try {
       api = await this.connect(host, port, username, password, vpnOptions);
-      const sessions = await this.writeAll(api, '/ppp/active/print');
-      const login = pppoeLogin.trim().toLowerCase();
-      const session = sessions.find((s) => (s.name || '').toLowerCase() === login);
+      const session = await this.findActivePppSession(api, pppoeLogin);
       if (!session) return { online: false };
 
       try {
@@ -661,6 +711,10 @@ export class MikrotikService {
       this.logger.warn(`getActiveSession falhou para ${pppoeLogin}: ${error?.message || error}`);
       return { online: false };
     } finally {
+      const ms = Date.now() - started;
+      if (ms >= 3000) {
+        this.logger.warn(`getActiveSession lento para ${pppoeLogin}: ${ms}ms`);
+      }
       await this.closeApi(api);
     }
   }
@@ -785,9 +839,7 @@ export class MikrotikService {
     let api: RouterOSAPI | undefined;
     try {
       api = await this.connect(host, port, username, password, vpnOptions);
-      const sessions = await this.writeAll(api, '/ppp/active/print');
-      const login = pppoeLogin.trim().toLowerCase();
-      const session = sessions.find((s) => (s.name || '').toLowerCase() === login);
+      const session = await this.findActivePppSession(api, pppoeLogin);
       if (session) {
         await api.write('/ppp/active/remove', [`=.id=${session['.id']}`]);
         this.logger.log(`Sessao de '${pppoeLogin}' derrubada em ${host}`);
