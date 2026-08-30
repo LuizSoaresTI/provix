@@ -344,6 +344,40 @@ def _parse_2flex_autofind(segment: str) -> list[dict[str, str]]:
     return onus
 
 
+_2FLEX_SLEEP_RE = re.compile(r'^sleep\s*=\s*(\d+(?:\.\d+)?)$', re.I)
+
+
+def _normalize_2flex_commands(commands: list[Any]) -> list[str]:
+    """Normaliza lista de comandos do template (ignora vazios/comentarios)."""
+    if not isinstance(commands, list) or not commands:
+        raise ValueError('commands (lista) e obrigatorio para operacoes 2Flex')
+    normalized: list[str] = []
+    for raw in commands:
+        line = str(raw or '').strip()
+        if not line or line.startswith('#'):
+            continue
+        normalized.append(line)
+    if not normalized:
+        raise ValueError('Lista de comandos 2Flex vazia apos normalizacao')
+    return normalized
+
+
+def _detect_2flex_error(output: str) -> str | None:
+    """Detecta falhas tipicas no log Telnet da 2Flex."""
+    checks = (
+        (r'%?\s*Unknown command', 'Comando desconhecido na OLT 2Flex'),
+        (r'Unrecognized command', 'Comando nao reconhecido na OLT 2Flex'),
+        (r'Invalid input', 'Entrada invalida na OLT 2Flex'),
+        (r'Failure\s*:', 'Falha reportada pela OLT 2Flex'),
+        (r'already exist', 'ONU/ID ja existe na OLT 2Flex'),
+        (r'Error\s*:', 'Erro reportado pela OLT 2Flex'),
+    )
+    for pattern, message in checks:
+        if re.search(pattern, output or '', re.I):
+            return message
+    return None
+
+
 def run_2flex_commands(
     host: str,
     port: int,
@@ -353,7 +387,10 @@ def run_2flex_commands(
     logout: bool = True,
     enable_password: str | None = None,
 ) -> str:
-    """Executa comandos Telnet na 2Flex apos login+enable (prompt #)."""
+    """Executa comandos Telnet na 2Flex apos login+enable (prompt #).
+
+    Linhas `sleep=N` (do template) pausam N segundos sem enviar nada a OLT.
+    """
     session = TelnetSession(host, port)
     try:
         logger.info('Telnet 2Flex host=%s port=%s user=%s', host, port, username)
@@ -361,6 +398,13 @@ def run_2flex_commands(
         login_2flex(session, username, password, enable_password)
 
         for command in commands:
+            sleep_match = _2FLEX_SLEEP_RE.match(command.strip())
+            if sleep_match:
+                delay = float(sleep_match.group(1))
+                logger.info('2Flex sleep=%.1fs', delay)
+                time.sleep(delay)
+                continue
+
             start = len(session.output)
             session.write_line(command)
             # O echo do comando ja traz '#' na mesma linha
@@ -463,6 +507,88 @@ def get_2flex_port_onus(conn: dict[str, Any], slot: int, pon_port: int) -> dict[
         'onus': onus,
         'occupied_ids': sorted(occupied),
         'next_free_id': next_free,
+        'output': output,
+    }
+
+
+_2FLEX_RX_POWER_RE = re.compile(r'Rx Optical Power\s*\(\s*dBm\s*\)\s*:\s*(-?\d+(?:\.\d+)?)', re.I)
+_2FLEX_OLT_RX_POWER_RE = re.compile(
+    r'Olt Rx Optical Power\s*\(\s*dBm\s*\)\s*:\s*(-?\d+(?:\.\d+)?)',
+    re.I,
+)
+_2FLEX_TX_POWER_RE = re.compile(r'Tx Optical Power\s*\(\s*dBm\s*\)\s*:\s*(-?\d+(?:\.\d+)?)', re.I)
+_2FLEX_RUN_STATE_RE = re.compile(r'Run state\s*:\s*(\S+)', re.I)
+
+
+def validate_2flex_onu_target(data: dict[str, Any]) -> dict[str, Any]:
+    """Conexao + alvo ONU (slot/porta/onu_id) para consulta de sinal 2Flex."""
+    conn = validate_2flex_connection(data)
+    missing = [f for f in ('slot', 'pon_port', 'onu_id') if data.get(f) in (None, '')]
+    if missing:
+        raise ValueError(f'Campos obrigatorios ausentes: {", ".join(missing)}')
+    slot = int(data['slot'])
+    pon_port = int(data['pon_port'])
+    onu_id = int(data['onu_id'])
+    if pon_port < 1 or onu_id < 1:
+        raise ValueError('pon_port e onu_id devem ser >= 1')
+    return {**conn, 'slot': slot, 'pon_port': pon_port, 'onu_id': onu_id}
+
+
+def get_2flex_onu_signal(target: dict[str, Any]) -> dict[str, Any]:
+    """Consulta transceiver + estado da ONU 2Flex via Telnet.
+
+    Comandos homologados:
+      show onu optical-transceiver {slot}/{port}:{onu_id}
+      conf t / interface gpon 0/{port} / show onuinfo gpon onu {onu_id}
+    """
+    slot = int(target['slot'])
+    pon_port = int(target['pon_port'])
+    onu_id = int(target['onu_id'])
+    cmd_optic = f'show onu optical-transceiver {slot}/{pon_port}:{onu_id}'
+    commands = [
+        cmd_optic,
+        'conf t',
+        f'interface gpon 0/{pon_port}',
+        f'show onuinfo gpon onu {onu_id}',
+        'quit',
+    ]
+    output = run_2flex_commands(
+        target['host'],
+        int(target['port']),
+        target['username'],
+        target['password'],
+        commands,
+        enable_password=target.get('enable_password'),
+    )
+
+    optic_seg = _extract_command_output(output, cmd_optic) or output
+    onu_rx = None
+    olt_rx = None
+    onu_tx = None
+    m = _2FLEX_RX_POWER_RE.search(optic_seg)
+    if m:
+        onu_rx = float(m.group(1))
+    m = _2FLEX_OLT_RX_POWER_RE.search(optic_seg)
+    if m:
+        olt_rx = float(m.group(1))
+    m = _2FLEX_TX_POWER_RE.search(optic_seg)
+    if m:
+        onu_tx = float(m.group(1))
+
+    run_state = None
+    m = _2FLEX_RUN_STATE_RE.search(output)
+    if m:
+        run_state = m.group(1).strip().lower()
+
+    online = onu_rx is not None or run_state == 'online'
+    return {
+        'olt_rx_dbm': olt_rx,
+        'onu_rx_dbm': onu_rx,
+        'onu_tx_dbm': onu_tx,
+        'admin_state': None,
+        'omcc_state': None,
+        'phase_state': run_state,
+        'online': online,
         'output': output,
     }
 
@@ -1350,8 +1476,25 @@ def provision():
                 'output': output,
                 'error': hard_error,
             })
+        elif vendor == '2flex':
+            conn = validate_2flex_connection(payload)
+            commands = _normalize_2flex_commands(payload.get('commands') or [])
+            output = run_2flex_commands(
+                conn['host'],
+                int(conn['port']),
+                conn['username'],
+                conn['password'],
+                commands,
+                enable_password=conn.get('enable_password'),
+            )
+            hard_error = _detect_2flex_error(output)
+            return jsonify({
+                'success': hard_error is None,
+                'output': output,
+                'error': hard_error,
+            })
         else:
-            raise ValueError(f'vendor nao suportado: "{vendor}". Use "parks" ou "zte".')
+            raise ValueError(f'vendor nao suportado: "{vendor}". Use "parks", "zte" ou "2flex".')
     except ValueError as exc:
         logger.warning('Provision rejeitado: %s', exc)
         return jsonify({'success': False, 'output': '', 'error': str(exc)}), 400
@@ -1399,8 +1542,25 @@ def remove_onu():
                 'removed': removed if succeeded else False,
                 'already_absent': succeeded and not removed,
             })
+        elif vendor == '2flex':
+            conn = validate_2flex_connection(payload)
+            commands = _normalize_2flex_commands(payload.get('commands') or [])
+            output = run_2flex_commands(
+                conn['host'],
+                int(conn['port']),
+                conn['username'],
+                conn['password'],
+                commands,
+                enable_password=conn.get('enable_password'),
+            )
+            hard_error = _detect_2flex_error(output)
+            return jsonify({
+                'success': hard_error is None,
+                'output': output,
+                'error': hard_error,
+            })
         else:
-            raise ValueError(f'vendor nao suportado: "{vendor}". Use "parks" ou "zte".')
+            raise ValueError(f'vendor nao suportado: "{vendor}". Use "parks", "zte" ou "2flex".')
     except ValueError as exc:
         logger.warning('Remove rejeitado: %s', exc)
         return jsonify({'success': False, 'output': '', 'error': str(exc)}), 400
@@ -1417,13 +1577,17 @@ def onu_signal():
     try:
         payload = require_json()
         vendor = str(payload.get('vendor', '')).strip().lower()
-        if vendor != 'zte':
+        if vendor == 'zte':
+            target = validate_zte_onu_target(payload)
+            result = get_zte_onu_signal(target)
+        elif vendor == '2flex':
+            target = validate_2flex_onu_target(payload)
+            result = get_2flex_onu_signal(target)
+        else:
             return jsonify({
                 'success': False,
                 'error': f'/onu-signal nao implementado para vendor "{vendor}"',
             }), 400
-        target = validate_zte_onu_target(payload)
-        result = get_zte_onu_signal(target)
         return jsonify({'success': True, 'error': None, **result})
     except ValueError as exc:
         logger.warning('onu-signal rejeitado: %s', exc)

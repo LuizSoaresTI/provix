@@ -127,8 +127,7 @@ export class OltTemplatesService {
     );
     const vendor = (olt?.vendor as string) || 'huawei';
 
-    // O provisionamento ZTE nao executa o script Huawei do template — usa comandos Telnet
-    // proprios. O preview precisa refletir os comandos reais (mesma ordem do microservico).
+    // ZTE: preview espelha comandos reais do microservico (nao o texto do template).
     if (vendor === 'zte') {
       return {
         template_name: template.name,
@@ -137,26 +136,34 @@ export class OltTemplatesService {
       };
     }
 
+    // Huawei: com todos os campos, preview usa o builder oficial (inclui service-port etc.).
+    // Parks / 2Flex / demais: sempre o script_provision do template com placeholders.
     const ontId = Number(onuData.ont_id ?? 0);
     const lineprofile = String(onuData.lineprofile || '').trim();
     const srvprofile = String(onuData.srvprofile || '').trim();
     const vlan = onuData.vlan != null ? Number(onuData.vlan) : NaN;
 
-    const scriptPreview =
-      ontId > 0 && lineprofile && srvprofile && !Number.isNaN(vlan)
-        ? buildProvisionScriptPreview(
-            {
-              slot: Number(onuData.slot ?? 0),
-              port: Number(onuData.port ?? 0),
-              serial_number: String(onuData.serial_number || ''),
-              lineprofile,
-              srvprofile,
-              vlan,
-              pppoe_login: String(contract?.pppoe_username || ''),
-            },
-            ontId,
-          )
-        : this.fillTemplate(template.script_provision, onuData, contract);
+    const useHuaweiBuilder =
+      vendor === 'huawei' &&
+      ontId > 0 &&
+      !!lineprofile &&
+      !!srvprofile &&
+      !Number.isNaN(vlan);
+
+    const scriptPreview = useHuaweiBuilder
+      ? buildProvisionScriptPreview(
+          {
+            slot: Number(onuData.slot ?? 0),
+            port: Number(onuData.port ?? 0),
+            serial_number: String(onuData.serial_number || ''),
+            lineprofile,
+            srvprofile,
+            vlan,
+            pppoe_login: String(contract?.pppoe_username || ''),
+          },
+          ontId,
+        )
+      : this.fillTemplate(template.script_provision, onuData, contract);
 
     return {
       template_name: template.name,

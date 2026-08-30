@@ -193,6 +193,20 @@ export class OnuService {
       );
     }
 
+    if ((olt.vendor || 'huawei') === '2flex') {
+      return this.provision2flex(
+        slug,
+        contractId,
+        templateId,
+        olt,
+        resolvedOnuData,
+        contract,
+        template,
+        userId,
+        ipAddress,
+      );
+    }
+
     const serial = String(resolvedOnuData.serial_number || resolvedOnuData.serial_display || '').trim();
     if (!serial || serial.length < 8) {
       throw new BadRequestException(
@@ -708,6 +722,267 @@ export class OnuService {
     };
   }
 
+  /** Converte script do template (com sleep=N) em lista de linhas para o microservico. */
+  private splitTemplateCommands(script: string): string[] {
+    return String(script || '')
+      .split('\n')
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0 && !line.startsWith('#'));
+  }
+
+  private ensure2flexConfigMode(commands: string[]): string[] {
+    const hasConf = commands.some((c) =>
+      /^(conf(igure)?(\s+t(erminal)?)?)$/i.test(c.trim()),
+    );
+    if (hasConf) return commands;
+    return ['conf t', ...commands];
+  }
+
+  private async provision2flex(
+    slug: string,
+    contractId: number | string,
+    templateId: number,
+    olt: Record<string, unknown>,
+    resolvedOnuData: Record<string, unknown>,
+    contract: Record<string, unknown> | undefined,
+    template: Record<string, unknown>,
+    userId?: string,
+    ipAddress?: string,
+  ) {
+    const serial = String(resolvedOnuData.serial_number || resolvedOnuData.serial_display || '').trim();
+    if (!serial || serial.length < 8) {
+      throw new BadRequestException(
+        'Serial da ONU invalido ou vazio. Selecione a ONU pelo Autofind antes de provisionar.',
+      );
+    }
+
+    const ponPort = Number(resolvedOnuData.port ?? 0);
+    if (!ponPort || ponPort < 1) {
+      throw new BadRequestException('Porta PON e obrigatoria para provisionamento 2Flex');
+    }
+
+    const onuId =
+      resolvedOnuData.ont_id != null && Number(resolvedOnuData.ont_id) > 0
+        ? Number(resolvedOnuData.ont_id)
+        : 0;
+    if (!onuId) {
+      throw new BadRequestException(
+        'ONU ID (ont_id) e obrigatorio para provisionamento 2Flex (proximo ID livre da porta).',
+      );
+    }
+
+    const scriptRaw = String(template.script_provision || '').trim();
+    if (!scriptRaw) {
+      throw new BadRequestException(
+        'Template 2Flex sem script_provision. Cadastre o script em Configuracoes → OLTs → Templates.',
+      );
+    }
+
+    const filled = this.oltTemplatesService.fillTemplate(scriptRaw, resolvedOnuData, contract);
+    const unreplaced = this.oltTemplatesService.validateFilledScript(filled);
+    if (unreplaced) {
+      throw new BadRequestException(
+        `Template 2Flex com placeholders nao preenchidos: ${unreplaced}`,
+      );
+    }
+
+    const commands = this.ensure2flexConfigMode(this.splitTemplateCommands(filled));
+    const payload: Record<string, unknown> = {
+      vendor: '2flex',
+      host: olt.ip_address,
+      port: olt.ssh_port || 23,
+      username: olt.username,
+      password: olt.password,
+      enable_password: olt.enable_password || undefined,
+      commands,
+    };
+
+    const serviceResult = await this.callOltService<{
+      success: boolean;
+      output: string;
+      error?: string;
+    }>('/provision', payload, 300000);
+
+    const fullOutput = serviceResult.output || '';
+    const lastError = serviceResult.error;
+    const provisionSucceeded = serviceResult.success === true;
+
+    await this.saveOnu(slug, contractId, {
+      olt_id: Number(olt.id),
+      template_id: templateId,
+      serial_number: serial,
+      slot: Number(resolvedOnuData.slot ?? 0),
+      port: ponPort,
+      ont_id: onuId,
+      lineprofile: String(resolvedOnuData.lineprofile || '') || undefined,
+      srvprofile: String(resolvedOnuData.srvprofile || '') || undefined,
+      vlan: resolvedOnuData.vlan != null ? Number(resolvedOnuData.vlan) : undefined,
+      descricao: String(
+        resolvedOnuData.descricao || contract?.pppoe_username || contract?.client_name || '',
+      ).trim() || undefined,
+    });
+
+    const newStatus = provisionSucceeded ? 'provisioned' : 'error';
+    await this.dataSource.query(
+      `
+      UPDATE \`provix_isp_${slug}\`.contract_onus SET
+        status = ?, provision_log = ?, updated_at = NOW()
+      WHERE contract_id = ?
+    `,
+      [newStatus, trimOltSessionLog(fullOutput), contractId],
+    );
+
+    await this.activityLogsService.log(slug, {
+      clientId: contract?.client_id as number | string | undefined,
+      contractId,
+      application: 'provix',
+      userId,
+      relatedObject: `ONU ${serial}`,
+      action: provisionSucceeded
+        ? `ONU ${serial} provisionada na OLT 2Flex ${olt.name} (ONU ${onuId}) via template ${template.name}`
+        : `Erro ao provisionar ONU ${serial} na OLT 2Flex: ${lastError || 'falha no microservico'}`,
+      ipAddress,
+    });
+
+    if (provisionSucceeded) {
+      await this.authorizedOnusService.register(slug, {
+        olt_id: Number(olt.id),
+        contract_id: Number(contractId),
+        sn_onu: serial,
+        vlan: resolvedOnuData.vlan != null ? Number(resolvedOnuData.vlan) : undefined,
+        slot: resolvedOnuData.slot != null ? Number(resolvedOnuData.slot) : undefined,
+        port: ponPort,
+        ont_id: onuId,
+        template_id: templateId,
+        template_name: String(template.name || ''),
+      });
+    }
+
+    return {
+      success: provisionSucceeded,
+      status: newStatus,
+      message: provisionSucceeded
+        ? `ONU ${serial} liberada com sucesso na OLT 2Flex ${olt.name} (porta 0/${ponPort}, ONU ${onuId}).`
+        : `Falha ao liberar ONU ${serial} na OLT 2Flex. ${lastError || 'Verifique o log da operacao.'}`,
+      ont_id: onuId,
+      template_used: template.name,
+      script_executed: commands.join('\n'),
+      output: fullOutput,
+      error: provisionSucceeded ? undefined : lastError,
+    };
+  }
+
+  private async remove2flex(
+    slug: string,
+    contractId: number | string,
+    onu: Record<string, unknown>,
+    olt: Record<string, unknown>,
+    contract: Record<string, unknown> | undefined,
+    userId?: string,
+    ipAddress?: string,
+  ) {
+    const ponPort = Number(onu.port ?? 0);
+    if (!ponPort || ponPort < 1) {
+      throw new BadRequestException('Porta PON nao informada para remocao 2Flex');
+    }
+    if (onu.ont_id == null || Number(onu.ont_id) < 1) {
+      throw new BadRequestException('ONU ID (ont_id) nao informado — impossivel remover da OLT 2Flex');
+    }
+
+    const onuId = Number(onu.ont_id);
+    const serial = String(onu.serial_number || '').trim();
+
+    let scriptRaw = '';
+    if (onu.template_id != null) {
+      try {
+        const template = await this.oltTemplatesService.findOne(slug, Number(onu.template_id));
+        scriptRaw = String(template.script_remove || '').trim();
+      } catch {
+        scriptRaw = '';
+      }
+    }
+    if (!scriptRaw) {
+      scriptRaw = [
+        'conf t',
+        'interface gpon 0/{pon}',
+        'onu delete {onu}',
+        'exit',
+      ].join('\n');
+    }
+
+    const filled = this.oltTemplatesService.fillTemplate(scriptRaw, {
+      port: ponPort,
+      slot: Number(onu.slot ?? 0),
+      ont_id: onuId,
+      serial_number: serial,
+    }, contract);
+    const commands = this.ensure2flexConfigMode(this.splitTemplateCommands(filled));
+
+    const payload: Record<string, unknown> = {
+      vendor: '2flex',
+      host: olt.ip_address,
+      port: olt.ssh_port || 23,
+      username: olt.username,
+      password: olt.password,
+      enable_password: olt.enable_password || undefined,
+      commands,
+    };
+
+    const serviceResult = await this.callOltService<{
+      success: boolean;
+      output: string;
+      error?: string;
+    }>('/remove', payload, 180000);
+
+    const removedFromOlt = serviceResult.success === true;
+    const newStatus = removedFromOlt ? 'removed' : 'error';
+
+    await this.dataSource.query(
+      `
+      UPDATE \`provix_isp_${slug}\`.contract_onus SET
+        status = ?, provision_log = ?, updated_at = NOW()
+      WHERE contract_id = ?
+    `,
+      [newStatus, trimOltSessionLog(serviceResult.output || ''), contractId],
+    );
+
+    await this.activityLogsService.log(slug, {
+      clientId: contract?.client_id as number | string | undefined,
+      contractId,
+      application: 'provix',
+      userId,
+      relatedObject: `ONU ${serial || onuId}`,
+      action: removedFromOlt
+        ? `ONU ${serial || onuId} removida da OLT 2Flex ${olt.name}`
+        : `Erro ao remover ONU ${serial || onuId} na OLT 2Flex: ${serviceResult.error || 'falha no microservico'}`,
+      ipAddress,
+    });
+
+    if (removedFromOlt && serial) {
+      const [authOnu] = await this.dataSource.query(
+        `
+        SELECT id FROM \`provix_isp_${slug}\`.authorized_onus
+        WHERE sn_onu = ? AND status = 'active' LIMIT 1
+      `,
+        [serial],
+      );
+      if (authOnu) {
+        await this.authorizedOnusService.remove(slug, authOnu.id);
+      }
+    }
+
+    return {
+      success: removedFromOlt,
+      status: newStatus,
+      removed_from_olt: removedFromOlt,
+      message: removedFromOlt
+        ? `ONU ${serial || onuId} removida com sucesso da OLT 2Flex ${olt.name}.`
+        : `Falha ao remover ONU ${serial || onuId} da OLT 2Flex. ${serviceResult.error || 'Verifique o log.'}`,
+      output: serviceResult.output,
+      error: removedFromOlt ? undefined : serviceResult.error,
+    };
+  }
+
   private async removeParks(
     slug: string,
     contractId: number | string,
@@ -942,6 +1217,10 @@ export class OnuService {
       return this.removeZte(slug, contractId, onu, olt, contract, userId, ipAddress);
     }
 
+    if ((olt.vendor || 'huawei') === '2flex') {
+      return this.remove2flex(slug, contractId, onu, olt, contract, userId, ipAddress);
+    }
+
     if (onu.ont_id == null) {
       throw new BadRequestException('ONT ID nao informado — impossivel remover da OLT');
     }
@@ -1022,7 +1301,8 @@ export class OnuService {
     }
 
     const [olt] = await this.dataSource.query(
-      `SELECT * FROM \`provix_isp_${slug}\`.olts WHERE id = ? AND active = 1 LIMIT 1`,
+      `SELECT id, name, model, ip_address, ssh_port, username, password, enable_password, active, vendor
+       FROM \`provix_isp_${slug}\`.olts WHERE id = ? AND active = 1 LIMIT 1`,
       [onu.olt_id],
     );
     if (!olt) {
@@ -1031,6 +1311,18 @@ export class OnuService {
 
     if ((olt.vendor || 'huawei') === 'zte') {
       return this.checkStatusZte(slug, contractId, onu, olt);
+    }
+
+    if ((olt.vendor || 'huawei') === '2flex') {
+      return this.checkStatus2flex(slug, contractId, onu, olt);
+    }
+
+    if ((olt.vendor || 'huawei') === 'parks') {
+      return {
+        provisioned: onu.status === 'provisioned',
+        onu,
+        error: 'Consulta de sinal optico nao implementada para OLT Parks.',
+      };
     }
 
     const script = this.oltTemplatesService.fillTemplate(DEFAULT_STATUS_SCRIPT, onu);
@@ -1080,6 +1372,74 @@ export class OnuService {
       olt_rx_signal,
       raw_output: result.output?.substring(0, 1000),
       onu,
+    };
+  }
+
+  private async checkStatus2flex(
+    slug: string,
+    contractId: number | string,
+    onu: Record<string, unknown>,
+    olt: Record<string, unknown>,
+  ) {
+    const payload = {
+      vendor: '2flex',
+      host: olt.ip_address,
+      port: olt.ssh_port || 23,
+      username: olt.username,
+      password: olt.password,
+      enable_password: olt.enable_password || undefined,
+      slot: Number(onu.slot ?? 0),
+      pon_port: Number(onu.port ?? 0),
+      onu_id: Number(onu.ont_id),
+    };
+
+    let serviceResult: {
+      success: boolean;
+      olt_rx_dbm?: number | null;
+      onu_rx_dbm?: number | null;
+      onu_tx_dbm?: number | null;
+      phase_state?: string | null;
+      online?: boolean;
+      output?: string;
+      error?: string;
+    };
+    try {
+      serviceResult = await this.callOltService('/onu-signal', payload, 120000);
+    } catch (err) {
+      return {
+        provisioned: onu.status === 'provisioned',
+        onu,
+        error: (err as Error).message || 'Falha ao consultar sinal na OLT 2Flex',
+      };
+    }
+
+    const signal = serviceResult.onu_rx_dbm ?? null;
+    const olt_rx_signal = serviceResult.olt_rx_dbm ?? null;
+    const online = serviceResult.online === true || signal !== null;
+
+    if (signal !== null) {
+      await this.dataSource.query(
+        `
+        UPDATE \`provix_isp_${slug}\`.contract_onus SET
+          last_signal = ?, last_check = NOW()
+        WHERE contract_id = ?
+      `,
+        [signal, contractId],
+      );
+      onu.last_signal = signal;
+      onu.last_check = new Date();
+    }
+
+    return {
+      provisioned: onu.status === 'provisioned',
+      online,
+      signal,
+      olt_rx_signal,
+      onu_tx_dbm: serviceResult.onu_tx_dbm ?? null,
+      phase_state: serviceResult.phase_state ?? null,
+      raw_output: serviceResult.output?.substring(0, 1000),
+      onu,
+      error: serviceResult.success === false ? serviceResult.error : undefined,
     };
   }
 
