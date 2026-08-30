@@ -1,6 +1,9 @@
 import { Injectable, BadRequestException, Logger } from '@nestjs/common';
+import { ModuleRef } from '@nestjs/core';
 import { DataSource } from 'typeorm';
 import { InjectDataSource } from '@nestjs/typeorm';
+import { ActivityLogsService } from '../../clients/activity-logs/activity-logs.service';
+import { applyUnifiedPlanName } from '../../contracts/unified-billing.util';
 
 export interface LytexConfig {
   id: number;
@@ -72,10 +75,58 @@ export class LytexService {
   private readonly logger = new Logger(LytexService.name);
   private tokenCache = new Map<string, LytexTokenCache>();
 
-  constructor(@InjectDataSource() private dataSource: DataSource) {}
+  constructor(
+    @InjectDataSource() private dataSource: DataSource,
+    private activityLogsService: ActivityLogsService,
+    private moduleRef: ModuleRef,
+  ) {}
 
   private getBaseUrl(sandbox: boolean): string {
     return sandbox ? 'https://sandbox-api-pay.lytex.com.br' : 'https://api-pay.lytex.com.br';
+  }
+
+  private isSandboxFlag(sandbox: unknown): boolean {
+    return sandbox === 1 || sandbox === true || sandbox === '1';
+  }
+
+  private sandboxMismatchMessage(wantedSandbox: boolean): string {
+    return wantedSandbox
+      ? 'Credenciais Lytex autenticam na API de producao, mas a conta portadora esta marcada como Sandbox. Desmarque Sandbox em Configuracoes > Contas portadoras e tente novamente.'
+      : 'Credenciais Lytex autenticam na API sandbox, mas a conta portadora esta em producao. Marque Sandbox em Configuracoes > Contas portadoras e tente novamente.';
+  }
+
+  private async requestObtainToken(
+    clientId: string,
+    clientSecret: string,
+    sandbox: boolean,
+  ): Promise<{ status: number; data: any }> {
+    return this.httpJson(`${this.getBaseUrl(sandbox)}/v2/auth/obtain_token`, 'POST', {
+      clientId,
+      clientSecret,
+    });
+  }
+
+  private async obtainOrExplain(
+    clientId: string,
+    clientSecret: string,
+    sandbox: boolean,
+  ): Promise<any> {
+    const { status, data } = await this.requestObtainToken(clientId, clientSecret, sandbox);
+    if (status < 400) {
+      return data;
+    }
+    if (status === 401 || status === 403) {
+      const other = await this.requestObtainToken(clientId, clientSecret, !sandbox);
+      if (other.status < 400) {
+        throw new BadRequestException(this.sandboxMismatchMessage(sandbox));
+      }
+    }
+    this.logger.error(`Lytex obtain_token falhou status=${status} sandbox=${sandbox}`);
+    throw new BadRequestException(this.formatLytexError(status, data, JSON.stringify(data)));
+  }
+
+  async verifyCredentials(clientId: string, clientSecret: string, sandbox: boolean): Promise<void> {
+    await this.obtainOrExplain(clientId.trim(), clientSecret.trim(), sandbox);
   }
 
   private tokenCacheKey(slug: string, accountId?: number): string {
@@ -215,15 +266,11 @@ export class LytexService {
   }
 
   private async obtainToken(config: LytexConfig, cacheKey: string): Promise<string> {
-    const baseUrl = this.getBaseUrl(config.sandbox === 1);
-    const { status, data } = await this.httpJson(`${baseUrl}/v2/auth/obtain_token`, 'POST', {
-      clientId: config.client_id,
-      clientSecret: config.client_secret,
-    });
-    if (status >= 400) {
-      this.logger.error(`Lytex obtain_token falhou status=${status}`);
-      throw new BadRequestException(this.formatLytexError(status, data, JSON.stringify(data)));
-    }
+    const data = await this.obtainOrExplain(
+      config.client_id,
+      config.client_secret,
+      this.isSandboxFlag(config.sandbox),
+    );
     return this.persistToken(cacheKey, data);
   }
 
@@ -232,7 +279,7 @@ export class LytexService {
     cacheKey: string,
     cached: LytexTokenCache,
   ): Promise<string> {
-    const baseUrl = this.getBaseUrl(config.sandbox === 1);
+    const baseUrl = this.getBaseUrl(this.isSandboxFlag(config.sandbox));
     const { status, data } = await this.httpJson(`${baseUrl}/v2/auth/refresh_token`, 'POST', {
       accessToken: cached.accessToken,
       refreshToken: cached.refreshToken,
@@ -282,7 +329,7 @@ export class LytexService {
   ): Promise<LytexInvoiceResult> {
     const config = await this.resolveConfig(slug, accountId);
     const token = await this.getAccessToken(slug, config);
-    const baseUrl = this.getBaseUrl(config.sandbox === 1);
+    const baseUrl = this.getBaseUrl(this.isSandboxFlag(config.sandbox));
 
     const body: Record<string, unknown> = {
       client: {
@@ -375,6 +422,33 @@ export class LytexService {
     return this.getConfig(slug);
   }
 
+  /**
+   * Config para GET autenticado (webhook). Aceita conta inativa: a baixa so
+   * confirma status na API, e faturas podem ter sido emitidas antes de a
+   * portadora ser desativada (ex: bflink id=2).
+   */
+  private async resolveConfigForConsult(slug: string, accountId?: number): Promise<LytexConfig> {
+    if (accountId != null) {
+      const [config] = await this.dataSource.query(
+        `
+        SELECT id, client_id, client_secret, sandbox, active
+        FROM \`provix_isp_${slug}\`.gateway_configs
+        WHERE id = ? AND gateway = 'lytex'
+        LIMIT 1
+      `,
+        [accountId],
+      );
+      if (!config) {
+        throw new BadRequestException('Conta Lytex nao encontrada para este provedor');
+      }
+      if (!config.client_id || !config.client_secret) {
+        throw new BadRequestException('Configuracao Lytex incompleta (client_id/client_secret)');
+      }
+      return config;
+    }
+    return this.getConfig(slug);
+  }
+
   private async getInvoiceData(slug: string, invoiceId: string) {
     const [invoice] = await this.dataSource.query(
       `
@@ -406,7 +480,7 @@ export class LytexService {
     );
     if (!invoice) throw new BadRequestException('Fatura nao encontrada');
     if (invoice.status === 'paid') throw new BadRequestException('Fatura ja esta paga');
-    return invoice;
+    return applyUnifiedPlanName(this.dataSource, slug, invoice);
   }
 
   async generatePix(slug: string, invoiceId: string, accountId?: number) {
@@ -512,10 +586,14 @@ export class LytexService {
     };
   }
 
-  async consultarFatura(slug: string, invoiceId: string): Promise<LytexInvoiceResult> {
-    const config = await this.getConfig(slug);
+  async consultarFatura(
+    slug: string,
+    invoiceId: string,
+    accountId?: number,
+  ): Promise<LytexInvoiceResult> {
+    const config = await this.resolveConfigForConsult(slug, accountId);
     const token = await this.getAccessToken(slug, config);
-    const baseUrl = this.getBaseUrl(config.sandbox === 1);
+    const baseUrl = this.getBaseUrl(this.isSandboxFlag(config.sandbox));
 
     try {
       const { status, data } = await this.httpJson(
@@ -541,7 +619,7 @@ export class LytexService {
   async cancelarFatura(slug: string, invoiceId: string): Promise<LytexInvoiceResult> {
     const config = await this.getConfig(slug);
     const token = await this.getAccessToken(slug, config);
-    const baseUrl = this.getBaseUrl(config.sandbox === 1);
+    const baseUrl = this.getBaseUrl(this.isSandboxFlag(config.sandbox));
 
     try {
       const { status, data } = await this.httpJson(
@@ -569,10 +647,10 @@ export class LytexService {
     payload: unknown,
     headers: Record<string, unknown>,
     accountId?: number | null,
-  ): Promise<void> {
+  ): Promise<number | null> {
     const rawPayload = JSON.stringify(payload ?? null);
     const rawHeaders = JSON.stringify(headers ?? null);
-    await this.dataSource.query(
+    const result = await this.dataSource.query(
       `
       INSERT INTO \`provix_isp_${slug}\`.gateway_webhook_logs
         (gateway, account_id, raw_payload, headers, processed)
@@ -580,5 +658,268 @@ export class LytexService {
     `,
       [accountId ?? null, rawPayload, rawHeaders],
     );
+    return (result?.insertId as number) || null;
+  }
+
+  async markWebhookProcessed(slug: string, logId: number): Promise<void> {
+    await this.dataSource.query(
+      `
+      UPDATE \`provix_isp_${slug}\`.gateway_webhook_logs
+      SET processed = 1
+      WHERE id = ? AND gateway = 'lytex'
+    `,
+      [logId],
+    );
+  }
+
+  /**
+   * Payload real (bflink): webhookType liquidateInvoice, data.status paid,
+   * data.invoiceId = gateway_charge_id, data.referenceId = provix-{slug}-{invoiceId}.
+   * scheduleInvoicePayment / status processing nao baixa.
+   *
+   * A doc oficial da Lytex nao especifica como validar `signature`. Nao chutamos
+   * HMAC. Mitigacao: GET autenticado consultarFatura ANTES de qualquer baixa.
+   */
+  async processWebhook(slug: string, payload: any, _accountId?: number): Promise<boolean> {
+    try {
+      if (!payload || typeof payload !== 'object') return true;
+      const data =
+        payload.data && typeof payload.data === 'object' ? payload.data : payload;
+      const webhookStatus = String(data.status || '').toLowerCase();
+      if (webhookStatus !== 'paid') return true;
+
+      const chargeId = data.invoiceId ? String(data.invoiceId) : '';
+      const referenceId = data.referenceId ? String(data.referenceId) : '';
+      const invoice = await this.findInvoiceForWebhook(slug, chargeId, referenceId, _accountId);
+      if (!invoice) {
+        this.logger.warn(
+          `Lytex webhook pago sem fatura local slug=${slug} chargeId=${chargeId || '-'} ref=${referenceId || '-'}`,
+        );
+        return false;
+      }
+
+      const lytexInvoiceId = chargeId || String(invoice.gateway_charge_id || '');
+      if (!lytexInvoiceId) {
+        this.logger.error(
+          `Lytex webhook pago sem invoiceId da API slug=${slug} fatura=#${invoice.id}`,
+        );
+        return false;
+      }
+
+      const parsedAccount = Number(invoice.payment_account_id);
+      const consultAccountId =
+        invoice.payment_account_id != null && Number.isInteger(parsedAccount) && parsedAccount > 0
+          ? parsedAccount
+          : undefined;
+
+      let confirmed: LytexInvoiceResult;
+      try {
+        confirmed = await this.consultarFatura(slug, lytexInvoiceId, consultAccountId);
+      } catch (err: any) {
+        this.logger.error(
+          `Lytex webhook: consulta autenticada falhou slug=${slug} invoiceId=${lytexInvoiceId} fatura=#${invoice.id}: ${err?.message || err} — baixa nao aplicada (retry via conciliacao)`,
+        );
+        return false;
+      }
+
+      if (!this.isLytexPaidStatus(confirmed.status)) {
+        this.logger.error(
+          `Lytex webhook SUSPEITO: payload diz paid mas API autenticada nao confirma. slug=${slug} invoiceId=${lytexInvoiceId} fatura=#${invoice.id} webhookStatus=${webhookStatus} apiStatus=${confirmed.status ?? '-'}`,
+        );
+        return false;
+      }
+
+      const apiAmount = this.extractLytexAmountRaw(confirmed);
+      const localCents = Math.round(Number(invoice.total ?? invoice.amount) * 100);
+      if (apiAmount == null || !Number.isFinite(localCents)) {
+        this.logger.error(
+          `Lytex webhook: valor indisponivel para conferencia slug=${slug} invoiceId=${lytexInvoiceId} fatura=#${invoice.id} apiAmount=${apiAmount ?? '-'} localCents=${localCents}`,
+        );
+        return false;
+      }
+      if (!this.lytexAmountsMatch(apiAmount, localCents)) {
+        this.logger.error(
+          `Lytex webhook SUSPEITO: valor diverge. slug=${slug} invoiceId=${lytexInvoiceId} fatura=#${invoice.id} localCents=${localCents} apiAmount=${apiAmount}`,
+        );
+        return false;
+      }
+
+      if (invoice.status === 'paid') {
+        this.logger.log(
+          `Lytex webhook idempotente: fatura #${invoice.id} ja paga slug=${slug} invoiceId=${lytexInvoiceId} apiStatus=${confirmed.status}`,
+        );
+        return true;
+      }
+      if (invoice.status !== 'pending' && invoice.status !== 'overdue') {
+        this.logger.warn(
+          `Lytex webhook pago ignorado fatura #${invoice.id} status=${invoice.status}`,
+        );
+        return true;
+      }
+
+      const paidAtSql = this.lytexDateToSql(data.payedAt) || this.lytexDateToSql(data.paidAt);
+      await this.markInvoicePaidFromGateway(slug, invoice.id, paidAtSql);
+      return true;
+    } catch (err: any) {
+      this.logger.error(
+        `Lytex processWebhook falhou slug=${slug}: ${err?.message || err}`,
+      );
+      return false;
+    }
+  }
+
+  private isLytexPaidStatus(status: string | null | undefined): boolean {
+    const s = String(status || '').toLowerCase();
+    return s === 'paid' || s === 'liquidated' || s === 'payed';
+  }
+
+  /** Valor bruto da API (centavos no contrato OpenAPI; aceita reais no match). */
+  private extractLytexAmountRaw(result: LytexInvoiceResult): number | null {
+    const raw = result.raw || {};
+    const paymentData =
+      raw.paymentData && typeof raw.paymentData === 'object'
+        ? (raw.paymentData as Record<string, unknown>)
+        : {};
+    const lastPayment =
+      raw.lastPayment && typeof raw.lastPayment === 'object'
+        ? (raw.lastPayment as Record<string, unknown>)
+        : {};
+    const candidates = [
+      raw.totalValue,
+      raw.invoiceValue,
+      paymentData.payedValue,
+      lastPayment.payedValue,
+      lastPayment.value,
+    ];
+    for (const c of candidates) {
+      const n = Number(c);
+      if (Number.isFinite(n) && n > 0) return n;
+    }
+    return null;
+  }
+
+  private lytexAmountsMatch(apiAmount: number, localCents: number): boolean {
+    const apiRounded = Math.round(apiAmount);
+    if (Math.abs(apiRounded - localCents) <= 1) return true;
+    const apiAsReaisToCents = Math.round(apiAmount * 100);
+    return Math.abs(apiAsReaisToCents - localCents) <= 1;
+  }
+
+  private async findInvoiceForWebhook(
+    slug: string,
+    chargeId: string,
+    referenceId: string,
+    accountId?: number,
+  ): Promise<{
+    id: number;
+    status: string;
+    total?: number | string;
+    amount?: number | string;
+    payment_account_id?: number | string | null;
+    gateway_charge_id?: string | null;
+  } | null> {
+    const fields =
+      'id, status, total, amount, payment_account_id, gateway_charge_id';
+    const accountFilter = accountId != null ? ' AND payment_account_id = ?' : '';
+    if (chargeId) {
+      const params: unknown[] = [chargeId];
+      if (accountId != null) params.push(accountId);
+      const [byCharge] = await this.dataSource.query(
+        `
+        SELECT ${fields}
+        FROM \`provix_isp_${slug}\`.invoices
+        WHERE gateway = 'lytex' AND gateway_charge_id = ?${accountFilter}
+        LIMIT 1
+      `,
+        params,
+      );
+      if (byCharge) return byCharge;
+    }
+
+    const refMatch = referenceId.match(/^provix-([a-z0-9_]+)-(\d+)$/i);
+    if (refMatch && refMatch[1] === slug) {
+      const invoiceId = Number(refMatch[2]);
+      if (Number.isInteger(invoiceId) && invoiceId > 0) {
+        const params: unknown[] = [invoiceId];
+        if (accountId != null) params.push(accountId);
+        const [byRef] = await this.dataSource.query(
+          `
+          SELECT ${fields}
+          FROM \`provix_isp_${slug}\`.invoices
+          WHERE id = ? AND gateway = 'lytex'${accountFilter}
+          LIMIT 1
+        `,
+          params,
+        );
+        if (byRef) return byRef;
+      }
+    }
+    return null;
+  }
+
+  private lytexDateToSql(raw: unknown): string | null {
+    if (!raw) return null;
+    const d = new Date(String(raw));
+    if (Number.isNaN(d.getTime())) return null;
+    return d.toISOString().slice(0, 19).replace('T', ' ');
+  }
+
+  private async markInvoicePaidFromGateway(
+    slug: string,
+    invoiceId: number,
+    paidAtSql?: string | null,
+  ): Promise<void> {
+    const paidExpr = paidAtSql ? '?' : 'NOW()';
+    const params: unknown[] = paidAtSql ? [paidAtSql, paidAtSql, invoiceId] : [invoiceId];
+    await this.dataSource.query(
+      `
+      UPDATE \`provix_isp_${slug}\`.invoices SET
+        status = 'paid',
+        paid_at = ${paidExpr},
+        gateway_paid_at = ${paidExpr},
+        updated_at = NOW()
+      WHERE id = ? AND status IN ('pending', 'overdue')
+    `,
+      params,
+    );
+
+    const [inv] = await this.dataSource.query(
+      `
+      SELECT client_id, contract_id, total
+      FROM \`provix_isp_${slug}\`.invoices
+      WHERE id = ?
+      LIMIT 1
+    `,
+      [invoiceId],
+    );
+    if (inv) {
+      const valor = Number(inv.total || 0).toLocaleString('pt-BR', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      });
+      await this.activityLogsService.log(slug, {
+        clientId: inv.client_id,
+        contractId: inv.contract_id,
+        application: 'provix',
+        userName: 'Sistema',
+        relatedObject: `Fatura #${String(invoiceId).slice(0, 8)}`,
+        action: `Fatura baixada — Baixa automatica via gateway Lytex — R$ ${valor}`,
+      });
+    }
+
+    try {
+      if (!inv?.contract_id) return;
+      // require dinamico evita dependencia circular LytexService <-> ContractsService
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { ContractsService } = require('../../contracts/contracts.service');
+      const contracts = this.moduleRef.get(ContractsService, { strict: false });
+      if (!contracts) return;
+      await contracts.reactivateIfNoOverdueDebt(slug, inv.contract_id, {
+        userName: 'Sistema',
+        action: `Contrato reativado apos baixa automatica via gateway Lytex — fatura #${invoiceId}`,
+      });
+    } catch {
+      /* reativacao best-effort — baixa da fatura ja aplicada */
+    }
   }
 }

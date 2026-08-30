@@ -11,12 +11,21 @@ export class LytexWebhookController {
   @Post(':slug')
   @HttpCode(200)
   async receiveWebhook(@Param('slug') slug: string, @Body() payload: any, @Req() req: Request) {
+    let logId: number | null = null;
     try {
-      await this.lytexService.logRawWebhook(slug, payload, req.headers as Record<string, unknown>);
+      logId = await this.lytexService.logRawWebhook(slug, payload, req.headers as Record<string, unknown>);
     } catch (err: any) {
       this.logger.error(
         `Falha ao gravar webhook Lytex cru slug=${slug}: ${err?.message || err}`,
       );
+    }
+    try {
+      const done = await this.lytexService.processWebhook(slug, payload);
+      if (done && logId) {
+        await this.lytexService.markWebhookProcessed(slug, logId);
+      }
+    } catch (err: any) {
+      this.logger.error(`Falha ao processar webhook Lytex slug=${slug}: ${err?.message || err}`);
     }
     return { ok: true };
   }
