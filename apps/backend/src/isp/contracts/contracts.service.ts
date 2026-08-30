@@ -4,6 +4,7 @@ import { DataSource } from 'typeorm';
 import * as crypto from 'crypto';
 import { CreateContractDto } from './dto/create-contract.dto';
 import { UpdateContractDto } from './dto/update-contract.dto';
+import { ContractStatus } from './contract.entity';
 import {
   formatResolvedAddress,
   formatResolvedAddressFicha,
@@ -1945,6 +1946,18 @@ export class ContractsService {
         mikrotikWarning,
         ...updated,
       };
+    }
+
+    const allowedStatuses: ContractStatus[] = ['inactive', 'active', 'suspended', 'cancelled'];
+    if (!allowedStatuses.includes(status as ContractStatus)) {
+      throw new BadRequestException(
+        `Status inválido: "${status}". Valores permitidos: inactive, active, suspended, cancelled.`,
+      );
+    }
+    if (status !== 'cancelled' && status !== contract.status) {
+      throw new BadRequestException(
+        `Transição de status inválida: de "${contract.status}" para "${status}" não é permitida. Use as ações específicas (suspender, reativar, cancelar) quando aplicável.`,
+      );
     }
 
     const schema = `provix_isp_${providerSlug}`;
