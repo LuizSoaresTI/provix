@@ -11,6 +11,7 @@ import {
   InternalServerErrorException,
 } from '@nestjs/common';
 import { ClientsService } from '../../isp/clients/clients.service';
+import { ThrottlerGuard } from '@nestjs/throttler';
 import { ApiKeyGuard } from '../api-keys/api-key.guard';
 import { ApiProviderSlug } from '../api-keys/api-provider-slug.decorator';
 import { ApiKeyContext } from '../common/api-key-context.decorator';
@@ -21,7 +22,7 @@ import { PublicUpdateClientDto } from './dto/public-update-client.dto';
 import { toCreateClientDto, toUpdateClientDto } from './public-clients.mapper';
 
 @Controller('v1/clients')
-@UseGuards(ApiKeyGuard)
+@UseGuards(ThrottlerGuard, ApiKeyGuard)
 export class PublicClientsController {
   constructor(private readonly clientsService: ClientsService) {}
 

@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { ThrottlerModule } from '@nestjs/throttler';
 import { ApiKeysModule } from './api-keys/api-keys.module';
 import { ClientsModule } from '../isp/clients/clients.module';
 import { ContractsModule } from '../isp/contracts/contracts.module';
@@ -12,6 +13,10 @@ import { PublicOccurrencesController } from './occurrences/public-occurrences.co
 
 @Module({
   imports: [
+    ThrottlerModule.forRoot({
+      throttlers: [{ name: 'public-api', ttl: 60000, limit: 60 }],
+      errorMessage: 'Limite de requisicoes excedido. Tente novamente em instantes.',
+    }),
     ApiKeysModule,
     ClientsModule,
     ContractsModule,

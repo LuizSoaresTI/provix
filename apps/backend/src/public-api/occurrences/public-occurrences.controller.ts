@@ -14,6 +14,7 @@ import {
   HttpStatus,
 } from '@nestjs/common';
 import { OccurrencesService } from '../../isp/occurrences/occurrences.service';
+import { ThrottlerGuard } from '@nestjs/throttler';
 import { ApiKeyGuard } from '../api-keys/api-key.guard';
 import { ApiProviderSlug } from '../api-keys/api-provider-slug.decorator';
 import { isTableNotFoundError } from '../common/mysql-errors.util';
@@ -25,7 +26,7 @@ import { PublicCreateOccurrenceDto } from './dto/public-create-occurrence.dto';
 import { CreateOccurrenceDto } from '../../isp/occurrences/dto/create-occurrence.dto';
 
 @Controller('v1/occurrences')
-@UseGuards(ApiKeyGuard)
+@UseGuards(ThrottlerGuard, ApiKeyGuard)
 export class PublicOccurrencesController {
   constructor(private readonly occurrencesService: OccurrencesService) {}
 

@@ -15,6 +15,7 @@ import {
 import { InvoicesService } from '../../isp/invoices/invoices.service';
 import { InternalBillingService } from '../../isp/gateways/internal/internal-billing.service';
 import { ClientsService } from '../../isp/clients/clients.service';
+import { ThrottlerGuard } from '@nestjs/throttler';
 import { ApiKeyGuard } from '../api-keys/api-key.guard';
 import { ApiProviderSlug } from '../api-keys/api-provider-slug.decorator';
 import {
@@ -25,7 +26,7 @@ import { PublicPayInvoiceDto } from './dto/public-pay-invoice.dto';
 import { PayInvoiceDto } from '../../isp/invoices/dto/pay-invoice.dto';
 
 @Controller('v1')
-@UseGuards(ApiKeyGuard)
+@UseGuards(ThrottlerGuard, ApiKeyGuard)
 export class PublicInvoicesController {
   constructor(
     private readonly invoicesService: InvoicesService,

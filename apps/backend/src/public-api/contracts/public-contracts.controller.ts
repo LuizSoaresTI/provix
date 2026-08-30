@@ -9,6 +9,7 @@ import {
 } from '@nestjs/common';
 import { ContractsService } from '../../isp/contracts/contracts.service';
 import { ClientsService } from '../../isp/clients/clients.service';
+import { ThrottlerGuard } from '@nestjs/throttler';
 import { ApiKeyGuard } from '../api-keys/api-key.guard';
 import { ApiProviderSlug } from '../api-keys/api-provider-slug.decorator';
 import { ApiKeyContext } from '../common/api-key-context.decorator';
@@ -19,7 +20,7 @@ import {
 } from '../common/public-api.mapper';
 
 @Controller('v1')
-@UseGuards(ApiKeyGuard)
+@UseGuards(ThrottlerGuard, ApiKeyGuard)
 export class PublicContractsController {
   constructor(
     private readonly contractsService: ContractsService,

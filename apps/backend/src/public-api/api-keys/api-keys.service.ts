@@ -128,19 +128,25 @@ export class ApiKeysService {
 
   async validateToken(token: string): Promise<ApiKeyContext | null> {
     try {
+      if (!token || typeof token !== 'string') return null;
+
+      const incomingHash = crypto.createHash('sha256').update(token).digest('hex');
       const [row] = await this.dataSource.query(
         `
-        SELECT provider_slug, provider_id, id, name
+        SELECT provider_slug, provider_id, id, name, token_hash
         FROM \`provix_core\`.\`isp_api_keys\`
-        WHERE token_hash = SHA2(?, 256)
+        WHERE token_hash = ?
           AND is_active = 1
           AND revoked_at IS NULL
         LIMIT 1
       `,
-        [token],
+        [incomingHash],
       );
 
       if (!row) return null;
+      if (!this.tokenHashEquals(incomingHash, String(row.token_hash || ''))) {
+        return null;
+      }
 
       await this.dataSource.query(
         `
@@ -157,8 +163,29 @@ export class ApiKeysService {
         keyId: row.id,
         keyName: row.name,
       };
-    } catch {
+    } catch (error) {
+      if (error instanceof InternalServerErrorException) throw error;
       throw new InternalServerErrorException('Erro ao validar token de API');
     }
+  }
+
+  /**
+   * Defesa em profundidade: o lookup ja e indexado no MySQL (hash SHA-256).
+   * A comparacao em JS usa tempo constante; tamanho diferente = nao bate
+   * (SHA-256 hex tem sempre 64 chars / 32 bytes).
+   */
+  private tokenHashEquals(computedHex: string, storedHex: string): boolean {
+    let computed: Buffer;
+    let stored: Buffer;
+    try {
+      computed = Buffer.from(computedHex, 'hex');
+      stored = Buffer.from(storedHex, 'hex');
+    } catch {
+      return false;
+    }
+    if (computed.length !== stored.length || computed.length === 0) {
+      return false;
+    }
+    return crypto.timingSafeEqual(computed, stored);
   }
 }
