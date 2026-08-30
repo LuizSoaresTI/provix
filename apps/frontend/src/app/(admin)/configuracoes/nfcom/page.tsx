@@ -339,8 +339,8 @@ export default function NfcomConfigPage() {
                   }`}
                 >
                   {statusSvrs.online
-                    ? `Online${statusSvrs.cstat ? ` — cStat ${statusSvrs.cstat}` : ''}`
-                    : `Offline${statusSvrs.erro ? ` — ${statusSvrs.erro}` : statusSvrs.xmotivo ? ` — ${statusSvrs.xmotivo}` : ''}`}
+                    ? `Online${statusSvrs.cstat ? ` — cStat ${statusSvrs.cstat}` : ''}${statusSvrs.xmotivo ? ` — ${statusSvrs.xmotivo}` : ''}`
+                    : `Offline${statusSvrs.erro ? ` — ${statusSvrs.erro}` : statusSvrs.xmotivo ? ` — ${statusSvrs.xmotivo}` : ''}${statusSvrs.cstat ? ` (cStat ${statusSvrs.cstat})` : ''}`}
                 </span>
               )}
             </div>
@@ -443,7 +443,7 @@ export default function NfcomConfigPage() {
 
         <section>
           <h2 className="text-sm font-semibold text-[#DC2626] mb-3">Certificado Digital A1</h2>
-          <form onSubmit={handleEnviarCertificado} className="space-y-4">
+          <form autoComplete="off" onSubmit={handleEnviarCertificado} className="space-y-4">
             <p className="text-sm text-gray-500">
               O certificado A1 (.pfx) e o mesmo utilizado para assinar documentos fiscais. Deve ser o certificado e-CNPJ da empresa.
             </p>
@@ -456,15 +456,32 @@ export default function NfcomConfigPage() {
               <label className="block text-sm font-medium mb-1">Arquivo do certificado</label>
               <input
                 type="file"
+                name="nfcom-cert-file"
+                autoComplete="off"
                 accept=".pfx,.p12"
                 onChange={(e) => setCertFile(e.target.files?.[0] || null)}
                 className="text-sm"
               />
             </div>
             <div>
-              <label className="block text-sm font-medium mb-1">Senha do certificado</label>
+              <label className="block text-sm font-medium mb-1" htmlFor="nfcom-cert-password">
+                Senha do certificado
+              </label>
               <input
+                type="text"
+                name="nfcom-cert-username"
+                autoComplete="username"
+                tabIndex={-1}
+                aria-hidden="true"
+                value=""
+                readOnly
+                className="sr-only"
+              />
+              <input
+                id="nfcom-cert-password"
                 type="password"
+                autoComplete="new-password"
+                name="nfcom-cert-password"
                 value={certSenha}
                 onChange={(e) => setCertSenha(e.target.value)}
                 className={inp}

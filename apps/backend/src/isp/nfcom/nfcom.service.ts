@@ -831,13 +831,43 @@ export class NfcomService {
     return `data:image/${mime};base64,${b64}`;
   }
 
-  async statusServico(ambiente: string) {
+  async statusServico(slug: string, ambiente: string) {
+    const certPath = path.join(getCertsDir(slug), 'nfcom.pfx');
+    if (!fs.existsSync(certPath)) {
+      return {
+        online: false,
+        erro: 'Certificado A1 NFCom nao encontrado. Faca o upload em Configuracoes > NFCom.',
+      };
+    }
+    const settings = await this.dataSource.query(
+      `SELECT nfcom_cert_senha FROM \`${this.schema(slug)}\`.provider_settings LIMIT 1`,
+    );
+    const certSenha = this.decryptSenha(settings[0]?.nfcom_cert_senha);
+    if (!certSenha) {
+      return {
+        online: false,
+        erro: 'Senha do certificado A1 nao configurada. Informe a senha ao enviar o .pfx.',
+      };
+    }
     try {
       const response = await firstValueFrom(
-        this.httpService.get(`${NFCOM_SERVICE_URL}/nfcom/status?ambiente=${ambiente}`, { timeout: 10000 }),
+        this.httpService.post(
+          `${NFCOM_SERVICE_URL}/nfcom/status`,
+          { ambiente, cert_path: certPath, cert_senha: certSenha },
+          { timeout: 15000 },
+        ),
       );
       return response.data;
     } catch (err: any) {
+      const data = err.response?.data;
+      if (data && typeof data === 'object') {
+        return {
+          online: false,
+          cstat: data.cstat,
+          xmotivo: data.xmotivo,
+          erro: data.erro || data.xmotivo || err.message,
+        };
+      }
       return { online: false, erro: err.message };
     }
   }

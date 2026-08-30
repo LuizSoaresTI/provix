@@ -132,6 +132,12 @@ def montar_envelope_soap12(wsdl_cfg, conteudo_dados_msg):
 
 def extrair_xml_resposta(response_text):
     """Extrai XML da resposta SOAP; trata falhas e nfcomResultMsg compactado."""
+    stripped = (response_text or '').lstrip()
+    if stripped.lower().startswith('<!doctype html') or stripped.lower().startswith('<html'):
+        return None, {
+            'cstat': None,
+            'xmotivo': 'SVRS recusou a conexao (resposta HTML). Verifique o certificado A1.',
+        }
     root = etree.fromstring(response_text.encode('utf-8'))
     fault = root.find('.//{*}Fault')
     if fault is not None:
@@ -171,26 +177,61 @@ def extrair_xml_resposta(response_text):
     return response_text.encode('utf-8'), None
 
 
+def svrs_ssl_verify():
+    """SVRS usa cadeia ICP-Brasil (SERPRO), ausente no certifi/Mozilla padrao do Python."""
+    candidates = [
+        os.environ.get('SSL_CERT_FILE'),
+        os.environ.get('REQUESTS_CA_BUNDLE'),
+        '/etc/ssl/certs/ca-certificates.crt',
+        '/etc/pki/tls/certs/ca-bundle.crt',
+    ]
+    for path in candidates:
+        if path and os.path.isfile(path):
+            return path
+    return True
+
+
+DSIG_NS = 'http://www.w3.org/2000/09/xmldsig#'
+
+
 def carregar_certificado(cert_path, cert_senha):
     """Carrega certificado A1 .pfx e retorna (cert_pem_path, key_pem_path) em arquivos temporários."""
     with open(cert_path, 'rb') as f:
         pfx_data = f.read()
     senha_bytes = cert_senha.encode('utf-8') if isinstance(cert_senha, str) else cert_senha
     private_key, certificate, additional_certs = pkcs12.load_key_and_certificates(pfx_data, senha_bytes)
-    cert_pem = certificate.public_bytes(serialization.Encoding.PEM)
+    # Folha para XMLDSig (schema NFCom aceita um unico X509Certificate).
+    cert_leaf_pem = certificate.public_bytes(serialization.Encoding.PEM)
+    # Cadeia completa so no arquivo temporario do mTLS com a SVRS.
+    cert_chain_pem = cert_leaf_pem
+    if additional_certs:
+        for extra in additional_certs:
+            if extra is not None:
+                cert_chain_pem += extra.public_bytes(serialization.Encoding.PEM)
     key_pem = private_key.private_bytes(
         serialization.Encoding.PEM,
         serialization.PrivateFormat.TraditionalOpenSSL,
         serialization.NoEncryption()
     )
-    # Salvar em arquivos temporários para uso com requests (mTLS)
     cert_tmp = tempfile.NamedTemporaryFile(delete=False, suffix='.pem')
-    cert_tmp.write(cert_pem)
+    cert_tmp.write(cert_chain_pem)
     cert_tmp.flush()
     key_tmp = tempfile.NamedTemporaryFile(delete=False, suffix='.pem')
     key_tmp.write(key_pem)
     key_tmp.flush()
-    return cert_tmp.name, key_tmp.name, cert_pem, key_pem
+    return cert_tmp.name, key_tmp.name, cert_leaf_pem, key_pem
+
+
+def normalizar_keyinfo_nfcom(xml_assinado):
+    """Garante um unico X509Certificate em X509Data — exigencia do schema NFCom/SVRS."""
+    for x509_data in xml_assinado.findall('.//{%s}X509Data' % DSIG_NS):
+        certs = x509_data.findall('{%s}X509Certificate' % DSIG_NS)
+        primeiro = certs[0] if certs else None
+        for child in list(x509_data):
+            x509_data.remove(child)
+        if primeiro is not None:
+            x509_data.append(primeiro)
+    return xml_assinado
 
 
 def texto_fiscal(valor, fallback='NAO INFORMADO', tamanho_max=60, tamanho_min=2):
@@ -601,13 +642,14 @@ def assinar_xml(xml_element, key_pem, cert_pem):
         digest_algorithm='sha1',
         c14n_algorithm='http://www.w3.org/TR/2001/REC-xml-c14n-20010315',
     )
-    return signer.sign(
+    signed = signer.sign(
         xml_element,
         key=key_pem,
         cert=cert_pem,
         reference_uri=ref_uri,
         id_attribute='Id',
     )
+    return normalizar_keyinfo_nfcom(signed)
 
 
 def obter_inf_evento(env_evento):
@@ -636,7 +678,9 @@ def assinar_evento(evento_nfcom, key_pem, cert_pem):
         reference_uri=ref_uri,
         id_attribute='Id',
     )
-    return signed if signed is not None else evento_nfcom
+    if signed is None:
+        return evento_nfcom
+    return normalizar_keyinfo_nfcom(signed)
 
 
 def montar_evento_cancelamento(chave, cnpj, tp_amb, protocolo, motivo):
@@ -681,7 +725,7 @@ def transmitir_nfcom(xml_assinado, cert_tmp, key_tmp, ambiente):
         headers=headers,
         cert=(cert_tmp, key_tmp),
         timeout=30,
-        verify=True,
+        verify=svrs_ssl_verify(),
     )
     return response
 
@@ -745,31 +789,61 @@ def parsear_retorno(response_text):
         return {'cstat': None, 'xmotivo': str(e), 'chave': None, 'protocolo': None}
 
 
-@app.route('/nfcom/status', methods=['GET'])
+@app.route('/nfcom/status', methods=['GET', 'POST'])
 def status_servico():
-    """Verifica se o webservice SVRS está respondendo."""
+    """Consulta NFComStatusServico na SVRS. Exige certificado A1 (mTLS)."""
+    cert_tmp_path = None
+    key_tmp_path = None
     try:
-        ambiente = request.args.get('ambiente', 'homologacao')
+        dados = request.get_json(silent=True) or {}
+        ambiente = dados.get('ambiente') or request.args.get('ambiente', 'homologacao')
+        cert_path = dados.get('cert_path')
+        cert_senha = dados.get('cert_senha')
+        if not cert_path or not cert_senha:
+            return jsonify({
+                'online': False,
+                'erro': 'Certificado A1 obrigatorio para consultar a SVRS. Envie o .pfx e a senha em Configuracoes > NFCom.',
+            }), 400
+
+        cert_tmp_path, key_tmp_path, _, _ = carregar_certificado(cert_path, cert_senha)
         url = SVRS_URLS.get(ambiente, SVRS_URLS['homologacao'])['status']
         tp_amb = '2' if ambiente == 'homologacao' else '1'
-        dados_xml = f'''<consStatServNFCom versao="1.00" xmlns="http://www.portalfiscal.inf.br/nfcom">
-        <tpAmb>{tp_amb}</tpAmb>
-        <xServ>STATUS</xServ>
-      </consStatServNFCom>'''
+        dados_xml = (
+            f'<consStatServNFCom versao="1.00" xmlns="http://www.portalfiscal.inf.br/nfcom">'
+            f'<tpAmb>{tp_amb}</tpAmb><xServ>STATUS</xServ></consStatServNFCom>'
+        )
         soap_body, headers = montar_envelope_soap12(WSDL['status'], dados_xml)
         resp = http_requests.post(
             url,
             data=soap_body,
             headers=headers,
-            timeout=10,
-            verify=True,
+            cert=(cert_tmp_path, key_tmp_path),
+            timeout=15,
+            verify=svrs_ssl_verify(),
         )
+        if resp.status_code != 200:
+            return jsonify({
+                'online': False,
+                'erro': f'SVRS HTTP {resp.status_code}',
+                'xmotivo': 'A SEFAZ/SVRS recusou a conexao. Confira certificado A1, senha e ambiente.',
+            })
         retorno = parsear_retorno(resp.text)
         online = retorno.get('cstat') in ('107', '108')
-        return jsonify({'online': online, 'cstat': retorno.get('cstat'), 'xmotivo': retorno.get('xmotivo')})
+        return jsonify({
+            'online': online,
+            'cstat': retorno.get('cstat'),
+            'xmotivo': retorno.get('xmotivo'),
+        })
     except Exception as e:
         logger.error(f"Erro status SVRS: {e}")
         return jsonify({'online': False, 'erro': str(e)}), 500
+    finally:
+        for f in [cert_tmp_path, key_tmp_path]:
+            if f and os.path.exists(f):
+                try:
+                    os.unlink(f)
+                except Exception:
+                    pass
 
 
 @app.route('/nfcom/preparar', methods=['POST'])
@@ -1004,7 +1078,7 @@ def cancelar():
             headers=headers,
             cert=(cert_tmp_path, key_tmp_path),
             timeout=30,
-            verify=True,
+            verify=svrs_ssl_verify(),
         )
         if not (response.text or '').strip():
             return jsonify({

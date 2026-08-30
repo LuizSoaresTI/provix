@@ -1,7 +1,8 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { Suspense, useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import { CheckCircle2, FileText, Loader2, Send, Settings } from 'lucide-react';
 import {
   aprovarLoteNfcom,
@@ -11,6 +12,7 @@ import {
   downloadNfcomXml,
   downloadNfcomXmlsLote,
   emitirNfcom,
+  getNfcomByInvoice,
   getNfcomDetail,
   getNfcomList,
   getNfcomPendentesAprovacao,
@@ -84,12 +86,16 @@ function fmtChaveParcial(chave: string | null) {
   return `${chave.slice(0, 8)}...${chave.slice(-4)}`;
 }
 
-export default function NfcomPage() {
+function NfcomPageContent() {
   const toast = useToast();
+  const searchParams = useSearchParams();
+  const invoiceParam = searchParams.get('invoice');
   const [nfcoms, setNfcoms] = useState<NfcomRow[]>([]);
   const [loading, setLoading] = useState(false);
+  const [listReady, setListReady] = useState(false);
   const [filtroCompetencia, setFiltroCompetencia] = useState(currentCompetencia);
   const [filtroStatus, setFiltroStatus] = useState('');
+  const [highlightInvoiceId, setHighlightInvoiceId] = useState<number | null>(null);
   const [emitindo, setEmitindo] = useState(false);
   const [cancelandoId, setCancelandoId] = useState<number | null>(null);
   const [reemitindoId, setReemitindoId] = useState<number | null>(null);
@@ -154,6 +160,43 @@ export default function NfcomPage() {
     }
     setLoading(false);
   }, [filtroCompetencia, filtroStatus]);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const invId = invoiceParam ? Number(invoiceParam) : 0;
+      if (invId > 0) {
+        try {
+          const { data } = await getNfcomByInvoice(invId);
+          if (cancelled) return;
+          const notas = Array.isArray(data) ? data : [];
+          const nota =
+            notas.find((n: NfcomRow) => n.status === 'autorizada') || notas[0] || null;
+          setHighlightInvoiceId(invId);
+          if (nota?.competencia) {
+            setFiltroCompetencia(nota.competencia);
+          }
+        } catch {
+          if (!cancelled) setHighlightInvoiceId(invId);
+        }
+      }
+      if (!cancelled) setListReady(true);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [invoiceParam]);
+
+  useEffect(() => {
+    if (!listReady) return;
+    fetchList();
+  }, [listReady, fetchList]);
+
+  useEffect(() => {
+    if (!highlightInvoiceId || loading) return;
+    const el = document.getElementById(`nfcom-invoice-${highlightInvoiceId}`);
+    el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, [highlightInvoiceId, loading, nfcoms]);
 
   const stats = {
     total: nfcoms.length,
@@ -590,6 +633,18 @@ export default function NfcomPage() {
             Buscar
           </button>
         </div>
+        {highlightInvoiceId ? (
+          <div className="flex items-center justify-between border-t border-gray-100 bg-green-50 px-4 py-2 text-sm text-green-800 dark:border-gray-800 dark:bg-green-950/30 dark:text-green-300">
+            <span>Destacando a NFCom da fatura {highlightInvoiceId}.</span>
+            <button
+              type="button"
+              onClick={() => setHighlightInvoiceId(null)}
+              className="text-xs underline"
+            >
+              Limpar destaque
+            </button>
+          </div>
+        ) : null}
         <table className="provix-table">
           <thead>
             <tr>
@@ -615,14 +670,23 @@ export default function NfcomPage() {
               <tr>
                 <td colSpan={9} className="p-8 text-center text-gray-500">
                   <FileText size={40} className="mx-auto mb-2 opacity-50" />
-                  Nenhuma NFCom encontrada. Clique em Buscar para carregar a competencia selecionada.
+                  Nenhuma NFCom encontrada nesta competencia.
                 </td>
               </tr>
             ) : (
               nfcoms.map((row) => (
                 <tr
                   key={row.id}
-                  className="border-b border-gray-100 last:border-0 hover:bg-gray-50 dark:border-gray-800 dark:hover:bg-[#0a0a0a]"
+                  id={
+                    highlightInvoiceId && row.invoice_id === highlightInvoiceId
+                      ? `nfcom-invoice-${row.invoice_id}`
+                      : undefined
+                  }
+                  className={
+                    highlightInvoiceId && row.invoice_id === highlightInvoiceId
+                      ? 'border-b border-green-200 bg-green-50 last:border-0 dark:border-green-900 dark:bg-green-950/30'
+                      : 'border-b border-gray-100 last:border-0 hover:bg-gray-50 dark:border-gray-800 dark:hover:bg-[#0a0a0a]'
+                  }
                 >
                   <td className="p-3 font-medium">{row.client_name || '—'}</td>
                   <td className="p-3 text-gray-500">{fmtDoc(row.cpf_cnpj)}</td>
@@ -732,5 +796,19 @@ export default function NfcomPage() {
         </div>
       )}
     </div>
+  );
+}
+
+export default function NfcomPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="flex justify-center py-24">
+          <Loader2 className="animate-spin text-gray-400" />
+        </div>
+      }
+    >
+      <NfcomPageContent />
+    </Suspense>
   );
 }

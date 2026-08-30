@@ -54,8 +54,11 @@ export class NfcomController {
   }
 
   @Get('status-servico')
-  statusServico(@Query('ambiente') ambiente: string = 'homologacao') {
-    return this.nfcomService.statusServico(ambiente);
+  statusServico(
+    @ProviderSlug() slug: string,
+    @Query('ambiente') ambiente: string = 'homologacao',
+  ) {
+    return this.nfcomService.statusServico(slug, ambiente);
   }
 
   @Get()
