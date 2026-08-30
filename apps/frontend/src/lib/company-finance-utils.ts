@@ -1,7 +1,16 @@
 export const fmtBRL = (v: number | string) =>
   new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(+v);
 
-export const fmtDate = (d: string) => new Date(d).toLocaleDateString('pt-BR');
+export const fmtDate = (d?: string | null) => {
+  if (!d) return '—';
+  const raw = String(d).trim();
+  if (/^\d{4}-\d{2}-\d{2}/.test(raw)) {
+    return new Date(`${raw.slice(0, 10)}T12:00:00`).toLocaleDateString('pt-BR');
+  }
+  const parsed = new Date(raw);
+  if (Number.isNaN(parsed.getTime())) return '—';
+  return parsed.toLocaleDateString('pt-BR');
+};
 
 export const todayISO = () => new Date().toISOString().slice(0, 10);
 

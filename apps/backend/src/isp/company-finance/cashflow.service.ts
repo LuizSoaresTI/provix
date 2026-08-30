@@ -11,6 +11,19 @@ export class CashflowService {
     return `provix_isp_${slug}`;
   }
 
+  /** Converte DATE do MySQL para YYYY-MM-DD sem cortar o toString() (que vira "Mon Aug 10" / ano 2001). */
+  private toDateOnly(value: unknown): string {
+    if (value instanceof Date && !Number.isNaN(value.getTime())) {
+      const y = value.getFullYear();
+      const m = String(value.getMonth() + 1).padStart(2, '0');
+      const d = String(value.getDate()).padStart(2, '0');
+      return `${y}-${m}-${d}`;
+    }
+    const raw = String(value ?? '').trim();
+    if (/^\d{4}-\d{2}-\d{2}/.test(raw)) return raw.slice(0, 10);
+    return raw;
+  }
+
   private nasResolutionExprs(schema: string, contractAlias = 'c') {
     const nasIdExpr = `COALESCE(
       ${contractAlias}.nas_id,
@@ -119,7 +132,7 @@ export class CashflowService {
            cl.name AS client_name,
            i.id AS invoice_id,
            i.total AS amount,
-           i.due_date,
+           DATE_FORMAT(i.due_date, '%Y-%m-%d') AS due_date,
            i.status,
            i.reference_month,
            ${nasIdExpr} AS resolved_nas_id
@@ -169,7 +182,7 @@ export class CashflowService {
 
       const group = groups.get(key)!;
       const amount = +row.amount;
-      const dueDate = String(row.due_date).slice(0, 10);
+      const dueDate = this.toDateOnly(row.due_date);
       group.total_open += amount;
       if (row.status === 'overdue' || dueDate < today) {
         group.total_overdue += amount;
@@ -179,9 +192,9 @@ export class CashflowService {
         client_name: String(row.client_name),
         invoice_id: +row.invoice_id,
         amount,
-        due_date: String(row.due_date).slice(0, 10),
+        due_date: dueDate,
         status: String(row.status),
-        reference_month: String(row.reference_month),
+        reference_month: String(row.reference_month ?? ''),
       });
     }
 
