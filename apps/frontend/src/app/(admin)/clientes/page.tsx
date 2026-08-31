@@ -5,6 +5,9 @@ import { useRouter } from 'next/navigation';
 import { Plus, Search, Pencil, Trash2, Users, AlertTriangle } from 'lucide-react';
 import { getClients, canDeleteClient, deleteClient } from '@/lib/isp-api';
 import ClientStatusBadge from '@/components/clients/ClientStatusBadge';
+import { useAuth } from '@/hooks/useAuth';
+import { hasModulePermission } from '@/lib/permissions';
+import { clientFichaPath, defaultClientFichaTab } from '@/lib/client-ficha-tabs';
 
 type ClientRow = {
   id: number;
@@ -24,6 +27,10 @@ type DeleteWarning = {
 
 export default function ClientesPage() {
   const router = useRouter();
+  const { permissions } = useAuth();
+  const canCreateClient = hasModulePermission(permissions, 'clients', 'create');
+  const canEditClient = hasModulePermission(permissions, 'clients', 'edit');
+  const canDeleteClientPerm = hasModulePermission(permissions, 'clients', 'delete');
   const [clients, setClients] = useState<ClientRow[]>([]);
   const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(0);
@@ -100,9 +107,11 @@ export default function ClientesPage() {
         <h1 className="text-2xl font-bold" style={{ color: 'var(--foreground)' }}>
           Clientes
         </h1>
+        {canCreateClient && (
         <button type="button" onClick={() => router.push('/clientes/novo')} className="btn-primary">
           <Plus size={16} /> Novo Cliente
         </button>
+        )}
       </div>
 
       <div className="provix-table-wrap">
@@ -166,7 +175,9 @@ export default function ClientesPage() {
                   <td>
                     <button
                       type="button"
-                      onClick={() => router.push(`/clientes/${c.id}`)}
+                      onClick={() =>
+                        router.push(clientFichaPath(c.id, defaultClientFichaTab(permissions)))
+                      }
                       className="font-medium hover:underline"
                       style={{ color: 'var(--foreground)' }}
                     >
@@ -181,6 +192,7 @@ export default function ClientesPage() {
                   </td>
                   <td>
                     <div className="flex items-center gap-1.5">
+                      {canEditClient && (
                       <button
                         type="button"
                         onClick={() => router.push(`/clientes/${c.id}/editar`)}
@@ -189,6 +201,8 @@ export default function ClientesPage() {
                       >
                         <Pencil size={14} />
                       </button>
+                      )}
+                      {canDeleteClientPerm && (
                       <button
                         type="button"
                         onClick={() => handleDeleteClient(c)}
@@ -197,6 +211,7 @@ export default function ClientesPage() {
                       >
                         <Trash2 size={14} />
                       </button>
+                      )}
                     </div>
                   </td>
                 </tr>

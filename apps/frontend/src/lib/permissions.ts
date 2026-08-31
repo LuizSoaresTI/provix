@@ -37,6 +37,10 @@ export function resolveUserPermissions(
   return payload?.permissions as UserPermissions | undefined;
 }
 
+export function isFlagTrue(value: unknown): boolean {
+  return value === true || value === 1 || value === '1';
+}
+
 export function hasModulePermission(
   permissions: UserPermissions | undefined,
   module: string,
@@ -44,12 +48,11 @@ export function hasModulePermission(
 ): boolean {
   if (!permissions) return false;
   const mod = permissions[module];
-  if (action === 'view' && (mod === true || mod === 1 || mod === '1')) {
+  if (action === 'view' && isFlagTrue(mod)) {
     return true;
   }
-  if (mod && typeof mod === 'object') {
-    const value = (mod as CrudModulePermissions)[action];
-    return value === true || value === 1;
+  if (mod && typeof mod === 'object' && !Array.isArray(mod)) {
+    return isFlagTrue((mod as Record<string, unknown>)[action]);
   }
   return false;
 }

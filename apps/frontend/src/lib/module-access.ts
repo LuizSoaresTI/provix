@@ -1,10 +1,10 @@
-import { canAccessModule, type UserPermissions } from '@/lib/permissions';
+import { canAccessModule, hasModulePermission, type UserPermissions } from '@/lib/permissions';
 
 export const MODULE_HOME_PATHS: { prefix: string; module: string }[] = [
   { prefix: '/dashboard', module: 'dashboard' },
   { prefix: '/clientes', module: 'clients' },
   { prefix: '/contratos', module: 'contracts' },
-  { prefix: '/suporte', module: 'service_orders' },
+  { prefix: '/suporte', module: '__super_admin_only__' },
   { prefix: '/financeiro', module: 'financial' },
   { prefix: '/faturamento', module: 'financial' },
   { prefix: '/relatorios', module: 'reports' },
@@ -28,6 +28,18 @@ export function canAccessPath(
   permissions: UserPermissions | undefined,
   pathname: string,
 ): boolean {
+  if (pathname === '/clientes/novo' || pathname.startsWith('/clientes/novo/')) {
+    return hasModulePermission(permissions, 'clients', 'create');
+  }
+  if (/^\/clientes\/[^/]+\/editar/.test(pathname)) {
+    return hasModulePermission(permissions, 'clients', 'edit');
+  }
+  if (pathname === '/clientes' || pathname.startsWith('/clientes/')) {
+    return (
+      canAccessModule(permissions, 'clients') ||
+      canAccessModule(permissions, 'service_orders')
+    );
+  }
   const module = moduleForPath(pathname);
   if (!module) return true;
   return canAccessModule(permissions, module);
@@ -37,7 +49,8 @@ export function firstAllowedPath(permissions: UserPermissions | undefined): stri
   const order: { path: string; module: string }[] = [
     { path: '/dashboard', module: 'dashboard' },
     { path: '/clientes', module: 'clients' },
-    { path: '/suporte', module: 'service_orders' },
+    { path: '/clientes', module: 'service_orders' },
+    { path: '/contratos', module: 'contracts' },
     { path: '/rede', module: 'network' },
     { path: '/estoque/leitura', module: 'stock' },
     { path: '/financeiro', module: 'financial' },

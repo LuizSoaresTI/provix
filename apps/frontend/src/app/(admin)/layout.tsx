@@ -26,7 +26,10 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   useEffect(() => {
     if (loading || !user || isSuperAdmin) return;
     if (!canAccessPath(permissions, pathname)) {
-      router.replace(firstAllowedPath(permissions));
+      const dest = firstAllowedPath(permissions);
+      if (dest !== pathname) {
+        router.replace(dest);
+      }
     }
   }, [loading, user, isSuperAdmin, permissions, pathname, router]);
 
@@ -37,6 +40,13 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   if (loading || !user) return null;
 
   if (!isSuperAdmin && !canAccessPath(permissions, pathname)) {
+    if (firstAllowedPath(permissions) === pathname) {
+      return (
+        <div className="flex min-h-screen items-center justify-center p-6 text-center text-sm text-gray-500">
+          Sem permissao para acessar este modulo. Peca ao administrador para revisar suas permissoes.
+        </div>
+      );
+    }
     return null;
   }
 

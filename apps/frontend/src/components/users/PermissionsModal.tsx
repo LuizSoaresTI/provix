@@ -4,6 +4,15 @@ import { useEffect, useState } from 'react';
 import { Loader2, X } from 'lucide-react';
 import { getUserPermissions, updatePermissions } from '@/lib/users-api';
 import UserRoleBadge from './UserRoleBadge';
+import { isFlagTrue } from '@/lib/permissions';
+
+function isBoolModuleOn(val: unknown): boolean {
+  if (isFlagTrue(val)) return true;
+  if (val && typeof val === 'object' && !Array.isArray(val)) {
+    return isFlagTrue((val as Record<string, unknown>).view);
+  }
+  return false;
+}
 
 const MODULES = [
   { key: 'dashboard', label: 'Dashboard', type: 'bool' as const },
@@ -117,7 +126,7 @@ export default function PermissionsModal({ open, user, onClose, onSaved }: Props
                           <td colSpan={4} className="py-3 text-center">
                             <input
                               type="checkbox"
-                              checked={!!val}
+                              checked={isBoolModuleOn(val)}
                               onChange={(e) => setPerms((p) => ({ ...p, [mod.key]: e.target.checked }))}
                             />
                           </td>

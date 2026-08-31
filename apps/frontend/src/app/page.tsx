@@ -3,9 +3,10 @@
 import { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/hooks/useAuth';
+import { firstAllowedPath } from '@/lib/module-access';
 
 export default function Home() {
-  const { user, loading, isSuperAdmin } = useAuth();
+  const { user, loading, isSuperAdmin, permissions } = useAuth();
   const router = useRouter();
 
   useEffect(() => {
@@ -15,9 +16,9 @@ export default function Home() {
     } else if (isSuperAdmin) {
       router.push('/dashboard');
     } else {
-      router.push('/dashboard');
+      router.push(firstAllowedPath(permissions));
     }
-  }, [user, loading, isSuperAdmin, router]);
+  }, [user, loading, isSuperAdmin, permissions, router]);
 
   return (
     <div className="flex items-center justify-center min-h-screen">

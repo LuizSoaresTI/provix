@@ -14,7 +14,7 @@ import { StatusBadge } from '@/components/ui/StatusBadge';
 import { TabBar } from '@/components/ui/TabBar';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { formatContractInstallAddress } from '@/lib/contract-install-address';
-import { CLIENT_FICHA_TABS, clientFichaPath, isClientFichaTabId } from '@/lib/client-ficha-tabs';
+import { clientFichaPath, resolveClientFichaTab, visibleClientFichaTabs } from '@/lib/client-ficha-tabs';
 import ClientDocumentsTab from '@/components/clients/ClientDocumentsTab';
 import ClientNotesTab from '@/components/clients/ClientNotesTab';
 import ClientHistoryTab from '@/components/clients/ClientHistoryTab';
@@ -48,12 +48,12 @@ export default function ClienteDetailPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { permissions } = useAuth();
-  const canViewStock = hasModulePermission(permissions, 'stock', 'view');
+  const canEditClient = hasModulePermission(permissions, 'clients', 'edit');
   const [client, setClient] = useState<any>(null);
   const [contracts, setContracts] = useState<any[]>([]);
   const [contractPromises, setContractPromises] = useState<Record<string, { promised_date: string }>>({});
   const tabFromUrl = searchParams.get('tab') || 'dados';
-  const [tab, setTab] = useState(tabFromUrl);
+  const [tab, setTab] = useState(() => resolveClientFichaTab(tabFromUrl, permissions));
   const [copiedContractId, setCopiedContractId] = useState<number | string | null>(null);
   const [loadState, setLoadState] = useState<'loading' | 'ok' | 'not-found' | 'error'>('loading');
   const [unifiedEnabled, setUnifiedEnabled] = useState(false);
@@ -96,10 +96,8 @@ export default function ClienteDetailPage() {
   }, [contracts.length]);
 
   useEffect(() => {
-    const next = isClientFichaTabId(tabFromUrl) ? tabFromUrl : 'dados';
-    const allowed = next === 'equipamentos' && !canViewStock ? 'dados' : next;
-    setTab(allowed);
-  }, [tabFromUrl, canViewStock]);
+    setTab(resolveClientFichaTab(tabFromUrl, permissions));
+  }, [tabFromUrl, permissions]);
 
   if (loadState === 'loading') {
     return (
@@ -182,9 +180,7 @@ export default function ClienteDetailPage() {
     }
   };
 
-  const visibleTabs = CLIENT_FICHA_TABS.filter(
-    (t) => t.id !== 'equipamentos' || canViewStock,
-  );
+  const visibleTabs = visibleClientFichaTabs(permissions);
 
   const handleClientTabChange = (tabId: string) => {
     setTab(tabId);
@@ -199,10 +195,12 @@ export default function ClienteDetailPage() {
         subtitle={subtitle}
         badge={<StatusBadge status={client.status} />}
         actions={
+          canEditClient ? (
           <button type="button" onClick={() => router.push(`/clientes/${id}/editar`)} className="btn-neutral">
             <Pencil size={14} />
             Editar
           </button>
+          ) : undefined
         }
       />
 

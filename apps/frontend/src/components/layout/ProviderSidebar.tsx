@@ -9,7 +9,6 @@ import {
   LayoutDashboard,
   Users,
   Receipt,
-  HeadphonesIcon,
   Network,
   Settings,
   LogOut,
@@ -100,11 +99,12 @@ export default function ProviderSidebar({ onNavigate }: Props) {
   const { user, logout, permissions } = useAuth();
   const { canView: canViewStock, canCreate: canCreateStock } = useStockPermission();
   const canDashboard = canAccessModule(permissions, 'dashboard');
-  const canClients = canAccessModule(permissions, 'clients');
+  const canClients =
+    canAccessModule(permissions, 'clients') ||
+    canAccessModule(permissions, 'service_orders');
   const canFinancial = canAccessModule(permissions, 'financial');
   const canReports = canAccessModule(permissions, 'reports');
   const canNetwork = canAccessModule(permissions, 'network');
-  const canSupport = canAccessModule(permissions, 'service_orders');
   const canSettings = canAccessModule(permissions, 'settings');
   const [openSection, setOpenSection] = useState<SidebarSection | null>(() => sectionFromPath(pathname));
 
@@ -322,15 +322,6 @@ export default function ProviderSidebar({ onNavigate }: Props) {
             </div>
           )}
         </div>
-        )}
-
-        {canSupport && (
-        <Link href="/suporte" onClick={onNavigate}>
-          <div className={itemClass('/suporte')}>
-            <HeadphonesIcon size={18} className="flex-shrink-0" />
-            <span>Suporte</span>
-          </div>
-        </Link>
         )}
 
         {canNetwork && (

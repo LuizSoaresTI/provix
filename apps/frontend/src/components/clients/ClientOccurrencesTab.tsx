@@ -18,6 +18,8 @@ import {
 } from '@/lib/occurrences-api';
 import OccurrenceStatusBadge from '../contracts/OccurrenceStatusBadge';
 import { openServiceOrderPrint, DEFAULT_SERVICES_DONE } from '../contracts/ServiceOrderPrint';
+import { useAuth } from '@/hooks/useAuth';
+import { hasModulePermission } from '@/lib/permissions';
 
 type View = 'list' | 'occurrence' | 'os';
 
@@ -41,6 +43,9 @@ export default function ClientOccurrencesTab({
   clientName?: string;
   contracts: ContractOption[];
 }) {
+  const { permissions } = useAuth();
+  const canCreateOs = hasModulePermission(permissions, 'service_orders', 'create');
+  const canEditOs = hasModulePermission(permissions, 'service_orders', 'edit');
   const [view, setView] = useState<View>('list');
   const [occurrences, setOccurrences] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -360,7 +365,9 @@ export default function ClientOccurrencesTab({
           <h2 className="text-lg font-bold">OS #{selectedSo.number}</h2>
           <div className="flex gap-2">
             <button type="button" onClick={handlePrintOs} className="flex items-center gap-1 px-3 py-2 border rounded-lg text-sm"><Printer size={14} /> Imprimir PDF</button>
+            {canEditOs && (
             <button type="button" onClick={handleSaveOs} disabled={saving} className="px-4 py-2 bg-[#DC2626] text-white rounded-lg text-sm disabled:opacity-50">Salvar OS</button>
+            )}
           </div>
         </div>
         {geoSuccessNotice && (
@@ -473,7 +480,7 @@ export default function ClientOccurrencesTab({
             )}
             <div><span className="text-gray-500 block">Título</span><p className="font-medium">{selectedOcc.title}</p></div>
             <div><span className="text-gray-500 block">Relato</span><p className="whitespace-pre-wrap">{selectedOcc.description}</p></div>
-            {selectedOcc.status !== 'closed' && (
+            {selectedOcc.status !== 'closed' && canEditOs && (
               <>
                 <div><label className="text-gray-500 block mb-1">Resolução</label>
                   <textarea value={resolution} onChange={(e) => setResolution(e.target.value)} rows={3} className={inp} /></div>
@@ -487,7 +494,9 @@ export default function ClientOccurrencesTab({
           <div className="provix-card">
             <div className="flex justify-between mb-4">
               <h3 className="provix-card-title mb-0">Ordens de Serviço</h3>
+              {canCreateOs && (
               <button type="button" onClick={() => setShowNewOs(true)} className="flex items-center gap-1 text-sm text-[#DC2626]"><Plus size={14} /> Abrir OS</button>
+              )}
             </div>
             {serviceOrders.length === 0 ? (
               <p className="text-gray-500 text-center py-6">
@@ -525,6 +534,7 @@ export default function ClientOccurrencesTab({
         <h3 className="provix-card-title mb-0">
           Ocorrências{clientName ? ` — ${clientName}` : ''}
         </h3>
+        {canCreateOs && (
         <button
           type="button"
           onClick={() => {
@@ -541,6 +551,7 @@ export default function ClientOccurrencesTab({
         >
           <Plus size={14} /> Nova Ocorrência
         </button>
+        )}
       </div>
       {contracts.length === 0 && (
         <p className="text-amber-600 text-sm mt-4">Cadastre um contrato antes de registrar ocorrências.</p>

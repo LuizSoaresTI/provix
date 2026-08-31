@@ -6,6 +6,7 @@ import { Eye, EyeOff, Loader2, Mail, Lock } from 'lucide-react';
 import api from '@/lib/api';
 import { setToken, setUser } from '@/lib/auth';
 import { parseJwtPayload, type UserPermissions } from '@/lib/permissions';
+import { firstAllowedPath } from '@/lib/module-access';
 import { AuthResponse } from '@/types';
 import { NocBrandLogo } from '@/components/layout/NocBrandLogo';
 
@@ -45,7 +46,15 @@ function LoginFormContent() {
           ? { permissions: jwtPayload.permissions as UserPermissions }
           : {}),
       });
-      router.push(redirectTo.startsWith('/') ? redirectTo : '/dashboard');
+      const perms = (jwtPayload?.permissions ??
+        (data.user as { permissions?: UserPermissions }).permissions) as
+        | UserPermissions
+        | undefined;
+      let dest = redirectTo.startsWith('/') ? redirectTo : '/dashboard';
+      if (data.user.role !== 'super_admin' && !redirectIsStockScan && dest === '/dashboard') {
+        dest = firstAllowedPath(perms);
+      }
+      router.push(dest);
     } catch (err: any) {
       setError(err.response?.data?.message || 'Credenciais invalidas');
     } finally {
