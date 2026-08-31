@@ -1,0 +1,1075 @@
+{
+  "info": {
+    "_postman_id": "41eceee3-ff51-4cb4-aebe-c757daf119ca",
+    "name": "Provix API Publica",
+    "description": "Collection da API publica do Provix (`/api/v1/...`).\n\nAuth: Bearer Token na variavel `api_key` (gerada em Configuracoes > Chaves de API).\nRate limit: 60 requisicoes por minuto por IP.\n\nCampos de body/query/response foram lidos dos DTOs e allow-lists do codigo (PublicCreateClientDto, PublicUpdateClientDto, PublicPayInvoiceDto, PublicCreateOccurrenceDto, public-api.mapper.ts). Valores de exemplo sao ficticios.\n\nPreencha `client_id`, `contract_id`, `invoice_id` e `occurrence_id` com IDs do seu provedor.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{api_key}}",
+        "type": "string"
+      }
+    ]
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "https://app.provixisp.com.br/api/v1"
+    },
+    {
+      "key": "api_key",
+      "value": ""
+    },
+    {
+      "key": "client_id",
+      "value": "1"
+    },
+    {
+      "key": "contract_id",
+      "value": "1"
+    },
+    {
+      "key": "invoice_id",
+      "value": "1"
+    },
+    {
+      "key": "occurrence_id",
+      "value": "1"
+    }
+  ],
+  "item": [
+    {
+      "name": "Referencia",
+      "description": "Nao faz parte do fluxo da API publica. Como obter a chave no painel.",
+      "item": [
+        {
+          "name": "Como gerar uma API Key (painel)",
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "GET",
+            "header": [],
+            "description": "REFERENCIA — nao e um endpoint da API publica /api/v1.\n\nA geracao de chave e feita no painel do provedor:\nConfiguracoes > Chaves de API  (rota /configuracoes/api-keys).\n\nApenas admin. O token completo aparece uma unica vez apos criar. Cole o token na variavel de collection `api_key` e use Authorization: Bearer.\n\nEste request aponta para a tela do painel (sessao JWT do usuario), nao para /api/v1. Nao use a API Key aqui.",
+            "url": {
+              "raw": "https://app.provixisp.com.br/configuracoes/api-keys",
+              "protocol": "https",
+              "host": [
+                "app",
+                "provixisp",
+                "com",
+                "br"
+              ],
+              "path": [
+                "configuracoes",
+                "api-keys"
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Clientes",
+      "item": [
+        {
+          "name": "Listar clientes",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "description": "Lista paginada de clientes do provedor autenticado pela API Key.\n\nQuery params reais: search (nome, email, CPF/CNPJ ou login PPPoE), status (active|inactive|suspended|cancelled), person_type (pf|pj), page (default 1), limit (default 20, max 100).\n\nResposta: { data, total, page, limit, totalPages }. Campos de cada item: id, name, cpf_cnpj, person_type (se existir no schema), email, phone, whatsapp, status, address_city, address_state, address_zip, created_at. Sem status, omite cancelled.",
+            "url": {
+              "raw": "{{base_url}}/clients?page=1&limit=20",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "clients"
+              ],
+              "query": [
+                {
+                  "key": "search",
+                  "value": "",
+                  "description": "Nome, email, CPF/CNPJ ou login PPPoE",
+                  "disabled": true
+                },
+                {
+                  "key": "status",
+                  "value": "active",
+                  "description": "active | inactive | suspended | cancelled",
+                  "disabled": true
+                },
+                {
+                  "key": "person_type",
+                  "value": "pf",
+                  "description": "pf | pj",
+                  "disabled": true
+                },
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "limit",
+                  "value": "20"
+                }
+              ]
+            }
+          },
+          "response": [
+            {
+              "name": "Exemplo — lista paginada",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{base_url}}/clients?page=1&limit=20",
+                  "host": [
+                    "{{base_url}}"
+                  ],
+                  "path": [
+                    "clients"
+                  ],
+                  "query": [
+                    {
+                      "key": "page",
+                      "value": "1"
+                    },
+                    {
+                      "key": "limit",
+                      "value": "20"
+                    }
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"data\": [\n    {\n      \"id\": 1001,\n      \"name\": \"Cliente Exemplo API\",\n      \"cpf_cnpj\": \"00000000191\",\n      \"person_type\": \"pf\",\n      \"email\": \"cliente.exemplo@invalid.test\",\n      \"phone\": \"84900000001\",\n      \"whatsapp\": \"84900000002\",\n      \"status\": \"active\",\n      \"address_city\": \"Natal\",\n      \"address_state\": \"RN\",\n      \"address_zip\": \"59000000\",\n      \"created_at\": \"2026-08-01T12:00:00.000Z\"\n    }\n  ],\n  \"total\": 1,\n  \"page\": 1,\n  \"limit\": 20,\n  \"totalPages\": 1\n}"
+            }
+          ]
+        },
+        {
+          "name": "Buscar cliente por ID",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "description": "Detalhe do cliente. Allow-list (query, nao SELECT *): id, name, cpf_cnpj, person_type?, email, phone, whatsapp, birth_date, status, address_street, address_number, address_complement, address_neighborhood, address_city, address_state, address_zone?, address_zip, notes, created_at.\n\nOmitidos: asaas_customer_id, created_by, ie_indicador, nfcom_automatica, address_lat, address_lng, address_ibge_code, updated_at.",
+            "url": {
+              "raw": "{{base_url}}/clients/{{client_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "clients",
+                "{{client_id}}"
+              ],
+              "variable": [
+                {
+                  "key": "client_id",
+                  "value": "{{client_id}}"
+                }
+              ]
+            }
+          },
+          "response": [
+            {
+              "name": "Exemplo — detalhe do cliente",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{base_url}}/clients/{{client_id}}",
+                  "host": [
+                    "{{base_url}}"
+                  ],
+                  "path": [
+                    "clients",
+                    "{{client_id}}"
+                  ],
+                  "variable": [
+                    {
+                      "key": "client_id",
+                      "value": "{{client_id}}"
+                    }
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"id\": 1001,\n  \"name\": \"Cliente Exemplo API\",\n  \"cpf_cnpj\": \"00000000191\",\n  \"person_type\": \"pf\",\n  \"email\": \"cliente.exemplo@invalid.test\",\n  \"phone\": \"84900000001\",\n  \"whatsapp\": \"84900000002\",\n  \"birth_date\": \"1990-05-20\",\n  \"status\": \"active\",\n  \"address_street\": \"Rua Exemplo\",\n  \"address_number\": \"100\",\n  \"address_complement\": \"Apto 1\",\n  \"address_neighborhood\": \"Centro\",\n  \"address_city\": \"Natal\",\n  \"address_state\": \"RN\",\n  \"address_zone\": null,\n  \"address_zip\": \"59000000\",\n  \"notes\": \"Cadastro ficticio para testes da API publica\",\n  \"created_at\": \"2026-08-01T12:00:00.000Z\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Criar cliente",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Cliente Exemplo API\",\n  \"cpf_cnpj\": \"00000000191\",\n  \"person_type\": \"pf\",\n  \"email\": \"cliente.exemplo@invalid.test\",\n  \"phone\": \"84900000001\",\n  \"whatsapp\": \"84900000002\",\n  \"birth_date\": \"1990-05-20\",\n  \"address_street\": \"Rua Exemplo\",\n  \"address_number\": \"100\",\n  \"address_complement\": \"Apto 1\",\n  \"address_neighborhood\": \"Centro\",\n  \"address_city\": \"Natal\",\n  \"address_state\": \"RN\",\n  \"address_zip\": \"59000000\",\n  \"notes\": \"Cadastro ficticio para testes da API publica\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Cria cliente (PublicCreateClientDto). Obrigatorio: name (min 3).\nOpcionais: cpf_cnpj, person_type (pf|pj), email, phone, whatsapp, birth_date (ISO date), address_street, address_number, address_complement, address_neighborhood, address_city, address_state (max 2), address_zip, notes.\ncreated_by interno = api:{keyId}. Resposta = mesmo allow-list do GET por ID.",
+            "url": {
+              "raw": "{{base_url}}/clients",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "clients"
+              ]
+            }
+          },
+          "response": [
+            {
+              "name": "Exemplo — cliente criado",
+              "originalRequest": {
+                "method": "POST",
+                "header": [],
+                "url": {
+                  "raw": "{{base_url}}/clients",
+                  "host": [
+                    "{{base_url}}"
+                  ],
+                  "path": [
+                    "clients"
+                  ]
+                }
+              },
+              "status": "Created",
+              "code": 201,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"id\": 1001,\n  \"name\": \"Cliente Exemplo API\",\n  \"cpf_cnpj\": \"00000000191\",\n  \"person_type\": \"pf\",\n  \"email\": \"cliente.exemplo@invalid.test\",\n  \"phone\": \"84900000001\",\n  \"whatsapp\": \"84900000002\",\n  \"birth_date\": \"1990-05-20\",\n  \"status\": \"active\",\n  \"address_street\": \"Rua Exemplo\",\n  \"address_number\": \"100\",\n  \"address_complement\": \"Apto 1\",\n  \"address_neighborhood\": \"Centro\",\n  \"address_city\": \"Natal\",\n  \"address_state\": \"RN\",\n  \"address_zone\": null,\n  \"address_zip\": \"59000000\",\n  \"notes\": \"Cadastro ficticio para testes da API publica\",\n  \"created_at\": \"2026-08-01T12:00:00.000Z\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Atualizar cliente",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Cliente Exemplo API Atualizado\",\n  \"phone\": \"84900000003\",\n  \"notes\": \"Atualizacao ficticia via PATCH\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Atualizacao parcial (PublicUpdateClientDto). Todos os campos opcionais; mesmos nomes do POST. Se name for enviado, min 3. Resposta = detalhe sanitizado.",
+            "url": {
+              "raw": "{{base_url}}/clients/{{client_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "clients",
+                "{{client_id}}"
+              ],
+              "variable": [
+                {
+                  "key": "client_id",
+                  "value": "{{client_id}}"
+                }
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Contratos",
+      "item": [
+        {
+          "name": "Listar contratos do cliente",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "description": "Contratos do cliente. Allow-list (SEM notes): id, type, status, start_date, end_date, price, due_day, pppoe_username, ip_address, service_plan_id, pop_id, mikrotik_synced, created_at, is_online.\n\nis_online: boolean | null (true = sessao ativa no banco; false = sem sessao; null = falha ao consultar status). nas_type nao e exposto.",
+            "url": {
+              "raw": "{{base_url}}/clients/{{client_id}}/contracts",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "clients",
+                "{{client_id}}",
+                "contracts"
+              ],
+              "variable": [
+                {
+                  "key": "client_id",
+                  "value": "{{client_id}}"
+                }
+              ]
+            }
+          },
+          "response": [
+            {
+              "name": "Exemplo — lista com is_online",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{base_url}}/clients/{{client_id}}/contracts",
+                  "host": [
+                    "{{base_url}}"
+                  ],
+                  "path": [
+                    "clients",
+                    "{{client_id}}",
+                    "contracts"
+                  ],
+                  "variable": [
+                    {
+                      "key": "client_id",
+                      "value": "{{client_id}}"
+                    }
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "cookie": [],
+              "body": "[\n  {\n    \"id\": 2001,\n    \"type\": \"residencial\",\n    \"status\": \"active\",\n    \"start_date\": \"2026-01-15\",\n    \"end_date\": null,\n    \"price\": \"99.90\",\n    \"due_day\": 10,\n    \"pppoe_username\": \"exemplo.pppoe\",\n    \"ip_address\": null,\n    \"service_plan_id\": 1,\n    \"pop_id\": 1,\n    \"mikrotik_synced\": 1,\n    \"created_at\": \"2026-01-15T12:00:00.000Z\",\n    \"is_online\": false\n  }\n]"
+            }
+          ]
+        },
+        {
+          "name": "Buscar contrato por ID",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "description": "Detalhe do contrato. Mesma allow-list da listagem + notes. Inclui is_online (boolean | null), confirmado em producao/bflink. Nao expoe pppoe_password, portal_password_hash, mikrotik_sync_error, nas_type.",
+            "url": {
+              "raw": "{{base_url}}/contracts/{{contract_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "contracts",
+                "{{contract_id}}"
+              ],
+              "variable": [
+                {
+                  "key": "contract_id",
+                  "value": "{{contract_id}}"
+                }
+              ]
+            }
+          },
+          "response": [
+            {
+              "name": "Exemplo — estrutura real com is_online",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{base_url}}/contracts/{{contract_id}}",
+                  "host": [
+                    "{{base_url}}"
+                  ],
+                  "path": [
+                    "contracts",
+                    "{{contract_id}}"
+                  ],
+                  "variable": [
+                    {
+                      "key": "contract_id",
+                      "value": "{{contract_id}}"
+                    }
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"id\": 2001,\n  \"type\": \"residencial\",\n  \"status\": \"active\",\n  \"start_date\": \"2026-01-15\",\n  \"end_date\": null,\n  \"price\": \"99.90\",\n  \"due_day\": 10,\n  \"pppoe_username\": \"exemplo.pppoe\",\n  \"ip_address\": null,\n  \"service_plan_id\": 1,\n  \"pop_id\": 1,\n  \"mikrotik_synced\": 1,\n  \"created_at\": \"2026-01-15T12:00:00.000Z\",\n  \"is_online\": false,\n  \"notes\": null\n}"
+            }
+          ]
+        },
+        {
+          "name": "Suspender contrato",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "description": "Suspende contrato ativo. Sem body. Resposta: { message, status, mikrotikWarning? }. status retornado: suspended. Log interno userName: API Key: {nome}.",
+            "url": {
+              "raw": "{{base_url}}/contracts/{{contract_id}}/suspend",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "contracts",
+                "{{contract_id}}",
+                "suspend"
+              ],
+              "variable": [
+                {
+                  "key": "contract_id",
+                  "value": "{{contract_id}}"
+                }
+              ]
+            }
+          },
+          "response": [
+            {
+              "name": "Exemplo — suspenso",
+              "originalRequest": {
+                "method": "POST",
+                "header": [],
+                "url": {
+                  "raw": "{{base_url}}/contracts/{{contract_id}}/suspend",
+                  "host": [
+                    "{{base_url}}"
+                  ],
+                  "path": [
+                    "contracts",
+                    "{{contract_id}}",
+                    "suspend"
+                  ],
+                  "variable": [
+                    {
+                      "key": "contract_id",
+                      "value": "{{contract_id}}"
+                    }
+                  ]
+                }
+              },
+              "status": "Created",
+              "code": 201,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"message\": \"Contrato suspenso com sucesso\",\n  \"status\": \"suspended\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Reativar contrato",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "description": "Reativa contrato suspenso. Sem body. Resposta: { message, status, mikrotikWarning? }. status retornado: active.",
+            "url": {
+              "raw": "{{base_url}}/contracts/{{contract_id}}/reactivate",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "contracts",
+                "{{contract_id}}",
+                "reactivate"
+              ],
+              "variable": [
+                {
+                  "key": "contract_id",
+                  "value": "{{contract_id}}"
+                }
+              ]
+            }
+          },
+          "response": [
+            {
+              "name": "Exemplo — reativado",
+              "originalRequest": {
+                "method": "POST",
+                "header": [],
+                "url": {
+                  "raw": "{{base_url}}/contracts/{{contract_id}}/reactivate",
+                  "host": [
+                    "{{base_url}}"
+                  ],
+                  "path": [
+                    "contracts",
+                    "{{contract_id}}",
+                    "reactivate"
+                  ],
+                  "variable": [
+                    {
+                      "key": "contract_id",
+                      "value": "{{contract_id}}"
+                    }
+                  ]
+                }
+              },
+              "status": "Created",
+              "code": 201,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"message\": \"Contrato reativado com sucesso\",\n  \"status\": \"active\"\n}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Faturas",
+      "item": [
+        {
+          "name": "Listar faturas do cliente",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "description": "Faturas do cliente (array, nao envelope de paginacao). Query: status (pending|paid|overdue|cancelled), page (default 1), limit (default 20, max 100).\nAllow-list: id, contract_id, client_id, reference_month, amount, discount, fine, interest, total, status, due_date, paid_at, payment_method, gateway, created_at. pix_qrcode e campos internos (barcode/pdf/gateway_charge_id) nao entram na lista.",
+            "url": {
+              "raw": "{{base_url}}/clients/{{client_id}}/invoices?page=1&limit=20",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "clients",
+                "{{client_id}}",
+                "invoices"
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "pending",
+                  "description": "pending | paid | overdue | cancelled",
+                  "disabled": true
+                },
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "limit",
+                  "value": "20"
+                }
+              ],
+              "variable": [
+                {
+                  "key": "client_id",
+                  "value": "{{client_id}}"
+                }
+              ]
+            }
+          },
+          "response": [
+            {
+              "name": "Exemplo — lista de faturas",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{base_url}}/clients/{{client_id}}/invoices?page=1&limit=20",
+                  "host": [
+                    "{{base_url}}"
+                  ],
+                  "path": [
+                    "clients",
+                    "{{client_id}}",
+                    "invoices"
+                  ],
+                  "query": [
+                    {
+                      "key": "page",
+                      "value": "1"
+                    },
+                    {
+                      "key": "limit",
+                      "value": "20"
+                    }
+                  ],
+                  "variable": [
+                    {
+                      "key": "client_id",
+                      "value": "{{client_id}}"
+                    }
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "cookie": [],
+              "body": "[\n  {\n    \"id\": 3001,\n    \"contract_id\": 2001,\n    \"client_id\": 1001,\n    \"reference_month\": \"2026-08\",\n    \"amount\": \"99.90\",\n    \"discount\": \"0.00\",\n    \"fine\": \"0.00\",\n    \"interest\": \"0.00\",\n    \"total\": \"99.90\",\n    \"status\": \"pending\",\n    \"due_date\": \"2026-08-10\",\n    \"paid_at\": null,\n    \"payment_method\": null,\n    \"gateway\": \"internal\",\n    \"created_at\": \"2026-08-01T12:00:00.000Z\"\n  }\n]"
+            }
+          ]
+        },
+        {
+          "name": "Buscar fatura por ID",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "description": "Detalhe da fatura = campos da lista + pix_qrcode. Omitidos: pix_qrcode_image, gateway_charge_id, boleto_barcode, boleto_link, boleto_pdf e demais internos.",
+            "url": {
+              "raw": "{{base_url}}/invoices/{{invoice_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "invoices",
+                "{{invoice_id}}"
+              ],
+              "variable": [
+                {
+                  "key": "invoice_id",
+                  "value": "{{invoice_id}}"
+                }
+              ]
+            }
+          },
+          "response": [
+            {
+              "name": "Exemplo — detalhe com pix_qrcode",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{base_url}}/invoices/{{invoice_id}}",
+                  "host": [
+                    "{{base_url}}"
+                  ],
+                  "path": [
+                    "invoices",
+                    "{{invoice_id}}"
+                  ],
+                  "variable": [
+                    {
+                      "key": "invoice_id",
+                      "value": "{{invoice_id}}"
+                    }
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"id\": 3001,\n  \"contract_id\": 2001,\n  \"client_id\": 1001,\n  \"reference_month\": \"2026-08\",\n  \"amount\": \"99.90\",\n  \"discount\": \"0.00\",\n  \"fine\": \"0.00\",\n  \"interest\": \"0.00\",\n  \"total\": \"99.90\",\n  \"status\": \"pending\",\n  \"due_date\": \"2026-08-10\",\n  \"paid_at\": null,\n  \"payment_method\": null,\n  \"gateway\": \"internal\",\n  \"created_at\": \"2026-08-01T12:00:00.000Z\",\n  \"pix_qrcode\": \"00020126580014br.gov.bcb.pix0136exemplo-chave-pix-ficticia520400005303986540599.905802BR5913PROVEDOR EX6005NATAL62070503***6304ABCD\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Baixar fatura (pagamento manual)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"paid_at\": \"2026-08-30\",\n  \"payment_method\": \"pix\",\n  \"notes\": \"Baixa manual ficticia via API publica\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Baixa manual (PublicPayInvoiceDto). Obrigatorio: paid_at (date ISO), payment_method (string). Opcional: notes. Resposta = detalhe sanitizado da fatura (status paid).",
+            "url": {
+              "raw": "{{base_url}}/invoices/{{invoice_id}}/pay",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "invoices",
+                "{{invoice_id}}",
+                "pay"
+              ],
+              "variable": [
+                {
+                  "key": "invoice_id",
+                  "value": "{{invoice_id}}"
+                }
+              ]
+            }
+          },
+          "response": [
+            {
+              "name": "Exemplo — fatura paga",
+              "originalRequest": {
+                "method": "POST",
+                "header": [],
+                "url": {
+                  "raw": "{{base_url}}/invoices/{{invoice_id}}/pay",
+                  "host": [
+                    "{{base_url}}"
+                  ],
+                  "path": [
+                    "invoices",
+                    "{{invoice_id}}",
+                    "pay"
+                  ],
+                  "variable": [
+                    {
+                      "key": "invoice_id",
+                      "value": "{{invoice_id}}"
+                    }
+                  ]
+                }
+              },
+              "status": "Created",
+              "code": 201,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"id\": 3001,\n  \"contract_id\": 2001,\n  \"client_id\": 1001,\n  \"reference_month\": \"2026-08\",\n  \"amount\": \"99.90\",\n  \"discount\": \"0.00\",\n  \"fine\": \"0.00\",\n  \"interest\": \"0.00\",\n  \"total\": \"99.90\",\n  \"status\": \"paid\",\n  \"due_date\": \"2026-08-10\",\n  \"paid_at\": \"2026-08-30T00:00:00.000Z\",\n  \"payment_method\": \"pix\",\n  \"gateway\": \"internal\",\n  \"created_at\": \"2026-08-01T12:00:00.000Z\",\n  \"pix_qrcode\": \"00020126580014br.gov.bcb.pix0136exemplo-chave-pix-ficticia520400005303986540599.905802BR5913PROVEDOR EX6005NATAL62070503***6304ABCD\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Obter PIX da fatura",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "description": "Gera ou recupera PIX estatico do Gateway Interno. Resposta: { qrcode, qrcode_image, tx_id, merchant_name, valor, manual_settlement }. Se o gateway interno nao estiver configurado: HTTP 424 Failed Dependency.",
+            "url": {
+              "raw": "{{base_url}}/invoices/{{invoice_id}}/pix",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "invoices",
+                "{{invoice_id}}",
+                "pix"
+              ],
+              "variable": [
+                {
+                  "key": "invoice_id",
+                  "value": "{{invoice_id}}"
+                }
+              ]
+            }
+          },
+          "response": [
+            {
+              "name": "Exemplo — PIX estatico",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{base_url}}/invoices/{{invoice_id}}/pix",
+                  "host": [
+                    "{{base_url}}"
+                  ],
+                  "path": [
+                    "invoices",
+                    "{{invoice_id}}",
+                    "pix"
+                  ],
+                  "variable": [
+                    {
+                      "key": "invoice_id",
+                      "value": "{{invoice_id}}"
+                    }
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"qrcode\": \"00020126580014br.gov.bcb.pix0136exemplo-chave-pix-ficticia520400005303986540599.905802BR5913PROVEDOR EX6005NATAL62070503***6304ABCD\",\n  \"qrcode_image\": \"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==\",\n  \"tx_id\": null,\n  \"merchant_name\": \"PROVEDOR EXEMPLO\",\n  \"valor\": \"99.90\",\n  \"manual_settlement\": true\n}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Ocorrencias",
+      "item": [
+        {
+          "name": "Listar ocorrencias",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "description": "Lista ocorrencias (array). Query: contract_id, client_id, status (open|in_progress|closed), page (default 1), limit (default 20, max 100).\nAllow-list: id, number, contract_id, type, title, description, status, opened_by, opened_at, closed_at, resolution.",
+            "url": {
+              "raw": "{{base_url}}/occurrences?page=1&limit=20",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "occurrences"
+              ],
+              "query": [
+                {
+                  "key": "contract_id",
+                  "value": "{{contract_id}}",
+                  "disabled": true
+                },
+                {
+                  "key": "client_id",
+                  "value": "{{client_id}}",
+                  "disabled": true
+                },
+                {
+                  "key": "status",
+                  "value": "open",
+                  "description": "open | in_progress | closed",
+                  "disabled": true
+                },
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "limit",
+                  "value": "20"
+                }
+              ]
+            }
+          },
+          "response": [
+            {
+              "name": "Exemplo — lista de ocorrencias",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{base_url}}/occurrences?page=1&limit=20",
+                  "host": [
+                    "{{base_url}}"
+                  ],
+                  "path": [
+                    "occurrences"
+                  ],
+                  "query": [
+                    {
+                      "key": "page",
+                      "value": "1"
+                    },
+                    {
+                      "key": "limit",
+                      "value": "20"
+                    }
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "cookie": [],
+              "body": "[\n  {\n    \"id\": 4001,\n    \"number\": \"2026-00001\",\n    \"contract_id\": 2001,\n    \"type\": \"remote\",\n    \"title\": \"Chamado de exemplo via API\",\n    \"description\": \"Descricao ficticia para teste de abertura de ocorrencia.\",\n    \"status\": \"open\",\n    \"opened_by\": \"api\",\n    \"opened_at\": \"2026-08-30T12:00:00.000Z\",\n    \"closed_at\": null,\n    \"resolution\": null\n  }\n]"
+            }
+          ]
+        },
+        {
+          "name": "Buscar ocorrencia por ID",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "description": "Detalhe da ocorrencia. Mesma allow-list da listagem.",
+            "url": {
+              "raw": "{{base_url}}/occurrences/{{occurrence_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "occurrences",
+                "{{occurrence_id}}"
+              ],
+              "variable": [
+                {
+                  "key": "occurrence_id",
+                  "value": "{{occurrence_id}}"
+                }
+              ]
+            }
+          },
+          "response": [
+            {
+              "name": "Exemplo — detalhe da ocorrencia",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{base_url}}/occurrences/{{occurrence_id}}",
+                  "host": [
+                    "{{base_url}}"
+                  ],
+                  "path": [
+                    "occurrences",
+                    "{{occurrence_id}}"
+                  ],
+                  "variable": [
+                    {
+                      "key": "occurrence_id",
+                      "value": "{{occurrence_id}}"
+                    }
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"id\": 4001,\n  \"number\": \"2026-00001\",\n  \"contract_id\": 2001,\n  \"type\": \"remote\",\n  \"title\": \"Chamado de exemplo via API\",\n  \"description\": \"Descricao ficticia para teste de abertura de ocorrencia.\",\n  \"status\": \"open\",\n  \"opened_by\": \"api\",\n  \"opened_at\": \"2026-08-30T12:00:00.000Z\",\n  \"closed_at\": null,\n  \"resolution\": null\n}"
+            }
+          ]
+        },
+        {
+          "name": "Abrir ocorrencia",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"contract_id\": \"{{contract_id}}\",\n  \"title\": \"Chamado de exemplo via API\",\n  \"description\": \"Descricao ficticia para teste de abertura de ocorrencia.\",\n  \"type\": \"remote\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Abre chamado (PublicCreateOccurrenceDto). HTTP 201. Obrigatorio: contract_id (string), title (3-255), description (min 3). Opcional: type (remote|presential), default remote. Resposta: { id, number, message }.",
+            "url": {
+              "raw": "{{base_url}}/occurrences",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "occurrences"
+              ]
+            }
+          },
+          "response": [
+            {
+              "name": "Exemplo — ocorrencia criada",
+              "originalRequest": {
+                "method": "POST",
+                "header": [],
+                "url": {
+                  "raw": "{{base_url}}/occurrences",
+                  "host": [
+                    "{{base_url}}"
+                  ],
+                  "path": [
+                    "occurrences"
+                  ]
+                }
+              },
+              "status": "Created",
+              "code": 201,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"id\": 4001,\n  \"number\": \"2026-00001\",\n  \"message\": \"Ocorrencia cadastrada com sucesso\"\n}"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
