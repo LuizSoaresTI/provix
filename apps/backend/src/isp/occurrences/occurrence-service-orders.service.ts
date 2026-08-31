@@ -281,10 +281,10 @@ export class OccurrenceServiceOrdersService {
     const [row] = await this.dataSource.query(
       `
       SELECT
-        SUM(oso.status = 'open') AS open_count,
-        SUM(oso.status = 'in_progress') AS in_progress_count,
-        SUM(oso.status = 'closed') AS closed_count
-      FROM \`${s}\`.\`occurrence_service_orders\` oso
+        SUM(o.status = 'open') AS open_count,
+        SUM(o.status = 'in_progress') AS in_progress_count,
+        SUM(o.status = 'closed') AS closed_count
+      FROM \`${s}\`.\`occurrences\` o
       `,
     );
     return {
@@ -304,10 +304,10 @@ export class OccurrenceServiceOrdersService {
       SELECT
         cl.id AS client_id,
         cl.name AS client_name
-      FROM \`${s}\`.\`occurrence_service_orders\` oso
-      JOIN \`${s}\`.\`contracts\` ct ON ct.id = oso.contract_id
+      FROM \`${s}\`.\`occurrences\` o
+      JOIN \`${s}\`.\`contracts\` ct ON ct.id = o.contract_id
       JOIN \`${s}\`.\`clients\` cl ON cl.id = ct.client_id
-      WHERE oso.status = ?
+      WHERE o.status = ?
       GROUP BY cl.id, cl.name
       ORDER BY cl.name ASC
       `,

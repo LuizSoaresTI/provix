@@ -217,6 +217,20 @@ export class OccurrencesService {
       params,
     );
 
+    if (dto.status === 'closed') {
+      await this.dataSource.query(
+        `
+        UPDATE \`${s}\`.\`occurrence_service_orders\`
+        SET status = 'closed',
+            closed_at = COALESCE(closed_at, NOW()),
+            updated_at = NOW()
+        WHERE occurrence_id = ?
+          AND status <> 'closed'
+        `,
+        [id],
+      );
+    }
+
     return { message: 'Ocorrência atualizada' };
   }
 
