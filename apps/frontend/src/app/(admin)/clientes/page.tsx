@@ -27,7 +27,8 @@ type DeleteWarning = {
 
 export default function ClientesPage() {
   const router = useRouter();
-  const { permissions } = useAuth();
+  const { permissions, loading: authLoading } = useAuth();
+  const canViewClients = hasModulePermission(permissions, 'clients', 'view');
   const canCreateClient = hasModulePermission(permissions, 'clients', 'create');
   const canEditClient = hasModulePermission(permissions, 'clients', 'edit');
   const canDeleteClientPerm = hasModulePermission(permissions, 'clients', 'delete');
@@ -43,6 +44,7 @@ export default function ClientesPage() {
   const [deleting, setDeleting] = useState(false);
 
   const fetchClients = useCallback(async () => {
+    if (!canViewClients) return;
     setLoading(true);
     try {
       const params: Record<string, string | number> = { page, limit: 15 };
@@ -56,11 +58,18 @@ export default function ClientesPage() {
       setClients([]);
     }
     setLoading(false);
-  }, [page, search, statusFilter]);
+  }, [page, search, statusFilter, canViewClients]);
 
   useEffect(() => {
+    if (!authLoading && !canViewClients) {
+      router.replace('/os');
+    }
+  }, [authLoading, canViewClients, router]);
+
+  useEffect(() => {
+    if (!canViewClients) return;
     fetchClients();
-  }, [fetchClients]);
+  }, [fetchClients, canViewClients]);
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -100,6 +109,8 @@ export default function ClientesPage() {
       setDeleting(false);
     }
   };
+
+  if (authLoading || !canViewClients) return null;
 
   return (
     <div>

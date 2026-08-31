@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { CreateOccurrenceServiceOrderDto } from './dto/create-occurrence-service-order.dto';
@@ -274,5 +274,44 @@ export class OccurrenceServiceOrdersService {
       resolved_installation_formatted: formatResolvedAddress(resolved),
       resolved_installation_source: resolved.source,
     };
+  }
+
+  async getBoardCounts(slug: string) {
+    const s = this.schema(slug);
+    const [row] = await this.dataSource.query(
+      `
+      SELECT
+        SUM(oso.status = 'open') AS open_count,
+        SUM(oso.status = 'in_progress') AS in_progress_count,
+        SUM(oso.status = 'closed') AS closed_count
+      FROM \`${s}\`.\`occurrence_service_orders\` oso
+      `,
+    );
+    return {
+      open: Number(row?.open_count || 0),
+      in_progress: Number(row?.in_progress_count || 0),
+      closed: Number(row?.closed_count || 0),
+    };
+  }
+
+  async listClientsByStatus(slug: string, status: string) {
+    if (!['open', 'in_progress', 'closed'].includes(status)) {
+      throw new BadRequestException('Status de OS invalido');
+    }
+    const s = this.schema(slug);
+    return this.dataSource.query(
+      `
+      SELECT
+        cl.id AS client_id,
+        cl.name AS client_name
+      FROM \`${s}\`.\`occurrence_service_orders\` oso
+      JOIN \`${s}\`.\`contracts\` ct ON ct.id = oso.contract_id
+      JOIN \`${s}\`.\`clients\` cl ON cl.id = ct.client_id
+      WHERE oso.status = ?
+      GROUP BY cl.id, cl.name
+      ORDER BY cl.name ASC
+      `,
+      [status],
+    );
   }
 }

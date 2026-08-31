@@ -9,6 +9,7 @@ import {
   LayoutDashboard,
   Users,
   Receipt,
+  ClipboardList,
   Network,
   Settings,
   LogOut,
@@ -99,9 +100,8 @@ export default function ProviderSidebar({ onNavigate }: Props) {
   const { user, logout, permissions } = useAuth();
   const { canView: canViewStock, canCreate: canCreateStock } = useStockPermission();
   const canDashboard = canAccessModule(permissions, 'dashboard');
-  const canClients =
-    canAccessModule(permissions, 'clients') ||
-    canAccessModule(permissions, 'service_orders');
+  const canClients = canAccessModule(permissions, 'clients');
+  const canOs = canAccessModule(permissions, 'service_orders');
   const canFinancial = canAccessModule(permissions, 'financial');
   const canReports = canAccessModule(permissions, 'reports');
   const canNetwork = canAccessModule(permissions, 'network');
@@ -182,6 +182,15 @@ export default function ProviderSidebar({ onNavigate }: Props) {
           <div className={itemClass('/clientes')}>
             <Users size={18} className="flex-shrink-0" />
             <span>Clientes</span>
+          </div>
+        </Link>
+        )}
+
+        {canOs && (
+        <Link href="/os" onClick={onNavigate}>
+          <div className={itemClass('/os')}>
+            <ClipboardList size={18} className="flex-shrink-0" />
+            <span>Ordens de Servico</span>
           </div>
         </Link>
         )}
