@@ -116,7 +116,7 @@ function LoginFormContent() {
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
               <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                {loginType === 'provider' ? 'Email, login ou CPF' : 'Email'}
+                {loginType === 'provider' ? 'Email ou login' : 'Email'}
               </label>
               <div className="relative">
                 <Mail size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
@@ -128,7 +128,7 @@ function LoginFormContent() {
                   onChange={(e) => setEmail(e.target.value)}
                   required
                   className="w-full pl-10 pr-3 py-2.5 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 text-sm focus:outline-none focus:ring-2 focus:ring-[#DC2626] focus:border-transparent"
-                  placeholder={loginType === 'provider' ? 'email, login ou CPF' : 'seu@email.com'}
+                  placeholder={loginType === 'provider' ? 'admin.bflink ou admin@bflink.local' : 'seu@email.com'}
                 />
               </div>
             </div>
