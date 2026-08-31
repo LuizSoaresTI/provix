@@ -13,6 +13,16 @@ import {
   HttpCode,
   HttpStatus,
 } from '@nestjs/common';
+import {
+  ApiBearerAuth,
+  ApiOperation,
+  ApiParam,
+  ApiQuery,
+  ApiResponse,
+  ApiTags,
+  ApiUnauthorizedResponse,
+  ApiTooManyRequestsResponse,
+} from '@nestjs/swagger';
 import { OccurrencesService } from '../../isp/occurrences/occurrences.service';
 import { ThrottlerGuard } from '@nestjs/throttler';
 import { ApiKeyGuard } from '../api-keys/api-key.guard';
@@ -25,6 +35,12 @@ import {
 import { PublicCreateOccurrenceDto } from './dto/public-create-occurrence.dto';
 import { CreateOccurrenceDto } from '../../isp/occurrences/dto/create-occurrence.dto';
 
+@ApiTags('Ocorrencias')
+@ApiBearerAuth('api_key')
+@ApiUnauthorizedResponse({ description: 'Token de API invalido ou revogado' })
+@ApiTooManyRequestsResponse({
+  description: 'Limite de 60 req/min por IP excedido',
+})
 @Controller('v1/occurrences')
 @UseGuards(ThrottlerGuard, ApiKeyGuard)
 export class PublicOccurrencesController {
@@ -61,6 +77,25 @@ export class PublicOccurrencesController {
   }
 
   @Get()
+  @ApiOperation({ summary: 'Listar ocorrencias' })
+  @ApiQuery({ name: 'contract_id', required: false })
+  @ApiQuery({ name: 'client_id', required: false })
+  @ApiQuery({
+    name: 'status',
+    required: false,
+    enum: ['open', 'in_progress', 'closed'],
+  })
+  @ApiQuery({ name: 'page', required: false, description: 'Default 1' })
+  @ApiQuery({
+    name: 'limit',
+    required: false,
+    description: 'Default 20, max 100',
+  })
+  @ApiResponse({
+    status: 200,
+    description:
+      'Array: id, number, contract_id, type, title, description, status, opened_by, opened_at, closed_at, resolution.',
+  })
   async findAll(
     @ApiProviderSlug() providerSlug: string,
     @Query('contract_id') contractId?: string,
@@ -89,6 +124,13 @@ export class PublicOccurrencesController {
   }
 
   @Get(':id')
+  @ApiOperation({ summary: 'Buscar ocorrencia por ID' })
+  @ApiParam({ name: 'id', description: 'ID da ocorrencia' })
+  @ApiResponse({
+    status: 200,
+    description: 'Mesma allow-list da listagem.',
+  })
+  @ApiResponse({ status: 404, description: 'Ocorrencia nao encontrada' })
   async findOne(
     @ApiProviderSlug() providerSlug: string,
     @Param('id') id: string,
@@ -107,6 +149,12 @@ export class PublicOccurrencesController {
 
   @Post()
   @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({ summary: 'Abrir ocorrencia' })
+  @ApiResponse({
+    status: 201,
+    description: '{ id, number, message }',
+  })
+  @ApiResponse({ status: 404, description: 'Contrato nao encontrado' })
   async create(
     @ApiProviderSlug() providerSlug: string,
     @Body() body: PublicCreateOccurrenceDto,

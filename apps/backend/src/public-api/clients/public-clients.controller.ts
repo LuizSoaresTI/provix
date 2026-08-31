@@ -10,6 +10,16 @@ import {
   UseGuards,
   InternalServerErrorException,
 } from '@nestjs/common';
+import {
+  ApiBearerAuth,
+  ApiOperation,
+  ApiParam,
+  ApiQuery,
+  ApiResponse,
+  ApiTags,
+  ApiUnauthorizedResponse,
+  ApiTooManyRequestsResponse,
+} from '@nestjs/swagger';
 import { ClientsService } from '../../isp/clients/clients.service';
 import { ThrottlerGuard } from '@nestjs/throttler';
 import { ApiKeyGuard } from '../api-keys/api-key.guard';
@@ -21,6 +31,12 @@ import { PublicCreateClientDto } from './dto/public-create-client.dto';
 import { PublicUpdateClientDto } from './dto/public-update-client.dto';
 import { toCreateClientDto, toUpdateClientDto } from './public-clients.mapper';
 
+@ApiTags('Clientes')
+@ApiBearerAuth('api_key')
+@ApiUnauthorizedResponse({ description: 'Token de API invalido ou revogado' })
+@ApiTooManyRequestsResponse({
+  description: 'Limite de 60 req/min por IP excedido',
+})
 @Controller('v1/clients')
 @UseGuards(ThrottlerGuard, ApiKeyGuard)
 export class PublicClientsController {
@@ -44,6 +60,33 @@ export class PublicClientsController {
   }
 
   @Get()
+  @ApiOperation({
+    summary: 'Listar clientes',
+    description:
+      'Lista paginada. Envelope { data, total, page, limit, totalPages }. Sem status, omite cancelled.',
+  })
+  @ApiQuery({
+    name: 'search',
+    required: false,
+    description: 'Nome, email, CPF/CNPJ ou login PPPoE',
+  })
+  @ApiQuery({
+    name: 'status',
+    required: false,
+    enum: ['active', 'inactive', 'suspended', 'cancelled'],
+  })
+  @ApiQuery({ name: 'person_type', required: false, enum: ['pf', 'pj'] })
+  @ApiQuery({ name: 'page', required: false, description: 'Default 1' })
+  @ApiQuery({
+    name: 'limit',
+    required: false,
+    description: 'Default 20, max 100',
+  })
+  @ApiResponse({
+    status: 200,
+    description:
+      'Lista paginada. Cada item: id, name, cpf_cnpj, person_type?, email, phone, whatsapp, status, address_city, address_state, address_zip, created_at.',
+  })
   async findAll(
     @ApiProviderSlug() providerSlug: string,
     @Query('search') search?: string,
@@ -80,6 +123,14 @@ export class PublicClientsController {
   }
 
   @Get(':id')
+  @ApiOperation({ summary: 'Buscar cliente por ID' })
+  @ApiParam({ name: 'id', description: 'ID do cliente' })
+  @ApiResponse({
+    status: 200,
+    description:
+      'Detalhe: id, name, cpf_cnpj, person_type?, email, phone, whatsapp, birth_date, status, endereco completo, address_zone?, notes, created_at. Omitidos: asaas_customer_id, created_by, ie_indicador, nfcom_automatica.',
+  })
+  @ApiResponse({ status: 404, description: 'Cliente nao encontrado' })
   async findOne(
     @ApiProviderSlug() providerSlug: string,
     @Param('id') id: string,
@@ -93,6 +144,11 @@ export class PublicClientsController {
   }
 
   @Post()
+  @ApiOperation({ summary: 'Criar cliente' })
+  @ApiResponse({
+    status: 201,
+    description: 'Cliente criado. Mesma allow-list do GET por ID.',
+  })
   async create(
     @ApiProviderSlug() providerSlug: string,
     @ApiKeyContext() apiKey: ApiKeyContextType,
@@ -113,6 +169,13 @@ export class PublicClientsController {
   }
 
   @Patch(':id')
+  @ApiOperation({ summary: 'Atualizar cliente' })
+  @ApiParam({ name: 'id', description: 'ID do cliente' })
+  @ApiResponse({
+    status: 200,
+    description: 'Cliente atualizado. Mesma allow-list do GET por ID.',
+  })
+  @ApiResponse({ status: 404, description: 'Cliente nao encontrado' })
   async update(
     @ApiProviderSlug() providerSlug: string,
     @Param('id') id: string,

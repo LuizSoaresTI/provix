@@ -12,6 +12,16 @@ import {
   HttpException,
   HttpStatus,
 } from '@nestjs/common';
+import {
+  ApiBearerAuth,
+  ApiOperation,
+  ApiParam,
+  ApiQuery,
+  ApiResponse,
+  ApiTags,
+  ApiUnauthorizedResponse,
+  ApiTooManyRequestsResponse,
+} from '@nestjs/swagger';
 import { InvoicesService } from '../../isp/invoices/invoices.service';
 import { InternalBillingService } from '../../isp/gateways/internal/internal-billing.service';
 import { ClientsService } from '../../isp/clients/clients.service';
@@ -25,6 +35,12 @@ import {
 import { PublicPayInvoiceDto } from './dto/public-pay-invoice.dto';
 import { PayInvoiceDto } from '../../isp/invoices/dto/pay-invoice.dto';
 
+@ApiTags('Faturas')
+@ApiBearerAuth('api_key')
+@ApiUnauthorizedResponse({ description: 'Token de API invalido ou revogado' })
+@ApiTooManyRequestsResponse({
+  description: 'Limite de 60 req/min por IP excedido',
+})
 @Controller('v1')
 @UseGuards(ThrottlerGuard, ApiKeyGuard)
 export class PublicInvoicesController {
@@ -60,6 +76,28 @@ export class PublicInvoicesController {
   }
 
   @Get('clients/:clientId/invoices')
+  @ApiOperation({
+    summary: 'Listar faturas do cliente',
+    description: 'Array (sem envelope de paginacao).',
+  })
+  @ApiParam({ name: 'clientId', description: 'ID do cliente' })
+  @ApiQuery({
+    name: 'status',
+    required: false,
+    enum: ['pending', 'paid', 'overdue', 'cancelled'],
+  })
+  @ApiQuery({ name: 'page', required: false, description: 'Default 1' })
+  @ApiQuery({
+    name: 'limit',
+    required: false,
+    description: 'Default 20, max 100',
+  })
+  @ApiResponse({
+    status: 200,
+    description:
+      'Array: id, contract_id, client_id, reference_month, amount, discount, fine, interest, total, status, due_date, paid_at, payment_method, gateway, created_at.',
+  })
+  @ApiResponse({ status: 404, description: 'Cliente nao encontrado' })
   async findByClient(
     @ApiProviderSlug() providerSlug: string,
     @Param('clientId') clientId: string,
@@ -96,6 +134,13 @@ export class PublicInvoicesController {
   }
 
   @Get('invoices/:id')
+  @ApiOperation({ summary: 'Buscar fatura por ID' })
+  @ApiParam({ name: 'id', description: 'ID da fatura' })
+  @ApiResponse({
+    status: 200,
+    description: 'Campos da lista + pix_qrcode. Omite pix_qrcode_image e gateway_charge_id.',
+  })
+  @ApiResponse({ status: 404, description: 'Fatura nao encontrada' })
   async findOne(
     @ApiProviderSlug() providerSlug: string,
     @Param('id') id: string,
@@ -110,6 +155,13 @@ export class PublicInvoicesController {
   }
 
   @Post('invoices/:id/pay')
+  @ApiOperation({ summary: 'Baixar fatura (pagamento manual)' })
+  @ApiParam({ name: 'id', description: 'ID da fatura' })
+  @ApiResponse({
+    status: 201,
+    description: 'Fatura baixada. Mesma allow-list do detalhe (status paid).',
+  })
+  @ApiResponse({ status: 404, description: 'Fatura nao encontrada' })
   async pay(
     @ApiProviderSlug() providerSlug: string,
     @Param('id') id: string,
@@ -129,6 +181,21 @@ export class PublicInvoicesController {
   }
 
   @Get('invoices/:id/pix')
+  @ApiOperation({
+    summary: 'Obter PIX da fatura',
+    description: 'Gera ou recupera PIX estatico do Gateway Interno.',
+  })
+  @ApiParam({ name: 'id', description: 'ID da fatura' })
+  @ApiResponse({
+    status: 200,
+    description:
+      '{ qrcode, qrcode_image, tx_id, merchant_name, valor, manual_settlement }',
+  })
+  @ApiResponse({ status: 404, description: 'Fatura nao encontrada' })
+  @ApiResponse({
+    status: 424,
+    description: 'Gateway Interno nao configurado para este provedor',
+  })
   async getPix(
     @ApiProviderSlug() providerSlug: string,
     @Param('id') id: string,

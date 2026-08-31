@@ -4,6 +4,15 @@ Collection no formato Postman Collection v2.1.0 com todos os endpoints de `/api/
 
 Arquivo: `docs/postman/provix-public-api.postman_collection.json`
 
+## Alternativa: Swagger UI
+
+A mesma API publica tambem tem documentacao interativa no navegador (sem Postman):
+
+- UI: `https://app.provixisp.com.br/api/v1/docs` (em srv-dev: `http://127.0.0.1:3001/api/v1/docs`)
+- Spec OpenAPI JSON: `/api/v1/docs-json`
+
+Use o botao **Authorize** e cole a API Key (Bearer). O Swagger documenta **somente** `/api/v1/...` — rotas internas `/api/isp/...` nao aparecem. A UI so entra no ar em cada ambiente apos o deploy do backend correspondente.
+
 ## Como importar
 
 1. Abra o Postman (app desktop ou web).

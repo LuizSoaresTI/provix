@@ -7,6 +7,15 @@ import {
   InternalServerErrorException,
   NotFoundException,
 } from '@nestjs/common';
+import {
+  ApiBearerAuth,
+  ApiOperation,
+  ApiParam,
+  ApiResponse,
+  ApiTags,
+  ApiUnauthorizedResponse,
+  ApiTooManyRequestsResponse,
+} from '@nestjs/swagger';
 import { ContractsService } from '../../isp/contracts/contracts.service';
 import { ClientsService } from '../../isp/clients/clients.service';
 import { ThrottlerGuard } from '@nestjs/throttler';
@@ -19,6 +28,12 @@ import {
   sanitizeContractsPublic,
 } from '../common/public-api.mapper';
 
+@ApiTags('Contratos')
+@ApiBearerAuth('api_key')
+@ApiUnauthorizedResponse({ description: 'Token de API invalido ou revogado' })
+@ApiTooManyRequestsResponse({
+  description: 'Limite de 60 req/min por IP excedido',
+})
 @Controller('v1')
 @UseGuards(ThrottlerGuard, ApiKeyGuard)
 export class PublicContractsController {
@@ -36,6 +51,18 @@ export class PublicContractsController {
   }
 
   @Get('clients/:clientId/contracts')
+  @ApiOperation({
+    summary: 'Listar contratos do cliente',
+    description:
+      'Allow-list sem notes. Inclui is_online (boolean | null).',
+  })
+  @ApiParam({ name: 'clientId', description: 'ID do cliente' })
+  @ApiResponse({
+    status: 200,
+    description:
+      'Array: id, type, status, start_date, end_date, price, due_day, pppoe_username, ip_address, service_plan_id, pop_id, mikrotik_synced, created_at, is_online.',
+  })
+  @ApiResponse({ status: 404, description: 'Cliente nao encontrado' })
   async findByClient(
     @ApiProviderSlug() providerSlug: string,
     @Param('clientId') clientId: string,
@@ -51,6 +78,17 @@ export class PublicContractsController {
   }
 
   @Get('contracts/:id')
+  @ApiOperation({
+    summary: 'Buscar contrato por ID',
+    description: 'Mesma allow-list da listagem + notes. Inclui is_online.',
+  })
+  @ApiParam({ name: 'id', description: 'ID do contrato' })
+  @ApiResponse({
+    status: 200,
+    description:
+      'Detalhe com notes e is_online. Nao expoe pppoe_password, portal_password_hash, mikrotik_sync_error, nas_type.',
+  })
+  @ApiResponse({ status: 404, description: 'Contrato nao encontrado' })
   async findOne(
     @ApiProviderSlug() providerSlug: string,
     @Param('id') id: string,
@@ -64,6 +102,16 @@ export class PublicContractsController {
   }
 
   @Post('contracts/:id/suspend')
+  @ApiOperation({
+    summary: 'Suspender contrato',
+    description: 'Sem body. Somente contrato ativo.',
+  })
+  @ApiParam({ name: 'id', description: 'ID do contrato' })
+  @ApiResponse({
+    status: 201,
+    description: '{ message, status, mikrotikWarning? }. status = suspended.',
+  })
+  @ApiResponse({ status: 404, description: 'Contrato nao encontrado' })
   async suspend(
     @ApiProviderSlug() providerSlug: string,
     @ApiKeyContext() apiKey: ApiKeyContextType,
@@ -86,6 +134,17 @@ export class PublicContractsController {
   }
 
   @Post('contracts/:id/reactivate')
+  @ApiOperation({
+    summary: 'Reativar contrato',
+    description: 'Sem body. Somente contrato suspenso.',
+  })
+  @ApiParam({ name: 'id', description: 'ID do contrato' })
+  @ApiResponse({
+    status: 201,
+    description: '{ message, status, mikrotikWarning? }. status = active.',
+  })
+  @ApiResponse({ status: 400, description: 'Contrato nao esta suspenso' })
+  @ApiResponse({ status: 404, description: 'Contrato nao encontrado' })
   async reactivate(
     @ApiProviderSlug() providerSlug: string,
     @ApiKeyContext() apiKey: ApiKeyContextType,
