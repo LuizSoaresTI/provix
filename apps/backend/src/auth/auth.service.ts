@@ -53,6 +53,8 @@ export class AuthService {
   }
 
   async loginProvider(email: string, password: string, meta: AuthRequestMeta = {}) {
+    const identifier = String(email || '').trim();
+    const digits = identifier.replace(/\D/g, '');
     const result = await this.providersService.findAllProviders({ limit: 1000 });
     const activeProviders = result.data.filter(
       (p) => p.status === 'active' || p.status === 'trial',
@@ -60,11 +62,21 @@ export class AuthService {
 
     for (const provider of activeProviders) {
       try {
+        const where = ['email = ?', 'login = ?'];
+        const params: string[] = [identifier, identifier];
+        if (digits.length === 11 || digits.length === 14) {
+          where.push('cpf = ?');
+          where.push(
+            "REPLACE(REPLACE(REPLACE(REPLACE(IFNULL(cpf, ''), '.', ''), '-', ''), '/', ''), ' ', '') = ?",
+          );
+          params.push(identifier, digits);
+        }
+
         const users = await this.dataSource.query(
           `SELECT id, name, email, login, password_hash, role, permissions
            FROM \`${provider.db_schema}\`.isp_users
-           WHERE (email = ? OR login = ?) AND (COALESCE(active, is_active) = 1)`,
-          [email, email],
+           WHERE (${where.join(' OR ')}) AND (COALESCE(active, is_active) = 1)`,
+          params,
         );
 
         if (users && users.length > 0) {
