@@ -2,9 +2,10 @@
 
 import { useState, useEffect, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
-import { getUser, getToken, removeToken } from '@/lib/auth';
+import { getUser, getToken, removeToken, setUser as persistUser } from '@/lib/auth';
 import { resolveUserPermissions, type UserPermissions } from '@/lib/permissions';
 import { AuthUser } from '@/types';
+import api from '@/lib/api';
 import {
   isNocProviderSupportSession,
   restoreSuperAdminSessionFromNocProviderAccess,
@@ -16,13 +17,48 @@ export function useAuth() {
   const router = useRouter();
 
   useEffect(() => {
-    const token = getToken();
-    const u = getUser() as AuthUser | null;
-    if (token && u) {
-      const permissions = resolveUserPermissions(u, token);
-      setUser(permissions ? { ...u, permissions } : u);
-    }
-    setLoading(false);
+    let cancelled = false;
+
+    const boot = async () => {
+      const token = getToken();
+      const u = getUser() as AuthUser | null;
+      if (!token || !u) {
+        setLoading(false);
+        return;
+      }
+
+      const jwtPermissions = resolveUserPermissions(u, token);
+      if (!cancelled) {
+        setUser(jwtPermissions ? { ...u, permissions: jwtPermissions } : u);
+      }
+
+      if (u.role !== 'super_admin') {
+        try {
+          const { data } = await api.get<{
+            role?: AuthUser['role'];
+            permissions?: UserPermissions | null;
+          }>('/auth/me');
+          if (!cancelled && data?.permissions) {
+            const next = {
+              ...u,
+              role: data.role || u.role,
+              permissions: data.permissions,
+            };
+            persistUser(next);
+            setUser(next);
+          }
+        } catch {
+          // mantem permissao do JWT se /auth/me falhar
+        }
+      }
+
+      if (!cancelled) setLoading(false);
+    };
+
+    boot();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const permissions = useMemo(

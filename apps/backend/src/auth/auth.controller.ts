@@ -1,4 +1,4 @@
-import { Controller, Post, Body, HttpCode, Req, UseGuards } from '@nestjs/common';
+import { Controller, Post, Get, Body, HttpCode, Req, UseGuards } from '@nestjs/common';
 import { Request } from 'express';
 import { AuthService } from './auth.service';
 import { IsEmail, IsString, MinLength } from 'class-validator';
@@ -45,6 +45,27 @@ export class AuthController {
   @HttpCode(200)
   loginProvider(@Body() dto: ProviderLoginDto, @Req() req: Request) {
     return this.authService.loginProvider(dto.email, dto.password, authMeta(req));
+  }
+
+  @Get('me')
+  @UseGuards(JwtAuthGuard)
+  me(@Req() req: Request) {
+    const user = req.user as {
+      id?: number;
+      email?: string;
+      role?: string;
+      name?: string;
+      permissions?: Record<string, unknown>;
+      providerSlug?: string;
+    };
+    return {
+      id: user?.id,
+      email: user?.email,
+      role: user?.role,
+      name: user?.name,
+      permissions: user?.permissions ?? null,
+      providerSlug: user?.providerSlug,
+    };
   }
 
   @Post('provider/logout')

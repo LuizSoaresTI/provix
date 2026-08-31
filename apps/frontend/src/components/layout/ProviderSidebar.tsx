@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useAuth } from '@/hooks/useAuth';
+import { canAccessModule } from '@/lib/permissions';
 import { useStockPermission } from '@/hooks/useStockPermission';
 import {
   LayoutDashboard,
@@ -96,8 +97,15 @@ type Props = {
 
 export default function ProviderSidebar({ onNavigate }: Props) {
   const pathname = usePathname();
-  const { user, logout } = useAuth();
+  const { user, logout, permissions } = useAuth();
   const { canView: canViewStock, canCreate: canCreateStock } = useStockPermission();
+  const canDashboard = canAccessModule(permissions, 'dashboard');
+  const canClients = canAccessModule(permissions, 'clients');
+  const canFinancial = canAccessModule(permissions, 'financial');
+  const canReports = canAccessModule(permissions, 'reports');
+  const canNetwork = canAccessModule(permissions, 'network');
+  const canSupport = canAccessModule(permissions, 'service_orders');
+  const canSettings = canAccessModule(permissions, 'settings');
   const [openSection, setOpenSection] = useState<SidebarSection | null>(() => sectionFromPath(pathname));
 
   const finOpen = openSection === 'financeiro';
@@ -155,25 +163,30 @@ export default function ProviderSidebar({ onNavigate }: Props) {
         )}
       </div>
 
-      <GlobalSearch />
+      {canClients && <GlobalSearch />}
 
       <div style={{ height: '0.5px', background: 'rgba(255,255,255,0.07)', margin: '4px 8px' }} />
 
       <nav className="min-w-0 flex-1 space-y-0.5 overflow-x-hidden overflow-y-auto">
+        {canDashboard && (
         <Link href="/dashboard" onClick={onNavigate}>
           <div className={itemClass('/dashboard')}>
             <LayoutDashboard size={18} className="flex-shrink-0" />
             <span>Dashboard</span>
           </div>
         </Link>
+        )}
 
+        {canClients && (
         <Link href="/clientes" onClick={onNavigate}>
           <div className={itemClass('/clientes')}>
             <Users size={18} className="flex-shrink-0" />
             <span>Clientes</span>
           </div>
         </Link>
+        )}
 
+        {canFinancial && (
         <div className="min-w-0">
           <button type="button" onClick={() => toggleSection('financeiro')} className="sidebar-item w-full text-left">
             <Receipt size={18} className="flex-shrink-0" />
@@ -214,7 +227,9 @@ export default function ProviderSidebar({ onNavigate }: Props) {
             </div>
           )}
         </div>
+        )}
 
+        {canReports && (
         <div className="min-w-0">
           <button type="button" onClick={() => toggleSection('relatorios')} className="sidebar-item w-full text-left">
             <BarChart3 size={18} className="flex-shrink-0" />
@@ -243,7 +258,9 @@ export default function ProviderSidebar({ onNavigate }: Props) {
             </div>
           )}
         </div>
+        )}
 
+        {canReports && (
         <div className="min-w-0">
           <button type="button" onClick={() => toggleSection('anatel')} className="sidebar-item w-full text-left">
             <Scale size={18} className="flex-shrink-0" />
@@ -265,6 +282,7 @@ export default function ProviderSidebar({ onNavigate }: Props) {
             </div>
           )}
         </div>
+        )}
 
         {visibleEstoqueItems.length > 0 && (
         <div className="min-w-0">
@@ -306,20 +324,25 @@ export default function ProviderSidebar({ onNavigate }: Props) {
         </div>
         )}
 
+        {canSupport && (
         <Link href="/suporte" onClick={onNavigate}>
           <div className={itemClass('/suporte')}>
             <HeadphonesIcon size={18} className="flex-shrink-0" />
             <span>Suporte</span>
           </div>
         </Link>
+        )}
 
+        {canNetwork && (
         <Link href="/rede" onClick={onNavigate}>
           <div className={itemClass('/rede')}>
             <Network size={18} className="flex-shrink-0" />
             <span>Rede</span>
           </div>
         </Link>
+        )}
 
+        {canSettings && (
         <div className="min-w-0">
           <button type="button" onClick={() => toggleSection('configuracoes')} className="sidebar-item w-full text-left">
             <Settings size={18} className="flex-shrink-0" />
@@ -351,6 +374,7 @@ export default function ProviderSidebar({ onNavigate }: Props) {
             </div>
           )}
         </div>
+        )}
       </nav>
 
       <div className="min-w-0 border-t px-2 pt-4" style={{ borderColor: 'var(--sidebar-border)' }}>

@@ -169,7 +169,9 @@ export default function PermissionsModal({ open, user, onClose, onSaved }: Props
               </table>
             </div>
             <p className="text-xs text-gray-500 mt-4">
-              Permissões marcadas substituem o padrão do perfil.
+              As caixas definem o acesso real do usuario. Desmarcar remove o acesso,
+              mesmo que o perfil base permita. A alteracao vale na hora, sem o tecnico
+              precisar sair e entrar de novo.
             </p>
             <div className="flex justify-end gap-2 mt-4">
               <button

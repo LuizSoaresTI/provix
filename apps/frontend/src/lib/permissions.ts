@@ -42,6 +42,21 @@ export function hasModulePermission(
   module: string,
   action: PermissionAction,
 ): boolean {
-  const mod = permissions?.[module] as CrudModulePermissions | undefined;
-  return mod?.[action] === true;
+  if (!permissions) return false;
+  const mod = permissions[module];
+  if (action === 'view' && (mod === true || mod === 1 || mod === '1')) {
+    return true;
+  }
+  if (mod && typeof mod === 'object') {
+    const value = (mod as CrudModulePermissions)[action];
+    return value === true || value === 1;
+  }
+  return false;
+}
+
+export function canAccessModule(
+  permissions: UserPermissions | undefined,
+  module: string,
+): boolean {
+  return hasModulePermission(permissions, module, 'view');
 }

@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { PermissionAction } from './permissions.types';
+import { moduleAllows } from './permission-check.util';
 
 export const PERMISSION_KEY = 'permission';
 
@@ -28,16 +29,10 @@ export class PermissionsGuard implements CanActivate {
     }
 
     const { user } = context.switchToHttp().getRequest();
-    const modulePerms = user?.permissions?.[required.module] as
-      | Record<string, boolean>
-      | undefined;
-
-    if (modulePerms?.[required.action] === true) {
+    if (moduleAllows(user?.permissions, required.module, required.action)) {
       return true;
     }
 
-    throw new ForbiddenException(
-      'Sem permissao para esta acao no modulo de estoque',
-    );
+    throw new ForbiddenException('Sem permissao para esta acao');
   }
 }

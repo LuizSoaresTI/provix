@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { useAuth } from '@/hooks/useAuth';
 import SuperAdminSidebar from '@/components/layout/SuperAdminSidebar';
 import ProviderSidebar from '@/components/layout/ProviderSidebar';
@@ -9,10 +9,12 @@ import TopBar from '@/components/layout/TopBar';
 import { Footer } from '@/components/layout/Footer';
 import { ToastProvider } from '@/components/ui/Toast';
 import NocProviderSupportBanner from '@/components/layout/NocProviderSupportBanner';
+import { canAccessPath, firstAllowedPath } from '@/lib/module-access';
 
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
-  const { user, loading, isSuperAdmin } = useAuth();
+  const { user, permissions, loading, isSuperAdmin } = useAuth();
   const router = useRouter();
+  const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
 
   useEffect(() => {
@@ -22,10 +24,21 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   }, [user, loading, router]);
 
   useEffect(() => {
+    if (loading || !user || isSuperAdmin) return;
+    if (!canAccessPath(permissions, pathname)) {
+      router.replace(firstAllowedPath(permissions));
+    }
+  }, [loading, user, isSuperAdmin, permissions, pathname, router]);
+
+  useEffect(() => {
     setMobileOpen(false);
   }, [isSuperAdmin]);
 
   if (loading || !user) return null;
+
+  if (!isSuperAdmin && !canAccessPath(permissions, pathname)) {
+    return null;
+  }
 
   const closeMobile = () => setMobileOpen(false);
 
