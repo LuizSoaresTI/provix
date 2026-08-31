@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
-import { getUser, getToken, removeToken, setUser as persistUser } from '@/lib/auth';
+import { getUser, getToken, removeToken, setToken, setUser as persistUser } from '@/lib/auth';
 import { resolveUserPermissions, type UserPermissions } from '@/lib/permissions';
 import { AuthUser } from '@/types';
 import api from '@/lib/api';
@@ -26,6 +26,8 @@ export function useAuth() {
         setLoading(false);
         return;
       }
+
+      setToken(token);
 
       const jwtPermissions = resolveUserPermissions(u, token);
       if (!cancelled) {

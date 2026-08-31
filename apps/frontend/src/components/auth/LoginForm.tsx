@@ -1,10 +1,10 @@
 'use client';
 
-import { Suspense, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Eye, EyeOff, Loader2, Mail, Lock } from 'lucide-react';
 import api from '@/lib/api';
-import { setToken, setUser } from '@/lib/auth';
+import { getToken, getUser, setToken, setUser } from '@/lib/auth';
 import { parseJwtPayload, type UserPermissions } from '@/lib/permissions';
 import { firstAllowedPath } from '@/lib/module-access';
 import { AuthResponse } from '@/types';
@@ -26,6 +26,23 @@ function LoginFormContent() {
   const [error, setError] = useState('');
   const version = process.env.NEXT_PUBLIC_APP_VERSION || '1.0.0-beta';
   const year = new Date().getFullYear();
+
+  useEffect(() => {
+    const token = getToken();
+    const stored = getUser() as { role?: string; permissions?: UserPermissions } | null;
+    if (!token || !stored) return;
+    setToken(token);
+    const jwtPayload = parseJwtPayload(token);
+    const perms = (jwtPayload?.permissions ?? stored.permissions) as
+      | UserPermissions
+      | undefined;
+    let dest = redirectTo.startsWith('/') ? redirectTo : '/dashboard';
+    if (dest === '/login') dest = '/dashboard';
+    if (stored.role !== 'super_admin' && !redirectIsStockScan && dest === '/dashboard') {
+      dest = firstAllowedPath(perms);
+    }
+    router.replace(dest);
+  }, [redirectTo, redirectIsStockScan, router]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
