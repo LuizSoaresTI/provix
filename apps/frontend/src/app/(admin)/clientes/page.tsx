@@ -134,6 +134,7 @@ export default function ClientesPage() {
         <table className="provix-table">
           <thead>
             <tr>
+              <th>Cliente ID</th>
               <th>Nome</th>
               <th>CPF/CNPJ</th>
               <th>E-mail</th>
@@ -146,14 +147,14 @@ export default function ClientesPage() {
             {loading ? (
               Array.from({ length: 5 }).map((_, i) => (
                 <tr key={i}>
-                  <td colSpan={6} className="p-3">
+                  <td colSpan={7} className="p-3">
                     <div className="h-4 animate-pulse rounded" style={{ background: 'var(--muted)' }} />
                   </td>
                 </tr>
               ))
             ) : clients.length === 0 ? (
               <tr>
-                <td colSpan={6} className="p-8 text-center provix-label">
+                <td colSpan={7} className="p-8 text-center provix-label">
                   <Users size={40} className="mx-auto mb-2 opacity-50" />
                   Nenhum cliente encontrado
                 </td>
@@ -161,6 +162,7 @@ export default function ClientesPage() {
             ) : (
               clients.map((c) => (
                 <tr key={c.id}>
+                  <td className="provix-label whitespace-nowrap">{c.id}</td>
                   <td>
                     <button
                       type="button"
