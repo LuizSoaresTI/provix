@@ -106,9 +106,15 @@ export class ContractsController {
   async getCarnePdf(
     @ProviderSlug() slug: string,
     @Param('contractId', ParseIntPipe) contractId: number,
+    @Query('part') part: string | undefined,
     @Res() res: Response,
   ) {
-    const { buffer, filename } = await this.carnePdfService.generatePdf(slug, contractId);
+    const resolved = part === 'cover' ? 'cover' : 'carne';
+    const { buffer, filename } = await this.carnePdfService.generatePdf(
+      slug,
+      contractId,
+      resolved,
+    );
     res.set({
       'Content-Type': 'application/pdf',
       'Content-Disposition': `inline; filename="${filename}"`,

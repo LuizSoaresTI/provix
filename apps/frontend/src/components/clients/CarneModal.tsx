@@ -6,7 +6,7 @@ import { previewCarne, generateCarne, getCarnePdf } from '@/lib/api';
 import { updateContractStatus } from '@/lib/isp-api';
 import { CarneCover, type CarneCoverData } from '@/components/clients/CarneCover';
 import { PdfViewerModal } from '@/components/common/PdfViewerModal';
-import { blobFromApiResponse, createPdfObjectUrl, revokePdfObjectUrl } from '@/lib/pdf-blob-response';
+import { blobFromApiResponse, apiErrorMessage, createPdfObjectUrl, revokePdfObjectUrl } from '@/lib/pdf-blob-response';
 
 type Parcela = {
   numero: number;
@@ -70,6 +70,8 @@ export function CarneModal({
     url: string | null;
     loading: boolean;
     error: string;
+    title?: string;
+    filename?: string;
   } | null>(null);
 
   useEffect(() => {
@@ -144,27 +146,37 @@ export function CarneModal({
     setBusy(false);
   };
 
-  const handlePrint = async () => {
+  const handlePrint = async (part: 'cover' | 'carne') => {
     setBusy(true);
     setError('');
     try {
       if (pdfViewer?.url) revokePdfObjectUrl(pdfViewer.url);
-      setPdfViewer({ url: null, loading: true, error: '' });
-      const blob = await blobFromApiResponse(await getCarnePdf(contractId));
+      setPdfViewer({
+        url: null,
+        loading: true,
+        error: '',
+        title: part === 'cover' ? `Capa do carne — ${clientName}` : `Carne — ${clientName}`,
+        filename:
+          part === 'cover'
+            ? `capa-carne-contrato-${contractId}.pdf`
+            : `carne-contrato-${contractId}.pdf`,
+      });
+      const blob = await blobFromApiResponse(await getCarnePdf(contractId, part));
       setPdfViewer({
         url: createPdfObjectUrl(blob),
         loading: false,
         error: '',
+        title: part === 'cover' ? `Capa do carne — ${clientName}` : `Carne — ${clientName}`,
+        filename:
+          part === 'cover'
+            ? `capa-carne-contrato-${contractId}.pdf`
+            : `carne-contrato-${contractId}.pdf`,
       });
     } catch (e: unknown) {
-      const err = e as { response?: { data?: { message?: string } }; message?: string };
       setPdfViewer({
         url: null,
         loading: false,
-        error:
-          err.message ||
-          err.response?.data?.message ||
-          'Erro ao gerar PDF do carne',
+        error: await apiErrorMessage(e, 'Erro ao gerar PDF do carne'),
       });
     } finally {
       setBusy(false);
@@ -397,11 +409,19 @@ export function CarneModal({
             <>
               <button
                 type="button"
-                onClick={handlePrint}
+                onClick={() => handlePrint('cover')}
+                disabled={busy}
+                className="px-4 py-2 border rounded-lg text-sm disabled:opacity-50"
+              >
+                Imprimir Capa
+              </button>
+              <button
+                type="button"
+                onClick={() => handlePrint('carne')}
                 disabled={busy}
                 className="px-4 py-2 bg-[#DC2626] text-white rounded-lg text-sm disabled:opacity-50"
               >
-                Imprimir Carne Completo
+                Imprimir Carne
               </button>
               <button
                 type="button"
@@ -417,11 +437,11 @@ export function CarneModal({
 
       <PdfViewerModal
         open={Boolean(pdfViewer)}
-        title={`Carne — ${clientName}`}
+        title={pdfViewer?.title || `Carne — ${clientName}`}
         pdfUrl={pdfViewer?.url || null}
         loading={pdfViewer?.loading}
         error={pdfViewer?.error}
-        filename={`carne-contrato-${contractId}.pdf`}
+        filename={pdfViewer?.filename || `carne-contrato-${contractId}.pdf`}
         onClose={() => {
           if (pdfViewer?.url) revokePdfObjectUrl(pdfViewer.url);
           setPdfViewer(null);

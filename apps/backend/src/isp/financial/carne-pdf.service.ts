@@ -971,12 +971,23 @@ export class CarnePdfService {
   async generatePdf(
     slug: string,
     contractId: number,
+    part: 'cover' | 'carne' = 'carne',
   ): Promise<{ buffer: Buffer; filename: string }> {
     try {
       const data = await this.carneService.getCarnePrintData(slug, contractId);
-      const buffer = await this.renderPrintPdf(data);
-      const filename = `carne-contrato-${contractId}.pdf`;
-      return { buffer, filename };
+      if (part === 'cover') {
+        const buffer = await this.pdfService.htmlToPdfSized(
+          this.buildCarneCoverDocument(data, false),
+          {
+            format: 'A4',
+            preferCSSPageSize: true,
+            margin: { top: '10mm', bottom: '10mm', left: '12mm', right: '12mm' },
+          },
+        );
+        return { buffer, filename: `capa-carne-contrato-${contractId}.pdf` };
+      }
+      const buffer = await this.renderPrintPdf({ ...data, include_cover: false });
+      return { buffer, filename: `carne-contrato-${contractId}.pdf` };
     } catch (error) {
       if (error instanceof BadRequestException) {
         throw error;

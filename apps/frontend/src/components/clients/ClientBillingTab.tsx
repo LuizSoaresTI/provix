@@ -21,6 +21,7 @@ import {
   generateClientPix,
   generateHybridBoleto,
   getCarnePdf,
+  printClientInvoicesPdf,
   getClientBilling,
   getClientBillingInvoice,
   getConfiguredGateways,
@@ -37,8 +38,7 @@ import {
   getNfcomByInvoice,
 } from '@/lib/api';
 import { pickGatewayForContract } from '@/lib/gateway-utils';
-import { blobFromApiResponse, createPdfObjectUrl, revokePdfObjectUrl } from '@/lib/pdf-blob-response';
-import { downloadPdfFromSource } from '@/lib/pdf-blob';
+import { blobFromApiResponse, apiErrorMessage, createPdfObjectUrl, revokePdfObjectUrl } from '@/lib/pdf-blob-response';
 import { useToast } from '@/components/ui/Toast';
 import { generateInvoice } from '@/lib/invoices-api';
 
@@ -503,17 +503,12 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
       });
       refreshAll();
     } catch (err: unknown) {
-      const error = err as { response?: { data?: { message?: string } }; message?: string };
-      const message =
-        error.message ||
-        error.response?.data?.message ||
-        'Erro ao gerar boleto interno';
       setPdfViewer({
         title: `Boleto PIX ${target.id}`,
         filename: `boleto-pix-${String(target.id).slice(0, 8)}.pdf`,
         url: null,
         loading: false,
-        error: message,
+        error: await apiErrorMessage(err, 'Erro ao gerar boleto interno'),
       });
     } finally {
       setBusy(false);
@@ -575,8 +570,12 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
           warnings.length ? `\n\nAvisos do portador:\n${warnings.join('\n')}` : ''
         }`,
       );
-    } else if (ok > 1) {
-      toast.success(`${ok} titulos cancelados`);
+    } else if (ok > 0) {
+      toast.success(
+        ok === 1
+          ? 'Cancelamento Realizado com Sucesso'
+          : `${ok} titulos cancelados com sucesso`,
+      );
     }
   };
 
@@ -638,8 +637,7 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
           ok += 1;
         } catch (err: unknown) {
           fail += 1;
-          const error = err as { response?: { data?: { message?: string } } };
-          errors.push(`#${inv.id}: ${error.response?.data?.message || 'erro'}`);
+          errors.push(`#${inv.id}: ${await apiErrorMessage(err, 'erro')}`);
         }
       }
       setCheckedIds(new Set());
@@ -660,47 +658,36 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
       return;
     }
     setBusy(true);
-    let printed = 0;
-    let fail = 0;
     try {
-      for (const inv of checkedInvoices) {
-        try {
-          const gw = pickGatewayForContract(
-            inv.contract_id,
-            contracts,
-            gatewayFlags,
-            inv.contract_gateway,
-          );
-          if (gw === 'internal') {
-            const blob = await blobFromApiResponse(await getHybridBoletoPdf(clientId, inv.id));
-            const url = createPdfObjectUrl(blob);
-            window.open(url, '_blank', 'noopener,noreferrer');
-            printed += 1;
-            continue;
-          }
-          let pdfSource = inv.boleto_pdf || inv.boleto_link || '';
-          if (!pdfSource) {
-            const detail = await getClientBillingInvoice(clientId, inv.id);
-            pdfSource = detail.data?.boleto_pdf || detail.data?.boleto_link || '';
-          }
-          if (!pdfSource) {
-            fail += 1;
-            continue;
-          }
-          if (pdfSource.startsWith('http://') || pdfSource.startsWith('https://')) {
-            window.open(pdfSource, '_blank', 'noopener,noreferrer');
-            printed += 1;
-          } else if (downloadPdfFromSource(pdfSource, `boleto-titulo-${inv.id}.pdf`)) {
-            printed += 1;
-          } else {
-            fail += 1;
-          }
-        } catch {
-          fail += 1;
-        }
-      }
-      if (fail) alert(`Impressao/download: ${printed} ok. Falhas: ${fail} (sem PDF ou erro).`);
-      else if (printed) toast.success(`${printed} boleto(s) aberto(s)/baixado(s)`);
+      if (pdfViewer?.url) revokePdfObjectUrl(pdfViewer.url);
+      setPdfViewer({
+        title: `Cobranca — ${clientName}`,
+        filename: `Cobranca_${clientName.replace(/\s+/g, '_')}.pdf`,
+        url: null,
+        loading: true,
+        error: '',
+      });
+      const blob = await blobFromApiResponse(
+        await printClientInvoicesPdf(
+          clientId,
+          checkedInvoices.map((inv) => inv.id),
+        ),
+      );
+      setPdfViewer({
+        title: `Cobranca — ${clientName}`,
+        filename: `Cobranca_${clientName.replace(/\s+/g, '_')}.pdf`,
+        url: createPdfObjectUrl(blob),
+        loading: false,
+        error: '',
+      });
+    } catch (err: unknown) {
+      setPdfViewer({
+        title: `Cobranca — ${clientName}`,
+        filename: `Cobranca_${clientName.replace(/\s+/g, '_')}.pdf`,
+        url: null,
+        loading: false,
+        error: await apiErrorMessage(err, 'Erro ao gerar PDF dos titulos'),
+      });
     } finally {
       setBusy(false);
     }
@@ -780,41 +767,42 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
     }
   };
 
-  const handlePrintCarne = async () => {
+  const handlePrintCarne = async (part: 'cover' | 'carne' = 'carne') => {
     const contractId = resolveCarneContractId();
     if (!contractId) {
       alert('Selecione um contrato para imprimir o carne');
       return;
     }
+    const isCover = part === 'cover';
+    const title = isCover ? `Capa do carne — ${clientName}` : `Carne — ${clientName}`;
+    const filename = isCover
+      ? `capa-carne-contrato-${contractId}.pdf`
+      : `carne-contrato-${contractId}.pdf`;
     setBusy(true);
     try {
       if (pdfViewer?.url) revokePdfObjectUrl(pdfViewer.url);
       setPdfViewer({
-        title: `Carne — ${clientName}`,
-        filename: `carne-contrato-${contractId}.pdf`,
+        title,
+        filename,
         url: null,
         loading: true,
         error: '',
       });
-      const blob = await blobFromApiResponse(await getCarnePdf(contractId));
+      const blob = await blobFromApiResponse(await getCarnePdf(contractId, part));
       setPdfViewer({
-        title: `Carne — ${clientName}`,
-        filename: `carne-contrato-${contractId}.pdf`,
+        title,
+        filename,
         url: createPdfObjectUrl(blob),
         loading: false,
         error: '',
       });
     } catch (err: unknown) {
-      const error = err as { response?: { data?: { message?: string } }; message?: string };
       setPdfViewer({
-        title: `Carne — ${clientName}`,
-        filename: `carne-contrato-${contractId}.pdf`,
+        title,
+        filename,
         url: null,
         loading: false,
-        error:
-          error.message ||
-          error.response?.data?.message ||
-          'Erro ao gerar PDF do carne',
+        error: await apiErrorMessage(err, 'Erro ao gerar PDF do carne'),
       });
     } finally {
       setBusy(false);
@@ -985,7 +973,15 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
               </button>
               <button
                 type="button"
-                onClick={handlePrintCarne}
+                onClick={() => handlePrintCarne('cover')}
+                disabled={busy}
+                className="rounded-lg border border-gray-200 px-3 py-2 text-sm dark:border-gray-700"
+              >
+                Imprimir Capa
+              </button>
+              <button
+                type="button"
+                onClick={() => handlePrintCarne('carne')}
                 disabled={busy}
                 className="rounded-lg border border-gray-200 px-3 py-2 text-sm dark:border-gray-700"
               >
