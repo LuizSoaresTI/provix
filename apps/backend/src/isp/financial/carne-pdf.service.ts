@@ -22,6 +22,8 @@ type CarneParcela = CarnePrintData['parcelas'][number] & {
   boleto_link?: string | null;
   gateway?: string | null;
 };
+type CarneSlipLayout = 'efi-slip' | 'sicoob-slip' | 'asaas-slip' | 'internal-slip';
+type CarnePartLayout = CarneSlipLayout | 'full-page';
 
 @Injectable()
 export class CarnePdfService {
@@ -346,22 +348,21 @@ export class CarnePdfService {
     return g === 'efi' || s.includes('sejaefi') || s.includes('gerencianet');
   }
 
-  private partLayout(
-    source: string,
-    gateway?: string | null,
-  ): 'efi-slip' | 'sicoob-slip' | 'full-page' | 'internal-slip' {
+  private isAsaasSource(source: string, gateway?: string | null): boolean {
     const g = String(gateway || '').toLowerCase();
-    if (g === 'asaas') return 'full-page';
+    const s = String(source || '').toLowerCase();
+    return g === 'asaas' || s.includes('asaas.com');
+  }
+
+  private partLayout(source: string, gateway?: string | null): CarnePartLayout {
+    const g = String(gateway || '').toLowerCase();
     if (g === 'sicoob') return 'sicoob-slip';
     if (this.isEfiSource(source, gateway)) return 'efi-slip';
+    if (g === 'lytex' || this.isAsaasSource(source, gateway)) return 'asaas-slip';
     return 'internal-slip';
   }
 
-  private slipClipBox(
-    width: number,
-    height: number,
-    layout: 'efi-slip' | 'sicoob-slip' | 'internal-slip',
-  ) {
+  private slipClipBox(width: number, height: number, layout: CarneSlipLayout) {
     if (height < 700) {
       return { left: 0, bottom: 0, right: width, top: height };
     }
@@ -384,6 +385,16 @@ export class CarnePdfService {
         bottom: padBottom,
         right: width - padX,
         top: Math.min(395, height * 0.47),
+      };
+    }
+    if (layout === 'asaas-slip') {
+      const padX = Math.min(18, width * 0.03);
+      const padBottom = Math.min(14, height * 0.018);
+      return {
+        left: padX,
+        bottom: padBottom,
+        right: width - padX,
+        top: Math.min(410, height * 0.49),
       };
     }
     return {
@@ -616,7 +627,7 @@ export class CarnePdfService {
   }
 
   private async composeCarnePages(
-    parts: { buffer: Buffer; layout: 'efi-slip' | 'sicoob-slip' | 'full-page' | 'internal-slip' }[],
+    parts: { buffer: Buffer; layout: CarnePartLayout }[],
     coverPdf?: Buffer,
     pagadorCover?: CarneCover,
   ): Promise<Buffer> {
@@ -628,12 +639,11 @@ export class CarnePdfService {
       ? await out.embedFont(StandardFonts.HelveticaBold)
       : null;
 
-    type SlipLayout = 'efi-slip' | 'sicoob-slip' | 'internal-slip';
     type EmbeddedSlip = Awaited<ReturnType<typeof out.embedPages>>[number];
-    const pendingSlips: { slip: EmbeddedSlip; layout: SlipLayout }[] = [];
-    let pendingLayout: SlipLayout | null = null;
+    const pendingSlips: { slip: EmbeddedSlip; layout: CarneSlipLayout }[] = [];
+    let pendingLayout: CarneSlipLayout | null = null;
 
-    const slipsPerPage = (_layout: SlipLayout) => 3;
+    const slipsPerPage = (_layout: CarneSlipLayout) => 3;
 
     const drawInSlot = (
       page: ReturnType<typeof out.addPage>,
@@ -744,7 +754,7 @@ export class CarnePdfService {
           drawSicoobColumn(page, group.map((item) => item.slip));
         } else {
           for (let g = 0; g < group.length; g += 1) {
-            drawInSlot(page, group[g].slip, g, perPage, 8);
+            drawInSlot(page, group[g].slip, g, perPage, 8, 'top');
           }
         }
       }
@@ -773,10 +783,10 @@ export class CarnePdfService {
         drawSicoobColumn(page, packed, 1);
       } else {
         drawInSlot(page, coverEmbedded, 0, perPage, 8, 'bottom');
-        drawInSlot(page, first.slip, 1, perPage, 8, 'center');
+        drawInSlot(page, first.slip, 1, perPage, 8, 'top');
         if (perPage === 3 && pendingSlips.length) {
           const second = pendingSlips.shift()!;
-          drawInSlot(page, second.slip, 2, perPage, 8, 'center');
+          drawInSlot(page, second.slip, 2, perPage, 8, 'top');
         }
       }
       pendingLayout = pendingSlips[0]?.layout ?? layout;
@@ -896,7 +906,7 @@ export class CarnePdfService {
       }
     }
 
-    const parts: { buffer: Buffer; layout: 'efi-slip' | 'sicoob-slip' | 'full-page' | 'internal-slip' }[] = [];
+    const parts: { buffer: Buffer; layout: CarnePartLayout }[] = [];
     const pendingInternal: CarneParcela[] = [];
 
     const flushInternal = async () => {
