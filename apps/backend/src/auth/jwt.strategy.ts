@@ -55,7 +55,9 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
         if (!row || !row.is_active) {
           throw new UnauthorizedException('Acesso nao autorizado');
         }
-        if (Number(payload.token_version) !== Number(row.token_version)) {
+        const claimedVersion =
+          payload.token_version != null ? Number(payload.token_version) : 1;
+        if (claimedVersion !== Number(row.token_version)) {
           throw new UnauthorizedException('Acesso nao autorizado');
         }
         return base;
