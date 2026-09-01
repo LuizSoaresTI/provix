@@ -1007,7 +1007,7 @@ export class CarnePdfService {
   ): Promise<{ buffer: Buffer; filename: string }> {
     try {
       const data = await this.carneService.getInvoicesPrintData(slug, clientId, invoiceIds);
-      const buffer = await this.renderPrintPdf(data);
+      const buffer = await this.renderPrintPdf({ ...data, include_cover: false });
       const clientPart = this.safeFilename(data.cover.client_name, `cliente-${clientId}`);
       const filename = `Cobranca_${clientPart}.pdf`;
       return { buffer, filename };

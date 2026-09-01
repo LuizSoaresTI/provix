@@ -997,6 +997,16 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
           <span className="text-sm font-medium text-gray-700 dark:text-gray-200">
             {checkedInvoices.length} selecionado(s)
           </span>
+          {carneContractId && (
+            <button
+              type="button"
+              onClick={() => handlePrintCarne('cover')}
+              disabled={busy}
+              className="rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-sm dark:border-gray-700 dark:bg-[#111111] disabled:opacity-50"
+            >
+              Imprimir Capa
+            </button>
+          )}
           <button
             type="button"
             onClick={handleBulkPrintBoletos}
