@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { PassportStrategy } from '@nestjs/passport';
 import { ExtractJwt, Strategy } from 'passport-jwt';
 import { ConfigService } from '@nestjs/config';
@@ -22,6 +22,10 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
   }
 
   async validate(payload: any) {
+    if (payload?.type === 'portal') {
+      throw new UnauthorizedException('Acesso nao autorizado');
+    }
+
     const base = {
       id: payload.sub,
       email: payload.email,
@@ -34,14 +38,35 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       nocUserName: payload.nocUserName,
     };
 
-    const slug = String(payload.providerSlug || '');
-    if (
-      payload.role === 'super_admin' ||
-      !slug ||
-      !SLUG_RE.test(slug) ||
-      payload.sub == null
-    ) {
+    if (payload.role === 'super_admin') {
+      try {
+        const [row] = await this.dataSource.query(
+          `
+          SELECT id, is_active
+          FROM \`provix_core\`.\`users\`
+          WHERE id = ?
+          LIMIT 1
+        `,
+          [payload.sub],
+        );
+        if (!row || !row.is_active) {
+          throw new UnauthorizedException('Acesso nao autorizado');
+        }
+        return base;
+      } catch (err) {
+        if (err instanceof UnauthorizedException) throw err;
+        throw new UnauthorizedException('Acesso nao autorizado');
+      }
+    }
+
+    // Token de impersonacao NOC (sub=0, nao e linha de isp_users).
+    if (payload.nocSupport === true) {
       return base;
+    }
+
+    const slug = String(payload.providerSlug || '');
+    if (!slug || !SLUG_RE.test(slug) || payload.sub == null) {
+      throw new UnauthorizedException('Acesso nao autorizado');
     }
 
     try {
@@ -50,21 +75,22 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
         SELECT role, permissions
         FROM \`provix_isp_${slug}\`.\`isp_users\`
         WHERE id = ?
+          AND (COALESCE(active, is_active) = 1)
         LIMIT 1
       `,
         [payload.sub],
       );
-      if (row) {
-        return {
-          ...base,
-          role: row.role || base.role,
-          permissions: resolveEffectivePermissions(row.role, row.permissions),
-        };
+      if (!row) {
+        throw new UnauthorizedException('Acesso nao autorizado');
       }
-    } catch {
-      // fallback para o payload do JWT
+      return {
+        ...base,
+        role: row.role || base.role,
+        permissions: resolveEffectivePermissions(row.role, row.permissions),
+      };
+    } catch (err) {
+      if (err instanceof UnauthorizedException) throw err;
+      throw new UnauthorizedException('Acesso nao autorizado');
     }
-
-    return base;
   }
 }

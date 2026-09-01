@@ -1,11 +1,13 @@
 import { Controller, Get, Post, Patch, Param, Body, Query, UseGuards } from '@nestjs/common';
 import { SaasInvoicesService } from './saas-invoices.service';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
+import { Roles, RolesGuard } from '../../auth/roles.guard';
 import { GenerateSaasInvoiceDto } from './dto/generate-saas-invoice.dto';
 import { PaySaasInvoiceDto } from './dto/pay-saas-invoice.dto';
 
 @Controller('saas/invoices')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles('super_admin')
 export class SaasInvoicesController {
   constructor(private readonly service: SaasInvoicesService) {}
 

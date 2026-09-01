@@ -5,6 +5,7 @@ import { extname } from 'path';
 import { v4 as uuidv4 } from 'uuid';
 import { ProvidersService } from './providers.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { Roles, RolesGuard } from '../auth/roles.guard';
 import { CreateProviderDto } from './dto/create-provider.dto';
 import { UpdateProviderDto } from './dto/update-provider.dto';
 import { CreatePlanDto } from './dto/create-plan.dto';
@@ -14,7 +15,8 @@ import { getUploadsDir } from '../common/paths';
 const logosUploadDir = getUploadsDir('logos');
 
 @Controller('providers')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles('super_admin')
 export class ProvidersController {
   constructor(private readonly providersService: ProvidersService) {}
 
