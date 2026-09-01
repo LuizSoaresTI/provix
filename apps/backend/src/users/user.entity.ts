@@ -20,6 +20,9 @@ export class User {
   @Column({ type: 'tinyint', width: 1, default: 1 })
   is_active: number;
 
+  @Column({ type: 'int', unsigned: true, default: 1 })
+  token_version: number;
+
   @Column({ type: 'varchar', length: 500, nullable: true })
   avatar_url: string;
 

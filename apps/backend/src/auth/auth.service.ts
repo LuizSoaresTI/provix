@@ -38,7 +38,12 @@ export class AuthService {
 
     await this.usersService.updateLastLogin(user.id);
 
-    const payload = { sub: user.id, email: user.email, role: 'super_admin' };
+    const payload = {
+      sub: user.id,
+      email: user.email,
+      role: 'super_admin',
+      token_version: Number(user.token_version ?? 1),
+    };
     const access_token = this.jwtService.sign(payload);
 
     return {
@@ -159,6 +164,15 @@ export class AuthService {
       meta.userAgent,
     );
 
+    return { success: true };
+  }
+
+  async logoutSuperAdmin(user: { id?: string | number; role?: string }) {
+    if (user?.role !== 'super_admin' || user.id == null) {
+      throw new ForbiddenException('Logout disponivel apenas para super_admin');
+    }
+
+    await this.usersService.bumpTokenVersion(String(user.id));
     return { success: true };
   }
 }

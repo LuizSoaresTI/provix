@@ -74,4 +74,11 @@ export class AuthController {
   logoutProvider(@Req() req: Request) {
     return this.authService.logoutProvider(req.user as any, authMeta(req));
   }
+
+  @Post('super-admin/logout')
+  @HttpCode(200)
+  @UseGuards(JwtAuthGuard)
+  logoutSuperAdmin(@Req() req: Request) {
+    return this.authService.logoutSuperAdmin(req.user as any);
+  }
 }

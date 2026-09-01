@@ -45,7 +45,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       try {
         const [row] = await this.dataSource.query(
           `
-          SELECT id, is_active
+          SELECT id, is_active, token_version
           FROM \`provix_core\`.\`users\`
           WHERE id = ?
           LIMIT 1
@@ -53,6 +53,9 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
           [payload.sub],
         );
         if (!row || !row.is_active) {
+          throw new UnauthorizedException('Acesso nao autorizado');
+        }
+        if (Number(payload.token_version) !== Number(row.token_version)) {
           throw new UnauthorizedException('Acesso nao autorizado');
         }
         return base;

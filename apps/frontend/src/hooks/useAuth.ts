@@ -81,9 +81,11 @@ export function useAuth() {
     const token = getToken();
     const u = getUser() as AuthUser | null;
 
-    if (token && u?.role !== 'super_admin') {
+    if (token) {
+      const logoutPath =
+        u?.role === 'super_admin' ? '/auth/super-admin/logout' : '/auth/provider/logout';
       try {
-        await fetch(`${process.env.NEXT_PUBLIC_API_URL}/auth/provider/logout`, {
+        await fetch(`${process.env.NEXT_PUBLIC_API_URL}${logoutPath}`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',

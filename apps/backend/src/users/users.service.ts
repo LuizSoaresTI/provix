@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
-import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
+import { DataSource, Repository } from 'typeorm';
 import { User } from './user.entity';
 
 @Injectable()
@@ -8,6 +8,8 @@ export class UsersService {
   constructor(
     @InjectRepository(User)
     private usersRepository: Repository<User>,
+    @InjectDataSource()
+    private dataSource: DataSource,
   ) {}
 
   async findAll(): Promise<Partial<User>[]> {
@@ -30,5 +32,16 @@ export class UsersService {
 
   async updateLastLogin(id: string): Promise<void> {
     await this.usersRepository.update(id, { last_login_at: new Date() });
+  }
+
+  async bumpTokenVersion(userId: string): Promise<void> {
+    await this.dataSource.query(
+      `
+      UPDATE \`provix_core\`.\`users\`
+      SET token_version = token_version + 1
+      WHERE id = ?
+    `,
+      [userId],
+    );
   }
 }
