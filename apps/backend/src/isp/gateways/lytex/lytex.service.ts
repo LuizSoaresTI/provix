@@ -4,6 +4,7 @@ import { DataSource } from 'typeorm';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { ActivityLogsService } from '../../clients/activity-logs/activity-logs.service';
 import { applyUnifiedPlanName } from '../../contracts/unified-billing.util';
+import { assertValidProviderSlug } from '../gateway-webhook.util';
 
 export interface LytexConfig {
   id: number;
@@ -664,6 +665,7 @@ export class LytexService {
     headers: Record<string, unknown>,
     accountId?: number | null,
   ): Promise<number | null> {
+    await assertValidProviderSlug(this.dataSource, slug);
     const rawPayload = JSON.stringify(payload ?? null);
     const rawHeaders = JSON.stringify(headers ?? null);
     const result = await this.dataSource.query(
@@ -798,6 +800,7 @@ export class LytexService {
    * HMAC. Mitigacao: GET autenticado consultarFatura ANTES de qualquer baixa.
    */
   async processWebhook(slug: string, payload: any, _accountId?: number): Promise<boolean> {
+    await assertValidProviderSlug(this.dataSource, slug);
     try {
       if (!payload || typeof payload !== 'object') return true;
       const data =

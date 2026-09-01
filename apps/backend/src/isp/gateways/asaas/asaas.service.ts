@@ -1,7 +1,11 @@
 import { Injectable, BadRequestException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { InjectDataSource } from '@nestjs/typeorm';
-import { validateWebhookAccount, buildAccountWebhookUrls } from '../gateway-webhook.util';
+import {
+  assertValidProviderSlug,
+  validateWebhookAccount,
+  buildAccountWebhookUrls,
+} from '../gateway-webhook.util';
 
 @Injectable()
 export class AsaasService {
@@ -293,6 +297,7 @@ export class AsaasService {
   }
 
   async processWebhook(slug: string, body: any, accountId?: number): Promise<void> {
+    await assertValidProviderSlug(this.dataSource, slug);
     if (accountId != null) {
       await validateWebhookAccount(this.dataSource, slug, accountId, 'asaas');
     }

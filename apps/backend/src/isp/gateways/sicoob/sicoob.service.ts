@@ -8,6 +8,7 @@ import { URL } from 'url';
 import { decrypt } from '../../../common/utils/crypto.util';
 import { ActivityLogsService } from '../../clients/activity-logs/activity-logs.service';
 import {
+  assertValidProviderSlug,
   buildAccountWebhookUrls,
   getApiBaseUrl,
   validateWebhookAccount,
@@ -1029,6 +1030,7 @@ export class SicoobService {
   }
 
   async processPixWebhook(slug: string, payload: any, accountId?: number): Promise<void> {
+    await assertValidProviderSlug(this.dataSource, slug);
     if (accountId != null) {
       await validateWebhookAccount(this.dataSource, slug, accountId, 'sicoob');
     }
@@ -1129,6 +1131,7 @@ export class SicoobService {
   }
 
   async processBoletoPagamento(slug: string, payload: any, accountId?: number): Promise<void> {
+    await assertValidProviderSlug(this.dataSource, slug);
     if (accountId != null) {
       await validateWebhookAccount(this.dataSource, slug, accountId, 'sicoob');
     }

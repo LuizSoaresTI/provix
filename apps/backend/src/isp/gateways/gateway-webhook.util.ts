@@ -1,8 +1,37 @@
 import { BadRequestException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 
+/** Mesmo alfabeto de jwt.strategy.ts (hifen + underscore). */
+export const PROVIDER_SLUG_RE = /^[a-z0-9_-]+$/i;
+
 export function getApiBaseUrl(): string {
   return (process.env.API_BASE_URL || 'https://app.provixisp.com.br/api').replace(/\/$/, '');
+}
+
+export async function assertValidProviderSlug(
+  dataSource: DataSource,
+  slug: string,
+): Promise<{ id: string; slug: string }> {
+  const normalized = String(slug || '');
+  if (!normalized || !PROVIDER_SLUG_RE.test(normalized)) {
+    throw new BadRequestException('Provedor invalido');
+  }
+
+  const [provider] = await dataSource.query(
+    `
+    SELECT p.id, p.slug
+    FROM \`provix_core\`.\`providers\` p
+    WHERE p.slug = ? AND p.status IN ('active', 'trial')
+    LIMIT 1
+  `,
+    [normalized],
+  );
+
+  if (!provider) {
+    throw new BadRequestException('Provedor invalido');
+  }
+
+  return provider;
 }
 
 export async function validateWebhookAccount(
@@ -11,6 +40,8 @@ export async function validateWebhookAccount(
   accountId: number,
   expectedGateway: string,
 ): Promise<void> {
+  await assertValidProviderSlug(dataSource, slug);
+
   const [row] = await dataSource.query(
     `
     SELECT id, gateway

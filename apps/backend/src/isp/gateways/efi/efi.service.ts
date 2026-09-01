@@ -2,7 +2,11 @@ import { Injectable, BadRequestException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { ActivityLogsService } from '../../clients/activity-logs/activity-logs.service';
-import { validateWebhookAccount, buildAccountWebhookUrls } from '../gateway-webhook.util';
+import {
+  assertValidProviderSlug,
+  validateWebhookAccount,
+  buildAccountWebhookUrls,
+} from '../gateway-webhook.util';
 
 @Injectable()
 export class EfiService {
@@ -228,6 +232,7 @@ export class EfiService {
   }
 
   async processPixWebhook(slug: string, body: any, accountId?: number): Promise<void> {
+    await assertValidProviderSlug(this.dataSource, slug);
     if (accountId != null) {
       await validateWebhookAccount(this.dataSource, slug, accountId, 'efi');
     }
@@ -262,6 +267,7 @@ export class EfiService {
   }
 
   async processChargeNotification(slug: string, token: string, accountId?: number): Promise<void> {
+    await assertValidProviderSlug(this.dataSource, slug);
     if (accountId != null) {
       await validateWebhookAccount(this.dataSource, slug, accountId, 'efi');
     }
