@@ -2,6 +2,7 @@
 
 import { useAuth } from '@/hooks/useAuth';
 import { useTheme } from 'next-themes';
+import Link from 'next/link';
 import { Sun, Moon, LogOut, Menu } from 'lucide-react';
 import { ChangelogButton } from './ChangelogModal';
 import OnlineUsersPopover from './OnlineUsersPopover';
@@ -52,6 +53,14 @@ export default function TopBar({ onMenuClick }: TopBarProps) {
           <span className="hidden text-sm text-white/60 md:block">
             {user?.name}
           </span>
+          {user?.role === 'super_admin' && (
+            <Link
+              href="/super-admin/minha-conta"
+              className="text-sm text-white/60 hover:text-white"
+            >
+              Minha Conta
+            </Link>
+          )}
         </div>
 
         <button type="button" onClick={logout} className="btn-neutral flex h-8 w-8 items-center justify-center p-0 hover:text-red-600">

@@ -21,8 +21,10 @@ export interface AuthUser {
 }
 
 export interface AuthResponse {
-  access_token: string;
-  user: AuthUser;
+  access_token?: string;
+  user?: AuthUser;
+  requires_2fa?: boolean;
+  pre_auth_token?: string;
 }
 
 export interface Provider {

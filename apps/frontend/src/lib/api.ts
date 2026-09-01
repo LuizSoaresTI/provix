@@ -12,10 +12,17 @@ api.interceptors.request.use((config) => {
   return config;
 });
 
+function isTotpCodeChallengeRequest(error: { config?: { url?: string } }): boolean {
+  const url = String(error.config?.url || '');
+  return /\/auth\/super-admin\/2fa\/(activate|disable|regenerate-backup-codes|verify)(?:\?|$)/.test(
+    url,
+  );
+}
+
 api.interceptors.response.use(
   (res) => res,
   (error) => {
-    if (error.response?.status === 401) {
+    if (error.response?.status === 401 && !isTotpCodeChallengeRequest(error)) {
       removeToken();
       window.location.href = '/login';
     }

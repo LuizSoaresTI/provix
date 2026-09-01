@@ -2,12 +2,13 @@
 
 import { Suspense, useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Eye, EyeOff, Loader2, Mail, Lock } from 'lucide-react';
+import { Eye, EyeOff, Loader2, Mail, Lock, Shield } from 'lucide-react';
 import api from '@/lib/api';
 import { getToken, getUser, setToken, setUser } from '@/lib/auth';
 import { parseJwtPayload, type UserPermissions } from '@/lib/permissions';
 import { firstAllowedPath } from '@/lib/module-access';
 import { AuthResponse } from '@/types';
+import { totpErrorMessage, verifySuperAdmin2fa } from '@/lib/super-admin-2fa-api';
 import { NocBrandLogo } from '@/components/layout/NocBrandLogo';
 
 function LoginFormContent() {
@@ -24,6 +25,9 @@ function LoginFormContent() {
   );
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [totpStep, setTotpStep] = useState(false);
+  const [preAuthToken, setPreAuthToken] = useState('');
+  const [totpCode, setTotpCode] = useState('');
   const version = process.env.NEXT_PUBLIC_APP_VERSION || '1.0.0-beta';
   const year = new Date().getFullYear();
 
@@ -44,36 +48,62 @@ function LoginFormContent() {
     router.replace(dest);
   }, [redirectTo, redirectIsStockScan, router]);
 
+  const enterSession = (data: AuthResponse) => {
+    if (!data.access_token || !data.user) {
+      setError('Resposta de login incompleta');
+      return;
+    }
+    setToken(data.access_token);
+    const jwtPayload = parseJwtPayload(data.access_token);
+    setUser({
+      ...data.user,
+      ...(jwtPayload?.permissions
+        ? { permissions: jwtPayload.permissions as UserPermissions }
+        : {}),
+    });
+    const perms = (jwtPayload?.permissions ??
+      (data.user as { permissions?: UserPermissions }).permissions) as
+      | UserPermissions
+      | undefined;
+    let dest = redirectTo.startsWith('/') ? redirectTo : '/dashboard';
+    if (data.user.role !== 'super_admin' && !redirectIsStockScan && dest === '/dashboard') {
+      dest = firstAllowedPath(perms);
+    }
+    router.push(dest);
+  };
+
+  const resetTotpStep = () => {
+    setTotpStep(false);
+    setPreAuthToken('');
+    setTotpCode('');
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
     setLoading(true);
 
     try {
+      if (totpStep && loginType === 'super_admin') {
+        const { data } = await verifySuperAdmin2fa(preAuthToken, totpCode.trim());
+        enterSession(data);
+        return;
+      }
+
       const endpoint = loginType === 'super_admin'
         ? '/auth/super-admin/login'
         : '/auth/provider/login';
 
       const { data } = await api.post<AuthResponse>(endpoint, { email, password });
-      setToken(data.access_token);
-      const jwtPayload = parseJwtPayload(data.access_token);
-      setUser({
-        ...data.user,
-        ...(jwtPayload?.permissions
-          ? { permissions: jwtPayload.permissions as UserPermissions }
-          : {}),
-      });
-      const perms = (jwtPayload?.permissions ??
-        (data.user as { permissions?: UserPermissions }).permissions) as
-        | UserPermissions
-        | undefined;
-      let dest = redirectTo.startsWith('/') ? redirectTo : '/dashboard';
-      if (data.user.role !== 'super_admin' && !redirectIsStockScan && dest === '/dashboard') {
-        dest = firstAllowedPath(perms);
+      if (loginType === 'super_admin' && data.requires_2fa && data.pre_auth_token) {
+        setPreAuthToken(data.pre_auth_token);
+        setTotpCode('');
+        setTotpStep(true);
+        return;
       }
-      router.push(dest);
-    } catch (err: any) {
-      setError(err.response?.data?.message || 'Credenciais invalidas');
+      enterSession(data);
+    } catch (err: unknown) {
+      setError(totpErrorMessage(err, 'Credenciais invalidas'));
     } finally {
       setLoading(false);
     }
@@ -108,7 +138,10 @@ function LoginFormContent() {
           <div className="flex mb-6 rounded-lg overflow-hidden border border-gray-200 dark:border-gray-700">
             <button
               type="button"
-              onClick={() => setLoginType('super_admin')}
+              onClick={() => {
+                resetTotpStep();
+                setLoginType('super_admin');
+              }}
               className={`flex-1 py-2.5 text-sm font-medium transition-colors ${
                 loginType === 'super_admin'
                   ? 'bg-[#DC2626] text-white'
@@ -119,7 +152,10 @@ function LoginFormContent() {
             </button>
             <button
               type="button"
-              onClick={() => setLoginType('provider')}
+              onClick={() => {
+                resetTotpStep();
+                setLoginType('provider');
+              }}
               className={`flex-1 py-2.5 text-sm font-medium transition-colors ${
                 loginType === 'provider'
                   ? 'bg-[#DC2626] text-white'
@@ -131,6 +167,53 @@ function LoginFormContent() {
           </div>
 
           <form onSubmit={handleSubmit} className="space-y-4">
+            {totpStep && loginType === 'super_admin' ? (
+              <>
+                <div className="rounded-lg border border-gray-200 bg-gray-50 p-3 text-sm text-gray-700 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300">
+                  <div className="mb-1 flex items-center gap-2 font-medium">
+                    <Shield size={16} />
+                    Segundo fator
+                  </div>
+                  Informe o codigo de 6 digitos do autenticador ou um codigo de backup.
+                </div>
+                <div>
+                  <label className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">
+                    Codigo 2FA
+                  </label>
+                  <input
+                    value={totpCode}
+                    onChange={(e) => setTotpCode(e.target.value)}
+                    autoComplete="one-time-code"
+                    minLength={6}
+                    maxLength={16}
+                    required
+                    className="w-full rounded-lg border border-gray-200 bg-white px-3 py-2.5 font-mono text-sm tracking-widest text-gray-900 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-[#DC2626] dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100"
+                    placeholder="000000 ou codigo de backup"
+                  />
+                </div>
+                {error && (
+                  <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-[#DC2626] dark:bg-red-950/30">{error}</p>
+                )}
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#DC2626] px-4 py-2.5 font-medium text-white transition-colors hover:bg-[#B91C1C] disabled:opacity-50"
+                >
+                  {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Verificar e entrar'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    resetTotpStep();
+                    setError('');
+                  }}
+                  className="w-full text-center text-sm text-gray-500 hover:text-gray-700 dark:hover:text-gray-300"
+                >
+                  Voltar ao email e senha
+                </button>
+              </>
+            ) : (
+              <>
             <div>
               <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
                 {loginType === 'provider' ? 'Email ou login' : 'Email'}
@@ -186,6 +269,8 @@ function LoginFormContent() {
             >
               {loading ? <Loader2 className="animate-spin h-4 w-4" /> : 'Entrar'}
             </button>
+              </>
+            )}
           </form>
         </div>
         </div>
