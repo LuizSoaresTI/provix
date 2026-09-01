@@ -18,7 +18,7 @@ import {
 } from '@nestjs/swagger';
 import { ContractsService } from '../../isp/contracts/contracts.service';
 import { ClientsService } from '../../isp/clients/clients.service';
-import { ThrottlerGuard } from '@nestjs/throttler';
+import { SkipThrottle, ThrottlerGuard } from '@nestjs/throttler';
 import { ApiKeyGuard } from '../api-keys/api-key.guard';
 import { ApiProviderSlug } from '../api-keys/api-provider-slug.decorator';
 import { ApiKeyContext } from '../common/api-key-context.decorator';
@@ -35,6 +35,7 @@ import {
   description: 'Limite de 60 req/min por IP excedido',
 })
 @Controller('v1')
+@SkipThrottle({ auth: true })
 @UseGuards(ThrottlerGuard, ApiKeyGuard)
 export class PublicContractsController {
   constructor(

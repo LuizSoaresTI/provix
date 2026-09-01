@@ -23,6 +23,21 @@ export class User {
   @Column({ type: 'int', unsigned: true, default: 1 })
   token_version: number;
 
+  @Column({ type: 'text', nullable: true })
+  totp_secret_encrypted: string | null;
+
+  @Column({ type: 'text', nullable: true })
+  totp_pending_secret_encrypted: string | null;
+
+  @Column({ type: 'datetime', nullable: true })
+  totp_pending_expires_at: Date | null;
+
+  @Column({ type: 'tinyint', width: 1, default: 0 })
+  totp_enabled: number;
+
+  @Column({ type: 'text', nullable: true })
+  totp_backup_codes_hashed: string | null;
+
   @Column({ type: 'varchar', length: 500, nullable: true })
   avatar_url: string;
 

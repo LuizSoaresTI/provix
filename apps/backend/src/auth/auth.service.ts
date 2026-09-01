@@ -7,6 +7,7 @@ import { UsersService } from '../users/users.service';
 import { ProvidersService } from '../providers/providers.service';
 import { AccessLogsService } from '../isp/access-logs/access-logs.service';
 import { resolveEffectivePermissions } from '../isp/users/users.service';
+import { TotpService } from './totp.service';
 
 export interface AuthRequestMeta {
   ip?: string | null;
@@ -20,6 +21,7 @@ export class AuthService {
     private usersService: UsersService,
     private providersService: ProvidersService,
     private accessLogsService: AccessLogsService,
+    private totpService: TotpService,
     @InjectDataSource()
     private dataSource: DataSource,
   ) {}
@@ -36,6 +38,23 @@ export class AuthService {
       throw new UnauthorizedException('Credenciais inválidas');
     }
 
+    if (Number(user.totp_enabled) === 1) {
+      const pre_auth_token = this.jwtService.sign(
+        { sub: user.id, type: 'super-admin-2fa-pending' },
+        { expiresIn: '5m' },
+      );
+      return { requires_2fa: true, pre_auth_token };
+    }
+
+    return this.issueSuperAdminAccess(user);
+  }
+
+  private async issueSuperAdminAccess(user: {
+    id: string;
+    name: string;
+    email: string;
+    token_version?: number;
+  }) {
     await this.usersService.updateLastLogin(user.id);
 
     const payload = {
@@ -55,6 +74,27 @@ export class AuthService {
         role: 'super_admin',
       },
     };
+  }
+
+  async verifySuperAdmin2fa(preAuthToken: string, code: string) {
+    let payload: { sub?: string; type?: string };
+    try {
+      payload = this.jwtService.verify(preAuthToken);
+    } catch {
+      throw new UnauthorizedException('Sessao 2FA expirada. Faca login novamente.');
+    }
+    if (payload?.type !== 'super-admin-2fa-pending' || !payload.sub) {
+      throw new UnauthorizedException('Sessao 2FA invalida');
+    }
+
+    const user = await this.usersService.findById(String(payload.sub));
+    if (!user || !user.is_active) {
+      throw new UnauthorizedException('Credenciais inválidas');
+    }
+
+    await this.totpService.consumeForLogin(user.id, code);
+    const fresh = await this.usersService.findById(user.id);
+    return this.issueSuperAdminAccess(fresh || user);
   }
 
   async loginProvider(email: string, password: string, meta: AuthRequestMeta = {}) {

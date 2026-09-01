@@ -16,18 +16,33 @@ export class UsersService {
     const users = await this.usersRepository.find({
       order: { created_at: 'DESC' },
     });
-    return users.map(({ password_hash, ...rest }) => rest);
+    return users.map((user) => this.publicUser(user));
   }
 
   async findOne(id: string): Promise<Partial<User> | null> {
     const user = await this.usersRepository.findOne({ where: { id } });
     if (!user) return null;
-    const { password_hash, ...rest } = user;
-    return rest;
+    return this.publicUser(user);
   }
 
   async findByEmail(email: string): Promise<User | null> {
     return this.usersRepository.findOne({ where: { email } });
+  }
+
+  async findById(id: string): Promise<User | null> {
+    return this.usersRepository.findOne({ where: { id } });
+  }
+
+  private publicUser(user: User): Partial<User> {
+    const {
+      password_hash,
+      totp_secret_encrypted,
+      totp_pending_secret_encrypted,
+      totp_backup_codes_hashed,
+      totp_pending_expires_at,
+      ...rest
+    } = user;
+    return rest;
   }
 
   async updateLastLogin(id: string): Promise<void> {

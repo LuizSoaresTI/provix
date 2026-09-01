@@ -14,8 +14,17 @@ import { PublicOccurrencesController } from './occurrences/public-occurrences.co
 @Module({
   imports: [
     ThrottlerModule.forRoot({
-      throttlers: [{ name: 'public-api', ttl: 60000, limit: 60 }],
-      errorMessage: 'Limite de requisicoes excedido. Tente novamente em instantes.',
+      throttlers: [
+        { name: 'public-api', ttl: 60000, limit: 60 },
+        { name: 'auth', ttl: 60000, limit: 5 },
+      ],
+      errorMessage: (context) => {
+        const url = String(context.switchToHttp().getRequest()?.url || '');
+        if (url.includes('/auth/')) {
+          return 'Muitas tentativas. Aguarde um minuto e tente novamente.';
+        }
+        return 'Limite de requisicoes excedido. Tente novamente em instantes.';
+      },
     }),
     ApiKeysModule,
     ClientsModule,

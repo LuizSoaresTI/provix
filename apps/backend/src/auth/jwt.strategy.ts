@@ -25,7 +25,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
   }
 
   async validate(payload: any) {
-    if (payload?.type === 'portal') {
+    if (payload?.type === 'portal' || payload?.type === 'super-admin-2fa-pending') {
       throw new UnauthorizedException('Acesso nao autorizado');
     }
 

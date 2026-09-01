@@ -21,7 +21,7 @@ import {
   ApiTooManyRequestsResponse,
 } from '@nestjs/swagger';
 import { ClientsService } from '../../isp/clients/clients.service';
-import { ThrottlerGuard } from '@nestjs/throttler';
+import { SkipThrottle, ThrottlerGuard } from '@nestjs/throttler';
 import { ApiKeyGuard } from '../api-keys/api-key.guard';
 import { ApiProviderSlug } from '../api-keys/api-provider-slug.decorator';
 import { ApiKeyContext } from '../common/api-key-context.decorator';
@@ -38,6 +38,7 @@ import { toCreateClientDto, toUpdateClientDto } from './public-clients.mapper';
   description: 'Limite de 60 req/min por IP excedido',
 })
 @Controller('v1/clients')
+@SkipThrottle({ auth: true })
 @UseGuards(ThrottlerGuard, ApiKeyGuard)
 export class PublicClientsController {
   constructor(private readonly clientsService: ClientsService) {}

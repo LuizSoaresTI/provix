@@ -6,6 +6,8 @@ import { AuthService } from './auth.service';
 import { AuthController } from './auth.controller';
 import { JwtStrategy } from './jwt.strategy';
 import { PermissionsGuard } from './permissions.guard';
+import { RolesGuard } from './roles.guard';
+import { TotpService } from './totp.service';
 import { UsersModule } from '../users/users.module';
 import { ProvidersModule } from '../providers/providers.module';
 import { AccessLogsModule } from '../isp/access-logs/access-logs.module';
@@ -26,7 +28,7 @@ import { AccessLogsModule } from '../isp/access-logs/access-logs.module';
     AccessLogsModule,
   ],
   controllers: [AuthController],
-  providers: [AuthService, JwtStrategy, PermissionsGuard],
+  providers: [AuthService, JwtStrategy, PermissionsGuard, RolesGuard, TotpService],
   exports: [AuthService, PermissionsGuard],
 })
 export class AuthModule {}

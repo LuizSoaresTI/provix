@@ -24,7 +24,7 @@ import {
   ApiTooManyRequestsResponse,
 } from '@nestjs/swagger';
 import { OccurrencesService } from '../../isp/occurrences/occurrences.service';
-import { ThrottlerGuard } from '@nestjs/throttler';
+import { SkipThrottle, ThrottlerGuard } from '@nestjs/throttler';
 import { ApiKeyGuard } from '../api-keys/api-key.guard';
 import { ApiProviderSlug } from '../api-keys/api-provider-slug.decorator';
 import { isTableNotFoundError } from '../common/mysql-errors.util';
@@ -42,6 +42,7 @@ import { CreateOccurrenceDto } from '../../isp/occurrences/dto/create-occurrence
   description: 'Limite de 60 req/min por IP excedido',
 })
 @Controller('v1/occurrences')
+@SkipThrottle({ auth: true })
 @UseGuards(ThrottlerGuard, ApiKeyGuard)
 export class PublicOccurrencesController {
   constructor(private readonly occurrencesService: OccurrencesService) {}
