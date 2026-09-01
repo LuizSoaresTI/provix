@@ -1317,6 +1317,142 @@ export class ReportsService {
     return { rows, total: rows.length };
   }
 
+  async faturamentoPorContaPortadora(
+    slug: string,
+    startDate: string,
+    endDate: string,
+    gateway?: string,
+    userId?: number | string,
+  ) {
+    if (!startDate || !endDate) {
+      throw new BadRequestException('Informe data inicio e fim');
+    }
+
+    const allowed = ['efi', 'asaas', 'sicoob', 'internal'];
+    const gw = String(gateway || '').trim();
+    if (gw && !allowed.includes(gw)) {
+      throw new BadRequestException('Filtro de gateway invalido');
+    }
+
+    const schema = this.schema(slug);
+    const chargeFilter = `
+      (
+        (i.boleto_pdf IS NOT NULL AND i.boleto_pdf != '')
+        OR (i.pix_qrcode IS NOT NULL AND i.pix_qrcode != '')
+        OR (i.gateway_charge_id IS NOT NULL AND i.gateway_charge_id != '')
+      )
+    `;
+    const params: Array<string | number> = [startDate, endDate];
+    let gwFilter = '';
+    if (gw) {
+      gwFilter = ' AND gc.gateway = ?';
+      params.push(gw);
+    }
+
+    const rows = await this.dataSource.query(
+      `
+      SELECT
+        gc.id AS account_id,
+        COALESCE(NULLIF(gc.apelido, ''), CONCAT('Conta #', gc.id)) AS account_name,
+        gc.gateway,
+        CASE gc.gateway
+          WHEN 'efi' THEN 'Gerencianet Efi'
+          WHEN 'asaas' THEN 'Asaas'
+          WHEN 'sicoob' THEN 'Sicoob'
+          WHEN 'internal' THEN 'Cobranca Interna'
+          ELSE gc.gateway
+        END AS gateway_label,
+        CASE WHEN gc.active = 1 THEN 'Ativa' ELSE 'Inativa' END AS account_status,
+        COUNT(i.id) AS quantidade,
+        COALESCE(SUM(COALESCE(i.total, i.amount)), 0) AS valor_total
+      FROM \`${schema}\`.gateway_configs gc
+      LEFT JOIN \`${schema}\`.invoices i
+        ON i.payment_account_id = gc.id
+        AND DATE(i.created_at) BETWEEN ? AND ?
+        AND ${chargeFilter}
+      WHERE 1=1${gwFilter}
+      GROUP BY gc.id, gc.apelido, gc.gateway, gc.active, gc.is_default
+      ORDER BY gc.gateway ASC, gc.is_default DESC, gc.id ASC
+    `,
+      params,
+    );
+
+    const mapped = rows.map((row: {
+      account_id: number;
+      account_name: string;
+      gateway: string;
+      gateway_label: string;
+      account_status: string;
+      quantidade: string | number;
+      valor_total: string | number;
+    }) => ({
+      account_id: Number(row.account_id),
+      account_name: row.account_name,
+      gateway: row.gateway,
+      gateway_label: row.gateway_label,
+      account_status: row.account_status,
+      quantidade: Number(row.quantidade) || 0,
+      valor_total: parseFloat(String(row.valor_total)) || 0,
+    }));
+
+    const unassignedParams: string[] = [startDate, endDate];
+    let unassignedGw = '';
+    if (gw) {
+      unassignedGw = ' AND i.gateway = ?';
+      unassignedParams.push(gw);
+    }
+    const [orphan] = await this.dataSource.query(
+      `
+      SELECT
+        COUNT(i.id) AS quantidade,
+        COALESCE(SUM(COALESCE(i.total, i.amount)), 0) AS valor_total
+      FROM \`${schema}\`.invoices i
+      WHERE i.payment_account_id IS NULL
+        AND DATE(i.created_at) BETWEEN ? AND ?
+        AND ${chargeFilter}
+        ${unassignedGw}
+    `,
+      unassignedParams,
+    );
+    const orphanQty = Number(orphan?.quantidade) || 0;
+    const orphanValue = parseFloat(String(orphan?.valor_total ?? 0)) || 0;
+    if (orphanQty > 0) {
+      const gatewayLabels: Record<string, string> = {
+        efi: 'Gerencianet Efi',
+        asaas: 'Asaas',
+        sicoob: 'Sicoob',
+        internal: 'Cobranca Interna',
+      };
+      mapped.push({
+        account_id: 0,
+        account_name: 'Sem conta portadora',
+        gateway: gw || '',
+        gateway_label: gatewayLabels[gw] || '—',
+        account_status: '—',
+        quantidade: orphanQty,
+        valor_total: orphanValue,
+      });
+    }
+
+    const totalInvoices = mapped.reduce((sum, row) => sum + row.quantidade, 0);
+    const totalValue = mapped.reduce((sum, row) => sum + row.valor_total, 0);
+
+    await this.saveReport(
+      slug,
+      'financeiro_faturamento_conta_portadora',
+      `Faturamento por Conta Portadora — ${startDate} a ${endDate}`,
+      { startDate, endDate, gateway: gw || null },
+      mapped.length,
+      userId,
+    );
+
+    return {
+      rows: mapped,
+      total: mapped.length,
+      total_invoices: totalInvoices,
+      total_value: Math.round(totalValue * 100) / 100,
+    };
+  }
 
   /**
    * Contratos ativos (com cobranca) sem fatura util:

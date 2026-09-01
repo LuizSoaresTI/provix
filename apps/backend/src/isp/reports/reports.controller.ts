@@ -57,7 +57,6 @@ export class ReportsController {
     );
   }
 
-
   @Get('financeiro/clientes-sem-fatura')
   clientesSemFatura(
     @ProviderSlug() slug: string,
@@ -69,6 +68,23 @@ export class ReportsController {
       slug,
       popId ? parseInt(popId, 10) : undefined,
       situation,
+      req?.user?.id,
+    );
+  }
+
+  @Get('financeiro/faturamento-por-conta-portadora')
+  faturamentoPorContaPortadora(
+    @ProviderSlug() slug: string,
+    @Query('start') start: string,
+    @Query('end') end: string,
+    @Query('gateway') gateway?: string,
+    @Request() req?: any,
+  ) {
+    return this.reportsService.faturamentoPorContaPortadora(
+      slug,
+      start,
+      end,
+      gateway,
       req?.user?.id,
     );
   }
