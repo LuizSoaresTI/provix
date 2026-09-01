@@ -302,4 +302,51 @@ export class EfiService {
       await this.logGatewayPayment(slug, invoice.id);
     }
   }
+
+  /**
+   * Cancela cobranca na Efí ao cancelar titulo no Provix.
+   * Boleto (API Cobranças): PUT /charge/:id/cancel — gateway_charge_id numerico.
+   * PIX: pixUpdateCharge com status REMOVIDA_PELO_USUARIO_RECEBEDOR — charge_id = txid.
+   */
+  async cancelarTituloGateway(
+    slug: string,
+    invoice: {
+      payment_method?: string | null;
+      gateway_charge_id?: string | null;
+      payment_account_id?: number | null;
+      boleto_barcode?: string | null;
+      pix_qrcode?: string | null;
+    },
+  ): Promise<{ boleto?: boolean; pix?: boolean }> {
+    const result: { boleto?: boolean; pix?: boolean } = {};
+    const chargeId = String(invoice.gateway_charge_id || '').trim();
+    if (!chargeId) return result;
+
+    const accountId =
+      invoice.payment_account_id != null ? Number(invoice.payment_account_id) : undefined;
+    const config = await this.resolveConfig(slug, accountId);
+    const efi = this.getEfiInstance(config);
+
+    const isNumericCharge = /^\d+$/.test(chargeId);
+    const isPix =
+      invoice.payment_method === 'pix' ||
+      (!isNumericCharge && chargeId.length >= 26);
+
+    try {
+      if (isPix) {
+        await efi.pixUpdateCharge(
+          { txid: chargeId },
+          { status: 'REMOVIDA_PELO_USUARIO_RECEBEDOR' },
+        );
+        result.pix = true;
+        return result;
+      }
+
+      await efi.cancelCharge({ id: Number(chargeId) }, {});
+      result.boleto = true;
+      return result;
+    } catch (e: any) {
+      throw new BadRequestException(`Erro Efí: ${e?.message || String(e)}`);
+    }
+  }
 }
