@@ -9,6 +9,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { randomUUID } from 'crypto';
 import { CommitMkauthImportDto } from './dto/commit-mkauth-import.dto';
+import { isValidProviderSlugFormat } from '../../common/provider-slug';
 
 const execFileAsync = promisify(execFile);
 
@@ -134,7 +135,14 @@ export class MkauthImportService {
     };
   }
 
+  private assertSlugFormat(slug: string) {
+    if (!isValidProviderSlugFormat(slug)) {
+      throw new BadRequestException('Provedor invalido');
+    }
+  }
+
   async preview(importId: string, slug: string) {
+    this.assertSlugFormat(slug);
     const dir = this.assertImportExists(importId);
     const extractionRoot = this.scripts.resolveExtractionRoot(dir);
     const preview = await this.scripts.runPreview({ dir: extractionRoot, slug });
@@ -144,6 +152,7 @@ export class MkauthImportService {
   }
 
   async commit(importId: string, dto: CommitMkauthImportDto) {
+    this.assertSlugFormat(dto.slug);
     const dir = this.assertImportExists(importId);
     const extractionRoot = this.scripts.resolveExtractionRoot(dir);
     const previewData = this.scripts.loadPreviewFromFile(dir, dto.slug);

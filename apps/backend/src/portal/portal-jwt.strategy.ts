@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { PassportStrategy } from '@nestjs/passport';
 import { ExtractJwt, Strategy } from 'passport-jwt';
 import { ConfigService } from '@nestjs/config';
+import { isValidProviderSlugFormat } from '../common/provider-slug';
 
 @Injectable()
 export class PortalJwtStrategy extends PassportStrategy(Strategy, 'portal-jwt') {
@@ -15,6 +16,9 @@ export class PortalJwtStrategy extends PassportStrategy(Strategy, 'portal-jwt') 
 
   async validate(payload: any) {
     if (payload?.type !== 'portal') {
+      return null;
+    }
+    if (!isValidProviderSlugFormat(payload?.slug)) {
       return null;
     }
     return {

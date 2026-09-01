@@ -5,11 +5,11 @@ import { ConfigService } from '@nestjs/config';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { resolveEffectivePermissions } from '../isp/users/users.service';
+import { PROVIDER_SLUG_RE } from '../common/provider-slug';
 
 // Deve aceitar o mesmo alfabeto da criacao de provedor ([a-z0-9-])
 // e slugs internos com underscore (ex: superget_ref). Bloqueia o restante
 // (aspas, backtick, espaco, ponto-e-virgula) antes de interpolar o schema.
-const SLUG_RE = /^[a-z0-9_-]+$/i;
 
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy) {
@@ -68,7 +68,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     }
 
     const slug = String(payload.providerSlug || '');
-    if (!slug || !SLUG_RE.test(slug) || payload.sub == null) {
+    if (!slug || !PROVIDER_SLUG_RE.test(slug) || payload.sub == null) {
       throw new UnauthorizedException('Acesso nao autorizado');
     }
 

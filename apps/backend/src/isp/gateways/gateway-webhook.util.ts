@@ -1,8 +1,8 @@
 import { BadRequestException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
+import { PROVIDER_SLUG_RE } from '../../common/provider-slug';
 
-/** Mesmo alfabeto de jwt.strategy.ts (hifen + underscore). */
-export const PROVIDER_SLUG_RE = /^[a-z0-9_-]+$/i;
+export { PROVIDER_SLUG_RE };
 
 export function getApiBaseUrl(): string {
   return (process.env.API_BASE_URL || 'https://app.provixisp.com.br/api').replace(/\/$/, '');

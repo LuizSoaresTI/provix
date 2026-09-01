@@ -3,6 +3,7 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcrypt';
+import { isValidProviderSlugFormat } from '../common/provider-slug';
 
 interface SupportSessionRow {
   id: number;
@@ -29,6 +30,10 @@ export class PortalAuthService {
   ) {}
 
   async getProviderInfo(slug: string) {
+    if (!isValidProviderSlugFormat(slug)) {
+      throw new NotFoundException('Provedor nao encontrado');
+    }
+
     const [provider] = await this.dataSource.query(
       `
       SELECT
