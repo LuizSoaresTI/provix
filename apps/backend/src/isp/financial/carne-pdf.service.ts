@@ -155,7 +155,11 @@ export class CarnePdfService {
       </div>`;
   }
 
-  private buildCarneCoverDocument(data: CarnePrintData, compact = false): string {
+  private buildCarneCoverDocument(
+    data: CarnePrintData,
+    compact = false,
+    compactSize = '210mm 88mm',
+  ): string {
     const cover = data.cover;
     const parcelas = data.parcelas as CarneParcela[];
     const qtde = parcelas.length;
@@ -182,15 +186,15 @@ export class CarnePdfService {
 <head>
   <meta charset="UTF-8" />
   <style>
-    @page { size: ${compact ? '210mm 110mm' : 'A4 portrait'}; margin: ${compact ? '4mm' : '10mm'}; }
+    @page { size: ${compact ? compactSize : 'A4 portrait'}; margin: ${compact ? '0' : '10mm'}; }
     * { box-sizing: border-box; }
     html, body { margin: 0; padding: 0; }
     body { font-family: Arial, Helvetica, sans-serif; color: #111; }
   </style>
 </head>
 <body>
-  <div style="padding:4px 2px">
-    <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:${compact ? '10px' : '18px'}">
+  <div style="padding:${compact ? '2px 2px 0' : '4px 2px'}">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:${compact ? '6px' : '18px'}">
       <div>${logoImg}</div>
       <div style="text-align:center;flex:1">
         <div style="font-size:16px;font-weight:bold;letter-spacing:0.4px">${displayName}</div>
@@ -663,27 +667,43 @@ export class CarnePdfService {
       coverCount = 0,
     ) => {
       const perPage = 3;
-      const gap = 6;
+      const gap = 2;
       const marginX = 20;
-      const marginY = 21;
+      const marginY = 16;
       const maxW = a4Width - marginX * 2;
       const slotHeight = (a4Height - marginY * 2 - gap * (perPage - 1)) / perPage;
       const refSlipW = Math.min(555, maxW);
       const refSlipH = Math.min(267, slotHeight);
+      const packFromTop = coverCount > 0;
+      const slipsAfter = Math.max(0, items.length - coverCount);
+      const reservedSlips = slipsAfter * refSlipH + Math.max(0, slipsAfter) * gap;
+      const maxCoverH = a4Height - marginY * 2 - reservedSlips;
+      let cursorTop = a4Height - marginY;
       for (let idx = 0; idx < items.length; idx += 1) {
         const el = items[idx];
         const isCover = idx < coverCount;
         let drawW: number;
         let drawH: number;
-        if (isCover) {
-          const scale = Math.min(maxW / el.width, slotHeight / el.height, 1);
+        if (isCover && packFromTop) {
+          const scale = Math.min(maxW / el.width, 1);
           drawW = el.width * scale;
           drawH = el.height * scale;
+          if (drawH > maxCoverH && maxCoverH > 80) {
+            const fit = maxCoverH / drawH;
+            drawW *= fit;
+            drawH = maxCoverH;
+          }
+        } else if (isCover) {
+          const slotScale = Math.min(maxW / el.width, slotHeight / el.height, 1);
+          drawW = el.width * slotScale;
+          drawH = el.height * slotScale;
         } else {
           drawW = refSlipW;
           drawH = refSlipH;
         }
-        const slotTop = a4Height - marginY - idx * (slotHeight + gap);
+        const slotTop = packFromTop
+          ? cursorTop
+          : a4Height - marginY - idx * (slotHeight + gap);
         const drawX = (a4Width - drawW) / 2;
         const drawY = slotTop - drawH;
         page.drawPage(el, {
@@ -703,6 +723,9 @@ export class CarnePdfService {
             drawH,
             pagadorCover,
           );
+        }
+        if (packFromTop) {
+          cursorTop = drawY - gap;
         }
       }
     };
@@ -735,7 +758,13 @@ export class CarnePdfService {
       const perPage = slipsPerPage(layout);
       const fillWidth = layout === 'sicoob-slip';
       const coverDoc = await PDFDocument.load(coverBuffer, { ignoreEncryption: true });
-      const [coverEmbedded] = await out.embedPages(coverDoc.getPages().slice(0, 1));
+      const coverPage = coverDoc.getPages()[0];
+      const { width: coverW, height: coverH } = coverPage.getSize();
+      const trimBottom = Math.min(8, coverH * 0.04);
+      const [coverEmbedded] = await out.embedPages(
+        [coverPage],
+        [{ left: 0, bottom: trimBottom, right: coverW, top: coverH }],
+      );
       const page = out.addPage([a4Width, a4Height]);
       const first = pendingSlips.shift()!;
       if (fillWidth) {
@@ -919,12 +948,21 @@ export class CarnePdfService {
     if (includeCover) {
       const pairCover = parts.some((part) => part.layout !== 'full-page');
       const sicoobPair = parts.some((part) => part.layout === 'sicoob-slip');
-      coverPdf = await this.pdfService.htmlToPdfSized(this.buildCarneCoverDocument(data, pairCover), {
-        ...(pairCover
-          ? { width: '210mm', height: sicoobPair ? '110mm' : '100mm' }
-          : { format: 'A4', preferCSSPageSize: true }),
-        margin: { top: '4mm', bottom: '4mm', left: '5mm', right: '5mm' },
-      });
+      const compactSize = sicoobPair ? '210mm 62mm' : '210mm 88mm';
+      coverPdf = await this.pdfService.htmlToPdfSized(
+        this.buildCarneCoverDocument(data, pairCover, compactSize),
+        {
+          ...(pairCover
+            ? {
+                width: '210mm',
+                height: sicoobPair ? '62mm' : '88mm',
+              }
+            : { format: 'A4', preferCSSPageSize: true }),
+          margin: pairCover
+            ? { top: '2mm', bottom: '0', left: '4mm', right: '4mm' }
+            : { top: '4mm', bottom: '4mm', left: '5mm', right: '5mm' },
+        },
+      );
     }
 
     return this.composeCarnePages(parts, coverPdf, data.cover);
