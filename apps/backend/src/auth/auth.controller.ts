@@ -70,6 +70,9 @@ export class AuthController {
 
   @Post('provider/login')
   @HttpCode(200)
+  @SkipThrottle({ 'public-api': true })
+  @Throttle({ auth: { limit: 5, ttl: 60000 } })
+  @UseGuards(ThrottlerGuard)
   loginProvider(@Body() dto: ProviderLoginDto, @Req() req: Request) {
     return this.authService.loginProvider(dto.email, dto.password, authMeta(req));
   }
@@ -159,5 +162,14 @@ export class AuthController {
   @UseGuards(ThrottlerGuard)
   totpVerify(@Body() dto: TotpVerifyDto) {
     return this.authService.verifySuperAdmin2fa(dto.pre_auth_token, dto.code);
+  }
+
+  @Post('provider/2fa/verify')
+  @HttpCode(200)
+  @SkipThrottle({ 'public-api': true })
+  @Throttle({ auth: { limit: 5, ttl: 60000 } })
+  @UseGuards(ThrottlerGuard)
+  providerTotpVerify(@Body() dto: TotpVerifyDto, @Req() req: Request) {
+    return this.authService.verifyProvider2fa(dto.pre_auth_token, dto.code, authMeta(req));
   }
 }

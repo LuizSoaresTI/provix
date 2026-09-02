@@ -4,6 +4,7 @@ import { DataSource } from 'typeorm';
 import * as bcrypt from 'bcrypt';
 import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
+import { PROVIDER_SLUG_RE } from '../../common/provider-slug';
 
 export const DEFAULT_PERMISSIONS = {
   admin: {
@@ -322,5 +323,19 @@ export class UsersService {
   async getEffectivePermissions(slug: string, id: string) {
     const user = await this.findOne(slug, id);
     return resolveEffectivePermissions(user.role, user.permissions);
+  }
+
+  async bumpTokenVersion(slug: string, userId: string | number): Promise<void> {
+    if (!slug || !PROVIDER_SLUG_RE.test(slug)) {
+      throw new BadRequestException('Provedor invalido');
+    }
+    await this.dataSource.query(
+      `
+      UPDATE \`${this.schema(slug)}\`.\`isp_users\`
+      SET token_version = token_version + 1
+      WHERE id = ?
+    `,
+      [userId],
+    );
   }
 }

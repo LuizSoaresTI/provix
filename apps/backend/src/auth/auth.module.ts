@@ -11,6 +11,8 @@ import { TotpService } from './totp.service';
 import { UsersModule } from '../users/users.module';
 import { ProvidersModule } from '../providers/providers.module';
 import { AccessLogsModule } from '../isp/access-logs/access-logs.module';
+import { IspUsersModule } from '../isp/users/users.module';
+import { IspTotpController } from '../isp/2fa/isp-totp.controller';
 
 @Module({
   imports: [
@@ -26,9 +28,10 @@ import { AccessLogsModule } from '../isp/access-logs/access-logs.module';
     UsersModule,
     ProvidersModule,
     AccessLogsModule,
+    IspUsersModule,
   ],
-  controllers: [AuthController],
+  controllers: [AuthController, IspTotpController],
   providers: [AuthService, JwtStrategy, PermissionsGuard, RolesGuard, TotpService],
-  exports: [AuthService, PermissionsGuard],
+  exports: [AuthService, PermissionsGuard, TotpService],
 })
 export class AuthModule {}

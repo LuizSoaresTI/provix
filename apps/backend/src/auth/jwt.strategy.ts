@@ -6,6 +6,7 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { resolveEffectivePermissions } from '../isp/users/users.service';
 import { PROVIDER_SLUG_RE } from '../common/provider-slug';
+import { isIspTotpRolledOut } from './isp-totp-rollout.util';
 
 // Deve aceitar o mesmo alfabeto da criacao de provedor ([a-z0-9-])
 // e slugs internos com underscore (ex: superget_ref). Bloqueia o restante
@@ -25,7 +26,9 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
   }
 
   async validate(payload: any) {
-    if (payload?.type === 'portal' || payload?.type === 'super-admin-2fa-pending') {
+    if (payload?.type === 'portal'
+      || payload?.type === 'super-admin-2fa-pending'
+      || payload?.type === 'provider-2fa-pending') {
       throw new UnauthorizedException('Acesso nao autorizado');
     }
 
@@ -78,8 +81,17 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     }
 
     try {
+      const totpOn = await isIspTotpRolledOut(this.dataSource, slug);
       const [row] = await this.dataSource.query(
-        `
+        totpOn
+          ? `
+        SELECT role, permissions, token_version
+        FROM \`provix_isp_${slug}\`.\`isp_users\`
+        WHERE id = ?
+          AND (COALESCE(active, is_active) = 1)
+        LIMIT 1
+      `
+          : `
         SELECT role, permissions
         FROM \`provix_isp_${slug}\`.\`isp_users\`
         WHERE id = ?
@@ -90,6 +102,13 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       );
       if (!row) {
         throw new UnauthorizedException('Acesso nao autorizado');
+      }
+      if (totpOn) {
+        const claimedVersion =
+          payload.token_version != null ? Number(payload.token_version) : 1;
+        if (claimedVersion !== Number(row.token_version)) {
+          throw new UnauthorizedException('Acesso nao autorizado');
+        }
       }
       return {
         ...base,
