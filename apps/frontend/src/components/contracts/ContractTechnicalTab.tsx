@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Loader2, RefreshCw, RotateCcw, KeyRound, Activity, History, Wifi, ScrollText, X, Unlink } from 'lucide-react';
+import { Loader2, RefreshCw, RotateCcw, KeyRound, Activity, History, Wifi, ScrollText, X, Unlink, Info } from 'lucide-react';
 import {
   getPppoeSession,
   getPppoeHistory,
@@ -481,6 +481,15 @@ export default function ContractTechnicalTab({
                   <span className="font-mono text-xs">
                     {session.caller_id || session.bound_mac || '—'}
                   </span>
+                  {session.mac_vendor ? (
+                    <span
+                      className="inline-flex items-center gap-1 text-xs text-gray-500"
+                      title="Identificacao pelo registro OUI da IEEE. O prefixo do MAC indica quem registrou o bloco, que pode ser o fabricante do chip e nao a marca do produto final."
+                    >
+                      Fabricante provavel: {session.mac_vendor}
+                      <Info size={12} className="shrink-0 opacity-70" aria-hidden />
+                    </span>
+                  ) : null}
                   {session.nas_type === 'radius_nas' &&
                     (session.bound_mac || session.caller_id) && (
                       <button

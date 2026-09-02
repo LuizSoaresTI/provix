@@ -13,6 +13,7 @@ import { MikrotikService, mikrotikVpnOptionsFromNas } from '../nas/mikrotik.serv
 import { RadiusService } from '../radius/radius.service';
 import { ActivityLogsService } from '../clients/activity-logs/activity-logs.service';
 import { normalizeMacAddress } from '../../common/utils/normalize-mac.util';
+import { lookupMacVendor } from '../../common/utils/lookup-mac-vendor.util';
 import {
   buildRadiusUsername,
   DEFAULT_BLOCKED_CIDR,
@@ -35,6 +36,24 @@ export class PppoeService {
 
   private schema(slug: string) {
     return `provix_isp_${slug}`;
+  }
+
+  /** Anexa fabricante OUI ao payload da sessao. Somente informativo — nunca falha a consulta. */
+  private async withMacVendor<T extends object>(
+    payload: T,
+  ): Promise<T & { mac_vendor: string | null }> {
+    const row = payload as T & { caller_id?: string | null; bound_mac?: string | null };
+    const mac = row?.caller_id || row?.bound_mac || null;
+    let mac_vendor: string | null = null;
+    if (mac) {
+      try {
+        const hit = await lookupMacVendor(this.dataSource, mac);
+        mac_vendor = hit?.vendor ?? null;
+      } catch {
+        mac_vendor = null;
+      }
+    }
+    return { ...payload, mac_vendor };
   }
 
   private decryptPassword(encrypted: string): string {
@@ -313,6 +332,10 @@ export class PppoeService {
   }
 
   async getActiveSession(slug: string, contractId: number | string) {
+    return this.withMacVendor(await this.loadActiveSession(slug, contractId));
+  }
+
+  private async loadActiveSession(slug: string, contractId: number | string) {
     const contract = await this.getContract(slug, contractId);
 
     if (!contract.pppoe_username) {
