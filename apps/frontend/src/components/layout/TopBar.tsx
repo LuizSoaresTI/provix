@@ -53,9 +53,16 @@ export default function TopBar({ onMenuClick }: TopBarProps) {
           <span className="hidden text-sm text-white/60 md:block">
             {user?.name}
           </span>
-          {user?.role === 'super_admin' && (
+          {user?.role === 'super_admin' ? (
             <Link
               href="/super-admin/minha-conta"
+              className="text-sm text-white/60 hover:text-white"
+            >
+              Minha Conta
+            </Link>
+          ) : (
+            <Link
+              href="/minha-conta"
               className="text-sm text-white/60 hover:text-white"
             >
               Minha Conta

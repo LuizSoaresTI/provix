@@ -14,9 +14,9 @@ api.interceptors.request.use((config) => {
 
 function isTotpCodeChallengeRequest(error: { config?: { url?: string } }): boolean {
   const url = String(error.config?.url || '');
-  return /\/auth\/super-admin\/2fa\/(activate|disable|regenerate-backup-codes|verify)(?:\?|$)/.test(
+  return /\/auth\/(super-admin|provider)\/2fa\/(activate|disable|regenerate-backup-codes|verify)(?:\?|$)/.test(
     url,
-  );
+  ) || /\/isp\/2fa\/(activate|disable|regenerate-backup-codes)(?:\?|$)/.test(url);
 }
 
 api.interceptors.response.use(

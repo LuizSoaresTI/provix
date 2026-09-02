@@ -9,6 +9,7 @@ import { parseJwtPayload, type UserPermissions } from '@/lib/permissions';
 import { firstAllowedPath } from '@/lib/module-access';
 import { AuthResponse } from '@/types';
 import { totpErrorMessage, verifySuperAdmin2fa } from '@/lib/super-admin-2fa-api';
+import { verifyProvider2fa } from '@/lib/isp-2fa-api';
 import { NocBrandLogo } from '@/components/layout/NocBrandLogo';
 
 function LoginFormContent() {
@@ -84,8 +85,11 @@ function LoginFormContent() {
     setLoading(true);
 
     try {
-      if (totpStep && loginType === 'super_admin') {
-        const { data } = await verifySuperAdmin2fa(preAuthToken, totpCode.trim());
+      if (totpStep) {
+        const { data } =
+          loginType === 'super_admin'
+            ? await verifySuperAdmin2fa(preAuthToken, totpCode.trim())
+            : await verifyProvider2fa(preAuthToken, totpCode.trim());
         enterSession(data);
         return;
       }
@@ -95,7 +99,7 @@ function LoginFormContent() {
         : '/auth/provider/login';
 
       const { data } = await api.post<AuthResponse>(endpoint, { email, password });
-      if (loginType === 'super_admin' && data.requires_2fa && data.pre_auth_token) {
+      if (data.requires_2fa && data.pre_auth_token) {
         setPreAuthToken(data.pre_auth_token);
         setTotpCode('');
         setTotpStep(true);
@@ -167,7 +171,7 @@ function LoginFormContent() {
           </div>
 
           <form onSubmit={handleSubmit} className="space-y-4">
-            {totpStep && loginType === 'super_admin' ? (
+            {totpStep ? (
               <>
                 <div className="rounded-lg border border-gray-200 bg-gray-50 p-3 text-sm text-gray-700 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300">
                   <div className="mb-1 flex items-center gap-2 font-medium">
