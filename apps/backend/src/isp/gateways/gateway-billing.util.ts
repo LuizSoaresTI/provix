@@ -39,7 +39,7 @@ export async function assertSingleActiveAccountOrThrow(
     `
     SELECT id, is_default
     FROM \`${schema}\`.gateway_configs
-    WHERE gateway = ? AND active = 1
+    WHERE gateway = ? AND active = 1 AND deleted_at IS NULL
   `,
     [gatewayType],
   );
@@ -62,7 +62,7 @@ export async function loadGatewayAccountById(
     `
     SELECT id, gateway, active
     FROM \`${schema}\`.gateway_configs
-    WHERE id = ?
+    WHERE id = ? AND deleted_at IS NULL
     LIMIT 1
   `,
     [accountId],
@@ -85,7 +85,7 @@ export async function loadDefaultGatewayAccount(
     `
     SELECT id, gateway, active
     FROM \`${schema}\`.gateway_configs
-    WHERE gateway = ? AND is_default = 1
+    WHERE gateway = ? AND is_default = 1 AND deleted_at IS NULL
     ORDER BY id ASC
     LIMIT 1
   `,

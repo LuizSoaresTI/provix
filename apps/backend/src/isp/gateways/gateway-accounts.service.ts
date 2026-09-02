@@ -8,6 +8,7 @@ import { DataSource } from 'typeorm';
 import { saveGatewayCertFile } from '../../common/utils/cert-storage.util';
 import { encrypt } from '../../common/utils/crypto.util';
 import { verifyPfxPassword } from '../../common/utils/verify-pfx.util';
+import { LytexService } from './lytex/lytex.service';
 import {
   CreateGatewayAccountDto,
   GatewayAccountType,
@@ -45,7 +46,10 @@ type GatewayAccountRow = {
 
 @Injectable()
 export class GatewayAccountsService {
-  constructor(@InjectDataSource() private dataSource: DataSource) {}
+  constructor(
+    @InjectDataSource() private dataSource: DataSource,
+    private lytexService: LytexService,
+  ) {}
 
   private schema(slug: string): string {
     return `provix_isp_${slug}`;
@@ -274,6 +278,9 @@ export class GatewayAccountsService {
     const dailyCols = hasDaily ? ', daily_interest_percent' : '';
     const pixHolderCols = hasPixHolderName ? ', pix_holder_name' : '';
 
+    const hasDeletedAt = await this.columnExists(slug, 'deleted_at');
+    const deletedCol = hasDeletedAt ? ', deleted_at' : '';
+
     const [row] = await this.dataSource.query(
       `
       SELECT id, gateway, apelido, sandbox, active, is_default,
@@ -283,7 +290,7 @@ export class GatewayAccountsService {
              sicoob_numero_contrato_cobranca, sicoob_pix_key,
              auto_boleto, auto_boleto_months, block_days_after_due,
              created_at, updated_at
-             ${fineCols}${dailyCols}${pixHolderCols}
+             ${fineCols}${dailyCols}${pixHolderCols}${deletedCol}
       FROM \`${schema}\`.gateway_configs
       WHERE id = ?
       LIMIT 1
@@ -292,6 +299,9 @@ export class GatewayAccountsService {
     );
 
     if (!row) {
+      throw new NotFoundException('Conta portadora nao encontrada');
+    }
+    if (row.deleted_at) {
       throw new NotFoundException('Conta portadora nao encontrada');
     }
 
@@ -313,12 +323,15 @@ export class GatewayAccountsService {
       params.push(type);
     }
 
+    const hasDeletedAt = await this.columnExists(slug, 'deleted_at');
+    const deletedFilter = hasDeletedAt ? ' AND deleted_at IS NULL' : '';
+
     const rows = await this.dataSource.query(
       `
       SELECT id, gateway, apelido, sandbox, active, is_default, created_at, updated_at
              ${pixHolderCol}
       FROM \`${schema}\`.gateway_configs
-      WHERE 1=1${typeFilter}
+      WHERE 1=1${typeFilter}${deletedFilter}
       ORDER BY gateway ASC, is_default DESC, id ASC
     `,
       params,
@@ -351,8 +364,10 @@ export class GatewayAccountsService {
     const billing = this.billingValues(dto);
     const active = dto.active === undefined ? 1 : dto.active ? 1 : 0;
 
+    const hasDeletedAt = await this.columnExists(slug, 'deleted_at');
+    const deletedFilter = hasDeletedAt ? ' AND deleted_at IS NULL' : '';
     const [countRow] = await this.dataSource.query(
-      `SELECT COUNT(*) AS total FROM \`${schema}\`.gateway_configs WHERE gateway = ?`,
+      `SELECT COUNT(*) AS total FROM \`${schema}\`.gateway_configs WHERE gateway = ?${deletedFilter}`,
       [dto.gateway],
     );
     const isDefault = Number(countRow.total) === 0 ? 1 : 0;
@@ -494,6 +509,11 @@ export class GatewayAccountsService {
     }
 
     if (dto.gateway === 'lytex') {
+      await this.lytexService.verifyCredentials(
+        dto.client_id!.trim(),
+        dto.client_secret!.trim(),
+        !!dto.sandbox,
+      );
       const cols = [
         'gateway',
         'apelido',
@@ -688,6 +708,11 @@ export class GatewayAccountsService {
         updates.push('client_secret = ?');
         params.push(dto.client_secret.trim());
       }
+      await this.lytexService.verifyCredentials(
+        dto.client_id !== undefined ? dto.client_id.trim() : existing.client_id,
+        dto.client_secret?.trim() ? dto.client_secret.trim() : existing.client_secret,
+        dto.sandbox !== undefined ? !!dto.sandbox : !!existing.sandbox,
+      );
       if (dto.fine_percent !== undefined && (await this.columnExists(slug, 'fine_percent'))) {
         updates.push('fine_percent = ?');
         params.push(dto.fine_percent);
@@ -854,5 +879,60 @@ export class GatewayAccountsService {
 
     const updated = await this.getAccount(slug, id);
     return warning ? { ...updated, warning } : updated;
+  }
+
+  async deleteAccount(slug: string, id: number) {
+    if (!(await this.columnExists(slug, 'deleted_at'))) {
+      throw new BadRequestException(
+        'Exclusao de conta portadora indisponivel neste provedor. Aplique a migration v067.',
+      );
+    }
+
+    const account = await this.findAccountRow(slug, id);
+    const schema = this.schema(slug);
+
+    await this.dataSource.query(
+      `
+      UPDATE \`${schema}\`.gateway_configs
+      SET deleted_at = NOW(), active = 0, is_default = 0, updated_at = NOW()
+      WHERE id = ? AND deleted_at IS NULL
+    `,
+      [id],
+    );
+
+    const [contractsResult, invoicesResult] = await Promise.all([
+      this.dataSource.query(
+        `SELECT COUNT(*) AS total FROM \`${schema}\`.contracts WHERE payment_account_id = ?`,
+        [id],
+      ),
+      this.dataSource.query(
+        `SELECT COUNT(*) AS total FROM \`${schema}\`.invoices WHERE payment_account_id = ?`,
+        [id],
+      ),
+    ]);
+    const contractsCount = Number(contractsResult[0]?.total ?? 0);
+    const invoicesCount = Number(invoicesResult[0]?.total ?? 0);
+
+    if (contractsCount > 0) {
+      await this.dataSource.query(
+        `UPDATE \`${schema}\`.contracts SET payment_account_id = NULL, updated_at = NOW() WHERE payment_account_id = ?`,
+        [id],
+      );
+    }
+
+    let warning: string | null = null;
+    if (contractsCount > 0 || invoicesCount > 0) {
+      warning =
+        `${contractsCount} contrato(s) deixaram de usar esta portadora. ` +
+        `${invoicesCount} fatura(s) mantem o historico vinculado.`;
+    }
+
+    return {
+      id: account.id,
+      gateway: account.gateway,
+      apelido: account.apelido,
+      deleted: true,
+      warning,
+    };
   }
 }

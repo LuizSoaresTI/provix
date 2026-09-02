@@ -23,11 +23,13 @@ import {
   listGatewayAccounts,
   setDefaultGatewayAccount,
   toggleGatewayAccountActive,
+  deleteGatewayAccount,
 } from '@/lib/gateway-accounts';
 
 type ConfirmAction =
   | { type: 'set-default'; account: GatewayAccountListItem }
-  | { type: 'toggle'; account: GatewayAccountListItem };
+  | { type: 'toggle'; account: GatewayAccountListItem }
+  | { type: 'delete'; account: GatewayAccountListItem };
 
 function needsPixHolderReview(account: GatewayAccountListItem): boolean {
   if (account.gateway !== 'internal') return false;
@@ -165,6 +167,11 @@ export default function PortadoresPage() {
     try {
       if (confirmAction.type === 'set-default') {
         await setDefaultGatewayAccount(confirmAction.account.id);
+      } else if (confirmAction.type === 'delete') {
+        const { data } = await deleteGatewayAccount(confirmAction.account.id);
+        if (data.warning) {
+          alert(`Conta excluida.\n\n${data.warning}`);
+        }
       } else {
         const { data } = await toggleGatewayAccountActive(confirmAction.account.id);
         if (data.warning) {
@@ -435,6 +442,16 @@ export default function PortadoresPage() {
                                   >
                                     {account.active ? 'Desativar' : 'Ativar'}
                                   </button>
+                                  <button
+                                    type="button"
+                                    className="w-full px-3 py-2 text-left text-[#DC2626] hover:bg-red-50 dark:hover:bg-red-950"
+                                    onClick={() => {
+                                      setConfirmAction({ type: 'delete', account });
+                                      setMenuOpen(null);
+                                    }}
+                                  >
+                                    Excluir
+                                  </button>
                                 </div>
                               )}
                             </div>
@@ -464,12 +481,18 @@ export default function PortadoresPage() {
         <div className="fixed inset-0 z-[9998] flex items-center justify-center bg-black/60 p-4">
           <div className="w-full max-w-md rounded-xl border border-gray-200 bg-white p-5 dark:border-gray-800 dark:bg-[#111111]">
             <h3 className="text-lg font-semibold">
-              {confirmAction.type === 'set-default' ? 'Definir conta padrao' : 'Alterar status da conta'}
+              {confirmAction.type === 'set-default'
+                ? 'Definir conta padrao'
+                : confirmAction.type === 'delete'
+                  ? 'Excluir conta portadora'
+                  : 'Alterar status da conta'}
             </h3>
             <p className="mt-3 whitespace-pre-line text-sm text-gray-600 dark:text-gray-400">
               {confirmAction.type === 'set-default'
                 ? `A conta "${confirmAction.account.apelido || `#${confirmAction.account.id}`}" passara a ser a padrao do tipo ${GATEWAY_TYPE_LABELS[confirmAction.account.gateway]}. Novos contratos desse tipo usarao esta conta quando nao houver payment_account_id definido.`
-                : toggleConfirmMessage(confirmAction.account)}
+                : confirmAction.type === 'delete'
+                  ? `Excluir a conta "${confirmAction.account.apelido || `#${confirmAction.account.id}`}" (id ${confirmAction.account.id})?\n\nEla sai da lista de portadoras. Contratos deixam de usar esta conta. Faturas ja geradas permanecem no historico.`
+                  : toggleConfirmMessage(confirmAction.account)}
             </p>
             <div className="mt-5 flex justify-end gap-2">
               <button

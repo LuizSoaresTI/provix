@@ -80,3 +80,6 @@ export const setDefaultGatewayAccount = (id: number) =>
 
 export const toggleGatewayAccountActive = (id: number) =>
   api.post<GatewayAccountDetail & { warning?: string }>(`/isp/gateways/accounts/${id}/toggle-active`);
+
+export const deleteGatewayAccount = (id: number) =>
+  api.delete<{ id: number; deleted: boolean; warning?: string | null }>(`/isp/gateways/accounts/${id}`);
