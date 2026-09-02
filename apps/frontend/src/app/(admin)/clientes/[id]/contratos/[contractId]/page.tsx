@@ -1,7 +1,7 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
-import { Loader2, FileText, Settings, Wifi, Package, User, Info } from 'lucide-react';
+import { Loader2, FileText, Settings, Wifi, Package, User } from 'lucide-react';
 import {
   updateContractStatus,
   syncContractMikrotik,
@@ -444,7 +444,7 @@ export default function ContractDetailPage() {
                 />
               </div>
               <div className="lg:col-span-2">
-                <span className="provix-label block">MAC Address (Mikrotik)</span>
+                <span className="provix-label block">MAC Address</span>
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="provix-value font-mono">{contract.mac_address || '-'}</span>
                   {contract.mac_address && (
@@ -458,21 +458,23 @@ export default function ContractDetailPage() {
                       {clearingMac ? 'Removendo...' : 'Remover'}
                     </button>
                   )}
-                  {contract.mac_vendor ? (
-                    <span
-                      className="inline-flex items-center gap-1 text-xs text-gray-500"
-                      title="Identificacao pelo registro OUI da IEEE. O prefixo do MAC indica quem registrou o bloco, que pode ser o fabricante do chip e nao a marca do produto final."
-                    >
-                      Fabricante provavel: {contract.mac_vendor}
-                      <Info size={12} className="shrink-0 opacity-70" aria-hidden />
-                    </span>
-                  ) : null}
                 </div>
                 {!contract.mac_address && (
                   <span className="mt-0.5 block text-xs text-gray-500">
                     Preenchido automaticamente quando o cliente estiver online no PPPoE
                   </span>
                 )}
+                {contract.mac_vendor ? (
+                  <div className="mt-3">
+                    <span
+                      className="provix-label block"
+                      title="Identificacao pelo registro OUI da IEEE. O prefixo do MAC indica quem registrou o bloco, que pode ser o fabricante do chip e nao a marca do produto final."
+                    >
+                      Fabricante Provavel
+                    </span>
+                    <span className="provix-value">{contract.mac_vendor}</span>
+                  </div>
+                ) : null}
               </div>
               <div>
                 <span className="provix-label block">POP</span>
