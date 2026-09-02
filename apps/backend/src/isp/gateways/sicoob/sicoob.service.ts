@@ -1,4 +1,4 @@
-import { Injectable, BadRequestException } from '@nestjs/common';
+import { Injectable, BadRequestException, Logger } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { InjectDataSource } from '@nestjs/typeorm';
 import * as fs from 'fs';
@@ -48,6 +48,7 @@ export interface SicoobBoletoResult {
 
 @Injectable()
 export class SicoobService {
+  private readonly logger = new Logger(SicoobService.name);
   private tokenCache = new Map<string, { token: string; expiresAt: number }>();
 
   /** Bearer estatico publico do sandbox Sicoob — documentacao oficial de homologacao. */
@@ -104,6 +105,7 @@ export class SicoobService {
     body: string | null,
     certPath?: string | null,
     certPassword?: string | null,
+    throwOnHttpError = true,
   ): Promise<{ status: number; data: any }> {
     return new Promise((resolve, reject) => {
       const parsed = new URL(url);
@@ -154,15 +156,24 @@ export class SicoobService {
             } catch {
               data = { raw };
             }
-            if (res.statusCode && res.statusCode >= 400) {
+            const status = res.statusCode || 200;
+            if (status >= 400) {
+              if (status === 404 && SicoobService.extractBoletoResult(data)) {
+                resolve({ status: 200, data });
+                return;
+              }
+              if (!throwOnHttpError) {
+                resolve({ status, data });
+                return;
+              }
               reject(
                 new BadRequestException(
-                  SicoobService.formatSicoobError(res.statusCode, data, raw),
+                  SicoobService.formatSicoobError(status, data, raw),
                 ),
               );
               return;
             }
-            resolve({ status: res.statusCode || 200, data });
+            resolve({ status, data });
           });
         },
       );
@@ -206,7 +217,33 @@ export class SicoobService {
     if (data?.httpMessage) {
       return `Sicoob API erro ${statusCode}: ${data.httpMessage}`;
     }
+    if (statusCode === 404 && !String(raw || '').trim()) {
+      return (
+        'Sicoob API erro 404: a cooperativa devolveu resposta vazia na inclusao do boleto. ' +
+        'O titulo pode ter sido registrado mesmo assim; tente gerar de novo.'
+      );
+    }
     return `Sicoob API erro ${statusCode}: ${raw}`;
+  }
+
+  private static extractBoletoResult(data: any): any | null {
+    if (!data || typeof data !== 'object') {
+      return null;
+    }
+    const resultado = data.resultado || data;
+    if (
+      resultado?.nossoNumero ||
+      resultado?.nosso_numero ||
+      resultado?.linhaDigitavel ||
+      resultado?.linha_digitavel
+    ) {
+      return resultado;
+    }
+    return null;
+  }
+
+  private sleep(ms: number): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, ms));
   }
 
   private async makeRequest(
@@ -219,6 +256,7 @@ export class SicoobService {
       clientId?: string;
       body?: unknown;
       contentType?: string;
+      allowNotFound?: boolean;
     } = {},
   ): Promise<any> {
     const headers: Record<string, string> = { Accept: 'application/json' };
@@ -241,7 +279,18 @@ export class SicoobService {
           ? String(options.body)
           : JSON.stringify(options.body);
 
-    const { data } = await this.httpsRequest(url, method, headers, body, certPath, certPassword);
+    const { status, data } = await this.httpsRequest(
+      url,
+      method,
+      headers,
+      body,
+      certPath,
+      certPassword,
+      !options.allowNotFound,
+    );
+    if (options.allowNotFound) {
+      return { status, data };
+    }
     return data;
   }
 
@@ -474,7 +523,7 @@ export class SicoobService {
       identificacaoDistribuicaoBoleto: 2,
       numeroParcela: 1,
       aceite: true,
-      gerarPdf: true,
+      gerarPdf: false,
       codigoCadastrarPIX: 1,
       pagador: this.buildPagador(invoice),
       mensagensInstrucao: [
@@ -516,6 +565,28 @@ export class SicoobService {
     return body;
   }
 
+  private boletoBelongsToInvoice(boleto: any, invoice: Record<string, any>): boolean {
+    if (!boleto) return false;
+    const seu = String(boleto.seuNumero || boleto.seu_numero || '').trim();
+    const invoiceId = String(invoice.id).slice(0, 15);
+    if (seu && seu === invoiceId) return true;
+    const boletoValor = Number(
+      boleto.valor || boleto.valorOriginal || boleto.valorDocumento || 0,
+    );
+    const invValor = Number(invoice.total || invoice.amount || 0);
+    const doc = String(
+      boleto.numeroCpfCnpjPagador || boleto.cpfCnpj || boleto.pagador?.numeroCpfCnpj || '',
+    ).replace(/\D/g, '');
+    const invDoc = String(invoice.client_document || '').replace(/\D/g, '');
+    return Boolean(
+      doc &&
+        invDoc &&
+        doc === invDoc &&
+        invValor > 0 &&
+        Math.abs(boletoValor - invValor) < 0.02,
+    );
+  }
+
   /**
    * Sandbox Sicoob nao processa POST /boletos (retorna 400 generico).
    * Homologacao usa GET /boletos/segunda-via com PDF mock oficial.
@@ -554,6 +625,341 @@ export class SicoobService {
     }
 
     return resultado;
+  }
+
+  private boletoQueryParams(
+    config: SicoobConfig,
+    extra: Record<string, string>,
+    withContrato: boolean,
+  ): URLSearchParams {
+    const params = new URLSearchParams({
+      numeroCliente: String(Number(config.sicoob_conta_cedente)),
+      codigoModalidade: '1',
+      ...extra,
+    });
+    if (withContrato) {
+      const numeroContratoCobranca = this.resolveNumeroContratoCobranca(config);
+      if (numeroContratoCobranca !== null) {
+        params.set('numeroContratoCobranca', String(numeroContratoCobranca));
+      }
+    }
+    return params;
+  }
+
+  private async consultarBoletoPorNossoNumero(
+    config: SicoobConfig,
+    urls: ReturnType<SicoobService['getUrls']>,
+    auth: { token: string; certPath: string | null; certPassword: string | null },
+    nossoNumero: string,
+  ) {
+    const attempts = [true, false];
+    for (const withContrato of attempts) {
+      const params = this.boletoQueryParams(
+        config,
+        { nossoNumero: String(nossoNumero) },
+        withContrato,
+      );
+      const response = await this.makeRequest(
+        `${urls.boleto}/boletos?${params.toString()}`,
+        'GET',
+        auth.certPath,
+        auth.certPassword,
+        {
+          token: auth.token,
+          clientId: config.client_id,
+          allowNotFound: true,
+        },
+      );
+      const resultado = SicoobService.extractBoletoResult(response?.data || response);
+      if (resultado) {
+        return resultado;
+      }
+    }
+    return null;
+  }
+
+  private async getProximoNossoNumero(
+    config: SicoobConfig,
+    urls: ReturnType<SicoobService['getUrls']>,
+    auth: { token: string; certPath: string | null; certPassword: string | null },
+  ): Promise<number | null> {
+    const params = new URLSearchParams({
+      numeroCliente: String(Number(config.sicoob_conta_cedente)),
+      codigoModalidade: '1',
+      quantidade: '1',
+    });
+    const numeroContratoCobranca = this.resolveNumeroContratoCobranca(config);
+    if (numeroContratoCobranca !== null) {
+      params.set('numeroContratoCobranca', String(numeroContratoCobranca));
+    }
+    const response = await this.makeRequest(
+      `${urls.boleto}/boletos/faixas-nosso-numero?${params.toString()}`,
+      'GET',
+      auth.certPath,
+      auth.certPassword,
+      {
+        token: auth.token,
+        clientId: config.client_id,
+        allowNotFound: true,
+      },
+    );
+    const payload = response?.data || response;
+    const faixas = Array.isArray(payload?.resultado) ? payload.resultado : [];
+    let melhor: { numeroInicial?: number; quantidade?: number } | null = null;
+    for (const faixa of faixas) {
+      const quantidade = Number(faixa?.quantidade || 0);
+      if (!melhor || quantidade > Number(melhor.quantidade || 0)) {
+        melhor = faixa;
+      }
+    }
+    const inicial = Number(melhor?.numeroInicial);
+    return Number.isFinite(inicial) && inicial > 0 ? inicial : null;
+  }
+
+  private async findBoletoNaFaixaRecente(
+    config: SicoobConfig,
+    urls: ReturnType<SicoobService['getUrls']>,
+    auth: { token: string; certPath: string | null; certPassword: string | null },
+    seuNumero: string,
+    proximoAntes: number | null,
+    proximoAgora: number | null,
+  ) {
+    const candidatos = new Set<number>();
+    if (proximoAgora && proximoAntes && proximoAgora > proximoAntes) {
+      for (let nn = proximoAgora - 1; nn >= proximoAntes; nn -= 1) {
+        candidatos.add(nn);
+      }
+    } else if (proximoAgora) {
+      candidatos.add(proximoAgora - 1);
+      candidatos.add(proximoAgora - 2);
+      candidatos.add(proximoAgora - 3);
+    }
+    for (const nn of candidatos) {
+      if (!Number.isFinite(nn) || nn <= 0) continue;
+      const boleto = await this.consultarBoletoPorNossoNumero(config, urls, auth, String(nn));
+      if (!boleto) continue;
+      if (String(boleto.seuNumero || boleto.seu_numero || '') === seuNumero) {
+        return boleto;
+      }
+    }
+    return null;
+  }
+
+  private async findBoletoBySeuNumero(
+    config: SicoobConfig,
+    urls: ReturnType<SicoobService['getUrls']>,
+    auth: { token: string; certPath: string | null; certPassword: string | null },
+    invoice: Record<string, any>,
+  ) {
+    const seuNumero = String(invoice.id).slice(0, 15);
+    const chargeId = String(invoice.gateway_charge_id || '').trim();
+    if (invoice.gateway === 'sicoob' && /^\d+$/.test(chargeId)) {
+      const byCharge = await this.consultarBoletoPorNossoNumero(
+        config,
+        urls,
+        auth,
+        chargeId,
+      );
+      if (this.boletoBelongsToInvoice(byCharge, invoice)) {
+        return byCharge;
+      }
+    }
+
+    const cpfCnpj = String(invoice.client_document || '').replace(/\D/g, '');
+    if (cpfCnpj.length >= 11) {
+      const queries = [
+        new URLSearchParams({
+          numeroCliente: String(Number(config.sicoob_conta_cedente)),
+          codigoSituacao: '1',
+        }),
+        new URLSearchParams({
+          numeroCliente: String(Number(config.sicoob_conta_cedente)),
+        }),
+      ];
+      for (const params of queries) {
+        const response = await this.makeRequest(
+          `${urls.boleto}/pagadores/${encodeURIComponent(cpfCnpj)}/boletos?${params.toString()}`,
+          'GET',
+          auth.certPath,
+          auth.certPassword,
+          {
+            token: auth.token,
+            clientId: config.client_id,
+            allowNotFound: true,
+          },
+        );
+        const payload = response?.data || response;
+        const lista = Array.isArray(payload?.resultado)
+          ? payload.resultado
+          : Array.isArray(payload)
+            ? payload
+            : [];
+        const found = lista.find(
+          (item: { seuNumero?: string }) => String(item?.seuNumero || '') === seuNumero,
+        );
+        if (found?.nossoNumero) {
+          return (
+            (await this.consultarBoletoPorNossoNumero(
+              config,
+              urls,
+              auth,
+              String(found.nossoNumero),
+            )) || found
+          );
+        }
+      }
+    }
+
+    const proximo = await this.getProximoNossoNumero(config, urls, auth);
+    return this.findBoletoNaFaixaRecente(
+      config,
+      urls,
+      auth,
+      seuNumero,
+      proximo ? proximo - 8 : null,
+      proximo,
+    );
+  }
+
+  private async fetchBoletoPdf(
+    config: SicoobConfig,
+    urls: ReturnType<SicoobService['getUrls']>,
+    auth: { token: string; certPath: string | null; certPassword: string | null },
+    nossoNumero: string,
+  ) {
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      for (const withContrato of [true, false]) {
+        const params = this.boletoQueryParams(
+          config,
+          { nossoNumero: String(nossoNumero), gerarPdf: 'true' },
+          withContrato,
+        );
+        const response = await this.makeRequest(
+          `${urls.boleto}/boletos/segunda-via?${params.toString()}`,
+          'GET',
+          auth.certPath,
+          auth.certPassword,
+          {
+            token: auth.token,
+            clientId: config.client_id,
+            allowNotFound: true,
+          },
+        );
+        const resultado = SicoobService.extractBoletoResult(response?.data || response);
+        if (resultado?.pdfBoleto || resultado?.pdf || resultado?.linhaDigitavel) {
+          return resultado;
+        }
+      }
+      this.logger.warn(
+        `Sicoob segunda-via 404 vazio nossoNumero=${nossoNumero} tentativa=${attempt}`,
+      );
+      await this.sleep(400 * attempt);
+    }
+    return null;
+  }
+
+  private async incluirBoletoComRecuperacao(
+    config: SicoobConfig,
+    urls: ReturnType<SicoobService['getUrls']>,
+    auth: { token: string; certPath: string | null; certPassword: string | null },
+    invoice: Record<string, any>,
+    body: Record<string, unknown>,
+  ) {
+    const post = async (payload: Record<string, unknown>) =>
+      this.makeRequest(
+        `${urls.boleto}/boletos`,
+        'POST',
+        auth.certPath,
+        auth.certPassword,
+        {
+          token: auth.token,
+          clientId: config.client_id,
+          body: payload,
+          allowNotFound: true,
+        },
+      );
+
+    const recover = async (proximoAntes: number | null, proximoAgora?: number | null) => {
+      const bySeu = await this.findBoletoBySeuNumero(config, urls, auth, invoice);
+      if (bySeu) return bySeu;
+      const agora = proximoAgora ?? (await this.getProximoNossoNumero(config, urls, auth));
+      return this.findBoletoNaFaixaRecente(
+        config,
+        urls,
+        auth,
+        String(invoice.id).slice(0, 15),
+        proximoAntes,
+        agora,
+      );
+    };
+
+    const proximoAntes = await this.getProximoNossoNumero(config, urls, auth);
+    const alreadyRegistered = await recover(proximoAntes);
+    if (alreadyRegistered) {
+      this.logger.log(
+        `Sicoob boleto ja registrado para seuNumero=${invoice.id} nossoNumero=${alreadyRegistered.nossoNumero || alreadyRegistered.nosso_numero}`,
+      );
+      return alreadyRegistered;
+    }
+
+    const payloads: Record<string, unknown>[] = [body];
+    const withoutPix = { ...body };
+    delete withoutPix.codigoCadastrarPIX;
+    payloads.push(withoutPix);
+
+    for (let index = 0; index < payloads.length; index++) {
+      const response = await post(payloads[index]);
+      const resultado = SicoobService.extractBoletoResult(response?.data);
+      if (resultado) {
+        return resultado;
+      }
+      if (response?.status && response.status !== 404 && response.status >= 400) {
+        throw new BadRequestException(
+          SicoobService.formatSicoobError(
+            response.status,
+            response.data,
+            JSON.stringify(response.data || {}),
+          ),
+        );
+      }
+      this.logger.warn(
+        `Sicoob POST /boletos 404 vazio invoice=${invoice.id} payload=${index + 1}`,
+      );
+
+      for (let round = 1; round <= 5; round++) {
+        await this.sleep(800 * round);
+        const proximoAgora = await this.getProximoNossoNumero(config, urls, auth);
+        const recovered = await recover(proximoAntes, proximoAgora);
+        if (recovered) {
+          return recovered;
+        }
+        if (proximoAntes && proximoAgora && proximoAgora > proximoAntes) {
+          const emitido = await this.consultarBoletoPorNossoNumero(
+            config,
+            urls,
+            auth,
+            String(proximoAgora - 1),
+          );
+          if (emitido) {
+            return emitido;
+          }
+        }
+      }
+
+      const proximoAgora = await this.getProximoNossoNumero(config, urls, auth);
+      if (proximoAntes && proximoAgora && proximoAgora > proximoAntes) {
+        break;
+      }
+    }
+
+    const lastTry = await recover(proximoAntes);
+    if (lastTry) {
+      return lastTry;
+    }
+
+    throw new BadRequestException(
+      'Sicoob nao confirmou a emissao do boleto. Aguarde um minuto e gere novamente; o titulo ja pode estar no Sisbr e sera importado automaticamente.',
+    );
   }
 
   async generatePix(slug: string, invoiceId: string, accountId?: number): Promise<SicoobPixResult> {
@@ -648,33 +1054,56 @@ export class SicoobService {
     if (config.sandbox === 1) {
       resultado = await this.fetchBoletoSegundaViaSandbox(config, urls, invoice, auth);
     } else {
-      const boletoResponse = await this.makeRequest(
-        `${urls.boleto}/boletos`,
-        'POST',
-        auth.certPath,
-        auth.certPassword,
-        {
-          token: auth.token,
-          clientId: config.client_id,
-          body: this.buildBoletoBody(config, invoice),
-        },
-      );
-      resultado = boletoResponse?.resultado || boletoResponse;
+      const chargeId = String(invoice.gateway_charge_id || '').trim();
+      let existing: any = null;
+      if (
+        invoice.gateway === 'sicoob' &&
+        invoice.payment_method === 'boleto' &&
+        /^\d+$/.test(chargeId)
+      ) {
+        existing = await this.consultarBoletoPorNossoNumero(config, urls, auth, chargeId);
+      }
+      if (this.boletoBelongsToInvoice(existing, invoice)) {
+        resultado = existing;
+      } else {
+        resultado = await this.incluirBoletoComRecuperacao(
+          config,
+          urls,
+          auth,
+          invoice,
+          this.buildBoletoBody(config, invoice),
+        );
+      }
     }
     const nossoNumero = String(resultado?.nossoNumero || resultado?.nosso_numero || '');
-    const linhaDigitavel = resultado?.linhaDigitavel || resultado?.linha_digitavel || '';
-    const codigoBarras = resultado?.codigoBarras || resultado?.codigo_barras || '';
-    const pdfRaw = resultado?.pdfBoleto || resultado?.pdf || null;
+    let linhaDigitavel = resultado?.linhaDigitavel || resultado?.linha_digitavel || '';
+    let codigoBarras = resultado?.codigoBarras || resultado?.codigo_barras || '';
+    let pdfRaw = resultado?.pdfBoleto || resultado?.pdf || null;
+    let qrCode =
+      resultado?.qrCode ||
+      resultado?.qr_code ||
+      resultado?.codigoQrCode ||
+      null;
+
+    if (config.sandbox !== 1 && nossoNumero && !pdfRaw) {
+      const segundaVia = await this.fetchBoletoPdf(config, urls, auth, nossoNumero);
+      if (segundaVia) {
+        pdfRaw = segundaVia.pdfBoleto || segundaVia.pdf || pdfRaw;
+        linhaDigitavel = linhaDigitavel || segundaVia.linhaDigitavel || segundaVia.linha_digitavel || '';
+        codigoBarras = codigoBarras || segundaVia.codigoBarras || segundaVia.codigo_barras || '';
+        qrCode =
+          qrCode ||
+          segundaVia.qrCode ||
+          segundaVia.qr_code ||
+          segundaVia.codigoQrCode ||
+          null;
+      }
+    }
     const pdfStored = pdfRaw
       ? pdfRaw.startsWith('data:')
         ? pdfRaw
         : `data:application/pdf;base64,${pdfRaw}`
       : null;
-    const qrCode =
-      resultado?.qrCode ||
-      resultado?.qr_code ||
-      resultado?.codigoQrCode ||
-      null;
     const qrDataUrl = qrCode
       ? await QRCode.toDataURL(qrCode, {
           errorCorrectionLevel: 'M',
@@ -692,9 +1121,9 @@ export class SicoobService {
         payment_method = 'boleto',
         boleto_barcode = ?,
         boleto_link = ?,
-        boleto_pdf = ?,
-        pix_qrcode = ?,
-        pix_qrcode_image = ?,
+        boleto_pdf = COALESCE(?, boleto_pdf),
+        pix_qrcode = COALESCE(?, pix_qrcode),
+        pix_qrcode_image = COALESCE(?, pix_qrcode_image),
         updated_at = NOW()
       WHERE id = ?
     `,
