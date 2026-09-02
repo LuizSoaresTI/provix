@@ -1,12 +1,30 @@
 import axios from 'axios';
 import { getToken, removeToken } from './auth';
 
+const SRV_DEV_HOST = '170.233.123.26';
+
+/**
+ * Nao altera NEXT_PUBLIC_API_URL (continua https://app.provixisp.com.br/api
+ * no .env; deploy.sh recusa qualquer outro valor).
+ * No browser, se o hostname for o IP do srv-dev, usa /api da mesma origem
+ * (Apache -> backend :3001 local). Nunca dispara em app.provixisp.com.br.
+ */
+export function resolveApiBaseUrl(): string {
+  if (typeof window !== 'undefined' && window.location.hostname === SRV_DEV_HOST) {
+    return '/api';
+  }
+  return process.env.NEXT_PUBLIC_API_URL || '/api';
+}
+
 const api = axios.create({
-  baseURL: process.env.NEXT_PUBLIC_API_URL,
+  baseURL: resolveApiBaseUrl(),
   headers: { 'Content-Type': 'application/json' },
 });
 
 api.interceptors.request.use((config) => {
+  if (typeof window !== 'undefined' && window.location.hostname === SRV_DEV_HOST) {
+    config.baseURL = '/api';
+  }
   const token = getToken();
   if (token) config.headers.Authorization = `Bearer ${token}`;
   return config;

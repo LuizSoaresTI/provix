@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import { getUser, getToken, removeToken, setToken, setUser as persistUser } from '@/lib/auth';
 import { resolveUserPermissions, type UserPermissions } from '@/lib/permissions';
 import { AuthUser } from '@/types';
-import api from '@/lib/api';
+import api, { resolveApiBaseUrl } from '@/lib/api';
 import {
   isNocProviderSupportSession,
   restoreSuperAdminSessionFromNocProviderAccess,
@@ -85,7 +85,7 @@ export function useAuth() {
       const logoutPath =
         u?.role === 'super_admin' ? '/auth/super-admin/logout' : '/auth/provider/logout';
       try {
-        await fetch(`${process.env.NEXT_PUBLIC_API_URL}${logoutPath}`, {
+        await fetch(`${resolveApiBaseUrl()}${logoutPath}`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
