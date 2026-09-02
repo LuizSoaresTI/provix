@@ -43,6 +43,7 @@ import {
   isValidAnatelDiciAccessTechnology,
 } from '../anatel/anatel-dici-access.constants';
 import { normalizeMacAddress } from '../../common/utils/normalize-mac.util';
+import { lookupMacVendor } from '../../common/utils/lookup-mac-vendor.util';
 import {
   attachOnlineFlags,
   attachOnlineFlagsSafe,
@@ -469,7 +470,17 @@ export class ContractsService {
     } catch {
       enriched.dici_fiber_link = false;
     }
-    return this.attachResolvedInstallation(enriched);
+    const resolved = this.attachResolvedInstallation(enriched);
+    resolved.mac_vendor = null;
+    if (resolved.mac_address) {
+      try {
+        const hit = await lookupMacVendor(this.dataSource, resolved.mac_address);
+        resolved.mac_vendor = hit?.vendor ?? null;
+      } catch {
+        resolved.mac_vendor = null;
+      }
+    }
+    return resolved;
   }
 
   private attachResolvedInstallation(contract: any) {
