@@ -59,6 +59,20 @@ export class OnuController {
     );
   }
 
+  @Post('reset')
+  reset(
+    @ProviderSlug() slug: string,
+    @Param('contractId') contractId: string,
+    @Request() req: any,
+  ) {
+    return this.onuService.reset(
+      slug,
+      contractId,
+      req.user?.id,
+      getClientIp(req) || undefined,
+    );
+  }
+
   @Get('status')
   checkStatus(@ProviderSlug() slug: string, @Param('contractId') contractId: string) {
     return this.onuService.checkStatus(slug, contractId);

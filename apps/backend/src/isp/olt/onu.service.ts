@@ -10,6 +10,7 @@ import {
   HuaweiProvisionData,
   isProvisionFromOltOk,
   isRemoveFromOltOk,
+  isResetFromOltOk,
   isServicePortCommandOk,
   trimOltSessionLog,
 } from './olt-huawei-scripts';
@@ -54,6 +55,7 @@ export class OnuService {
         lower.includes('interface gpon') ||
         lower.includes('ont add') ||
         lower.includes('ont delete') ||
+        lower.includes('ont reset') ||
         lower.includes('ont port') ||
         lower.includes('display ont'),
       timeoutMs,
@@ -1285,6 +1287,76 @@ export class OnuService {
         : `Falha ao remover ONU ${onu.serial_number} da OLT. ${result.error || 'Verifique o log.'}`,
       output: result.output,
       error: removedFromOlt ? undefined : result.error,
+    };
+  }
+
+  async reset(slug: string, contractId: number | string, userId?: string, ipAddress?: string) {
+    const onu = await this.findByContract(slug, contractId);
+    if (!onu) throw new BadRequestException('ONU nao cadastrada para este contrato');
+
+    const [olt] = await this.dataSource.query(
+      `SELECT id, name, model, ip_address, ssh_port, username, password, enable_password, active, vendor
+       FROM \`provix_isp_${slug}\`.olts WHERE id = ? AND active = 1 LIMIT 1`,
+      [onu.olt_id],
+    );
+    if (!olt) throw new BadRequestException('OLT nao encontrada');
+
+    const vendor = olt.vendor || 'huawei';
+    if (vendor !== 'huawei') {
+      throw new BadRequestException(
+        `Reinicio de ONU ainda nao implementado para OLT ${vendor}.`,
+      );
+    }
+
+    if (onu.ont_id == null) {
+      throw new BadRequestException('ONT ID nao informado — impossivel reiniciar na OLT');
+    }
+
+    const [contract] = await this.dataSource.query(
+      `
+      SELECT ct.client_id, ct.pppoe_username, cl.name AS client_name
+      FROM \`provix_isp_${slug}\`.contracts ct
+      JOIN \`provix_isp_${slug}\`.clients cl ON cl.id = ct.client_id
+      WHERE ct.id = ?
+    `,
+      [contractId],
+    );
+
+    const result = await this.sshExecutor.executeReset(
+      olt.ip_address,
+      olt.ssh_port,
+      olt.username,
+      olt.password,
+      {
+        slot: Number(onu.slot ?? 0),
+        port: Number(onu.port ?? 0),
+        ont_id: Number(onu.ont_id),
+      },
+      (olt.enable_password as string) || undefined,
+    );
+
+    const resetOk = isResetFromOltOk(result.output || '', result.success);
+
+    await this.activityLogsService.log(slug, {
+      clientId: contract?.client_id,
+      contractId,
+      application: 'provix',
+      userId,
+      relatedObject: `ONU ${onu.serial_number}`,
+      action: resetOk
+        ? `ONU ${onu.serial_number} reiniciada na OLT ${olt.name}`
+        : `Erro ao reiniciar ONU ${onu.serial_number}: ${result.error || 'falha SSH'}`,
+      ipAddress,
+    });
+
+    return {
+      success: resetOk,
+      reset_on_olt: resetOk,
+      message: resetOk
+        ? `ONU ${onu.serial_number} reiniciada na OLT ${olt.name}.`
+        : `Falha ao reiniciar ONU ${onu.serial_number} na OLT. ${result.error || 'Verifique o log.'}`,
+      output: result.output,
+      error: resetOk ? undefined : result.error,
     };
   }
 

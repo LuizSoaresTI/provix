@@ -7,8 +7,10 @@ import {
   buildProvisionPhase2FromConfig,
   buildRemovePhase2Script,
   buildRemoveScript,
+  buildResetScript,
   HuaweiProvisionData,
   HuaweiRemoveData,
+  HuaweiResetData,
   HUAWEI_TERMINAL_INIT_COMMANDS,
   filterHuaweiScriptLines,
   isDisplayAutofindComplete,
@@ -32,7 +34,7 @@ export interface SshScriptOptions {
   fallbackOntId?: number;
   /** Apos fase 1 (ont add), monta script da fase 2 na mesma sessao SSH */
   phase2Builder?: (output: string, ontId: number | null) => string | null;
-  /** Responder automaticamente a prompts y/n (undo service-port, ont delete) */
+  /** Responder automaticamente a prompts y/n (undo service-port, ont delete, ont reset) */
   confirmYesNo?: boolean;
 }
 
@@ -962,6 +964,26 @@ export class SshExecutorService {
     });
 
     return result;
+  }
+
+  /** Reinicio Huawei — interface gpon + ont reset (nao altera provisionamento, sem save) */
+  async executeReset(
+    host: string,
+    port: number,
+    username: string,
+    password: string,
+    data: HuaweiResetData,
+    enablePassword?: string,
+  ): Promise<{ success: boolean; output: string; error?: string }> {
+    const script = buildResetScript(data);
+    return this.executeScript(host, port, username, password, script, {
+      enablePassword,
+      needEnable: true,
+      needConfig: true,
+      timeoutMs: 90000,
+      saveOnComplete: false,
+      confirmYesNo: true,
+    });
   }
 
   /** Corrige linhas undo service-port mal formatadas e adiciona keyword port no fallback */

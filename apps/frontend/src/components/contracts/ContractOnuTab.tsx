@@ -16,6 +16,7 @@ import {
   previewTemplate,
   provisionOnu,
   removeOnu,
+  resetOnu,
 } from '@/lib/olt-api';
 import {
   oltRxValueClass,
@@ -65,6 +66,7 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
   const [loading, setLoading] = useState(true);
   const [checking, setChecking] = useState(false);
   const [removing, setRemoving] = useState(false);
+  const [resetting, setResetting] = useState(false);
   const [fiberDisconnectedConfirmed, setFiberDisconnectedConfirmed] = useState(false);
   const [log, setLog] = useState('');
 
@@ -463,6 +465,36 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
     }
   };
 
+  const handleReset = async () => {
+    if (!confirm('A ONU sera reiniciada. O provisionamento nao sera apagado. Continuar?')) return;
+    setResetting(true);
+    try {
+      const { data } = await resetOnu(contractId);
+      if (data.output || data.error) {
+        setLog(data.output || data.error || '');
+      }
+
+      if (data.success) {
+        toast.success(data.message || 'ONU reiniciada na OLT.');
+        if (onu?.ont_id != null) {
+          await fetchLiveSignal(onu.ont_id);
+        }
+      } else {
+        const detail =
+          data.message ||
+          data.error ||
+          (data.output ? String(data.output).slice(-400) : '');
+        toast.error(detail || 'Falha ao reiniciar a ONU');
+      }
+    } catch (e: any) {
+      toast.error(
+        e.response?.data?.message || e.response?.data?.error || 'Erro ao reiniciar ONU',
+      );
+    } finally {
+      setResetting(false);
+    }
+  };
+
   const formatAutofindTime = (t?: string) => {
     if (!t) return '—';
     try {
@@ -489,10 +521,12 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
   const hasOnuRecord = onu && onu.status !== 'removed';
   const linkedOlt = onu?.olt_id ? olts.find((olt) => olt.id === onu.olt_id) : null;
   const isParksOlt = linkedOlt?.vendor === 'parks';
+  const isHuaweiOlt = !linkedOlt?.vendor || linkedOlt.vendor === 'huawei';
   const canRemoveOnu =
     hasOnuRecord &&
     (isParksOlt ? true : onu.ont_id != null) &&
     ['provisioned', 'error', 'pending'].includes(onu.status);
+  const canResetOnu = hasProvisioned && onu.ont_id != null && isHuaweiOlt;
   const parksRemoveReady = !isParksOlt || fiberDisconnectedConfirmed;
   const canCheckSignal = onu && onu.ont_id != null;
 
@@ -593,11 +627,21 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
                   </label>
                 </div>
               )}
+              {canResetOnu && (
+                <button
+                  type="button"
+                  onClick={handleReset}
+                  disabled={resetting || removing}
+                  className="px-3 py-1.5 border border-yellow-500 text-yellow-500 rounded-lg text-xs disabled:opacity-50"
+                >
+                  {resetting ? 'Reiniciando...' : 'Reiniciar ONU'}
+                </button>
+              )}
               {canRemoveOnu && (
                 <button
                   type="button"
                   onClick={handleRemove}
-                  disabled={removing || !parksRemoveReady}
+                  disabled={removing || resetting || !parksRemoveReady}
                   className="px-3 py-1.5 border border-red-500 text-red-500 rounded-lg text-xs disabled:opacity-50"
                 >
                   {removing ? 'Removendo...' : 'Remover ONU'}

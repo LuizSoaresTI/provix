@@ -48,6 +48,8 @@ export interface HuaweiRemoveData {
   ont_id: number;
 }
 
+export type HuaweiResetData = HuaweiRemoveData;
+
 /** Fase 1 — interface gpon + ont add (sem quit; Huawei faz native-vlan na mesma sessao) */
 export function buildProvisionPhase1(data: HuaweiProvisionData): string {
   const login = String(data.pppoe_login || '').replace(/"/g, '');
@@ -106,6 +108,19 @@ export function isOntAddFailureOutput(output: string): boolean {
     /serial number.*exist/i.test(output) ||
     /The ONT is being used/i.test(output)
   );
+}
+
+/** ont reset executado sem Failure imediato */
+export function isOntResetOutputOk(output: string): boolean {
+  const idx = output.toLowerCase().lastIndexOf('ont reset');
+  if (idx < 0) return false;
+  const tail = output.slice(idx, idx + 500);
+  return /\bont reset\b/i.test(tail) && !/Failure\s*:/i.test(tail);
+}
+
+export function isResetFromOltOk(output: string, success: boolean): boolean {
+  if (!success) return false;
+  return isOntResetOutputOk(output);
 }
 
 /** ont delete executado sem Failure imediato */
@@ -231,6 +246,15 @@ export function buildRemoveScript(data: HuaweiRemoveData): string {
   return buildRemovePhase2Script(data, '');
 }
 
+/** Reinicia a ONU na Huawei — nao apaga provisionamento */
+export function buildResetScript(data: HuaweiResetData): string {
+  return [
+    `interface gpon 0/${data.slot}`,
+    `ont reset ${data.port} ${data.ont_id}`,
+    'quit',
+  ].join('\n');
+}
+
 /** Script completo para preview (ont_id informado ou retornado pela OLT) */
 export function buildProvisionScriptPreview(data: HuaweiProvisionData, ontId: number): string {
   const login = String(data.pppoe_login || '').replace(/"/g, '');
@@ -253,6 +277,10 @@ export const DEFAULT_REMOVE_TEMPLATE = `display service-port port 0/{slot}/{port
 undo service-port {index}
 interface gpon 0/{slot}
 ont delete {port} {ont_id}
+quit`;
+
+export const DEFAULT_RESET_TEMPLATE = `interface gpon 0/{slot}
+ont reset {port} {ont_id}
 quit`;
 
 /** Remove banner Huawei do log — guarda so comandos e respostas uteis */

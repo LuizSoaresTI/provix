@@ -63,6 +63,10 @@ export const removeOnu = (
   api.post(`/isp/contracts/${contractId}/onu/remove`, data ?? {}, {
     timeout: OLT_SSH_TIMEOUT_MS,
   });
+export const resetOnu = (contractId: string) =>
+  api.post(`/isp/contracts/${contractId}/onu/reset`, {}, {
+    timeout: OLT_SSH_TIMEOUT_MS,
+  });
 export const checkOnuStatus = (contractId: string) =>
   api.get(`/isp/contracts/${contractId}/onu/status`, {
     timeout: OLT_SSH_TIMEOUT_MS,
