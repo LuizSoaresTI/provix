@@ -151,7 +151,7 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
   }, []);
 
   const refreshStatus = useCallback(async () => {
-    if (!onu?.ont_id) {
+    if (onu?.ont_id == null) {
       toast.error('ONT ID nao informado. Nao e possivel consultar o sinal.');
       return;
     }
