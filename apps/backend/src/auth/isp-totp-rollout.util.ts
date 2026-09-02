@@ -1,7 +1,7 @@
 import { DataSource } from 'typeorm';
 import { PROVIDER_SLUG_RE } from '../common/provider-slug';
 
-/** Migration que adiciona TOTP + token_version em isp_users. Nao marcar released. */
+/** Migration que adiciona TOTP + token_version em isp_users. */
 export const ISP_TOTP_MIGRATION = 'v071';
 
 const cache = new Map<string, boolean>();
