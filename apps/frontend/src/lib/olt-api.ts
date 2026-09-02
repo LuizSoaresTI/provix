@@ -64,7 +64,9 @@ export const removeOnu = (
     timeout: OLT_SSH_TIMEOUT_MS,
   });
 export const checkOnuStatus = (contractId: string) =>
-  api.get(`/isp/contracts/${contractId}/onu/status`);
+  api.get(`/isp/contracts/${contractId}/onu/status`, {
+    timeout: OLT_SSH_TIMEOUT_MS,
+  });
 
 export const getAuthorizedOnus = (oltId?: number) =>
   api.get(`/isp/authorized-onus${oltId ? `?olt_id=${oltId}` : ''}`);

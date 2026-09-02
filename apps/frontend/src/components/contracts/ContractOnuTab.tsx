@@ -151,21 +151,41 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
   }, []);
 
   const refreshStatus = useCallback(async () => {
-    if (!onu?.ont_id) return;
+    if (!onu?.ont_id) {
+      toast.error('ONT ID nao informado. Nao e possivel consultar o sinal.');
+      return;
+    }
     setChecking(true);
     try {
       const { data } = await checkOnuStatus(contractId);
       setStatusData(data);
-      if (data.error) alert(data.error);
+      if (data.error) {
+        toast.error(data.error);
+        return;
+      }
       if (data.onu?.last_signal != null) {
         setOnu((prev: any) => (prev ? { ...prev, ...data.onu } : data.onu));
       }
-    } catch {
-      /* ignore */
+      if (data.signal != null) {
+        toast.success(
+          data.online
+            ? `Sinal atualizado: ${data.signal} dBm`
+            : `Consulta concluida: ${data.signal} dBm`,
+        );
+      } else {
+        toast.success('Consulta concluida. ONU sem leitura de sinal no momento.');
+      }
+    } catch (e: any) {
+      toast.error(
+        e.response?.data?.message ||
+          e.response?.data?.error ||
+          e.message ||
+          'Erro ao consultar sinal na OLT',
+      );
     } finally {
       setChecking(false);
     }
-  }, [contractId, onu?.ont_id]);
+  }, [contractId, onu?.ont_id, toast]);
 
   const handleAutofind = async (olt: OltRow) => {
     if (autofindLoading) return;
@@ -540,7 +560,7 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
                   className="flex items-center gap-1 px-3 py-1.5 border rounded-lg text-xs hover:bg-gray-50 dark:hover:bg-gray-800 disabled:opacity-50"
                 >
                   <RefreshCw size={14} className={checking ? 'animate-spin' : ''} />
-                  Atualizar Sinal
+                  {checking ? 'Consultando OLT...' : 'Atualizar Sinal'}
                 </button>
               )}
               {canRemoveOnu && isParksOlt && (
