@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Loader2, RefreshCw, Search, AlertTriangle } from 'lucide-react';
+import { Loader2, Search, AlertTriangle } from 'lucide-react';
 import { useToast } from '@/components/ui/Toast';
 import { getContract } from '@/lib/isp-api';
 import {
@@ -123,11 +123,13 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
       if (data) {
         setOnu(data);
         setLog(data.provision_log || '');
-      } else {
-        setOnu(null);
+        return data;
       }
+      setOnu(null);
+      return null;
     } catch {
       setOnu(null);
+      return null;
     }
   }, [contractId]);
 
@@ -140,52 +142,58 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
     }
   }, [contractId]);
 
+  const fetchLiveSignal = useCallback(
+    async (ontId: number | string | null | undefined) => {
+      if (ontId == null) return;
+      setChecking(true);
+      try {
+        const { data } = await checkOnuStatus(contractId);
+        setStatusData(data);
+        if (data.error) {
+          toast.error(data.error);
+          return;
+        }
+        if (data.onu?.last_signal != null) {
+          setOnu((prev: any) => (prev ? { ...prev, ...data.onu } : data.onu));
+        }
+      } catch (e: any) {
+        toast.error(
+          e.response?.data?.message ||
+            e.response?.data?.error ||
+            e.message ||
+            'Erro ao consultar sinal na OLT',
+        );
+      } finally {
+        setChecking(false);
+      }
+    },
+    [contractId, toast],
+  );
+
   useEffect(() => {
+    let cancelled = false;
     setLoading(true);
+    setStatusData(null);
     setFiberDisconnectedConfirmed(false);
-    Promise.all([loadOlts(), loadOnu(), loadContract()]).finally(() => setLoading(false));
-  }, [loadOlts, loadOnu, loadContract, contractId]);
+    Promise.all([loadOlts(), loadOnu(), loadContract()])
+      .then(async ([, onuData]) => {
+        if (cancelled) return;
+        setLoading(false);
+        if (onuData && onuData.ont_id != null) {
+          await fetchLiveSignal(onuData.ont_id);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [loadOlts, loadOnu, loadContract, fetchLiveSignal, contractId]);
 
   useEffect(() => {
     setPortalReady(true);
   }, []);
-
-  const refreshStatus = useCallback(async () => {
-    if (onu?.ont_id == null) {
-      toast.error('ONT ID nao informado. Nao e possivel consultar o sinal.');
-      return;
-    }
-    setChecking(true);
-    try {
-      const { data } = await checkOnuStatus(contractId);
-      setStatusData(data);
-      if (data.error) {
-        toast.error(data.error);
-        return;
-      }
-      if (data.onu?.last_signal != null) {
-        setOnu((prev: any) => (prev ? { ...prev, ...data.onu } : data.onu));
-      }
-      if (data.signal != null) {
-        toast.success(
-          data.online
-            ? `Sinal atualizado: ${data.signal} dBm`
-            : `Consulta concluida: ${data.signal} dBm`,
-        );
-      } else {
-        toast.success('Consulta concluida. ONU sem leitura de sinal no momento.');
-      }
-    } catch (e: any) {
-      toast.error(
-        e.response?.data?.message ||
-          e.response?.data?.error ||
-          e.message ||
-          'Erro ao consultar sinal na OLT',
-      );
-    } finally {
-      setChecking(false);
-    }
-  }, [contractId, onu?.ont_id, toast]);
 
   const handleAutofind = async (olt: OltRow) => {
     if (autofindLoading) return;
@@ -406,7 +414,10 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
         toast.error(detail || 'Falha na liberacao da ONU');
       }
 
-      await loadOnu();
+      const onuAfter = await loadOnu();
+      if (provisionOk && onuAfter?.ont_id != null) {
+        await fetchLiveSignal(onuAfter.ont_id);
+      }
     } catch (e: any) {
       const status = e.response?.status;
       const msg =
@@ -522,9 +533,18 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
               )}
               <div>
                 <span className="text-gray-500 block">Status OLT</span>
-                {online === true && <span className="text-green-500 font-semibold">ONLINE</span>}
-                {online === false && <span className="text-red-500 font-semibold">OFFLINE</span>}
-                {online == null && <span className="text-gray-500">—</span>}
+                {checking ? (
+                  <span className="inline-flex items-center gap-1 text-gray-500">
+                    <Loader2 size={14} className="animate-spin" />
+                    Consultando OLT...
+                  </span>
+                ) : (
+                  <>
+                    {online === true && <span className="text-green-500 font-semibold">ONLINE</span>}
+                    {online === false && <span className="text-red-500 font-semibold">OFFLINE</span>}
+                    {online == null && <span className="text-gray-500">—</span>}
+                  </>
+                )}
               </div>
               <div>
                 <span className="text-gray-500 block">Sinal Rx (ONU)</span>
@@ -552,17 +572,6 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
               )}
             </div>
             <div className="flex flex-wrap gap-2 pt-2">
-              {canCheckSignal && (
-                <button
-                  type="button"
-                  onClick={refreshStatus}
-                  disabled={checking}
-                  className="flex items-center gap-1 px-3 py-1.5 border rounded-lg text-xs hover:bg-gray-50 dark:hover:bg-gray-800 disabled:opacity-50"
-                >
-                  <RefreshCw size={14} className={checking ? 'animate-spin' : ''} />
-                  {checking ? 'Consultando OLT...' : 'Atualizar Sinal'}
-                </button>
-              )}
               {canRemoveOnu && isParksOlt && (
                 <div className="col-span-2 rounded-lg border border-amber-300 bg-amber-50 dark:bg-amber-900/20 dark:border-amber-700 p-3 space-y-2">
                   <div className="flex items-start gap-2 text-amber-900 dark:text-amber-200">
