@@ -1332,7 +1332,7 @@ export class OnuService {
       olt.username,
       olt.password,
       script,
-      this.oltSshOptions(olt, script, 45000),
+      this.oltSshOptions(olt, script, 90000),
     );
 
     if (!result.success) {

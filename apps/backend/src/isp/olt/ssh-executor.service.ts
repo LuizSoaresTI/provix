@@ -150,20 +150,25 @@ export class SshExecutorService {
         setTimeout(() => finish(success, error), 5000);
       };
 
-      const timeout = setTimeout(() => {
-        if (/\bdisplay version\b/i.test(script) && output.trim().length > 80) {
-          finish(true);
-          return;
-        }
-        if (isDisplayAutofindComplete(output, script)) {
-          finish(true);
-          return;
-        }
-        finish(
-          false,
-          'Timeout ao conectar ou executar comandos na OLT. Verifique IP, porta SSH, senha enable e conectividade.',
-        );
-      }, timeoutMs);
+      /** Timer de comandos so apos SSH ready — handshake nao consome este orcamento. */
+      let timeout: ReturnType<typeof setTimeout> | undefined;
+      const armCommandTimeout = () => {
+        if (timeout) return;
+        timeout = setTimeout(() => {
+          if (/\bdisplay version\b/i.test(script) && output.trim().length > 80) {
+            finish(true);
+            return;
+          }
+          if (isDisplayAutofindComplete(output, script)) {
+            finish(true);
+            return;
+          }
+          finish(
+            false,
+            'Timeout ao conectar ou executar comandos na OLT. Verifique IP, porta SSH, senha enable e conectividade.',
+          );
+        }, timeoutMs);
+      };
 
       const appendOutput = (chunk: string) => {
         if (chunk.length > 0) {
@@ -819,6 +824,7 @@ export class SshExecutorService {
       }, 500);
 
       conn.on('ready', () => {
+        armCommandTimeout();
         conn.shell({ term: 'vt100' }, (err, stream) => {
           if (err) {
             finish(false, `Erro ao abrir shell: ${err.message}`);
@@ -874,7 +880,7 @@ export class SshExecutorService {
         port,
         username,
         password,
-        readyTimeout: timeoutMs,
+        readyTimeout: Math.max(timeoutMs, 45000),
         keepaliveInterval: 10000,
         keepaliveCountMax: 5,
         algorithms: {
