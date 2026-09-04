@@ -41,6 +41,7 @@ import { pickGatewayForContract } from '@/lib/gateway-utils';
 import { blobFromApiResponse, apiErrorMessage, createPdfObjectUrl, revokePdfObjectUrl } from '@/lib/pdf-blob-response';
 import { useToast } from '@/components/ui/Toast';
 import { generateInvoice } from '@/lib/invoices-api';
+import { extractApiError, MESSAGING_CHANNEL_LABELS, sendInvoicePdf } from '@/lib/messaging';
 
 type Contract = {
   id: string | number;
@@ -420,6 +421,51 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
     } catch (err: unknown) {
       const error = err as { response?: { data?: { message?: string } } };
       alert(error.response?.data?.message || 'Erro ao gerar PIX');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSendInvoicePdf = async (invoice: Invoice, force = false) => {
+    if (
+      !force &&
+      !confirm(
+        `Gerar e enviar o PDF da fatura ${fmtRefMonth(invoice.reference_month)} via SMS/WhatsApp (conta padrao)?`,
+      )
+    ) {
+      return;
+    }
+    setBusy(true);
+    try {
+      const { data } = await sendInvoicePdf(Number(invoice.id), force);
+      if (data.alreadySent) {
+        const sentAt = new Date(data.alreadySentAt).getTime();
+        const mins = Number.isFinite(sentAt)
+          ? Math.max(1, Math.round((Date.now() - sentAt) / 60000))
+          : 5;
+        const retry = confirm(
+          `PDF desta fatura ja foi enviado ha ${mins} min. Enviar de novo?`,
+        );
+        setBusy(false);
+        if (retry) {
+          await handleSendInvoicePdf(invoice, true);
+        }
+        return;
+      }
+      const channelLabel =
+        MESSAGING_CHANNEL_LABELS[data.channel as keyof typeof MESSAGING_CHANNEL_LABELS] ||
+        data.channel;
+      if (data.success) {
+        toast.success(
+          `PDF enviado via ${channelLabel}${data.apelido ? ` (${data.apelido})` : ''}.`,
+        );
+      } else {
+        toast.error(
+          `Falha no envio via ${channelLabel}: ${data.providerResponse || 'erro desconhecido'}`,
+        );
+      }
+    } catch (err: unknown) {
+      toast.error(extractApiError(err, 'Erro ao enviar PDF da fatura'));
     } finally {
       setBusy(false);
     }
@@ -1278,6 +1324,20 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
                               title="Promessa de Pagamento"
                             >
                               Promessa
+                            </button>
+                          )}
+                          {isOpenInvoice(inv.status) && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleSendInvoicePdf(inv);
+                              }}
+                              disabled={busy}
+                              className="rounded px-2 py-1 text-xs text-sky-700 hover:bg-sky-50 dark:text-sky-400 dark:hover:bg-sky-950/40"
+                              title="Gerar e enviar PDF da fatura via SMS/WhatsApp (conta padrao)"
+                            >
+                              Enviar PDF
                             </button>
                           )}
                           {(() => {
