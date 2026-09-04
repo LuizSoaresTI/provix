@@ -1,0 +1,455 @@
+import { Injectable, Logger } from '@nestjs/common';
+import { Cron } from '@nestjs/schedule';
+import { InjectDataSource } from '@nestjs/typeorm';
+import { DataSource } from 'typeorm';
+import { MessagingSenderService } from './messaging-sender.service';
+import { MessagingInvoiceBoletoService } from './messaging-invoice-boleto.service';
+import { fillMessageTemplate } from './messaging-template.util';
+
+type ActiveAlertRule = {
+  id: number;
+  messaging_config_id: number;
+  description: string;
+  days_offset: number;
+  message_template: string;
+  contract_statuses: string;
+  weekdays: string | null;
+  pop_ids: string | null;
+  attach_boleto: number;
+  interval_seconds: number;
+};
+
+type EligibleInvoice = {
+  invoice_id: number;
+  contract_id: number;
+  client_id: number;
+  due_date: string | Date;
+  total: string | number;
+  boleto_link: string | null;
+  boleto_pdf: string | null;
+  gateway: string | null;
+  client_name: string;
+  phone: string | null;
+  whatsapp: string | null;
+};
+
+export type MessagingAlertRunSummary = {
+  rulesProcessed: number;
+  rulesSkippedWeekday: number;
+  invoicesEvaluated: number;
+  sent: number;
+  skippedNoPhone: number;
+  skippedActivePromise: number;
+  skippedDedup: number;
+  errors: number;
+};
+
+@Injectable()
+export class MessagingAlertSchedulerService {
+  private readonly logger = new Logger(MessagingAlertSchedulerService.name);
+  private running = false;
+
+  constructor(
+    @InjectDataSource() private dataSource: DataSource,
+    private messagingSenderService: MessagingSenderService,
+    private messagingInvoiceBoletoService: MessagingInvoiceBoletoService,
+  ) {}
+
+  private schema(slug: string): string {
+    return `provix_isp_${slug}`;
+  }
+
+  /** 08:10 diario — mesmo horario-padrao do SGP para avisos automaticos. */
+  @Cron('10 8 * * *')
+  async runScheduled(): Promise<void> {
+    await this.runAlerts('cron');
+  }
+
+  async runAlerts(trigger = 'manual'): Promise<{
+    trigger: string;
+    providers: number;
+    totals: MessagingAlertRunSummary;
+    byProvider: Record<string, MessagingAlertRunSummary>;
+  }> {
+    if (this.running) {
+      this.logger.warn('Aviso automatico de mensageria ja em andamento — pulando');
+      return {
+        trigger,
+        providers: 0,
+        totals: this.emptySummary(),
+        byProvider: {},
+      };
+    }
+
+    this.running = true;
+    const totals = this.emptySummary();
+    const byProvider: Record<string, MessagingAlertRunSummary> = {};
+
+    try {
+      this.logger.log(`Aviso automatico de mensageria iniciado (${trigger})`);
+
+      const providers = await this.dataSource.query(
+        `SELECT slug FROM provix_core.providers WHERE status IN ('active','trial')`,
+      );
+
+      for (const provider of providers) {
+        const slug = String(provider.slug);
+        try {
+          const summary = await this.runAlertsForProvider(slug);
+          byProvider[slug] = summary;
+          this.mergeSummary(totals, summary);
+        } catch (err: any) {
+          totals.errors += 1;
+          this.logger.error(
+            `Aviso automatico: falha no provedor slug=${slug}: ${err?.message || err}`,
+          );
+        }
+      }
+
+      this.logger.log(
+        `Aviso automatico concluido (${trigger}): regras=${totals.rulesProcessed} ` +
+          `faturas=${totals.invoicesEvaluated} enviadas=${totals.sent} ` +
+          `semTelefone=${totals.skippedNoPhone} promessa=${totals.skippedActivePromise} ` +
+          `dedup=${totals.skippedDedup} erros=${totals.errors}`,
+      );
+
+      return {
+        trigger,
+        providers: providers.length,
+        totals,
+        byProvider,
+      };
+    } finally {
+      this.running = false;
+    }
+  }
+
+  async runAlertsForProvider(slug: string): Promise<MessagingAlertRunSummary> {
+    const summary = this.emptySummary();
+    const rules = await this.loadActiveRules(slug);
+
+    for (const rule of rules) {
+      if (!(await this.isRuleAllowedToday(rule))) {
+        summary.rulesSkippedWeekday += 1;
+        continue;
+      }
+
+      summary.rulesProcessed += 1;
+      const invoices = await this.findEligibleInvoices(slug, rule);
+      summary.invoicesEvaluated += invoices.length;
+
+      let hadPreviousSend = false;
+      for (const invoice of invoices) {
+        if (await this.hasActivePaymentPromise(slug, invoice.invoice_id)) {
+          summary.skippedActivePromise += 1;
+          continue;
+        }
+
+        if (await this.wasSentToday(slug, invoice.invoice_id, rule.id)) {
+          summary.skippedDedup += 1;
+          continue;
+        }
+
+        const destination = this.resolveDestination(invoice);
+        if (!destination) {
+          summary.skippedNoPhone += 1;
+          this.logger.warn(
+            `${slug}: fatura #${invoice.invoice_id} sem telefone/whatsapp — aviso nao enviado (regra #${rule.id})`,
+          );
+          continue;
+        }
+
+        if (hadPreviousSend && rule.interval_seconds > 0) {
+          await this.sleep(rule.interval_seconds * 1000);
+        }
+
+        let link: string;
+        let pdf: string | undefined;
+        let fileName: string | undefined;
+        let mimetype: string | undefined;
+
+        if (Number(rule.attach_boleto) === 1) {
+          const media = await this.messagingInvoiceBoletoService.resolveForInvoice(
+            slug,
+            invoice,
+          );
+          link = media.link;
+          pdf = media.pdf?.trim() || undefined;
+          fileName = media.fileName?.trim() || undefined;
+          mimetype = media.mimetype?.trim() || undefined;
+        } else {
+          link = String(invoice.boleto_link ?? '').trim();
+          pdf = undefined;
+          fileName = undefined;
+          mimetype = undefined;
+        }
+
+        const message = fillMessageTemplate(rule.message_template, {
+          cliente: invoice.client_name || '',
+          valor: this.formatCurrency(invoice.total),
+          vencimento: this.formatDateBr(invoice.due_date),
+          link,
+          contrato_id: String(invoice.contract_id),
+        });
+
+        try {
+          const result = await this.messagingSenderService.sendMessage(
+            slug,
+            rule.messaging_config_id,
+            {
+              to: destination,
+              message,
+              contractId: invoice.contract_id,
+              invoiceId: invoice.invoice_id,
+              clientId: invoice.client_id,
+              link,
+              pdf,
+              fileName,
+              mimetype,
+              purpose: 'billing',
+            },
+          );
+
+          await this.attachAlertRuleId(slug, result.logId, rule.id);
+
+          if (result.success) {
+            summary.sent += 1;
+          } else {
+            summary.errors += 1;
+          }
+
+          hadPreviousSend = true;
+        } catch (err: any) {
+          summary.errors += 1;
+          this.logger.error(
+            `${slug}: erro ao enviar aviso fatura #${invoice.invoice_id} regra #${rule.id}: ${err?.message || err}`,
+          );
+        }
+      }
+    }
+
+    if (summary.rulesProcessed > 0 || summary.invoicesEvaluated > 0) {
+      this.logger.log(
+        `${slug}: aviso automatico regras=${summary.rulesProcessed} faturas=${summary.invoicesEvaluated} ` +
+          `enviadas=${summary.sent} semTelefone=${summary.skippedNoPhone} promessa=${summary.skippedActivePromise} ` +
+          `dedup=${summary.skippedDedup} erros=${summary.errors}`,
+      );
+    }
+
+    return summary;
+  }
+
+  private emptySummary(): MessagingAlertRunSummary {
+    return {
+      rulesProcessed: 0,
+      rulesSkippedWeekday: 0,
+      invoicesEvaluated: 0,
+      sent: 0,
+      skippedNoPhone: 0,
+      skippedActivePromise: 0,
+      skippedDedup: 0,
+      errors: 0,
+    };
+  }
+
+  private mergeSummary(
+    target: MessagingAlertRunSummary,
+    source: MessagingAlertRunSummary,
+  ): void {
+    target.rulesProcessed += source.rulesProcessed;
+    target.rulesSkippedWeekday += source.rulesSkippedWeekday;
+    target.invoicesEvaluated += source.invoicesEvaluated;
+    target.sent += source.sent;
+    target.skippedNoPhone += source.skippedNoPhone;
+    target.skippedActivePromise += source.skippedActivePromise;
+    target.skippedDedup += source.skippedDedup;
+    target.errors += source.errors;
+  }
+
+  private async loadActiveRules(slug: string): Promise<ActiveAlertRule[]> {
+    return this.dataSource.query(
+      `
+      SELECT mar.id, mar.messaging_config_id, mar.description, mar.days_offset,
+             mar.message_template, mar.contract_statuses, mar.weekdays, mar.pop_ids,
+             mar.attach_boleto, mc.interval_seconds
+      FROM \`${this.schema(slug)}\`.messaging_alert_rules mar
+      JOIN \`${this.schema(slug)}\`.messaging_configs mc ON mc.id = mar.messaging_config_id
+      WHERE mar.active = 1
+        AND mc.active = 1
+        AND mc.deleted_at IS NULL
+        AND mc.purpose_billing = 1
+      ORDER BY mar.id ASC
+    `,
+    );
+  }
+
+  private async isRuleAllowedToday(rule: ActiveAlertRule): Promise<boolean> {
+    if (!rule.weekdays?.trim()) {
+      return true;
+    }
+
+    const allowed = rule.weekdays
+      .split(',')
+      .map((part) => part.trim())
+      .filter(Boolean);
+
+    if (!allowed.length) {
+      return true;
+    }
+
+    const [row] = await this.dataSource.query(`SELECT DAYOFWEEK(CURDATE()) AS dow`);
+    return allowed.includes(String(row.dow));
+  }
+
+  private parseCsv(value: string | null | undefined): string[] {
+    if (!value?.trim()) {
+      return [];
+    }
+    return value
+      .split(',')
+      .map((part) => part.trim())
+      .filter(Boolean);
+  }
+
+  private async findEligibleInvoices(
+    slug: string,
+    rule: ActiveAlertRule,
+  ): Promise<EligibleInvoice[]> {
+    const statuses = this.parseCsv(rule.contract_statuses);
+    if (!statuses.length) {
+      return [];
+    }
+
+    const statusPlaceholders = statuses.map(() => '?').join(', ');
+    const params: any[] = [rule.days_offset, ...statuses];
+
+    let popFilter = '';
+    const popIds = this.parseCsv(rule.pop_ids);
+    if (popIds.length) {
+      popFilter = ` AND c.pop_id IN (${popIds.map(() => '?').join(', ')})`;
+      params.push(...popIds);
+    }
+
+    return this.dataSource.query(
+      `
+      SELECT
+        i.id AS invoice_id,
+        i.contract_id,
+        i.client_id,
+        i.due_date,
+        i.total,
+        i.boleto_link,
+        i.boleto_pdf,
+        i.gateway,
+        cl.name AS client_name,
+        cl.phone,
+        cl.whatsapp
+      FROM \`${this.schema(slug)}\`.invoices i
+      JOIN \`${this.schema(slug)}\`.contracts c ON c.id = i.contract_id
+      JOIN \`${this.schema(slug)}\`.clients cl ON cl.id = c.client_id
+      WHERE i.due_date = DATE_SUB(CURDATE(), INTERVAL ? DAY)
+        AND i.status IN ('pending', 'overdue')
+        AND c.status IN (${statusPlaceholders})
+        AND (c.messaging_disabled = 0 OR c.messaging_disabled IS NULL)
+        ${popFilter}
+      ORDER BY i.id ASC
+    `,
+      params,
+    );
+  }
+
+  private async hasActivePaymentPromise(
+    slug: string,
+    invoiceId: number,
+  ): Promise<boolean> {
+    const [row] = await this.dataSource.query(
+      `
+      SELECT id
+      FROM \`${this.schema(slug)}\`.payment_promises
+      WHERE invoice_id = ? AND status = 'active'
+      LIMIT 1
+    `,
+      [invoiceId],
+    );
+    return !!row;
+  }
+
+  private async wasSentToday(
+    slug: string,
+    invoiceId: number,
+    ruleId: number,
+  ): Promise<boolean> {
+    const [row] = await this.dataSource.query(
+      `
+      SELECT id
+      FROM \`${this.schema(slug)}\`.messaging_logs
+      WHERE invoice_id = ?
+        AND alert_rule_id = ?
+        AND DATE(created_at) = CURDATE()
+      LIMIT 1
+    `,
+      [invoiceId, ruleId],
+    );
+    return !!row;
+  }
+
+  private resolveDestination(invoice: EligibleInvoice): string | null {
+    const phone = String(invoice.phone ?? '').trim();
+    if (phone) {
+      return phone;
+    }
+    const whatsapp = String(invoice.whatsapp ?? '').trim();
+    return whatsapp || null;
+  }
+
+  private formatCurrency(value: string | number): string {
+    const num = Number(value ?? 0);
+    return `R$ ${num.toFixed(2).replace('.', ',')}`;
+  }
+
+  private formatDateBr(value: string | Date): string {
+    if (!value) {
+      return '';
+    }
+    if (value instanceof Date) {
+      const d = String(value.getDate()).padStart(2, '0');
+      const m = String(value.getMonth() + 1).padStart(2, '0');
+      const y = value.getFullYear();
+      return `${d}/${m}/${y}`;
+    }
+    const raw = String(value).slice(0, 10);
+    const [y, m, d] = raw.split('-');
+    if (!y || !m || !d) {
+      return raw;
+    }
+    return `${d}/${m}/${y}`;
+  }
+
+  private async attachAlertRuleId(
+    slug: string,
+    logId: number,
+    ruleId: number,
+  ): Promise<void> {
+    if (!logId) {
+      return;
+    }
+    try {
+      await this.dataSource.query(
+        `
+        UPDATE \`${this.schema(slug)}\`.messaging_logs
+        SET alert_rule_id = ?
+        WHERE id = ?
+      `,
+        [ruleId, logId],
+      );
+    } catch (err: any) {
+      this.logger.error(
+        `${slug}: falha ao vincular alert_rule_id=${ruleId} ao log #${logId}: ${err?.message || err}`,
+      );
+    }
+  }
+
+  private sleep(ms: number): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+}
