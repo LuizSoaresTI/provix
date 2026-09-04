@@ -5,6 +5,7 @@ import { DataSource } from 'typeorm';
 import { MessagingSenderService } from './messaging-sender.service';
 import { MessagingInvoiceBoletoService } from './messaging-invoice-boleto.service';
 import { fillMessageTemplate } from './messaging-template.util';
+import { messagingTablesReady } from './messaging-schema.util';
 
 type ActiveAlertRule = {
   id: number;
@@ -32,6 +33,12 @@ type EligibleInvoice = {
   phone: string | null;
   whatsapp: string | null;
 };
+
+const ALERT_TABLES = [
+  'messaging_configs',
+  'messaging_alert_rules',
+  'messaging_logs',
+];
 
 export type MessagingAlertRunSummary = {
   rulesProcessed: number;
@@ -95,6 +102,12 @@ export class MessagingAlertSchedulerService {
       for (const provider of providers) {
         const slug = String(provider.slug);
         try {
+          if (
+            !(await messagingTablesReady(this.dataSource, slug, ALERT_TABLES))
+          ) {
+            continue;
+          }
+
           const summary = await this.runAlertsForProvider(slug);
           byProvider[slug] = summary;
           this.mergeSummary(totals, summary);

@@ -4,6 +4,7 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { MessagingSenderService } from './messaging-sender.service';
 import { fillMessageTemplate } from './messaging-template.util';
+import { messagingTablesReady } from './messaging-schema.util';
 
 /**
  * Envio em lote — unica variavel de template suportada: {{cliente}}.
@@ -11,6 +12,8 @@ import { fillMessageTemplate } from './messaging-template.util';
  * preenchidos neste fluxo (nao ha fatura associada).
  */
 const BATCH_SIZE = 20;
+
+const BULK_TABLES = ['messaging_bulk_campaigns', 'messaging_bulk_recipients'];
 
 type BulkCampaignRow = {
   id: number;
@@ -98,6 +101,15 @@ export class MessagingBulkSchedulerService {
       for (const provider of providers) {
         const slug = String(provider.slug);
         try {
+          if (!(await messagingTablesReady(this.dataSource, slug, BULK_TABLES))) {
+            if (options?.slug) {
+              this.logger.warn(
+                `Envio em lote: slug=${slug} sem tabelas de mensageria (migration v077 nao aplicada)`,
+              );
+            }
+            continue;
+          }
+
           const result = await this.processProvider(slug, options?.campaignId);
           campaignsProcessed += result.campaignsProcessed;
           sent += result.sent;
