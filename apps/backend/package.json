@@ -4,7 +4,7 @@
   "description": "Provix Backend API",
   "private": true,
   "scripts": {
-    "build": "nest build",
+    "build": "rm -rf dist tsconfig.tsbuildinfo tsconfig.build.tsbuildinfo && nest build",
     "start": "nest start",
     "start:dev": "nest start --watch",
     "start:prod": "node dist/main"
