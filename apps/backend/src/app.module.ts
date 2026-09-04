@@ -36,6 +36,7 @@ import { FinancialModule } from './isp/financial/financial.module';
 import { CompanyFinanceModule } from './isp/company-finance/company-finance.module';
 import { AccessLogsModule } from './isp/access-logs/access-logs.module';
 import { PaymentPromisesModule } from './isp/payment-promises/payment-promises.module';
+import { MessagingModule } from './isp/messaging/messaging.module';
 import { NfcomModule } from './isp/nfcom/nfcom.module';
 import { VpnModule } from './vpn/vpn.module';
 import { AnatelModule } from './isp/anatel/anatel.module';
@@ -102,6 +103,7 @@ import { GeocodingModule } from './geocoding/geocoding.module';
     CompanyFinanceModule,
     AccessLogsModule,
     PaymentPromisesModule,
+    MessagingModule,
     NfcomModule,
     VpnModule,
     AnatelModule,
