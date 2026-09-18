@@ -6,6 +6,25 @@ export type GatewayFlags = {
   lytex?: boolean;
 };
 
+export type ConfiguredGateway = { value: string; label?: string; sandbox?: number };
+
+/** GET /isp/gateways/configured devolve `{ gateways, accounts_by_type }` (array legado ainda e aceito). */
+export function parseConfiguredGateways(data: unknown): ConfiguredGateway[] {
+  if (Array.isArray(data)) {
+    return data.filter(
+      (g): g is ConfiguredGateway =>
+        !!g && typeof g === 'object' && typeof (g as ConfiguredGateway).value === 'string',
+    );
+  }
+  if (data && typeof data === 'object' && Array.isArray((data as { gateways?: unknown }).gateways)) {
+    return ((data as { gateways: unknown[] }).gateways).filter(
+      (g): g is ConfiguredGateway =>
+        !!g && typeof g === 'object' && typeof (g as ConfiguredGateway).value === 'string',
+    );
+  }
+  return [];
+}
+
 export type ContractGatewaySource = {
   id?: string | number;
   gateway?: string | null;

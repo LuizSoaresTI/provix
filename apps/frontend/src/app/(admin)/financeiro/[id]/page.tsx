@@ -5,7 +5,7 @@ import { Copy, Loader2 } from 'lucide-react';
 import { getInvoice, payInvoice, cancelInvoice } from '@/lib/invoices-api';
 import InvoiceStatusBadge from '@/components/invoices/InvoiceStatusBadge';
 import api, { getConfiguredGateways, getInternalConfig } from '@/lib/api';
-import { pickGatewayForContract } from '@/lib/gateway-utils';
+import { parseConfiguredGateways, pickGatewayForContract } from '@/lib/gateway-utils';
 import {
   boletoPdfSourceFromInvoice,
   downloadPdfFromSource,
@@ -71,9 +71,7 @@ export default function InvoiceDetailPage() {
         getConfiguredGateways().catch(() => ({ data: [] })),
       ]);
       const configuredValues = new Set(
-        (Array.isArray(configuredRes.data) ? configuredRes.data : []).map(
-          (g: { value?: string }) => g.value,
-        ),
+        parseConfiguredGateways(configuredRes.data).map((g) => g.value),
       );
       const hasEfi = !!efiRes.data || configuredValues.has('efi');
       const hasAsaas = !!asaasRes.data || configuredValues.has('asaas');

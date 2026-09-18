@@ -37,7 +37,7 @@ import {
   emitirNfcom,
   getNfcomByInvoice,
 } from '@/lib/api';
-import { pickGatewayForContract } from '@/lib/gateway-utils';
+import { parseConfiguredGateways, pickGatewayForContract } from '@/lib/gateway-utils';
 import { blobFromApiResponse, apiErrorMessage, createPdfObjectUrl, revokePdfObjectUrl } from '@/lib/pdf-blob-response';
 import { useToast } from '@/components/ui/Toast';
 import { generateInvoice } from '@/lib/invoices-api';
@@ -148,6 +148,7 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
   const [efiOk, setEfiOk] = useState(false);
   const [asaasOk, setAsaasOk] = useState(false);
   const [sicoobOk, setSicoobOk] = useState(false);
+  const [lytexOk, setLytexOk] = useState(false);
   const [internalOk, setInternalOk] = useState(false);
   const [busy, setBusy] = useState(false);
   const [receiptData, setReceiptData] = useState<any>(null);
@@ -185,8 +186,8 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
   );
 
   const gatewayFlags = useMemo(
-    () => ({ internal: internalOk, efi: efiOk, asaas: asaasOk, sicoob: sicoobOk }),
-    [internalOk, efiOk, asaasOk, sicoobOk],
+    () => ({ internal: internalOk, efi: efiOk, asaas: asaasOk, sicoob: sicoobOk, lytex: lytexOk }),
+    [internalOk, efiOk, asaasOk, sicoobOk, lytexOk],
   );
 
   const loadPromises = useCallback(() => {
@@ -256,24 +257,25 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
   useEffect(() => {
     Promise.all([getConfiguredGateways(), getInternalConfig()])
       .then(([cfg, internal]) => {
-        const list: { value: string; label: string }[] = Array.isArray(cfg.data)
-          ? cfg.data
-          : cfg.data?.gateways || [];
+        const list = parseConfiguredGateways(cfg.data);
         const hasEfi = list.some((g) => g.value === 'efi');
         const hasAsaas = list.some((g) => g.value === 'asaas');
         const hasSicoob = list.some((g) => g.value === 'sicoob');
+        const hasLytex = list.some((g) => g.value === 'lytex');
         const hasInternal =
           list.some((g) => g.value === 'internal') ||
           Boolean(internal.data?.pix_key || internal.data?.enabled);
         setEfiOk(hasEfi);
         setAsaasOk(hasAsaas);
         setSicoobOk(hasSicoob);
+        setLytexOk(hasLytex);
         setInternalOk(hasInternal);
         const gw = pickGatewayForContract(contractFilter || contracts[0]?.id, contracts, {
           internal: hasInternal,
           efi: hasEfi,
           asaas: hasAsaas,
           sicoob: hasSicoob,
+          lytex: hasLytex,
         });
         setGateway(gw);
       })
@@ -354,12 +356,13 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
         contracts[0]?.gateway,
       );
 
-  const isBankGateway = (gw: string) => ['sicoob', 'efi', 'asaas'].includes(gw);
+  const isBankGateway = (gw: string) => ['sicoob', 'efi', 'asaas', 'lytex'].includes(gw);
 
   const isGatewayConfigured = (gw: string) => {
     if (gw === 'efi') return gatewayFlags.efi;
     if (gw === 'asaas') return gatewayFlags.asaas;
     if (gw === 'sicoob') return gatewayFlags.sicoob;
+    if (gw === 'lytex') return gatewayFlags.lytex;
     if (gw === 'internal') return gatewayFlags.internal;
     return false;
   };
