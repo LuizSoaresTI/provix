@@ -6,6 +6,7 @@ import {
   validateWebhookAccount,
   buildAccountWebhookUrls,
 } from '../gateway-webhook.util';
+import { applyUnifiedPlanName } from '../../contracts/unified-billing.util';
 
 @Injectable()
 export class AsaasService {
@@ -90,7 +91,7 @@ export class AsaasService {
 
     if (!invoice) throw new BadRequestException('Fatura nao encontrada');
     if (invoice.status === 'paid') throw new BadRequestException('Fatura ja esta paga');
-    return invoice;
+    return applyUnifiedPlanName(this.dataSource, slug, invoice);
   }
 
   async ensureAsaasCustomer(slug: string, invoice: any, config: any): Promise<string> {

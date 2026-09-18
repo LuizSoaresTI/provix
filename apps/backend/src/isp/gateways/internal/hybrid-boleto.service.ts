@@ -3,6 +3,7 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { InternalBillingService } from './internal-billing.service';
 import { IspCompanyService } from '../../company/isp-company.service';
+import { applyUnifiedPlanName } from '../../contracts/unified-billing.util';
 
 @Injectable()
 export class HybridBoletoService {
@@ -23,7 +24,7 @@ export class HybridBoletoService {
       `
       SELECT
         i.id, i.total, i.amount, i.due_date, i.status, i.reference_month,
-        i.pix_qrcode, i.pix_qrcode_image, i.payment_method,
+        i.pix_qrcode, i.pix_qrcode_image, i.payment_method, i.contract_id,
         i.payment_account_id AS invoice_payment_account_id,
         ct.payment_account_id AS contract_payment_account_id,
         cl.name AS client_name, cl.cpf_cnpj AS client_document,
@@ -42,6 +43,7 @@ export class HybridBoletoService {
 
     if (!invoiceRow) throw new BadRequestException('Fatura nao encontrada');
     if (invoiceRow.status === 'paid') throw new BadRequestException('Fatura ja esta paga');
+    await applyUnifiedPlanName(this.dataSource, slug, invoiceRow);
 
     const paymentAccountId =
       invoiceRow.invoice_payment_account_id ?? invoiceRow.contract_payment_account_id ?? null;
@@ -107,7 +109,9 @@ export class HybridBoletoService {
       client_address: clientAddressParts.length > 0 ? clientAddressParts.join(', ') : undefined,
       plan_name: invoiceRow.plan_name,
       plan_description: invoiceRow.plan_description,
-      description: `Mensalidade referente a ${this.formatReferenceMonth(invoiceRow.reference_month)}`,
+      description: String(invoiceRow.plan_name || '').toLowerCase().includes('unificada')
+        ? invoiceRow.plan_name
+        : `Mensalidade referente a ${this.formatReferenceMonth(invoiceRow.reference_month)}`,
       amount: baseAmount,
       due_date: invoiceRow.due_date,
       early_payment_discount: discountApplied ? discount : 0,

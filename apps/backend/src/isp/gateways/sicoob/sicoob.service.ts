@@ -13,6 +13,7 @@ import {
   getApiBaseUrl,
   validateWebhookAccount,
 } from '../gateway-webhook.util';
+import { applyUnifiedPlanName } from '../../contracts/unified-billing.util';
 
 interface SicoobConfig {
   id?: number;
@@ -434,7 +435,7 @@ export class SicoobService {
 
     if (!invoice) throw new BadRequestException('Fatura nao encontrada');
     if (invoice.status === 'paid') throw new BadRequestException('Fatura ja esta paga');
-    return invoice;
+    return applyUnifiedPlanName(this.dataSource, slug, invoice);
   }
 
   private formatDate(date: Date | string): string {
@@ -530,6 +531,9 @@ export class SicoobService {
         this.truncateInstrucao(`Multa ${finePercent}% apos vencimento`),
         this.truncateInstrucao(`Juros ${dailyInterest}% ao dia`),
         this.truncateInstrucao('Atraso 7 dias: suspensao servico'),
+        ...(String(invoice.plan_name || '').toLowerCase().includes('unificada')
+          ? [this.truncateInstrucao(String(invoice.plan_name))]
+          : []),
       ],
     };
 
