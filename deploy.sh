@@ -72,7 +72,17 @@ verify_backend_health() {
 deploy_backend() {
   echo "→ [BACKEND] Iniciando build..."
   cd "$BACKEND_DIR"
-  npm install --legacy-peer-deps
+
+  LOCK_HASH_FILE=".last-install-lock-hash"
+  CURRENT_LOCK_HASH=$(md5sum package-lock.json | awk '{print $1}')
+  if [ ! -f "$LOCK_HASH_FILE" ] || [ "$(cat "$LOCK_HASH_FILE" 2>/dev/null)" != "$CURRENT_LOCK_HASH" ]; then
+    echo "→ [BACKEND] package-lock.json mudou — instalando dependências..."
+    npm install --legacy-peer-deps
+    echo "$CURRENT_LOCK_HASH" > "$LOCK_HASH_FILE"
+  else
+    echo "→ [BACKEND] Dependências já atualizadas (lock inalterado) — pulando npm install"
+  fi
+
   npm run build
 
   local error_log="${HOME}/.pm2/logs/provix-backend-error.log"
@@ -91,12 +101,31 @@ deploy_backend() {
 deploy_frontend() {
   cd "$FRONTEND_DIR"
 
-  echo "→ [FRONTEND] Instalando dependências..."
-  npm install --legacy-peer-deps
+  # Limpa builds temporários órfãos de execuções anteriores (não o atual $$)
+  for old_dir in .next-build-*; do
+    [ -d "$old_dir" ] && [ "$old_dir" != ".next-build-$$" ] && rm -rf "$old_dir"
+  done
 
-  # Build em diretório temporário — o .next anterior continua servindo chunks até o swap
+  echo "→ [FRONTEND] Verificando dependências..."
+  LOCK_HASH_FILE=".last-install-lock-hash"
+  CURRENT_LOCK_HASH=$(md5sum package-lock.json | awk '{print $1}')
+  if [ ! -f "$LOCK_HASH_FILE" ] || [ "$(cat "$LOCK_HASH_FILE" 2>/dev/null)" != "$CURRENT_LOCK_HASH" ]; then
+    echo "→ [FRONTEND] package-lock.json mudou — instalando dependências..."
+    npm install --legacy-peer-deps
+    echo "$CURRENT_LOCK_HASH" > "$LOCK_HASH_FILE"
+  else
+    echo "→ [FRONTEND] Dependências já atualizadas (lock inalterado) — pulando npm install"
+  fi
+
   BUILD_DIR=".next-build-$$"
   rm -rf "$BUILD_DIR"
+  mkdir -p "$BUILD_DIR"
+
+  # Reaproveita o cache de build do Next.js para builds incrementais
+  if [ -d .next/cache ]; then
+    echo "→ [FRONTEND] Reaproveitando cache de build (.next/cache)..."
+    cp -r .next/cache "$BUILD_DIR/cache"
+  fi
 
   echo "→ [FRONTEND] Buildando..."
 
