@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { Copy, Download, X } from 'lucide-react';
 import { getClientBillingInvoice } from '@/lib/api';
-import { downloadPdfFromSource, usePdfDisplayUrl } from '@/lib/pdf-blob';
+import { boletoPdfSourceFromInvoice, downloadPdfFromSource, isExternalBoletoPage, usePdfDisplayUrl } from '@/lib/pdf-blob';
 
 type Invoice = {
   id: number | string;
@@ -41,8 +41,9 @@ export function BoletoPdfModal({ clientId, invoice, onClose }: Props) {
   }, [invoice]);
 
   useEffect(() => {
-    if (detail.boleto_pdf || detail.boleto_link) return;
-    if (!detail.boleto_barcode && !detail.gateway_charge_id) return;
+    const hasLocalPdf = Boolean(detail.boleto_pdf && !isExternalBoletoPage(detail.boleto_pdf));
+    if (hasLocalPdf) return;
+    if (!detail.boleto_barcode && !detail.gateway_charge_id && !detail.boleto_link) return;
 
     setLoadingPdf(true);
     setFetchError('');
@@ -60,7 +61,8 @@ export function BoletoPdfModal({ clientId, invoice, onClose }: Props) {
       .finally(() => setLoadingPdf(false));
   }, [clientId, detail.id, detail.boleto_barcode, detail.boleto_link, detail.boleto_pdf, detail.gateway_charge_id]);
 
-  const pdfSource = detail.boleto_pdf || detail.boleto_link || '';
+  const pdfSource = boletoPdfSourceFromInvoice(detail) || '';
+  const boletoPageUrl = isExternalBoletoPage(detail.boleto_link) ? detail.boleto_link : null;
   const pdfUrl = usePdfDisplayUrl(pdfSource);
 
   const copyPix = async () => {
@@ -141,31 +143,52 @@ export function BoletoPdfModal({ clientId, invoice, onClose }: Props) {
             <p className="mb-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700 dark:border-red-900 dark:bg-red-950 dark:text-red-300">
               {fetchError}
             </p>
-          ) : pdfUrl ? (
+          ) : boletoPageUrl || pdfUrl ? (
             <>
               <div className="mb-3 flex flex-wrap gap-2">
-                <a
-                  href={pdfUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center rounded-lg bg-[#DC2626] px-4 py-2 text-sm font-medium text-white hover:bg-[#B91C1C]"
-                >
-                  Abrir PDF
-                </a>
-                <button
-                  type="button"
-                  onClick={handleDownload}
-                  className="inline-flex items-center gap-2 rounded-lg border border-[#DC2626] px-4 py-2 text-sm font-medium text-[#DC2626] hover:bg-red-50 dark:hover:bg-red-950"
-                >
-                  <Download size={16} />
-                  Baixar PDF
-                </button>
+                {boletoPageUrl && (
+                  <a
+                    href={boletoPageUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center rounded-lg bg-[#DC2626] px-4 py-2 text-sm font-medium text-white hover:bg-[#B91C1C]"
+                  >
+                    Abrir boleto
+                  </a>
+                )}
+                {pdfUrl && (
+                  <a
+                    href={pdfUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center rounded-lg bg-[#DC2626] px-4 py-2 text-sm font-medium text-white hover:bg-[#B91C1C]"
+                  >
+                    Abrir PDF
+                  </a>
+                )}
+                {pdfSource && (
+                  <button
+                    type="button"
+                    onClick={handleDownload}
+                    className="inline-flex items-center gap-2 rounded-lg border border-[#DC2626] px-4 py-2 text-sm font-medium text-[#DC2626] hover:bg-red-50 dark:hover:bg-red-950"
+                  >
+                    <Download size={16} />
+                    Baixar PDF
+                  </button>
+                )}
               </div>
-              <iframe
-                title="Boleto PDF"
-                src={pdfUrl}
-                className="h-[420px] w-full rounded-lg border border-gray-200 dark:border-gray-700"
-              />
+              {boletoPageUrl && !pdfUrl && (
+                <p className="mb-3 text-xs text-gray-500">
+                  O boleto da Lytex abre em nova aba. O painel do gateway nao permite exibir a pagina dentro do Provix.
+                </p>
+              )}
+              {pdfUrl && (
+                <iframe
+                  title="Boleto PDF"
+                  src={pdfUrl}
+                  className="h-[420px] w-full rounded-lg border border-gray-200 dark:border-gray-700"
+                />
+              )}
             </>
           ) : (
             <p className="text-sm text-gray-500">

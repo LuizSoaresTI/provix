@@ -1,5 +1,27 @@
 import { useEffect, useState } from 'react';
 
+/** Viewer HTML (Lytex) envia CSP frame-ancestors e nao pode ir no iframe do Provix. */
+export function isExternalBoletoPage(source?: string | null): boolean {
+  if (!source) return false;
+  try {
+    const host = new URL(source).hostname.toLowerCase();
+    return host === 'lytex.com.br' || host.endsWith('.lytex.com.br');
+  } catch {
+    return false;
+  }
+}
+
+export function boletoPdfSourceFromInvoice(invoice: {
+  boleto_pdf?: string | null;
+  boleto_link?: string | null;
+}): string | null {
+  const pdf = String(invoice.boleto_pdf || '').trim();
+  if (pdf && !isExternalBoletoPage(pdf)) return pdf;
+  const link = String(invoice.boleto_link || '').trim();
+  if (link && !isExternalBoletoPage(link)) return link;
+  return null;
+}
+
 /** Converte data URI ou base64 puro em blob URL para exibir PDF no navegador. */
 export function pdfSourceToBlobUrl(source: string): string | null {
   if (!source) return null;

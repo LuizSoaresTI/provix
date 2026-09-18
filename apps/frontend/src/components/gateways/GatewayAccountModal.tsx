@@ -363,6 +363,12 @@ export default function GatewayAccountModal({
                 </label>
               )}
             </div>
+            {effectiveGateway === 'lytex' && (
+              <p className="text-xs text-gray-500">
+                Sandbox e producao usam Client ID diferentes no painel Lytex. Marque Sandbox
+                somente se as chaves vieram do ambiente sandbox.
+              </p>
+            )}
 
             {effectiveGateway === 'efi' && (
               <>

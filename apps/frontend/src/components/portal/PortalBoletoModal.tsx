@@ -5,7 +5,7 @@ import { useParams } from 'next/navigation';
 import { Loader2 } from 'lucide-react';
 import { getPortalInvoicePayment } from '@/lib/portal-api';
 import { fmtDate, fmtMoney } from '@/lib/portal-utils';
-import { downloadPdfFromSource, usePdfDisplayUrl } from '@/lib/pdf-blob';
+import { boletoPdfSourceFromInvoice, downloadPdfFromSource, isExternalBoletoPage, usePdfDisplayUrl } from '@/lib/pdf-blob';
 
 type Invoice = {
   id: number;
@@ -26,7 +26,8 @@ export default function PortalBoletoModal({ invoice, onClose }: Props) {
   const [detail, setDetail] = useState<Invoice>(invoice);
   const [loading, setLoading] = useState(true);
 
-  const pdfSource = detail.boleto_pdf || detail.boleto_link || '';
+  const pdfSource = boletoPdfSourceFromInvoice(detail) || '';
+  const boletoPageUrl = isExternalBoletoPage(detail.boleto_link) ? detail.boleto_link : null;
   const pdfUrl = usePdfDisplayUrl(pdfSource);
 
   useEffect(() => {
@@ -99,27 +100,41 @@ export default function PortalBoletoModal({ invoice, onClose }: Props) {
           </p>
         )}
 
-        {!loading && pdfUrl && (
+        {!loading && (boletoPageUrl || pdfUrl) && (
           <div className="mt-4 flex flex-col gap-2 sm:flex-row">
-            <a
-              href={pdfUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="flex flex-1 items-center justify-center rounded-lg bg-[#DC2626] py-2.5 text-sm font-medium text-white"
-            >
-              Abrir Boleto PDF
-            </a>
-            <button
-              type="button"
-              onClick={handleDownload}
-              className="flex flex-1 items-center justify-center rounded-lg border border-[#DC2626] py-2.5 text-sm font-medium text-[#DC2626]"
-            >
-              Baixar PDF
-            </button>
+            {boletoPageUrl && (
+              <a
+                href={boletoPageUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex flex-1 items-center justify-center rounded-lg bg-[#DC2626] py-2.5 text-sm font-medium text-white"
+              >
+                Abrir boleto
+              </a>
+            )}
+            {pdfUrl && (
+              <a
+                href={pdfUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex flex-1 items-center justify-center rounded-lg bg-[#DC2626] py-2.5 text-sm font-medium text-white"
+              >
+                Abrir Boleto PDF
+              </a>
+            )}
+            {pdfSource && (
+              <button
+                type="button"
+                onClick={handleDownload}
+                className="flex flex-1 items-center justify-center rounded-lg border border-[#DC2626] py-2.5 text-sm font-medium text-[#DC2626]"
+              >
+                Baixar PDF
+              </button>
+            )}
           </div>
         )}
 
-        {!loading && !pdfUrl && detail.boleto_barcode && (
+        {!loading && !pdfUrl && !boletoPageUrl && detail.boleto_barcode && (
           <p className="mt-3 text-xs text-gray-500">
             PDF do boleto indisponivel. Use a linha digitavel acima para pagar no app do banco.
           </p>

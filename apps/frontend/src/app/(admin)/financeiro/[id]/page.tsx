@@ -6,7 +6,12 @@ import { getInvoice, payInvoice, cancelInvoice } from '@/lib/invoices-api';
 import InvoiceStatusBadge from '@/components/invoices/InvoiceStatusBadge';
 import api, { getConfiguredGateways, getInternalConfig } from '@/lib/api';
 import { pickGatewayForContract } from '@/lib/gateway-utils';
-import { downloadPdfFromSource, usePdfDisplayUrl } from '@/lib/pdf-blob';
+import {
+  boletoPdfSourceFromInvoice,
+  downloadPdfFromSource,
+  isExternalBoletoPage,
+  usePdfDisplayUrl,
+} from '@/lib/pdf-blob';
 
 const fmt = (v: number) => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(v);
 
@@ -28,7 +33,8 @@ export default function InvoiceDetailPage() {
   const [payForm, setPayForm] = useState({ paidAt: new Date().toISOString().split('T')[0], paymentMethod: 'pix', notes: '' });
   const [loading, setLoading] = useState(false);
   const [copied, setCopied] = useState('');
-  const boletoPdfSource = inv?.boleto_pdf || inv?.boleto_link || null;
+  const boletoPdfSource = inv ? boletoPdfSourceFromInvoice(inv) : null;
+  const boletoPageUrl = isExternalBoletoPage(inv?.boleto_link) ? inv.boleto_link : null;
   const boletoPdfUrl = usePdfDisplayUrl(boletoPdfSource);
 
   const load = () => { if (id) getInvoice(id as string).then(r => setInv(r.data)).catch(() => {}); };
@@ -192,8 +198,9 @@ export default function InvoiceDetailPage() {
               </div>
             )}
 
-            {inv.payment_method === 'boleto' && inv.boleto_barcode && (
+            {inv.payment_method === 'boleto' && (inv.boleto_barcode || boletoPageUrl || boletoPdfUrl) && (
               <div className="space-y-3">
+                {inv.boleto_barcode && (
                 <div>
                   <p className="text-xs text-gray-500 mb-1">Código de barras:</p>
                   <div className="flex gap-2">
@@ -203,7 +210,13 @@ export default function InvoiceDetailPage() {
                     </button>
                   </div>
                 </div>
+                )}
                 <div className="flex flex-wrap gap-2">
+                  {boletoPageUrl && (
+                    <a href={boletoPageUrl} target="_blank" rel="noreferrer" className="px-3 py-2 bg-[#DC2626] hover:bg-[#B91C1C] text-white rounded-lg text-xs font-medium">
+                      Abrir boleto
+                    </a>
+                  )}
                   {boletoPdfUrl && (
                     <a href={boletoPdfUrl} target="_blank" rel="noreferrer" className="px-3 py-2 bg-[#DC2626] hover:bg-[#B91C1C] text-white rounded-lg text-xs font-medium">
                       Abrir Boleto PDF
@@ -222,6 +235,11 @@ export default function InvoiceDetailPage() {
                     </button>
                   )}
                 </div>
+                {boletoPageUrl && !boletoPdfUrl && (
+                  <p className="text-xs text-gray-500">
+                    O boleto da Lytex abre em nova aba. O painel do gateway nao permite exibir a pagina dentro do Provix.
+                  </p>
+                )}
                 {boletoPdfUrl && (
                   <iframe title="Boleto PDF" src={boletoPdfUrl} className="mt-3 h-96 w-full rounded-lg border border-gray-200 dark:border-gray-700" />
                 )}
