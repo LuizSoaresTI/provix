@@ -5,6 +5,7 @@ export type CarneCoverData = {
   client_document?: string;
   client_address?: string;
   client_number?: string;
+  client_complement?: string;
   client_neighborhood?: string;
   client_city?: string;
   client_state?: string;
@@ -21,6 +22,9 @@ export type CarneCoverData = {
   provider_name?: string;
   provider_cnpj?: string;
   provider_phone?: string;
+  provider_email?: string;
+  provider_address?: string;
+  provider_website?: string;
   provider_logo?: string;
   fine_percent?: number;
   daily_interest_percent?: number;
@@ -66,9 +70,12 @@ export function CarneCover({ data, forPrint = false }: Props) {
         />
       )}
       <div style={{ fontSize: '18px', fontWeight: 'bold', color: '#DC2626' }}>{displayName}</div>
-      <div style={{ fontSize: '12px', color: '#555', marginBottom: '24px' }}>
-        {data.provider_cnpj && <>CNPJ: {data.provider_cnpj}</>}
-        {data.provider_phone && <> · Tel: {data.provider_phone}</>}
+      <div style={{ fontSize: '12px', color: '#555', marginBottom: '24px', lineHeight: 1.45 }}>
+        {data.provider_cnpj && <div>CNPJ: {data.provider_cnpj}</div>}
+        {data.provider_phone && <div>Tel: {data.provider_phone}</div>}
+        {data.provider_email && <div>{data.provider_email}</div>}
+        {data.provider_address && <div>{data.provider_address}</div>}
+        {data.provider_website && <div>{data.provider_website}</div>}
       </div>
 
       <div
@@ -90,7 +97,9 @@ export function CarneCover({ data, forPrint = false }: Props) {
         {[
           ['Cliente', data.client_name],
           ['CPF/CNPJ', data.client_document],
-          ['Endereco', data.client_address ? `${data.client_address}, ${data.client_number || ''}` : ''],
+          ['Endereco', data.client_address
+            ? [data.client_address, data.client_number, data.client_complement].filter(Boolean).join(', ')
+            : ''],
           ['Bairro', data.client_neighborhood],
           ['Cidade/UF', data.client_city ? `${data.client_city} - ${data.client_state || ''}` : ''],
           ['CEP', data.client_zip],

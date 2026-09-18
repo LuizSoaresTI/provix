@@ -1,8 +1,19 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { PDFDocument } from 'pdf-lib';
 
 @Injectable()
 export class PdfService {
   private readonly logger = new Logger(PdfService.name);
+
+  async mergePdfs(buffers: Buffer[]): Promise<Buffer> {
+    const merged = await PDFDocument.create();
+    for (const buf of buffers) {
+      const doc = await PDFDocument.load(buf, { ignoreEncryption: true });
+      const copied = await merged.copyPages(doc, doc.getPageIndices());
+      copied.forEach((page) => merged.addPage(page));
+    }
+    return Buffer.from(await merged.save());
+  }
 
   async htmlToPdf(html: string): Promise<Buffer> {
     return this.htmlToPdfSized(html, {

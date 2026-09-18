@@ -26,7 +26,8 @@ export class EfiService {
   async getConfigById(slug: string, accountId: number) {
     const [config] = await this.dataSource.query(
       `
-      SELECT id, gateway, sandbox, client_id, client_secret, pix_key, pix_cert_path, active
+      SELECT id, gateway, sandbox, client_id, client_secret, pix_key, pix_cert_path, active,
+             fine_percent, daily_interest_percent
       FROM \`provix_isp_${slug}\`.gateway_configs
       WHERE id = ?
       LIMIT 1
@@ -51,15 +52,78 @@ export class EfiService {
 
   private getEfiInstance(config: any) {
     try {
-      const EfiPay = require('sdk-typescript-apis-efi');
-      return EfiPay({
+      // CommonJS require devolve { default: EfiPay }; a classe exige `new`
+      const EfiPayModule = require('sdk-typescript-apis-efi');
+      const EfiPay = EfiPayModule?.default ?? EfiPayModule;
+      return new EfiPay({
         sandbox: config.sandbox === 1,
         client_id: config.client_id,
         client_secret: config.client_secret,
         pix_cert: config.pix_cert_path || '',
       });
+    } catch (e: any) {
+      if (e?.code === 'MODULE_NOT_FOUND') {
+        throw new BadRequestException(
+          'SDK Efí não instalado. Execute: npm install sdk-typescript-apis-efi',
+        );
+      }
+      throw new BadRequestException(
+        `Erro ao inicializar SDK Efí: ${e?.message || String(e)}`,
+      );
+    }
+  }
+
+  /** SDK Efí às vezes rejeita com string pura ("Unauthorized") em vez de Error. */
+  private flattenEfiError(e: unknown): string {
+    const seen = new Set<unknown>();
+    const pick = (value: unknown): string => {
+      if (value == null) return '';
+      if (typeof value === 'string') {
+        const text = value.trim();
+        return text === '[object Object]' ? '' : text;
+      }
+      if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+      if (Array.isArray(value)) return value.map(pick).filter(Boolean).join(' — ');
+      if (typeof value === 'object') {
+        if (seen.has(value)) return '';
+        seen.add(value);
+        const obj = value as Record<string, any>;
+        return (
+          pick(obj.error_description) ||
+          pick(obj.mensagem) ||
+          (typeof obj.message === 'string' ? obj.message.trim() : pick(obj.message)) ||
+          pick(obj.error) ||
+          pick(obj.nome) ||
+          pick(obj.response?.data) ||
+          pick(obj.data)
+        );
+      }
+      return '';
+    };
+    const text = pick(e);
+    if (text) return text.slice(0, 400);
+    try {
+      return JSON.stringify(e).slice(0, 400);
+    } catch {
+      return 'Erro desconhecido da Efi';
+    }
+  }
+
+  private mapEfiError(e: unknown): never {
+    const msg = this.flattenEfiError(e);
+    if (/unauthoriz/i.test(msg)) {
+      throw new BadRequestException(
+        'Efí rejeitou as credenciais (Unauthorized). Verifique Client ID, Client Secret e se o Sandbox corresponde ao ambiente das chaves no painel Efí (Client_Secret_...).',
+      );
+    }
+    throw new BadRequestException(`Erro Efí: ${msg}`);
+  }
+
+  private async efiCall(fn: () => Promise<any>): Promise<any> {
+    try {
+      return await fn();
     } catch (e) {
-      throw new BadRequestException('SDK Efí não instalado. Execute: npm install sdk-typescript-apis-efi');
+      return this.mapEfiError(e);
     }
   }
 
@@ -71,8 +135,10 @@ export class EfiService {
         cl.cpf_cnpj       AS client_document,
         cl.email          AS client_email,
         cl.phone          AS client_phone,
+        cl.whatsapp       AS client_whatsapp,
         cl.address_street AS client_address,
         cl.address_number AS client_address_number,
+        cl.address_complement AS client_address_complement,
         cl.address_neighborhood AS client_neighborhood,
         cl.address_city   AS client_city,
         cl.address_state  AS client_state,
@@ -110,8 +176,10 @@ export class EfiService {
       infoAdicionais: [{ nome: 'Provix', valor: `Fatura #${invoice.id}` }],
     };
 
-    const pixResponse = await efi.pixCreateImmediateCharge({}, body);
-    const qrCodeResponse = await efi.pixGenerateQRCode({ id: pixResponse.loc.id }, {});
+    const pixResponse = await this.efiCall(() => efi.pixCreateImmediateCharge({}, body));
+    const qrCodeResponse = await this.efiCall(() =>
+      efi.pixGenerateQRCode({ id: pixResponse.loc.id }, {}),
+    );
 
     await this.dataSource.query(`
       UPDATE \`provix_isp_${slug}\`.invoices SET
@@ -277,11 +345,20 @@ export class EfiService {
         ? await this.getConfigById(slug, accountId)
         : await this.getConfig(slug);
     const efi = this.getEfiInstance(config);
-    const notification = await efi.getNotification({ token }, {});
+    const notification = await this.efiCall(() => efi.getNotification({ token }, {}));
     const charges: any[] = notification?.data || [];
     for (const charge of charges) {
-      if (charge.status !== 'paid') continue;
-      const chargeId = String(charge.charge_id || charge.id);
+      // Formato Efí: status = { current, previous } e charge_id em identifiers
+      const currentStatus =
+        typeof charge?.status === 'object' && charge.status !== null
+          ? charge.status.current
+          : charge?.status;
+      if (String(currentStatus || '').toLowerCase() !== 'paid') continue;
+
+      const chargeId = String(
+        charge?.identifiers?.charge_id ?? charge?.charge_id ?? '',
+      ).trim();
+      if (!chargeId) continue;
 
       const params: unknown[] = [chargeId];
       let accountFilter = '';
@@ -332,21 +409,19 @@ export class EfiService {
       invoice.payment_method === 'pix' ||
       (!isNumericCharge && chargeId.length >= 26);
 
-    try {
-      if (isPix) {
-        await efi.pixUpdateCharge(
+    if (isPix) {
+      await this.efiCall(() =>
+        efi.pixUpdateCharge(
           { txid: chargeId },
           { status: 'REMOVIDA_PELO_USUARIO_RECEBEDOR' },
-        );
-        result.pix = true;
-        return result;
-      }
-
-      await efi.cancelCharge({ id: Number(chargeId) }, {});
-      result.boleto = true;
+        ),
+      );
+      result.pix = true;
       return result;
-    } catch (e: any) {
-      throw new BadRequestException(`Erro Efí: ${e?.message || String(e)}`);
     }
+
+    await this.efiCall(() => efi.cancelCharge({ id: Number(chargeId) }, {}));
+    result.boleto = true;
+    return result;
   }
 }
