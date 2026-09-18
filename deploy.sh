@@ -168,6 +168,12 @@ deploy_frontend() {
   pm2 restart provix-frontend
   pm2 save
 
+  # Descarta mudanças transitórias que o build injeta no tsconfig (paths de build temporário)
+  if ! git diff --quiet -- tsconfig.json 2>/dev/null; then
+    git checkout -- tsconfig.json
+    echo "→ [FRONTEND] tsconfig.json restaurado (mudanças de build descartadas)"
+  fi
+
   echo "✅ [FRONTEND] Deploy concluído"
   echo ""
   echo "⚠️  IMPORTANTE: Limpe o cache do navegador!"
