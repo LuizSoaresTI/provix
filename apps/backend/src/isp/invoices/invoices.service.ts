@@ -238,19 +238,12 @@ export class InvoicesService {
     }
 
     const discount = dto.discount || 0;
-    const today = new Date();
-    const dueDateObj = new Date(dueDate);
-    let fine = 0, interest = 0, status = 'pending';
-
-    if (dueDateObj < today) {
-      status = 'overdue';
-      const settings = await this.getSettings(schema);
-      const charges = calculateLateCharges(amount, discount, dueDate, today, settings);
-      fine = charges.fine;
-      interest = charges.interest;
-    }
-
-    const total = amount - discount + fine + interest;
+    const settings = await this.getSettings(schema);
+    const charges = calculateLateCharges(amount, discount, dueDate, new Date(), settings);
+    const fine = charges.fine;
+    const interest = charges.interest;
+    const status = charges.status;
+    const total = charges.total;
 
     const manualAuditNote = '[Boleto avulso — valor/vencimento definidos manualmente]';
     let invoiceNotes: string | null = dto.notes || null;
@@ -312,16 +305,17 @@ export class InvoicesService {
     const inv = await this.findOne(providerSlug, id);
     if (inv.status === 'cancelled') throw new BadRequestException('Fatura cancelada não pode ser paga');
     if (inv.status === 'paid') throw new ConflictException('Fatura já está paga');
-    const paidDate = new Date(dto.paidAt);
-    const dueDate = new Date(inv.due_date);
-    let fine = 0, interest = 0;
-    if (paidDate > dueDate) {
-      const settings = await this.getSettings(schema);
-      const charges = calculateLateCharges(+inv.amount, +inv.discount, inv.due_date, paidDate, settings);
-      fine = charges.fine;
-      interest = charges.interest;
-    }
-    const total = +inv.amount - +inv.discount + fine + interest;
+    const settings = await this.getSettings(schema);
+    const charges = calculateLateCharges(
+      +inv.amount,
+      +inv.discount || 0,
+      inv.due_date,
+      dto.paidAt || new Date(),
+      settings,
+    );
+    const fine = charges.fine;
+    const interest = charges.interest;
+    const total = charges.total;
     await this.dataSource.query(
       `UPDATE \`${schema}\`.\`invoices\` SET status = 'paid', paid_at = ?, payment_method = ?, fine = ?, interest = ?, total = ?, notes = COALESCE(?, notes) WHERE id = ?`,
       [dto.paidAt, dto.paymentMethod, +fine.toFixed(2), +interest.toFixed(2), +total.toFixed(2), dto.notes || null, id]
