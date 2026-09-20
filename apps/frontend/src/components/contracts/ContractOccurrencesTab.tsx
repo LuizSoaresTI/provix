@@ -18,6 +18,7 @@ import {
 } from '@/lib/occurrences-api';
 import OccurrenceStatusBadge from './OccurrenceStatusBadge';
 import { openServiceOrderPrint, DEFAULT_SERVICES_DONE } from './ServiceOrderPrint';
+import { useAuth } from '@/hooks/useAuth';
 
 type View = 'list' | 'occurrence' | 'os';
 
@@ -30,6 +31,8 @@ export default function ContractOccurrencesTab({
   contractId: string;
   contractLabel?: string;
 }) {
+  const { user } = useAuth();
+  const isTechnician = user?.role === 'technician';
   const [view, setView] = useState<View>('list');
   const [occurrences, setOccurrences] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -162,7 +165,7 @@ export default function ContractOccurrencesTab({
         contractId,
         reason: newOs.reason,
         complaint: newOs.complaint || undefined,
-        technicianId: newOs.technicianId || undefined,
+        technicianId: isTechnician ? user?.id : newOs.technicianId || undefined,
         scheduledAt: newOs.scheduledAt || undefined,
         vehicle: newOs.vehicle || undefined,
         vehicleKm: newOs.vehicleKm || undefined,
@@ -190,7 +193,7 @@ export default function ContractOccurrencesTab({
       const payload: Record<string, unknown> = {
         reason: soForm.reason,
         complaint: soForm.complaint,
-        technicianId: soForm.technicianId || undefined,
+        technicianId: isTechnician ? user?.id : soForm.technicianId || undefined,
         scheduledAt: soForm.scheduledAt || undefined,
         vehicle: soForm.vehicle,
         vehicleKm: soForm.vehicleKm,
@@ -277,10 +280,14 @@ export default function ContractOccurrencesTab({
           <div><label className="block text-sm mb-1">Reclamação</label>
             <textarea value={newOs.complaint} onChange={(e) => setNewOs({ ...newOs, complaint: e.target.value })} rows={3} className={inp} /></div>
           <div><label className="block text-sm mb-1">Técnico</label>
+            {isTechnician ? (
+              <input value={user?.name || ''} disabled className={inp} />
+            ) : (
             <select value={newOs.technicianId} onChange={(e) => setNewOs({ ...newOs, technicianId: e.target.value })} className={inp}>
               <option value="">Selecione...</option>
               {technicians.map((t: any) => <option key={t.id} value={t.id}>{t.name}</option>)}
-            </select></div>
+            </select>
+            )}</div>
           <div><label className="block text-sm mb-1">Agendamento</label>
             <input type="datetime-local" value={newOs.scheduledAt} onChange={(e) => setNewOs({ ...newOs, scheduledAt: e.target.value })} className={inp} /></div>
           <div className="grid grid-cols-2 gap-3">
@@ -345,10 +352,14 @@ export default function ContractOccurrencesTab({
           <div className="md:col-span-2"><label className="block text-gray-500 mb-1">Reclamação</label>
             <textarea value={soForm.complaint} onChange={(e) => setSoForm({ ...soForm, complaint: e.target.value })} rows={3} className={inp} /></div>
           <div><label className="block text-gray-500 mb-1">Técnico</label>
+            {isTechnician ? (
+              <input value={user?.name || selectedSo.technician_name || ''} disabled className={inp} />
+            ) : (
             <select value={soForm.technicianId} onChange={(e) => setSoForm({ ...soForm, technicianId: e.target.value })} className={inp}>
               <option value="">Selecione...</option>
               {technicians.map((t: any) => <option key={t.id} value={t.id}>{t.name}</option>)}
-            </select></div>
+            </select>
+            )}</div>
           <div><label className="block text-gray-500 mb-1">Agendamento</label>
             <input type="datetime-local" value={soForm.scheduledAt} onChange={(e) => setSoForm({ ...soForm, scheduledAt: e.target.value })} className={inp} /></div>
           <div><label className="block text-gray-500 mb-1">Veículo</label>

@@ -12,21 +12,22 @@ export class OccurrenceServiceOrdersController {
   constructor(private readonly service: OccurrenceServiceOrdersService) {}
 
   @Get()
-  findAll(@ProviderSlug() slug: string, @Param('occurrenceId', ParseIntPipe) occurrenceId: number) {
-    return this.service.findByOccurrence(slug, occurrenceId);
+  findAll(@ProviderSlug() slug: string, @Param('occurrenceId', ParseIntPipe) occurrenceId: number, @Request() req: any) {
+    return this.service.findByOccurrence(slug, occurrenceId, req.user);
   }
 
   @Get(':id/pdf')
   getPdf(
     @ProviderSlug() slug: string,
     @Param('id', ParseIntPipe) id: number,
+    @Request() req: any,
   ) {
-    return this.service.getOsDataForPdf(slug, id);
+    return this.service.getOsDataForPdf(slug, id, req.user);
   }
 
   @Get(':id')
-  findOne(@ProviderSlug() slug: string, @Param('id', ParseIntPipe) id: number) {
-    return this.service.findOne(slug, id);
+  findOne(@ProviderSlug() slug: string, @Param('id', ParseIntPipe) id: number, @Request() req: any) {
+    return this.service.findOne(slug, id, req.user);
   }
 
   @Post()
@@ -36,7 +37,14 @@ export class OccurrenceServiceOrdersController {
     @Body() dto: CreateOccurrenceServiceOrderDto,
     @Request() req: any,
   ) {
-    return this.service.create(slug, occurrenceId, dto, req.user?.id, getClientIp(req) || undefined);
+    return this.service.create(
+      slug,
+      occurrenceId,
+      dto,
+      req.user?.id,
+      getClientIp(req) || undefined,
+      req.user,
+    );
   }
 
   @Patch(':id')
@@ -44,7 +52,8 @@ export class OccurrenceServiceOrdersController {
     @ProviderSlug() slug: string,
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: UpdateOccurrenceServiceOrderDto,
+    @Request() req: any,
   ) {
-    return this.service.update(slug, id, dto);
+    return this.service.update(slug, id, dto, req.user);
   }
 }

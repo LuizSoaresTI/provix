@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { CheckCircle2, CircleDot, ClipboardList, Loader2, PlayCircle, User } from 'lucide-react';
 import api from '@/lib/api';
 import { clientFichaPath } from '@/lib/client-ficha-tabs';
+import { useAuth } from '@/hooks/useAuth';
 
 type OsStatus = 'open' | 'in_progress' | 'closed';
 
@@ -61,6 +62,8 @@ const STATUS_TITLE: Record<OsStatus, string> = {
 
 export default function OsBoardPage() {
   const router = useRouter();
+  const { user } = useAuth();
+  const isTechnician = user?.role === 'technician';
   const [counts, setCounts] = useState<BoardCounts | null>(null);
   const [selected, setSelected] = useState<OsStatus>('open');
   const [clients, setClients] = useState<OsClient[]>([]);
@@ -108,7 +111,9 @@ export default function OsBoardPage() {
           Ordens de Servico
         </h1>
         <p className="mt-1 text-sm provix-label">
-          Clique no card para ver os nomes dos clientes daquele status.
+          {isTechnician
+            ? 'Somente as ordens de servico atribuidas a voce.'
+            : 'Clique no card para ver os nomes dos clientes daquele status.'}
         </p>
       </div>
 

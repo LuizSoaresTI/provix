@@ -1,4 +1,4 @@
-import { Controller, Get, Query, UseGuards } from '@nestjs/common';
+import { Controller, Get, Query, Request, UseGuards } from '@nestjs/common';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { PermissionsGuard, RequirePermission } from '../../auth/permissions.guard';
 import { ProviderSlug } from '../../common/decorators/provider-slug.decorator';
@@ -11,16 +11,17 @@ export class OsBoardController {
 
   @Get('board')
   @RequirePermission('service_orders', 'view')
-  getBoard(@ProviderSlug() slug: string) {
-    return this.service.getBoardCounts(slug);
+  getBoard(@ProviderSlug() slug: string, @Request() req: any) {
+    return this.service.getBoardCounts(slug, req.user);
   }
 
   @Get('board/clients')
   @RequirePermission('service_orders', 'view')
   listClients(
     @ProviderSlug() slug: string,
+    @Request() req: any,
     @Query('status') status = 'open',
   ) {
-    return this.service.listClientsByStatus(slug, status);
+    return this.service.listClientsByStatus(slug, status, req.user);
   }
 }

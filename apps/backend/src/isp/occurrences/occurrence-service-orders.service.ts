@@ -1,4 +1,9 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { CreateOccurrenceServiceOrderDto } from './dto/create-occurrence-service-order.dto';
@@ -8,6 +13,10 @@ import {
   formatResolvedAddress,
   resolveContractInstallationAddress,
 } from '../contracts/contract-installation-address.util';
+import {
+  RequestUserLike,
+  technicianScopeUserId,
+} from './technician-os-scope.util';
 
 @Injectable()
 export class OccurrenceServiceOrdersService {
@@ -52,20 +61,34 @@ export class OccurrenceServiceOrdersService {
     return String(row.next_number);
   }
 
-  async findByOccurrence(slug: string, occurrenceId: number) {
+  private assertOsAssigned(so: { technician_id?: number | string | null }, techId: number | null) {
+    if (techId == null) return;
+    if (Number(so.technician_id) !== techId) {
+      throw new ForbiddenException('Esta ordem de servico nao esta atribuida a voce');
+    }
+  }
+
+  async findByOccurrence(slug: string, occurrenceId: number, user?: RequestUserLike) {
     const s = this.schema(slug);
+    const techId = technicianScopeUserId(user);
+    const params: Array<string | number> = [occurrenceId];
+    let assigned = '';
+    if (techId != null) {
+      assigned = ' AND oso.technician_id = ?';
+      params.push(techId);
+    }
     const rows = await this.dataSource.query(
       `SELECT oso.*, t.name AS technician_name
        FROM \`${s}\`.occurrence_service_orders oso
        LEFT JOIN \`${s}\`.isp_users t ON t.id = oso.technician_id
-       WHERE oso.occurrence_id = ?
+       WHERE oso.occurrence_id = ?${assigned}
        ORDER BY oso.created_at DESC`,
-      [occurrenceId],
+      params,
     );
     return rows.map((r) => this.mapRow(r));
   }
 
-  async findOne(slug: string, id: number) {
+  async findOne(slug: string, id: number, user?: RequestUserLike) {
     const s = this.schema(slug);
     const [so] = await this.dataSource.query(
       `SELECT oso.*, t.name AS technician_name
@@ -75,6 +98,7 @@ export class OccurrenceServiceOrdersService {
       [id],
     );
     if (!so) throw new NotFoundException('Ordem de Serviço não encontrada');
+    this.assertOsAssigned(so, technicianScopeUserId(user));
     return this.mapRow(so);
   }
 
@@ -84,6 +108,7 @@ export class OccurrenceServiceOrdersService {
     dto: CreateOccurrenceServiceOrderDto,
     userId?: string,
     ipAddress?: string,
+    user?: RequestUserLike,
   ) {
     const s = this.schema(slug);
     const number = await this.nextOsNumber(slug);
@@ -98,6 +123,9 @@ export class OccurrenceServiceOrdersService {
     const equipmentJson =
       dto.equipment !== undefined ? JSON.stringify(dto.equipment) : null;
 
+    const techId = technicianScopeUserId(user);
+    const assignedTechnicianId = techId ?? dto.technicianId ?? null;
+
     const result = await this.dataSource.query(
       `INSERT INTO \`${s}\`.occurrence_service_orders
         (occurrence_id, contract_id, number, reason, complaint,
@@ -109,7 +137,7 @@ export class OccurrenceServiceOrdersService {
         number,
         dto.reason,
         dto.complaint || null,
-        dto.technicianId || null,
+        assignedTechnicianId,
         dto.scheduledAt || null,
         dto.vehicle || null,
         dto.vehicleKm || null,
@@ -137,9 +165,13 @@ export class OccurrenceServiceOrdersService {
     };
   }
 
-  async update(slug: string, id: number, dto: UpdateOccurrenceServiceOrderDto) {
+  async update(slug: string, id: number, dto: UpdateOccurrenceServiceOrderDto, user?: RequestUserLike) {
     const s = this.schema(slug);
-    await this.findOne(slug, id);
+    await this.findOne(slug, id, user);
+    const techId = technicianScopeUserId(user);
+    if (techId != null) {
+      dto = { ...dto, technicianId: String(techId) };
+    }
 
     const sets: string[] = ['updated_at = NOW()'];
     const params: any[] = [];
@@ -198,7 +230,7 @@ export class OccurrenceServiceOrdersService {
     return { message: 'OS atualizada' };
   }
 
-  async getOsDataForPdf(slug: string, soId: number) {
+  async getOsDataForPdf(slug: string, soId: number, user?: RequestUserLike) {
     const s = this.schema(slug);
     const [so] = await this.dataSource.query(
       `SELECT
@@ -266,6 +298,7 @@ export class OccurrenceServiceOrdersService {
       [slug, soId],
     );
     if (!so) throw new NotFoundException('OS não encontrada');
+    this.assertOsAssigned(so, technicianScopeUserId(user));
     const mapped = this.mapRow(so);
     const resolved = resolveContractInstallationAddress(mapped, mapped);
     return {
@@ -276,8 +309,16 @@ export class OccurrenceServiceOrdersService {
     };
   }
 
-  async getBoardCounts(slug: string) {
+  async getBoardCounts(slug: string, user?: RequestUserLike) {
     const s = this.schema(slug);
+    const techId = technicianScopeUserId(user);
+    const assigned = techId == null
+      ? ''
+      : ` WHERE EXISTS (
+            SELECT 1 FROM \`${s}\`.\`occurrence_service_orders\` oso
+            WHERE oso.occurrence_id = o.id AND oso.technician_id = ?
+          )`;
+    const params = techId == null ? [] : [techId];
     const [row] = await this.dataSource.query(
       `
       SELECT
@@ -285,7 +326,9 @@ export class OccurrenceServiceOrdersService {
         SUM(o.status = 'in_progress') AS in_progress_count,
         SUM(o.status = 'closed') AS closed_count
       FROM \`${s}\`.\`occurrences\` o
+      ${assigned}
       `,
+      params,
     );
     return {
       open: Number(row?.open_count || 0),
@@ -294,24 +337,34 @@ export class OccurrenceServiceOrdersService {
     };
   }
 
-  async listClientsByStatus(slug: string, status: string) {
+  async listClientsByStatus(slug: string, status: string, user?: RequestUserLike) {
     if (!['open', 'in_progress', 'closed'].includes(status)) {
       throw new BadRequestException('Status de OS invalido');
     }
     const s = this.schema(slug);
+    const techId = technicianScopeUserId(user);
+    const params: Array<string | number> = [status];
+    let assignedJoin = '';
+    let assignedWhere = '';
+    if (techId != null) {
+      assignedJoin = `JOIN \`${s}\`.\`occurrence_service_orders\` oso ON oso.occurrence_id = o.id`;
+      assignedWhere = ' AND oso.technician_id = ?';
+      params.push(techId);
+    }
     return this.dataSource.query(
       `
       SELECT
         cl.id AS client_id,
         cl.name AS client_name
       FROM \`${s}\`.\`occurrences\` o
+      ${assignedJoin}
       JOIN \`${s}\`.\`contracts\` ct ON ct.id = o.contract_id
       JOIN \`${s}\`.\`clients\` cl ON cl.id = ct.client_id
-      WHERE o.status = ?
+      WHERE o.status = ?${assignedWhere}
       GROUP BY cl.id, cl.name
       ORDER BY cl.name ASC
       `,
-      [status],
+      params,
     );
   }
 }

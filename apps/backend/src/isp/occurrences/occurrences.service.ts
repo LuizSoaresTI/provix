@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException, ForbiddenException } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { CreateOccurrenceDto } from './dto/create-occurrence.dto';
@@ -8,6 +8,10 @@ import {
   formatResolvedAddress,
   resolveContractInstallationAddress,
 } from '../contracts/contract-installation-address.util';
+import {
+  RequestUserLike,
+  technicianScopeUserId,
+} from './technician-os-scope.util';
 
 @Injectable()
 export class OccurrencesService {
@@ -100,8 +104,41 @@ export class OccurrencesService {
     };
   }
 
-  async findAll(slug: string, contractId: string) {
+  private occurrenceAssignedSql(schema: string, techId: number | null) {
+    if (techId == null) return { sql: '', params: [] as number[] };
+    return {
+      sql: ` AND (
+        o.opened_by = ?
+        OR EXISTS (
+          SELECT 1 FROM \`${schema}\`.occurrence_service_orders oso
+          WHERE oso.occurrence_id = o.id AND oso.technician_id = ?
+        )
+      )`,
+      params: [techId, techId],
+    };
+  }
+
+  private async assertOccurrenceAccess(slug: string, occurrenceId: number, techId: number | null) {
+    if (techId == null) return;
     const s = this.schema(slug);
+    const [assigned] = await this.dataSource.query(
+      `SELECT oso.id FROM \`${s}\`.occurrence_service_orders oso
+       WHERE oso.occurrence_id = ? AND oso.technician_id = ?
+       LIMIT 1`,
+      [occurrenceId, techId],
+    );
+    if (assigned) return;
+    const [occ] = await this.dataSource.query(
+      `SELECT o.opened_by FROM \`${s}\`.occurrences o WHERE o.id = ? LIMIT 1`,
+      [occurrenceId],
+    );
+    if (occ && Number(occ.opened_by) === techId) return;
+    throw new ForbiddenException('Esta ocorrencia nao possui OS atribuida a voce');
+  }
+
+  async findAll(slug: string, contractId: string, user?: RequestUserLike) {
+    const s = this.schema(slug);
+    const assigned = this.occurrenceAssignedSql(s, technicianScopeUserId(user));
     return this.dataSource.query(
       `SELECT
         o.*,
@@ -112,14 +149,15 @@ export class OccurrencesService {
       FROM \`${s}\`.occurrences o
       LEFT JOIN \`${s}\`.isp_users u ON u.id = o.opened_by
       LEFT JOIN \`${s}\`.isp_users uc ON uc.id = o.closed_by
-      WHERE o.contract_id = ?
+      WHERE o.contract_id = ?${assigned.sql}
       ORDER BY o.created_at DESC`,
-      [contractId],
+      [contractId, ...assigned.params],
     );
   }
 
-  async findByClient(slug: string, clientId: string) {
+  async findByClient(slug: string, clientId: string, user?: RequestUserLike) {
     const s = this.schema(slug);
+    const assigned = this.occurrenceAssignedSql(s, technicianScopeUserId(user));
     return this.dataSource.query(
       `SELECT
         o.*,
@@ -134,13 +172,13 @@ export class OccurrencesService {
       JOIN \`${s}\`.service_plans sp ON sp.id = ct.service_plan_id
       LEFT JOIN \`${s}\`.isp_users u ON u.id = o.opened_by
       LEFT JOIN \`${s}\`.isp_users uc ON uc.id = o.closed_by
-      WHERE ct.client_id = ?
+      WHERE ct.client_id = ?${assigned.sql}
       ORDER BY o.created_at DESC`,
-      [clientId],
+      [clientId, ...assigned.params],
     );
   }
 
-  async findOne(slug: string, id: number) {
+  async findOne(slug: string, id: number, user?: RequestUserLike) {
     const s = this.schema(slug);
     const [occ] = await this.dataSource.query(
       `SELECT o.*, u.name AS opened_by_name, uc.name AS closed_by_name
@@ -151,6 +189,7 @@ export class OccurrencesService {
       [id],
     );
     if (!occ) throw new NotFoundException('Ocorrência não encontrada');
+    await this.assertOccurrenceAccess(slug, id, technicianScopeUserId(user));
     return occ;
   }
 
@@ -182,9 +221,10 @@ export class OccurrencesService {
     };
   }
 
-  async update(slug: string, id: number, dto: UpdateOccurrenceDto, userId?: string) {
+  async update(slug: string, id: number, dto: UpdateOccurrenceDto, user?: RequestUserLike) {
     const s = this.schema(slug);
-    await this.findOne(slug, id);
+    const techId = technicianScopeUserId(user);
+    await this.findOne(slug, id, user);
 
     const sets: string[] = ['updated_at = NOW()'];
     const params: any[] = [];
@@ -197,14 +237,30 @@ export class OccurrencesService {
       sets.push('description = ?');
       params.push(dto.description);
     }
-    if (dto.status) {
+
+    let closeOccurrence = dto.status === 'closed';
+    if (dto.status && dto.status !== 'closed') {
       sets.push('status = ?');
       params.push(dto.status);
-      if (dto.status === 'closed') {
-        sets.push('closed_at = NOW()');
-        sets.push('closed_by = ?');
-        params.push(userId || null);
+    }
+    if (closeOccurrence && techId != null) {
+      const [openOthers] = await this.dataSource.query(
+        `SELECT COUNT(*) AS cnt FROM \`${s}\`.occurrence_service_orders
+         WHERE occurrence_id = ?
+           AND status <> 'closed'
+           AND (technician_id IS NULL OR technician_id <> ?)`,
+        [id, techId],
+      );
+      if (Number(openOthers?.cnt || 0) > 0) {
+        closeOccurrence = false;
       }
+    }
+    if (closeOccurrence) {
+      sets.push('status = ?');
+      params.push('closed');
+      sets.push('closed_at = NOW()');
+      sets.push('closed_by = ?');
+      params.push(user?.id || null);
     }
     if (dto.resolution !== undefined) {
       sets.push('resolution = ?');
@@ -218,17 +274,32 @@ export class OccurrencesService {
     );
 
     if (dto.status === 'closed') {
-      await this.dataSource.query(
-        `
-        UPDATE \`${s}\`.\`occurrence_service_orders\`
-        SET status = 'closed',
-            closed_at = COALESCE(closed_at, NOW()),
-            updated_at = NOW()
-        WHERE occurrence_id = ?
-          AND status <> 'closed'
-        `,
-        [id],
-      );
+      if (techId != null) {
+        await this.dataSource.query(
+          `
+          UPDATE \`${s}\`.\`occurrence_service_orders\`
+          SET status = 'closed',
+              closed_at = COALESCE(closed_at, NOW()),
+              updated_at = NOW()
+          WHERE occurrence_id = ?
+            AND technician_id = ?
+            AND status <> 'closed'
+          `,
+          [id, techId],
+        );
+      } else {
+        await this.dataSource.query(
+          `
+          UPDATE \`${s}\`.\`occurrence_service_orders\`
+          SET status = 'closed',
+              closed_at = COALESCE(closed_at, NOW()),
+              updated_at = NOW()
+          WHERE occurrence_id = ?
+            AND status <> 'closed'
+          `,
+          [id],
+        );
+      }
     }
 
     return { message: 'Ocorrência atualizada' };

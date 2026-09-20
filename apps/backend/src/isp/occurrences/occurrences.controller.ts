@@ -17,13 +17,21 @@ export class OccurrencesController {
   }
 
   @Get()
-  findAll(@ProviderSlug() slug: string, @Param('contractId') contractId: string) {
-    return this.service.findAll(slug, contractId);
+  findAll(
+    @ProviderSlug() slug: string,
+    @Param('contractId') contractId: string,
+    @Request() req: any,
+  ) {
+    return this.service.findAll(slug, contractId, req.user);
   }
 
   @Get(':id')
-  findOne(@ProviderSlug() slug: string, @Param('id', ParseIntPipe) id: number) {
-    return this.service.findOne(slug, id);
+  findOne(
+    @ProviderSlug() slug: string,
+    @Param('id', ParseIntPipe) id: number,
+    @Request() req: any,
+  ) {
+    return this.service.findOne(slug, id, req.user);
   }
 
   @Post()
@@ -41,7 +49,8 @@ export class OccurrencesController {
     @ProviderSlug() slug: string,
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: UpdateOccurrenceDto,
+    @Request() req: any,
   ) {
-    return this.service.update(slug, id, dto);
+    return this.service.update(slug, id, dto, req.user);
   }
 }

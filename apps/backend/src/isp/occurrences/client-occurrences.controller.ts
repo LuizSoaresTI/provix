@@ -1,4 +1,4 @@
-import { Controller, Get, Param, UseGuards } from '@nestjs/common';
+import { Controller, Get, Param, Request, UseGuards } from '@nestjs/common';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { ProviderSlug } from '../../common/decorators/provider-slug.decorator';
 import { OccurrencesService } from './occurrences.service';
@@ -9,7 +9,11 @@ export class ClientOccurrencesController {
   constructor(private readonly occurrencesService: OccurrencesService) {}
 
   @Get()
-  findByClient(@ProviderSlug() slug: string, @Param('clientId') clientId: string) {
-    return this.occurrencesService.findByClient(slug, clientId);
+  findByClient(
+    @ProviderSlug() slug: string,
+    @Param('clientId') clientId: string,
+    @Request() req: any,
+  ) {
+    return this.occurrencesService.findByClient(slug, clientId, req.user);
   }
 }
