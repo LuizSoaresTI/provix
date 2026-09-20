@@ -83,6 +83,10 @@ export class ContractsService {
     private internalBillingService: InternalBillingService,
   ) {}
 
+  private allowsPlanChange(status?: string): boolean {
+    return status === 'active' || status === 'inactive' || status === 'suspended';
+  }
+
   private formatDateISO(date: Date): string {
     const y = date.getFullYear();
     const m = String(date.getMonth() + 1).padStart(2, '0');
@@ -2189,8 +2193,10 @@ export class ContractsService {
     );
 
     if (!contract) throw new NotFoundException('Contrato nao encontrado');
-    if (contract.status !== 'active') {
-      throw new BadRequestException('Somente contratos ativos podem ter o plano alterado');
+    if (!this.allowsPlanChange(contract.status)) {
+      throw new BadRequestException(
+        'Somente contratos ativos, inativos ou suspensos podem ter o plano alterado',
+      );
     }
 
     const [newPlan] = await this.dataSource.query(
@@ -2272,8 +2278,10 @@ export class ContractsService {
     const schema = `provix_isp_${providerSlug}`;
 
     const contract = await this.findOne(providerSlug, contractId);
-    if (contract.status !== 'active') {
-      throw new BadRequestException('Somente contratos ativos podem ter o plano alterado');
+    if (!this.allowsPlanChange(contract.status)) {
+      throw new BadRequestException(
+        'Somente contratos ativos, inativos ou suspensos podem ter o plano alterado',
+      );
     }
 
     const currentPlanName = contract.plan_name;

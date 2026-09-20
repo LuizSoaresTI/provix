@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type MouseEvent } from 'react';
 import { Loader2 } from 'lucide-react';
 import { changePlan, getChangePlanPreview } from '@/lib/api';
 import { getServicePlans, getServicePlansByPop } from '@/lib/isp-api';
@@ -40,6 +40,34 @@ type Props = {
   popId?: number | null;
   onSuccess: () => void;
 };
+
+export function contractAllowsPlanChange(status?: string | null): boolean {
+  return status === 'active' || status === 'inactive' || status === 'suspended';
+}
+
+export function ChangePlanButton({
+  onClick,
+}: {
+  onClick: (e?: MouseEvent<HTMLButtonElement>) => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      style={{
+        background: 'rgba(249,115,22,0.12)',
+        color: '#F97316',
+        border: '0.5px solid rgba(249,115,22,0.3)',
+        borderRadius: '6px',
+        padding: '4px 12px',
+        fontSize: '12px',
+        cursor: 'pointer',
+      }}
+    >
+      Trocar Plano
+    </button>
+  );
+}
 
 const fmt = (v: number | string) =>
   new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(Number(v || 0));

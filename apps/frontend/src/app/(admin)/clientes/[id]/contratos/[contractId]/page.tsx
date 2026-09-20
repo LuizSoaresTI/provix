@@ -30,7 +30,10 @@ import ContractPortalPassword from '@/components/contracts/ContractPortalPasswor
 import ContractGrupoFiscalField from '@/components/contracts/ContractGrupoFiscalField';
 import ContractPppoeCredentials from '@/components/contracts/ContractPppoeCredentials';
 import { CarneModal } from '@/components/clients/CarneModal';
-import ChangePlanModal from '@/components/contracts/ChangePlanModal';
+import ChangePlanModal, {
+  ChangePlanButton,
+  contractAllowsPlanChange,
+} from '@/components/contracts/ChangePlanModal';
 import EditContractModal from '@/components/contracts/EditContractModal';
 import { getInternalConfig, getPaymentPromisesByContract } from '@/lib/api';
 import PaymentPromiseBadge from '@/components/clients/PaymentPromiseBadge';
@@ -401,22 +404,8 @@ export default function ContractDetailPage() {
                 <span className="provix-label block">Plano</span>
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="provix-value">{contract.plan_name}</span>
-                  {contract.status === 'active' && (
-                    <button
-                      type="button"
-                      onClick={() => setChangePlanModal(true)}
-                      style={{
-                        background: 'rgba(249,115,22,0.12)',
-                        color: '#F97316',
-                        border: '0.5px solid rgba(249,115,22,0.3)',
-                        borderRadius: '6px',
-                        padding: '4px 12px',
-                        fontSize: '12px',
-                        cursor: 'pointer',
-                      }}
-                    >
-                      Trocar Plano
-                    </button>
+                  {contractAllowsPlanChange(contract.status) && (
+                    <ChangePlanButton onClick={() => setChangePlanModal(true)} />
                   )}
                 </div>
               </div>
@@ -434,7 +423,19 @@ export default function ContractDetailPage() {
               </div>
               <div>
                 <span className="provix-label block">Mikrotik</span>
-                <span className="provix-value">{contract.mikrotik_synced ? 'Sincronizado' : 'Nao sincronizado'}</span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="provix-value">{contract.mikrotik_synced ? 'Sincronizado' : 'Nao sincronizado'}</span>
+                  {contract.pppoe_username && contract.status !== 'cancelled' && (
+                    <button
+                      type="button"
+                      onClick={handleSyncMikrotik}
+                      disabled={syncLoading}
+                      className="text-xs text-[#DC2626] underline disabled:opacity-50"
+                    >
+                      {syncLoading ? 'Sincronizando...' : 'Sincronizar'}
+                    </button>
+                  )}
+                </div>
               </div>
               <div className="sm:col-span-2 lg:col-span-2">
                 <ContractPppoeCredentials
@@ -494,18 +495,6 @@ export default function ContractDetailPage() {
                     className="ml-3 underline font-medium disabled:opacity-50"
                   >
                     {syncLoading ? 'Sincronizando...' : 'Tentar sincronizar'}
-                  </button>
-                </div>
-              )}
-              {!contract.mikrotik_synced && contract.pppoe_username && !contract.mikrotik_sync_error && (
-                <div className="lg:col-span-5">
-                  <button
-                    type="button"
-                    onClick={handleSyncMikrotik}
-                    disabled={syncLoading}
-                    className="text-xs text-[#DC2626] underline disabled:opacity-50"
-                  >
-                    {syncLoading ? 'Sincronizando Mikrotik...' : 'Sincronizar Mikrotik'}
                   </button>
                 </div>
               )}
