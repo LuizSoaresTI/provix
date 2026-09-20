@@ -384,7 +384,9 @@ export class RadiusService {
   /**
    * Migra radcheck/radreply (incl. Calling-Station-Id) do login antigo para o novo.
    * Prefere UPDATE da coluna username (UNIQUE(username, attribute) — v049).
-   * Se o username nao mudou, apenas atualiza Cleartext-Password.
+   * Se o username nao mudou, atualiza Cleartext-Password. Sem radcheck
+   * (contrato ainda nao ativado), nao falha: a senha fica no contrato e a
+   * credencial RADIUS e criada na ativacao.
    */
   async renameRadiusUsername(
     providerSlug: string,
@@ -415,13 +417,46 @@ export class RadiusService {
           [newPassword, newUser, providerSlug],
         );
         if (mysqlAffectedRows(pwdResult) === 0) {
-          throw new Error(
-            `RADIUS: login '${newUser}' nao possui credencial para atualizar senha`,
+          const [pwdRow] = await this.dataSource.query(
+            `SELECT id FROM \`${s}\`.\`radcheck\`
+             WHERE username = ?
+               AND provider_slug = ?
+               AND attribute = 'Cleartext-Password'
+             LIMIT 1`,
+            [newUser, providerSlug],
+          );
+          if (pwdRow) {
+            this.logger.warn(
+              `RADIUS senha ja conferia user=${newUser} (Alterar Login, username inalterado)`,
+            );
+          } else {
+            const [anyCheck] = await this.dataSource.query(
+              `SELECT COUNT(*) AS c FROM \`${s}\`.\`radcheck\`
+               WHERE username = ? AND provider_slug = ?`,
+              [newUser, providerSlug],
+            );
+            if (Number(anyCheck?.c || 0) === 0) {
+              this.logger.warn(
+                `RADIUS senha nao aplicada user=${newUser}: sem radcheck ` +
+                  `(credencial sera criada na ativacao do contrato)`,
+              );
+            } else {
+              await this.dataSource.query(
+                `INSERT INTO \`${s}\`.\`radcheck\`
+                  (provider_slug, username, attribute, op, value, is_active)
+                 VALUES (?, ?, 'Cleartext-Password', ':=', ?, 1)`,
+                [providerSlug, newUser, newPassword],
+              );
+              this.logger.warn(
+                `RADIUS senha inserida user=${newUser} (radcheck existia sem Cleartext-Password)`,
+              );
+            }
+          }
+        } else {
+          this.logger.warn(
+            `RADIUS senha atualizada user=${newUser} (Alterar Login, username inalterado)`,
           );
         }
-        this.logger.warn(
-          `RADIUS senha atualizada user=${newUser} (Alterar Login, username inalterado)`,
-        );
       }
       return;
     }
