@@ -889,11 +889,107 @@ export class MikrotikService {
       if (!secret) {
         throw new BadRequestException(`Secret PPPoE '${pppoeLogin}' nao encontrado no Mikrotik`);
       }
-      await api.write('/ppp/secret/set', [`=.id=${secret['.id']}`, `=profile=${profile}`]);
+      await this.applySecretProfile(api, secret, profile);
+      const applied = await this.readSecretProfile(api, pppoeLogin);
+      if (applied !== profile) {
+        throw new BadRequestException(
+          `Falha ao aplicar profile '${profile}' no secret '${pppoeLogin}' (atual: ${applied || 'vazio'})`,
+        );
+      }
       this.logger.log(`Profile do secret '${pppoeLogin}' alterado para '${profile}' no ${host}`);
     } finally {
       await this.closeApi(api);
     }
+  }
+
+  private async applySecretProfile(
+    api: RouterOSAPI,
+    secret: MikrotikRow,
+    profile: string,
+  ): Promise<void> {
+    await this.safeApiWrite(api, '/ppp/secret/set', [
+      `=.id=${secret['.id']}`,
+      `=profile=${profile}`,
+    ]);
+    const current = String(secret.name || '').trim();
+    const afterSet = current ? await this.readSecretProfile(api, current) : '';
+    if (afterSet === profile) return;
+    await this.safeApiWrite(api, '/ppp/secret/set', [
+      `=numbers=${secret['.id']}`,
+      `=profile=${profile}`,
+    ]);
+  }
+
+  private async readSecretProfile(api: RouterOSAPI, pppoeLogin: string): Promise<string> {
+    const secret = await this.findPppoeSecret(api, pppoeLogin);
+    return String(secret?.profile || '').trim();
+  }
+
+  /**
+   * Garante profile `suspenso` nos secrets informados e derruba sessao ativa
+   * se o perfil estava diferente. Usado para remediacao de dessincronia.
+   */
+  async enforceSuspendedSecrets(
+    host: string,
+    port: number,
+    username: string,
+    password: string,
+    pppoeLogins: string[],
+    vpnOptions?: MikrotikVpnOptions,
+  ): Promise<Array<{ login: string; changed: boolean; dropped: boolean }>> {
+    const unique = Array.from(
+      new Set(pppoeLogins.map((login) => String(login || '').trim()).filter(Boolean)),
+    );
+    if (unique.length === 0) return [];
+
+    await this.ensureSuspensionSetup(host, port, username, password, vpnOptions);
+
+    let api: RouterOSAPI | undefined;
+    const results: Array<{ login: string; changed: boolean; dropped: boolean }> = [];
+    try {
+      api = await this.connect(host, port, username, password, vpnOptions);
+      for (const login of unique) {
+        const secret = await this.findPppoeSecret(api, login);
+        if (!secret) {
+          results.push({ login, changed: false, dropped: false });
+          continue;
+        }
+        const current = String(secret.profile || '').trim();
+        let changed = false;
+        try {
+          if (current !== MIKROTIK_SUSPENDED_PROFILE) {
+            await this.applySecretProfile(api, secret, MIKROTIK_SUSPENDED_PROFILE);
+            const applied = await this.readSecretProfile(api, login);
+            if (applied !== MIKROTIK_SUSPENDED_PROFILE) {
+              throw new BadRequestException(
+                `Falha ao reaplicar profile suspenso no secret '${login}' (atual: ${applied || current || 'vazio'})`,
+              );
+            }
+            changed = true;
+            this.logger.warn(
+              `Secret '${login}' no ${host} estava com profile '${current}' — reaplicado '${MIKROTIK_SUSPENDED_PROFILE}'`,
+            );
+          }
+          let dropped = false;
+          if (changed) {
+            const session = await this.findActivePppSession(api, login);
+            if (session) {
+              await this.safeApiWrite(api, '/ppp/active/remove', [`=.id=${session['.id']}`]);
+              dropped = true;
+            }
+          }
+          results.push({ login, changed, dropped });
+        } catch (err: any) {
+          this.logger.error(
+            `Falha ao reaplicar suspensao de '${login}' no ${host}: ${err?.message || err}`,
+          );
+          results.push({ login, changed: false, dropped: false });
+        }
+      }
+    } finally {
+      await this.closeApi(api);
+    }
+    return results;
   }
 
   async syncPppoeSecret(

@@ -1072,6 +1072,68 @@ export class ContractsService {
     return result;
   }
 
+  /**
+   * Reaplica profile `suspenso` no Mikrotik para contrato ja marcado como suspenso.
+   * Nao altera o status no banco.
+   */
+  async enforceMikrotikSuspension(
+    providerSlug: string,
+    contractId: number | string,
+    logContext?: LogContext,
+  ): Promise<{ reblocked: boolean; mikrotikWarning?: string }> {
+    const contract = await this.findOne(providerSlug, contractId);
+    if (contract.status !== 'suspended' || !contract.pppoe_username) {
+      return { reblocked: false };
+    }
+
+    const result = await this.applyMikrotik(providerSlug, contract, async (mkNas, password) => {
+      await this.mikrotikService.changePppoeProfile(
+        mkNas.host,
+        mkNas.port,
+        mkNas.username,
+        password,
+        contract.pppoe_username,
+        MIKROTIK_SUSPENDED_PROFILE,
+        undefined,
+        mikrotikVpnOptionsFromNas(mkNas),
+      );
+      await this.mikrotikService.terminateSession(
+        mkNas.host,
+        mkNas.port,
+        mkNas.username,
+        password,
+        contract.pppoe_username,
+        mikrotikVpnOptionsFromNas(mkNas),
+      );
+    });
+
+    if (!result.applied) {
+      return { reblocked: false, mikrotikWarning: result.warning };
+    }
+
+    this.logger.log(
+      `${providerSlug}: contrato ${contractId} — profile suspenso reaplicado no Mikrotik`,
+    );
+    try {
+      await this.activityLogsService.log(providerSlug, {
+        clientId: contract.client_id,
+        contractId,
+        application: 'provix',
+        userId: logContext?.userId,
+        userName: logContext?.userName || 'Sistema',
+        relatedObject: `Contrato #${String(contractId).slice(0, 8)}`,
+        action:
+          logContext?.action ||
+          'Bloqueio reaplicado no Mikrotik — contrato ja estava suspenso no sistema',
+        ipAddress: logContext?.ipAddress,
+      });
+    } catch (logError: any) {
+      console.error('[ActivityLog] Falha ao registrar reaplicacao de suspensao:', logError?.message);
+    }
+
+    return { reblocked: true, mikrotikWarning: result.warning };
+  }
+
   private async suspendUnifiedPeers(
     providerSlug: string,
     contractId: number | string,

@@ -483,6 +483,21 @@ export class PaymentPromisesService {
     }
 
     try {
+      if (contract.status === 'suspended') {
+        const result = await this.contractsService.enforceMikrotikSuspension(providerSlug, contractId, {
+          ...logContext,
+          action:
+            actionNote ||
+            'Bloqueio reaplicado no Mikrotik — promessa expirada com contrato ja suspenso',
+        });
+        this.logger.log(
+          `${providerSlug}: contrato ${contractId} ja suspenso — Mikrotik reaplicado${
+            result?.mikrotikWarning ? ` (aviso: ${result.mikrotikWarning})` : ''
+          }`,
+        );
+        return result;
+      }
+
       const result = await this.contractsService.suspendContract(providerSlug, contractId, {
         ...logContext,
         action:
