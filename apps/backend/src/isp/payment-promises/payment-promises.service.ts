@@ -434,7 +434,10 @@ export class PaymentPromisesService {
       `SELECT id, status, pppoe_username, skip_auto_billing FROM \`${schema}\`.contracts WHERE id = ? LIMIT 1`,
       [contractId],
     );
-    if (!contract || contract.status !== 'active' || !contract.pppoe_username) {
+    if (!contract || !contract.pppoe_username) {
+      return { reblocked: false };
+    }
+    if (contract.status !== 'active' && contract.status !== 'suspended') {
       return { reblocked: false };
     }
     if (contract.skip_auto_billing) {

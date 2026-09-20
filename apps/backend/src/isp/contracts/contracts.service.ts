@@ -311,7 +311,9 @@ export class ContractsService {
       providerSlug,
       contract.service_plan_id!,
     );
-    const enable = options?.enable ?? contract.status === 'active';
+    const suspended = contract.status === 'suspended';
+    const profileName = suspended ? MIKROTIK_SUSPENDED_PROFILE : profile;
+    const enable = options?.enable ?? (contract.status !== 'cancelled' && contract.status !== 'inactive');
     const remoteAddress =
       options?.remoteAddress !== undefined
         ? options.remoteAddress
@@ -325,7 +327,7 @@ export class ContractsService {
         password,
         contract.pppoe_username!,
         contract.pppoe_password!,
-        profile,
+        profileName,
         rateLimit,
         enable,
         mikrotikVpnOptionsFromNas(nas),
@@ -1509,7 +1511,7 @@ export class ContractsService {
       }
 
       const result = await this.syncPppoeSecretForContract(providerSlug, contract, {
-        enable: contract.status === 'active',
+        enable: contract.status !== 'cancelled' && contract.status !== 'inactive',
       });
 
       if (!result.applied) {

@@ -1408,6 +1408,51 @@ export class PppoeService {
 
     const creds = this.nasCredentials(nas);
     const vpnOpts = mikrotikVpnOptionsFromNas(nas);
+
+    const suspendedContracts = await this.dataSource.query(
+      `SELECT id, pppoe_username
+       FROM \`${this.schema(slug)}\`.\`contracts\`
+       WHERE nas_id = ?
+         AND status = 'suspended'
+         AND pppoe_username IS NOT NULL
+         AND TRIM(pppoe_username) != ''`,
+      [nas.id],
+    );
+    if (suspendedContracts.length > 0) {
+      try {
+        const secrets = await this.mikrotikService.listSecrets(
+          creds.host,
+          creds.port,
+          creds.user,
+          creds.password,
+          vpnOpts,
+        );
+        const profileByLogin = new Map<string, string>();
+        for (const secret of secrets || []) {
+          const login = String(secret?.name || '').trim().toLowerCase();
+          const profile = String(secret?.profile || '').trim();
+          if (login && profile) profileByLogin.set(login, profile);
+        }
+        const drifted = suspendedContracts.filter((row: { pppoe_username: string }) => {
+          const current = profileByLogin.get(String(row.pppoe_username).trim().toLowerCase());
+          return current && current !== 'suspenso';
+        });
+        if (drifted.length > 0) {
+          this.logger.warn(
+            `${slug} NAS ${nas.name || nas.id}: ${drifted.length} contrato(s) suspenso(s) com profile diferente de suspenso no Mikrotik` +
+              ` (${drifted
+                .slice(0, 8)
+                .map((row: { pppoe_username: string }) => row.pppoe_username)
+                .join(', ')})`,
+          );
+        }
+      } catch (err: any) {
+        this.logger.error(
+          `${slug} NAS ${nas.name || nas.id}: falha ao auditar secrets suspensos — ${err?.message || err}`,
+        );
+      }
+    }
+
     const mikrotikSessions = await this.mikrotikService.listActivePppoeSessions(
       creds.host,
       creds.port,
@@ -1427,7 +1472,7 @@ export class PppoeService {
       `SELECT id, pppoe_username
        FROM \`${s}\`.\`contracts\`
        WHERE nas_id = ?
-         AND status = 'active'
+         AND status IN ('active', 'suspended')
          AND pppoe_username IS NOT NULL
          AND TRIM(pppoe_username) != ''`,
       [nas.id],
