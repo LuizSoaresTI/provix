@@ -169,6 +169,20 @@ async function createSchema(conn, slug) {
       PRIMARY KEY (\`id\`)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 
+    `CREATE TABLE IF NOT EXISTS \`${schema}\`.\`nas_pops\` (
+      \`id\` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+      \`nas_id\` INT UNSIGNED NOT NULL,
+      \`pop_id\` INT UNSIGNED NOT NULL,
+      \`created_at\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (\`id\`),
+      UNIQUE KEY \`uq_nas_pop\` (\`nas_id\`, \`pop_id\`),
+      KEY \`idx_np_pop\` (\`pop_id\`),
+      CONSTRAINT \`fk_np_nas\` FOREIGN KEY (\`nas_id\`)
+        REFERENCES \`${schema}\`.\`nas\` (\`id\`) ON DELETE CASCADE,
+      CONSTRAINT \`fk_np_pop\` FOREIGN KEY (\`pop_id\`)
+        REFERENCES \`${schema}\`.\`pops\` (\`id\`) ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
     `CREATE TABLE IF NOT EXISTS \`${schema}\`.\`contracts\` (
       \`id\` INT UNSIGNED NOT NULL AUTO_INCREMENT,
       \`type\` ENUM('residencial','residencial_comodato','empresarial') NOT NULL DEFAULT 'residencial',
