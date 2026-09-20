@@ -1739,4 +1739,5 @@ def gpon_profiles():
 
 
 if __name__ == '__main__':
-    app.run(host='0.0.0.0', port=PORT, debug=False)
+    host = os.environ.get('OLT_SERVICE_HOST', '127.0.0.1')
+    app.run(host=host, port=PORT, debug=False)

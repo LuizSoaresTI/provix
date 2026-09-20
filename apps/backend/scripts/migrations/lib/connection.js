@@ -38,11 +38,11 @@ function getProvixRoot() {
 async function getConnection() {
   const env = loadEnv();
   return mysql.createConnection({
-    host: env.DB_HOST || 'localhost',
-    port: +(env.DB_PORT || 3306),
-    user: env.DB_USER || 'provix',
-    password: env.DB_PASS,
-    database: env.DB_NAME || 'provix_core',
+    host: process.env.DB_HOST || env.DB_HOST || 'localhost',
+    port: +(process.env.DB_PORT || env.DB_PORT || 3306),
+    user: process.env.DB_USER || env.DB_USER || 'provix',
+    password: process.env.DB_PASS || env.DB_PASS,
+    database: process.env.DB_NAME || env.DB_NAME || 'provix_core',
     multipleStatements: true,
   });
 }
