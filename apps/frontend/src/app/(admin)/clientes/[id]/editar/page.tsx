@@ -131,6 +131,8 @@ export default function EditarClientePage() {
       await updateClient(id as string, {
         ...form,
         personType: form.personType || undefined,
+        email: form.email || undefined,
+        birthDate: form.birthDate || undefined,
         addressIbgeCode: form.addressIbgeCode || undefined,
         addressZone: form.addressZone || undefined,
         addressLat: form.addressLat ?? undefined,

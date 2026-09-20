@@ -167,6 +167,8 @@ export default function NovoClientePage() {
       const clientRes = await createClient({
         ...client,
         personType: client.personType || undefined,
+        email: client.email || undefined,
+        birthDate: client.birthDate || undefined,
         addressIbgeCode: client.addressIbgeCode || undefined,
         addressZone: client.addressZone || undefined,
         addressLat: client.addressLat ?? undefined,
