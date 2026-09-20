@@ -4,6 +4,7 @@ import { DataSource } from 'typeorm';
 import { InternalBillingService } from './internal-billing.service';
 import { IspCompanyService } from '../../company/isp-company.service';
 import { applyUnifiedPlanName } from '../../contracts/unified-billing.util';
+import { isDueDatePast } from '../../invoices/invoice-late-charges.util';
 
 @Injectable()
 export class HybridBoletoService {
@@ -62,17 +63,14 @@ export class HybridBoletoService {
 
     const baseAmount = parseFloat(invoiceRow.total ?? invoiceRow.amount);
     const discount = parseFloat(invoiceRow.early_payment_discount) || 0;
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const due = new Date(invoiceRow.due_date);
-    due.setHours(0, 0, 0, 0);
-    const beforeDue = today <= due;
+    const isOverdue = isDueDatePast(invoiceRow.due_date);
+    const beforeDue = !isOverdue;
     const discountApplied = beforeDue && discount > 0;
     const chargeAmount = discountApplied
       ? Math.max(0, +(baseAmount - discount).toFixed(2))
       : baseAmount;
 
-    if (!invoiceRow.pix_qrcode || invoiceRow.payment_method !== 'pix') {
+    if (!invoiceRow.pix_qrcode || invoiceRow.payment_method !== 'pix' || isOverdue) {
       await this.internalBillingService.generatePix(slug, invoiceId, chargeAmount, accountId);
     } else if (discountApplied) {
       await this.internalBillingService.generatePix(slug, invoiceId, chargeAmount, accountId);

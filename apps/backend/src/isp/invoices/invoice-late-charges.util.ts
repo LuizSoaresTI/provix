@@ -11,25 +11,74 @@ export type LateChargeResult = {
   daysLate: number;
 };
 
-function startOfDay(d: Date): Date {
-  const x = new Date(d);
-  x.setHours(0, 0, 0, 0);
-  return x;
+/** Fuso civil do faturamento brasileiro — vencido so no dia seguinte ao vencimento. */
+export const BILLING_TZ = 'America/Sao_Paulo';
+
+/**
+ * Extrai YYYY-MM-DD de DATE do MySQL / ISO sem recuar 1 dia no Brasil.
+ * `new Date('2026-09-15')` vira 14/09 21:00 BRT; nao usar startOfDay nisso.
+ */
+export function toDateOnlyString(value: string | Date): string {
+  if (typeof value === 'string') {
+    const m = value.trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (m) return `${m[1]}-${m[2]}-${m[3]}`;
+    value = new Date(value);
+  }
+  if (!(value instanceof Date) || Number.isNaN(value.getTime())) return '';
+  if (
+    value.getUTCHours() === 0 &&
+    value.getUTCMinutes() === 0 &&
+    value.getUTCSeconds() === 0 &&
+    value.getUTCMilliseconds() === 0
+  ) {
+    return value.toISOString().slice(0, 10);
+  }
+  return value.toLocaleDateString('en-CA', { timeZone: BILLING_TZ });
+}
+
+/** Data civil de hoje (ou do instante informado) em America/Sao_Paulo. */
+export function billingTodayString(asOf: Date | string = new Date()): string {
+  if (typeof asOf === 'string') {
+    const m = asOf.trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (m && !asOf.includes('T') && asOf.trim().length <= 10) {
+      return `${m[1]}-${m[2]}-${m[3]}`;
+    }
+    asOf = new Date(asOf);
+  }
+  return asOf.toLocaleDateString('en-CA', { timeZone: BILLING_TZ });
+}
+
+function calendarDaysBetween(fromYmd: string, toYmd: string): number {
+  const [y1, m1, d1] = fromYmd.split('-').map(Number);
+  const [y2, m2, d2] = toYmd.split('-').map(Number);
+  const from = Date.UTC(y1, m1 - 1, d1);
+  const to = Date.UTC(y2, m2 - 1, d2);
+  return Math.round((to - from) / 86_400_000);
+}
+
+/** Titulo so e vencido a partir do dia seguinte ao vencimento. */
+export function isDueDatePast(
+  dueDate: string | Date,
+  asOfDate: Date | string = new Date(),
+): boolean {
+  const due = toDateOnlyString(dueDate);
+  const today = billingTodayString(asOfDate);
+  return !!due && today > due;
 }
 
 export function calculateLateCharges(
   amount: number,
   discount: number,
   dueDate: string | Date,
-  asOfDate: Date = new Date(),
+  asOfDate: Date | string = new Date(),
   settings?: LateChargeSettings,
 ): LateChargeResult {
   const finePerc = +(settings?.fine_percentage ?? '2');
   const interestDaily = +(settings?.interest_daily ?? '0.033');
-  const due = startOfDay(new Date(dueDate));
-  const today = startOfDay(asOfDate);
+  const due = toDateOnlyString(dueDate);
+  const today = billingTodayString(asOfDate);
 
-  if (today <= due) {
+  if (!due || today <= due) {
     return {
       fine: 0,
       interest: 0,
@@ -39,7 +88,7 @@ export function calculateLateCharges(
     };
   }
 
-  const daysLate = Math.floor((today.getTime() - due.getTime()) / (1000 * 60 * 60 * 24));
+  const daysLate = calendarDaysBetween(due, today);
   const fine = amount * (finePerc / 100);
   const interest = amount * (interestDaily / 100) * daysLate;
   const total = amount - discount + fine + interest;
@@ -56,8 +105,8 @@ export function calculateLateCharges(
 export function isInvoicePastDue(
   dueDate: string | Date,
   status: string,
-  asOfDate: Date = new Date(),
+  asOfDate: Date | string = new Date(),
 ): boolean {
   if (status === 'paid' || status === 'cancelled') return false;
-  return startOfDay(new Date(dueDate)) < startOfDay(asOfDate);
+  return isDueDatePast(dueDate, asOfDate);
 }

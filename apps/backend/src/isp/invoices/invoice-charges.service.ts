@@ -1,7 +1,11 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
-import { calculateLateCharges, isInvoicePastDue } from './invoice-late-charges.util';
+import {
+  billingTodayString,
+  calculateLateCharges,
+  isInvoicePastDue,
+} from './invoice-late-charges.util';
 
 type InvoiceRow = {
   id: number;
@@ -41,8 +45,21 @@ export class InvoiceChargesService {
       +(+inv.fine || 0).toFixed(2) !== charges.fine ||
       +(+inv.interest || 0).toFixed(2) !== charges.interest ||
       +(+inv.total || 0).toFixed(2) !== charges.total ||
-      (charges.status === 'overdue' && inv.status === 'pending')
+      inv.status !== charges.status
     );
+  }
+
+  private openInvoiceFilterSql(alias = ''): string {
+    const col = (name: string) => (alias ? `${alias}.${name}` : name);
+    return `
+      ${col('status')} IN ('pending', 'overdue')
+      AND (
+        ${col('due_date')} < ?
+        OR ${col('status')} = 'overdue'
+        OR IFNULL(${col('fine')}, 0) > 0
+        OR IFNULL(${col('interest')}, 0) > 0
+      )
+    `;
   }
 
   private async applyCharges(
@@ -50,17 +67,21 @@ export class InvoiceChargesService {
     inv: InvoiceRow,
     settings: Record<string, string>,
   ): Promise<boolean> {
-    if (!isInvoicePastDue(inv.due_date, inv.status)) {
-      return false;
-    }
-
-    const charges = calculateLateCharges(
-      +inv.amount,
-      +inv.discount || 0,
-      inv.due_date,
-      new Date(),
-      settings,
-    );
+    const charges = isInvoicePastDue(inv.due_date, inv.status)
+      ? calculateLateCharges(
+          +inv.amount,
+          +inv.discount || 0,
+          inv.due_date,
+          new Date(),
+          settings,
+        )
+      : {
+          fine: 0,
+          interest: 0,
+          total: +(+(inv.amount) - (+inv.discount || 0)).toFixed(2),
+          status: 'pending' as const,
+          daysLate: 0,
+        };
 
     if (!this.chargesChanged(inv, charges)) {
       return false;
@@ -68,9 +89,7 @@ export class InvoiceChargesService {
 
     await this.dataSource.query(
       `UPDATE \`${schema}\`.\`invoices\`
-       SET status = ?, fine = ?, interest = ?, total = ?,
-           pix_qrcode = NULL, pix_qrcode_image = NULL,
-           updated_at = NOW()
+       SET status = ?, fine = ?, interest = ?, total = ?, updated_at = NOW()
        WHERE id = ? AND status IN ('pending', 'overdue')`,
       [charges.status, charges.fine, charges.interest, charges.total, inv.id],
     );
@@ -80,12 +99,12 @@ export class InvoiceChargesService {
   async refreshOverdueForProvider(providerSlug: string): Promise<{ updated: number }> {
     const schema = this.schema(providerSlug);
     const settings = await this.getBillingSettings(schema);
-    const today = new Date().toISOString().split('T')[0];
+    const today = billingTodayString();
 
     const invoices: InvoiceRow[] = await this.dataSource.query(
       `SELECT id, amount, discount, due_date, status, fine, interest, total
        FROM \`${schema}\`.\`invoices\`
-       WHERE status IN ('pending', 'overdue') AND due_date < ?`,
+       WHERE ${this.openInvoiceFilterSql()}`,
       [today],
     );
 
@@ -122,15 +141,14 @@ export class InvoiceChargesService {
   ): Promise<{ updated: number }> {
     const schema = this.schema(providerSlug);
     const settings = await this.getBillingSettings(schema);
-    const today = new Date().toISOString().split('T')[0];
+    const today = billingTodayString();
 
     let sql = `
       SELECT i.id, i.amount, i.discount, i.due_date, i.status, i.fine, i.interest, i.total
       FROM \`${schema}\`.\`invoices\` i
       JOIN \`${schema}\`.\`contracts\` ct ON ct.id = i.contract_id
       WHERE ct.client_id = ?
-        AND i.status IN ('pending', 'overdue')
-        AND i.due_date < ?
+        AND ${this.openInvoiceFilterSql('i')}
     `;
     const params: Array<string | number> = [clientId, today];
     if (contractId) {
