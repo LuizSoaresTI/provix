@@ -3,6 +3,7 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import * as crypto from 'crypto';
 import { MikrotikService, mikrotikVpnOptionsFromNas } from '../../nas/mikrotik.service';
+import { nasLinkedToPopSql } from '../../nas/nas-pop.util';
 
 export const DEVICE_PORTS: Record<string, number> = {
   ont_huawei: 80,
@@ -59,8 +60,10 @@ export class RemoteAccessService {
 
     if (contract.pop_id) {
       const [nas] = await this.dataSource.query(
-        `SELECT * FROM \`${schema}\`.nas WHERE pop_id = ? AND is_active = 1 AND type = 'mikrotik_api' LIMIT 1`,
-        [contract.pop_id],
+        `SELECT n.* FROM \`${schema}\`.nas n
+         WHERE ${nasLinkedToPopSql(schema, 'n')} AND n.is_active = 1 AND n.type = 'mikrotik_api'
+         LIMIT 1`,
+        [contract.pop_id, contract.pop_id],
       );
       if (nas) return nas;
     }

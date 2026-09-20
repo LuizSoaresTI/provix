@@ -19,6 +19,7 @@ import {
   mikrotikVpnOptionsFromNas,
 } from '../nas/mikrotik.service';
 import { NasService } from '../nas/nas.service';
+import { nasLinkedToPopSql } from '../nas/nas-pop.util';
 import { PppoeService } from '../pppoe/pppoe.service';
 import { RadiusService } from '../radius/radius.service';
 import { ActivityLogsService } from '../clients/activity-logs/activity-logs.service';
@@ -163,8 +164,10 @@ export class ContractsService {
 
     if (contract.pop_id) {
       const [nas] = await this.dataSource.query(
-        `SELECT * FROM \`${schema}\`.\`nas\` WHERE pop_id = ? AND is_active = 1 AND type = 'mikrotik_api' LIMIT 1`,
-        [contract.pop_id],
+        `SELECT n.* FROM \`${schema}\`.\`nas\` n
+         WHERE ${nasLinkedToPopSql(schema, 'n')} AND n.is_active = 1 AND n.type = 'mikrotik_api'
+         LIMIT 1`,
+        [contract.pop_id, contract.pop_id],
       );
       if (nas) return nas;
     }

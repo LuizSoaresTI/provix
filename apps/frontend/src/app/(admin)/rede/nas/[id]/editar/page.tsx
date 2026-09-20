@@ -12,7 +12,7 @@ export default function EditarNasPage() {
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [form, setForm] = useState({
-    popId: '',
+    popIds: [] as number[],
     name: '',
     type: 'mikrotik_api',
     host: '',
@@ -42,7 +42,11 @@ export default function EditarNasPage() {
       .then(r => {
         const nas = r.data;
         setForm({
-          popId: nas.pop_id ? String(nas.pop_id) : '',
+          popIds: Array.isArray(nas.pop_ids)
+            ? nas.pop_ids.map((n: number) => Number(n)).filter((n: number) => n > 0)
+            : nas.pop_id
+              ? [Number(nas.pop_id)]
+              : [],
           name: nas.name || '',
           type: nas.type || 'mikrotik_api',
           host: nas.host || '',
@@ -71,7 +75,7 @@ export default function EditarNasPage() {
     setSaving(true);
     try {
       const payload: Record<string, unknown> = {
-        popId: form.popId || null,
+        popIds: form.popIds,
         name: form.name,
         type: form.type,
         host: form.host,
@@ -139,9 +143,40 @@ export default function EditarNasPage() {
       <form onSubmit={handleSubmit} className="max-w-2xl space-y-4">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div><label className="block text-sm font-medium mb-1">Nome *</label><input required value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} className={inp} /></div>
-          <div><label className="block text-sm font-medium mb-1">POP</label><select value={form.popId} onChange={e => setForm({ ...form, popId: e.target.value })} className={inp}><option value="">Nenhum</option>{pops.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></div>
           <div><label className="block text-sm font-medium mb-1">Tipo *</label><select value={form.type} onChange={e => setForm({ ...form, type: e.target.value })} className={inp}><option value="mikrotik_api">Mikrotik API</option><option value="mikrotik_radius">Mikrotik RADIUS</option><option value="huawei">Huawei</option><option value="cisco">Cisco</option><option value="juniper">Juniper</option><option value="radius_nas">RADIUS (BRAS/Huawei)</option></select></div>
           <div><label className="block text-sm font-medium mb-1">Host / IP *</label><input required value={form.host} onChange={e => setForm({ ...form, host: e.target.value })} className={inp} /></div>
+          <div className="md:col-span-2">
+            <label className="block text-sm font-medium mb-1">POPs</label>
+            <p className="text-xs text-gray-500 mb-2">Selecione um ou mais POPs atendidos por este NAS (Mikrotik ou RADIUS).</p>
+            {pops.length === 0 ? (
+              <p className="text-xs text-gray-500">Nenhum POP cadastrado.</p>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 rounded-lg border border-gray-200 dark:border-gray-700 p-3">
+                {pops.map((pop) => {
+                  const id = Number(pop.id);
+                  const checked = form.popIds.includes(id);
+                  return (
+                    <label key={pop.id} className="flex items-center gap-2 text-sm cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() =>
+                          setForm({
+                            ...form,
+                            popIds: checked
+                              ? form.popIds.filter((x) => x !== id)
+                              : [...form.popIds, id],
+                          })
+                        }
+                        className="w-4 h-4 accent-[#DC2626]"
+                      />
+                      {pop.name}
+                    </label>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </div>
 
         {isMikrotikApi && <div className="grid grid-cols-1 md:grid-cols-2 gap-4 border-t border-gray-200 dark:border-gray-700 pt-4">

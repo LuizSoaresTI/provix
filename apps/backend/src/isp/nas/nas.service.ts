@@ -15,7 +15,8 @@ import {
   listAssignableIpsInRange,
   listAvailableIpsInRange,
 } from './fixed-ip-pool.util';
-import { servicePlanAvailableForPopSql } from '../service-plans/service-plan-pop.util';
+import { servicePlanAvailableForAnyPopsSql } from '../service-plans/service-plan-pop.util';
+import { nasLinkedToPopSql, normalizeNasPopIds } from './nas-pop.util';
 
 const execFileAsync = promisify(execFile);
 
@@ -236,19 +237,27 @@ export class NasService {
 
   async findAll(providerSlug: string) {
     const schema = `provix_isp_${providerSlug}`;
-    return this.dataSource.query(`SELECT n.*, p.name as pop_name FROM \`${schema}\`.\`nas\` n LEFT JOIN \`${schema}\`.\`pops\` p ON n.pop_id = p.id ORDER BY n.name ASC`);
+    const rows = await this.dataSource.query(`SELECT n.*, p.name as pop_name FROM \`${schema}\`.\`nas\` n LEFT JOIN \`${schema}\`.\`pops\` p ON n.pop_id = p.id ORDER BY n.name ASC`);
+    return this.attachPopLinks(schema, rows);
   }
 
   async findByPop(providerSlug: string, popId: string) {
     const schema = `provix_isp_${providerSlug}`;
-    return this.dataSource.query(`SELECT id, name, type, host, is_active FROM \`${schema}\`.\`nas\` WHERE pop_id = ? AND is_active = 1`, [popId]);
+    return this.dataSource.query(
+      `SELECT n.id, n.name, n.type, n.host, n.is_active
+       FROM \`${schema}\`.\`nas\` n
+       WHERE n.is_active = 1 AND ${nasLinkedToPopSql(schema, 'n')}
+       ORDER BY n.name ASC`,
+      [popId, popId],
+    );
   }
 
   async findOne(providerSlug: string, id: number | string) {
     const schema = `provix_isp_${providerSlug}`;
     const [nas] = await this.dataSource.query(`SELECT n.*, p.name as pop_name FROM \`${schema}\`.\`nas\` n LEFT JOIN \`${schema}\`.\`pops\` p ON n.pop_id = p.id WHERE n.id = ?`, [id]);
     if (!nas) throw new NotFoundException('NAS não encontrado');
-    return nas;
+    const [withLinks] = await this.attachPopLinks(schema, [nas]);
+    return withLinks;
   }
 
   async create(providerSlug: string, dto: CreateNasDto) {
@@ -256,10 +265,11 @@ export class NasService {
     const encPass = dto.password ? this.encryptPassword(dto.password) : null;
     const encRadius = dto.radiusSecret ? this.encryptPassword(dto.radiusSecret) : null;
 
+    const popIds = dto.popIds !== undefined ? normalizeNasPopIds(dto.popIds) : normalizeNasPopIds(dto.popId);
     const result = await this.dataSource.query(
       `INSERT INTO \`${schema}\`.\`nas\` (pop_id, name, type, host, radius_incoming_host, radius_mac_check, port, username, password_encrypted, radius_secret, radius_port, blocking_profile, blocking_pool, radius_bloqueio_cidr, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
-        dto.popId || null,
+        popIds[0] ?? null,
         dto.name,
         dto.type,
         dto.host,
@@ -277,6 +287,7 @@ export class NasService {
       ],
     );
     const id = result.insertId;
+    await this.syncPopLinks(schema, id, popIds);
 
     // Se Mikrotik API, testar e configurar
     if (dto.type === 'mikrotik_api' && dto.username && dto.password) {
@@ -287,7 +298,7 @@ export class NasService {
 
         if (testResult.success) {
           await this.mikrotikService.ensureSuspensionSetup(dto.host, dto.port || 8728, dto.username, dto.password);
-          const plans = await this.queryActivePlansForMikrotik(schema, dto.popId || null);
+          const plans = await this.queryActivePlansForMikrotik(schema, popIds);
           if (plans.length > 0) await this.mikrotikService.syncPlans(dto.host, dto.port || 8728, dto.username, dto.password, plans);
           await this.dataSource.query(`UPDATE \`${schema}\`.\`nas\` SET last_sync_at = NOW() WHERE id = ?`, [id]);
         }
@@ -325,7 +336,13 @@ export class NasService {
     const before = await this.findOne(providerSlug, id);
     const fields: string[] = [];
     const values: any[] = [];
-    if (dto.popId !== undefined) { fields.push('pop_id = ?'); values.push(dto.popId); }
+    const popIds =
+      dto.popIds !== undefined
+        ? normalizeNasPopIds(dto.popIds)
+        : dto.popId !== undefined
+          ? normalizeNasPopIds(dto.popId)
+          : undefined;
+    if (popIds !== undefined) { fields.push('pop_id = ?'); values.push(popIds[0] ?? null); }
     if (dto.name) { fields.push('name = ?'); values.push(dto.name); }
     if (dto.type) { fields.push('type = ?'); values.push(dto.type); }
     if (dto.host) { fields.push('host = ?'); values.push(dto.host); }
@@ -354,6 +371,9 @@ export class NasService {
     if (dto.fixedIpRangeStart !== undefined) { fields.push('fixed_ip_range_start = ?'); values.push(dto.fixedIpRangeStart || null); }
     if (dto.fixedIpRangeEnd !== undefined) { fields.push('fixed_ip_range_end = ?'); values.push(dto.fixedIpRangeEnd || null); }
     if (fields.length > 0) { values.push(id); await this.dataSource.query(`UPDATE \`${schema}\`.\`nas\` SET ${fields.join(', ')} WHERE id = ?`, values); }
+    if (popIds !== undefined) {
+      await this.syncPopLinks(schema, Number(id), popIds);
+    }
 
     const after = await this.findOne(providerSlug, id);
     try {
@@ -651,7 +671,7 @@ export class NasService {
       password,
       mikrotikVpnOptionsFromNas(nas),
     );
-    const plans = await this.queryActivePlansForMikrotik(schema, nas.pop_id || null);
+    const plans = await this.queryActivePlansForMikrotik(schema, nas.pop_ids || []);
     const result = await this.mikrotikService.syncPlans(
       nas.host,
       nas.port,
@@ -690,10 +710,11 @@ export class NasService {
     return this.findOne(providerSlug, id);
   }
 
-  /** Planos ativos do POP do NAS; sem pop_id = todos (compatibilidade). */
-  private queryActivePlansForMikrotik(schema: string, popId: number | string | null) {
+  /** Planos ativos dos POPs do NAS; sem vinculo = todos (compatibilidade). */
+  private queryActivePlansForMikrotik(schema: string, popIds: Array<number | string>) {
     const fields = `sp.name, sp.download_mbps as downloadMbps, sp.upload_mbps as uploadMbps, sp.mikrotik_profile as mikrotikProfile`;
-    if (!popId) {
+    const ids = normalizeNasPopIds(popIds);
+    if (!ids.length) {
       return this.dataSource.query(
         `SELECT ${fields} FROM \`${schema}\`.\`service_plans\` sp WHERE sp.is_active = 1`,
       );
@@ -702,8 +723,68 @@ export class NasService {
       `SELECT ${fields}
        FROM \`${schema}\`.\`service_plans\` sp
        WHERE sp.is_active = 1
-         AND ${servicePlanAvailableForPopSql(schema, 'sp')}`,
-      [popId],
+         AND ${servicePlanAvailableForAnyPopsSql(schema, 'sp', ids.length)}`,
+      ids,
     );
+  }
+
+  private async attachPopLinks(schema: string, rows: any[]) {
+    if (!rows.length) return rows;
+    const ids = rows.map((row) => Number(row.id)).filter((id) => id > 0);
+    if (!ids.length) return rows;
+    const placeholders = ids.map(() => '?').join(', ');
+    const links = await this.dataSource.query(
+      `SELECT np.nas_id, np.pop_id, p.name AS pop_name
+       FROM \`${schema}\`.\`nas_pops\` np
+       JOIN \`${schema}\`.\`pops\` p ON p.id = np.pop_id
+       WHERE np.nas_id IN (${placeholders})
+       ORDER BY p.name ASC`,
+      ids,
+    );
+    const byNas = new Map<number, Array<{ pop_id: number; pop_name: string }>>();
+    for (const link of links) {
+      const nasId = Number(link.nas_id);
+      const list = byNas.get(nasId) || [];
+      list.push({ pop_id: Number(link.pop_id), pop_name: String(link.pop_name || '') });
+      byNas.set(nasId, list);
+    }
+    for (const row of rows) {
+      const list = byNas.get(Number(row.id)) || [];
+      if (!list.length && row.pop_id) {
+        row.pop_ids = [Number(row.pop_id)];
+        row.pop_names = row.pop_name ? [String(row.pop_name)] : [];
+      } else {
+        row.pop_ids = list.map((item) => item.pop_id);
+        row.pop_names = list.map((item) => item.pop_name).filter(Boolean);
+        if (row.pop_names.length) {
+          row.pop_name = row.pop_names.join(', ');
+        }
+      }
+    }
+    return rows;
+  }
+
+  private async syncPopLinks(schema: string, nasId: number, popIds: number[]) {
+    const unique = normalizeNasPopIds(popIds);
+    if (unique.length > 0) {
+      const placeholders = unique.map(() => '?').join(',');
+      const rows = await this.dataSource.query(
+        `SELECT id FROM \`${schema}\`.\`pops\` WHERE id IN (${placeholders})`,
+        unique,
+      );
+      if (rows.length !== unique.length) {
+        throw new BadRequestException('Um ou mais POPs nao foram encontrados');
+      }
+    }
+
+    await this.dataSource.transaction(async (manager) => {
+      await manager.query(`DELETE FROM \`${schema}\`.\`nas_pops\` WHERE nas_id = ?`, [nasId]);
+      for (const popId of unique) {
+        await manager.query(
+          `INSERT INTO \`${schema}\`.\`nas_pops\` (nas_id, pop_id) VALUES (?, ?)`,
+          [nasId, popId],
+        );
+      }
+    });
   }
 }

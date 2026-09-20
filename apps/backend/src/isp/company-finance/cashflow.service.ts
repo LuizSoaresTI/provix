@@ -2,6 +2,7 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { CashflowFilterDto } from './dto/cashflow-filter.dto';
+import { nasLinkedToPopExpr } from '../nas/nas-pop.util';
 
 @Injectable()
 export class CashflowService {
@@ -28,7 +29,7 @@ export class CashflowService {
     const nasIdExpr = `COALESCE(
       ${contractAlias}.nas_id,
       (SELECT n2.id FROM \`${schema}\`.\`nas\` n2
-        WHERE n2.pop_id = ${contractAlias}.pop_id AND n2.is_active = 1
+        WHERE ${nasLinkedToPopExpr(schema, 'n2', `${contractAlias}.pop_id`)} AND n2.is_active = 1
         ORDER BY n2.id LIMIT 1),
       (SELECT ps.nas_id FROM \`${schema}\`.\`pppoe_sessions\` ps
         WHERE ps.contract_id = ${contractAlias}.id
@@ -38,7 +39,7 @@ export class CashflowService {
     const nasNameExpr = `COALESCE(
       n.name,
       (SELECT n2.name FROM \`${schema}\`.\`nas\` n2
-        WHERE n2.pop_id = ${contractAlias}.pop_id AND n2.is_active = 1
+        WHERE ${nasLinkedToPopExpr(schema, 'n2', `${contractAlias}.pop_id`)} AND n2.is_active = 1
         ORDER BY n2.id LIMIT 1),
       (SELECT n3.name FROM \`${schema}\`.\`pppoe_sessions\` ps
         INNER JOIN \`${schema}\`.\`nas\` n3 ON n3.id = ps.nas_id

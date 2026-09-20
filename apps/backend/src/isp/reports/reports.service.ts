@@ -2,6 +2,7 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { contractNasNameExpr } from '../common/contract-nas-name.sql';
+import { nasLinkedToPopExpr } from '../nas/nas-pop.util';
 
 @Injectable()
 export class ReportsService {
@@ -164,7 +165,7 @@ export class ReportsService {
       whereExtra += ` AND COALESCE(
         ct.nas_id,
         (SELECT n2.id FROM \`${s}\`.\`nas\` n2
-          WHERE n2.pop_id = ct.pop_id AND n2.is_active = 1
+          WHERE ${nasLinkedToPopExpr(s, 'n2', 'ct.pop_id')} AND n2.is_active = 1
           ORDER BY n2.id LIMIT 1)
       ) = ?`;
       params.push(nasId);

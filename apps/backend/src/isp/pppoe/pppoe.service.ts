@@ -10,6 +10,7 @@ import { DataSource } from 'typeorm';
 import * as crypto from 'crypto';
 import { RouterOSAPI } from 'node-routeros';
 import { MikrotikService, mikrotikVpnOptionsFromNas } from '../nas/mikrotik.service';
+import { nasLinkedToPopSql } from '../nas/nas-pop.util';
 import { RadiusService } from '../radius/radius.service';
 import { ActivityLogsService } from '../clients/activity-logs/activity-logs.service';
 import { normalizeMacAddress } from '../../common/utils/normalize-mac.util';
@@ -91,9 +92,9 @@ export class PppoeService {
     if (contract.pop_id) {
       const [nas] = await this.dataSource.query(
         `SELECT n.* FROM \`${s}\`.\`nas\` n
-         WHERE n.pop_id = ? AND n.is_active = 1 AND n.type = 'mikrotik_api'
+         WHERE ${nasLinkedToPopSql(s, 'n')} AND n.is_active = 1 AND n.type = 'mikrotik_api'
          LIMIT 1`,
-        [contract.pop_id],
+        [contract.pop_id, contract.pop_id],
       );
       if (nas) return nas;
     }
@@ -125,9 +126,9 @@ export class PppoeService {
     if (contract.pop_id) {
       const [nas] = await this.dataSource.query(
         `SELECT n.* FROM \`${s}\`.\`nas\` n
-         WHERE n.pop_id = ? AND n.is_active = 1
+         WHERE ${nasLinkedToPopSql(s, 'n')} AND n.is_active = 1
          LIMIT 1`,
-        [contract.pop_id],
+        [contract.pop_id, contract.pop_id],
       );
       if (nas) return nas;
     }
