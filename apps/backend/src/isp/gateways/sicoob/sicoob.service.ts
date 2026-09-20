@@ -207,7 +207,7 @@ export class SicoobService {
         const joined = detalhes.join(' ').toUpperCase();
         if (joined.includes('CONTRATO DE COBRANCA')) {
           msg +=
-            '. Verifique em Gateways > Sicoob o campo Contrato de Cobranca (ex.: 1) ou confirme com a cooperativa se a API de cobranca esta ativa.';
+            '. Verifique em Gateways > Sicoob o campo Contrato de Cobranca (numero Sisbr da cooperativa, nao use 1 se o contrato for outro).';
         }
         return msg;
       }
@@ -418,6 +418,7 @@ export class SicoobService {
         cl.phone          AS client_phone,
         cl.address_street AS client_address,
         cl.address_number AS client_address_number,
+        cl.address_complement AS client_address_complement,
         cl.address_neighborhood AS client_neighborhood,
         cl.address_city   AS client_city,
         cl.address_state  AS client_state,
@@ -463,6 +464,21 @@ export class SicoobService {
     return numero;
   }
 
+  /**
+   * Sisbr rejeita alguns caracteres acentuados no pagador com erro generico
+   * [5001] (ex.: "Rua Ipê" falha, "Rua Ipe" funciona). Remove diacriticos
+   * so no payload da API — o cadastro do cliente permanece intacto.
+   */
+  private sanitizeSicoobText(value: string, maxLen: number): string {
+    return String(value || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^\x20-\x7E]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, maxLen);
+  }
+
   private buildPagador(invoice: Record<string, any>) {
     const docClean = invoice.client_document?.replace(/\D/g, '') || '';
     let uf = String(invoice.client_state || '')
@@ -478,16 +494,32 @@ export class SicoobService {
       cep = '59215000';
     }
 
-    const endereco =
-      [invoice.client_address, invoice.client_address_number].filter(Boolean).join(', ') ||
-      'Nao informado';
+    const numero = String(invoice.client_address_number || '').trim();
+    let rua = this.sanitizeSicoobText(String(invoice.client_address || ''), 40)
+      .replace(/^(Avenida|AVENIDA)\s+/i, 'Av ');
+    const suffix = numero ? `, ${numero}` : '';
+    let endereco = `${rua}${suffix}`.trim() || 'Nao informado';
+    if (endereco.length > 40) {
+      const keep = Math.max(8, 40 - suffix.length);
+      endereco = `${rua.slice(0, keep).trim()}${suffix}`.slice(0, 40);
+    }
+
+    const complemento = this.sanitizeSicoobText(
+      String(invoice.client_address_complement || ''),
+      40,
+    );
+    const bairroBase = this.sanitizeSicoobText(
+      String(invoice.client_neighborhood || 'Centro'),
+      50,
+    );
+    const bairro = (complemento ? `${bairroBase} - ${complemento}` : bairroBase).slice(0, 50);
 
     const pagador: Record<string, string> = {
       numeroCpfCnpj: docClean || '00000000000',
-      nome: String(invoice.client_name || 'Pagador').slice(0, 100),
-      endereco: endereco.slice(0, 100),
-      bairro: String(invoice.client_neighborhood || 'Centro').slice(0, 50),
-      cidade: String(invoice.client_city || 'Nova Cruz').slice(0, 50),
+      nome: this.sanitizeSicoobText(String(invoice.client_name || 'Pagador'), 100),
+      endereco,
+      bairro,
+      cidade: this.sanitizeSicoobText(String(invoice.client_city || 'Nova Cruz'), 50),
       cep,
       uf,
     };
@@ -1246,7 +1278,7 @@ export class SicoobService {
     const urls = this.getUrls(config.sandbox === 1);
 
     return this.makeRequest(
-      `${urls.pix}/cob/${txid}`,
+      `${urls.pix}/cob/${encodeURIComponent(txid)}`,
       'GET',
       config.sicoob_cert_path,
       certPassword,
@@ -1264,7 +1296,7 @@ export class SicoobService {
     const urls = this.getUrls(config.sandbox === 1);
 
     return this.makeRequest(
-      `${urls.pix}/cob/${txid}`,
+      `${urls.pix}/cob/${encodeURIComponent(txid)}`,
       'PATCH',
       config.sicoob_cert_path,
       certPassword,
@@ -1310,8 +1342,10 @@ export class SicoobService {
 
   /**
    * Cancela cobranca no Sicoob ao cancelar titulo no Provix.
-   * Boleto hibrido: baixa via API Cobranca Bancaria.
-   * PIX avulso: remove cob via PATCH /cob/{txid}.
+   * Boleto: POST /boletos/{nossoNumero}/baixar — nossoNumero so aceita digitos.
+   * PIX: PATCH /cob/{txid} — txid alfanumerico (26-35).
+   * Nao usar pix_qrcode/boleto_barcode para decidir o endpoint: titulo PIX
+   * pode ter barcode residual de boleto anterior, e o charge_id e o txid.
    */
   async cancelarTituloGateway(
     slug: string,
@@ -1324,20 +1358,23 @@ export class SicoobService {
   ): Promise<{ boleto?: boolean; pix?: boolean }> {
     const result: { boleto?: boolean; pix?: boolean } = {};
     const chargeId = String(invoice.gateway_charge_id || '').trim();
-
-    const hasBoleto =
-      invoice.payment_method === 'boleto' ||
-      Boolean(invoice.boleto_barcode) ||
-      Boolean(invoice.pix_qrcode);
-
-    if (hasBoleto && chargeId) {
-      await this.baixarBoleto(slug, chargeId);
-      result.boleto = true;
+    if (!chargeId) {
+      return result;
     }
 
-    if (invoice.payment_method === 'pix' && chargeId && !result.boleto) {
+    const isNossoNumero = /^\d+$/.test(chargeId);
+    const isPixCharge =
+      invoice.payment_method === 'pix' || (!isNossoNumero && chargeId.length >= 26);
+
+    if (isPixCharge) {
       await this.cancelarCobranca(slug, chargeId);
       result.pix = true;
+      return result;
+    }
+
+    if (invoice.payment_method === 'boleto' || invoice.boleto_barcode) {
+      await this.baixarBoleto(slug, chargeId);
+      result.boleto = true;
     }
 
     return result;
