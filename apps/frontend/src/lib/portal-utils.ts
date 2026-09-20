@@ -166,9 +166,15 @@ export function hasPortalBoleto(invoice: {
   boleto_barcode?: string | null;
   boleto_link?: string | null;
   boleto_pdf?: string | null;
+  has_boleto_pdf?: boolean | number | null;
   payment_method?: string | null;
 }) {
-  if (portalField(invoice.boleto_barcode) || portalField(invoice.boleto_link) || portalField(invoice.boleto_pdf)) {
+  if (
+    portalField(invoice.boleto_barcode) ||
+    portalField(invoice.boleto_link) ||
+    portalField(invoice.boleto_pdf) ||
+    Boolean(invoice.has_boleto_pdf)
+  ) {
     return true;
   }
   return portalField(invoice.payment_method).toLowerCase() === 'boleto';

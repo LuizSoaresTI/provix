@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
+import { Loader2 } from 'lucide-react';
 import { getPortalInvoicePayment } from '@/lib/portal-api';
 import { fmtDate, fmtMoney } from '@/lib/portal-utils';
 
@@ -21,20 +22,25 @@ type Props = {
 export default function PortalPixModal({ invoice, onClose }: Props) {
   const { slug } = useParams<{ slug: string }>();
   const [detail, setDetail] = useState<Invoice>(invoice);
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    if (!slug || !invoice.id) {
+      setDetail(invoice);
+      setLoading(false);
+      return;
+    }
     setDetail(invoice);
-  }, [invoice]);
-
-  useEffect(() => {
-    if (!slug || !invoice.id) return;
-    if (detail.pix_qrcode) return;
+    setLoading(true);
     getPortalInvoicePayment(slug, invoice.id)
       .then((data) => {
         if (data) setDetail((prev) => ({ ...prev, ...data }));
       })
-      .catch(() => {});
-  }, [slug, invoice.id, detail.pix_qrcode]);
+      .catch(() => {
+        setDetail((prev) => ({ ...prev, pix_qrcode: prev.pix_qrcode || null }));
+      })
+      .finally(() => setLoading(false));
+  }, [slug, invoice]);
 
   const copyPix = async () => {
     if (!detail.pix_qrcode) return;
@@ -50,7 +56,11 @@ export default function PortalPixModal({ invoice, onClose }: Props) {
         </h3>
         <p className="mt-1 text-sm text-gray-500">Vencimento: {fmtDate(detail.due_date)}</p>
 
-        {detail.pix_qrcode_image ? (
+        {loading ? (
+          <div className="mt-4 flex justify-center py-8">
+            <Loader2 className="animate-spin text-[#DC2626]" size={28} />
+          </div>
+        ) : detail.pix_qrcode_image ? (
           <div className="mt-4 flex justify-center">
             <img
               src={detail.pix_qrcode_image.startsWith('data:')
@@ -70,7 +80,7 @@ export default function PortalPixModal({ invoice, onClose }: Props) {
           </div>
         )}
 
-        {detail.pix_qrcode && (
+        {detail.pix_qrcode && !loading && (
           <div className="mt-4">
             <label className="mb-1 block text-xs text-gray-500">Codigo PIX (copia e cola)</label>
             <div className="flex gap-2">

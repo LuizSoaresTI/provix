@@ -7,9 +7,11 @@ import { PortalAuthService } from './portal-auth.service';
 import { PortalController } from './portal.controller';
 import { PortalService } from './portal.service';
 import { PortalJwtStrategy } from './portal-jwt.strategy';
+import { GatewaysModule } from '../isp/gateways/gateways.module';
 
 @Module({
   imports: [
+    GatewaysModule,
     PassportModule.register({ defaultStrategy: 'portal-jwt' }),
     JwtModule.registerAsync({
       imports: [ConfigModule],

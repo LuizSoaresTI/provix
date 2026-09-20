@@ -12,12 +12,20 @@ import {
   buildRadiusUsername,
   RADIUS_ACCT_NOT_STALE_SQL,
 } from '../isp/radius/huawei-vsa.util';
+import { SicoobService } from '../isp/gateways/sicoob/sicoob.service';
+import { EfiService } from '../isp/gateways/efi/efi.service';
+import { LytexService } from '../isp/gateways/lytex/lytex.service';
 
 @Injectable()
 export class PortalService {
   private readonly logger = new Logger(PortalService.name);
 
-  constructor(@InjectDataSource() private dataSource: DataSource) {}
+  constructor(
+    @InjectDataSource() private dataSource: DataSource,
+    private sicoobService: SicoobService,
+    private efiService: EfiService,
+    private lytexService: LytexService,
+  ) {}
 
   private schema(slug: string) {
     return `provix_isp_${slug}`;
@@ -84,59 +92,119 @@ export class PortalService {
     return null;
   }
 
-  private invoicePaymentSelect(alias?: string) {
+  private asText(value: unknown): string | null {
+    if (value == null) return null;
+    if (Buffer.isBuffer(value)) {
+      const s = value.toString('utf8').trim();
+      return s || null;
+    }
+    const s = String(value).trim();
+    return s || null;
+  }
+
+  /**
+   * Lista da central: nunca mencionar boleto_pdf (LONGTEXT).
+   * Qualquer referencia ao PDF na listagem faz o MariaDB ler megabytes
+   * de outras faturas e o dashboard passa de 50ms para 6-9s.
+   */
+  private invoiceListSelect(alias?: string) {
     const p = alias ? `${alias}.` : '';
     return `
       ${p}id, ${p}contract_id, ${p}total AS amount, ${p}due_date, ${p}status,
       ${p}gateway, ${p}payment_method, ${p}gateway_charge_id,
-      ${p}pix_qrcode, ${p}pix_qrcode_image,
-      ${p}boleto_barcode, ${p}boleto_link, ${p}boleto_pdf
+      ${p}pix_qrcode,
+      ${p}boleto_barcode, ${p}boleto_link,
+      ((${p}boleto_barcode IS NOT NULL AND ${p}boleto_barcode != '')
+        OR (${p}boleto_link IS NOT NULL AND ${p}boleto_link != '')) AS has_boleto_pdf
     `;
+  }
+
+  private invoicePaymentSelect(alias?: string) {
+    const p = alias ? `${alias}.` : '';
+    return `
+      ${this.invoiceListSelect(alias)},
+      ${p}pix_qrcode_image
+    `;
+  }
+
+  private hydrateInvoicePayment(row: Record<string, any>) {
+    row.pix_qrcode = this.asText(row.pix_qrcode);
+    if ('pix_qrcode_image' in row) {
+      row.pix_qrcode_image = this.asText(row.pix_qrcode_image);
+    }
+    row.boleto_barcode = this.asText(row.boleto_barcode);
+    row.boleto_link = this.asText(row.boleto_link);
+    if ('boleto_pdf' in row) {
+      row.boleto_pdf = this.asText(row.boleto_pdf);
+    }
+    row.has_boleto_pdf = Boolean(
+      Number(row.has_boleto_pdf) || row.boleto_barcode || row.boleto_link || row.boleto_pdf,
+    );
+    return row;
   }
 
   private async getClientPendingInvoice(s: string, clientId: number) {
     const [pendingInvoice] = await this.dataSource.query(
       `
-      SELECT ${this.invoicePaymentSelect('i')}
-      FROM \`${s}\`.invoices i
-      JOIN \`${s}\`.contracts ct ON ct.id = i.contract_id
-      WHERE ct.client_id = ? AND i.status IN ('pending', 'overdue')
-      ORDER BY i.due_date ASC
+      SELECT ${this.invoiceListSelect()}
+      FROM \`${s}\`.invoices
+      WHERE client_id = ? AND status IN ('pending', 'overdue')
+      ORDER BY due_date ASC
       LIMIT 1
     `,
       [clientId],
     );
-    return pendingInvoice || null;
+    return pendingInvoice ? this.hydrateInvoicePayment(pendingInvoice) : null;
   }
 
-  private async getContractBilling(s: string, contractId: number) {
-    const [pendingInvoice] = await this.dataSource.query(
+  private async getContractsBilling(s: string, contractIds: number[]) {
+    const billing = new Map<number, { pending_invoice: any; last_paid: any }>();
+    for (const id of contractIds) {
+      billing.set(Number(id), { pending_invoice: null, last_paid: null });
+    }
+    if (!contractIds.length) return billing;
+
+    const placeholders = contractIds.map(() => '?').join(',');
+    const pendingRows: Record<string, any>[] = await this.dataSource.query(
       `
-      SELECT
-        ${this.invoicePaymentSelect()}
+      SELECT ${this.invoiceListSelect()}
       FROM \`${s}\`.invoices
-      WHERE contract_id = ? AND status IN ('pending', 'overdue')
+      WHERE contract_id IN (${placeholders}) AND status IN ('pending', 'overdue')
       ORDER BY due_date ASC
-      LIMIT 1
     `,
-      [contractId],
+      contractIds,
     );
+    for (const row of pendingRows) {
+      const id = Number(row.contract_id);
+      const current = billing.get(id);
+      if (current && !current.pending_invoice) {
+        current.pending_invoice = this.hydrateInvoicePayment(row);
+      }
+    }
 
-    const [lastPaid] = await this.dataSource.query(
+    const lastPaidRows: Record<string, any>[] = await this.dataSource.query(
       `
-      SELECT id, total AS amount, due_date, paid_at, payment_method
-      FROM \`${s}\`.invoices
-      WHERE contract_id = ? AND status = 'paid'
-      ORDER BY paid_at DESC
-      LIMIT 1
+      SELECT i.id, i.contract_id, i.total AS amount, i.due_date, i.paid_at, i.payment_method
+      FROM \`${s}\`.invoices i
+      INNER JOIN (
+        SELECT contract_id, MAX(paid_at) AS paid_at
+        FROM \`${s}\`.invoices
+        WHERE contract_id IN (${placeholders}) AND status = 'paid'
+        GROUP BY contract_id
+      ) last ON last.contract_id = i.contract_id AND last.paid_at = i.paid_at
+      WHERE i.status = 'paid'
     `,
-      [contractId],
+      contractIds,
     );
+    for (const row of lastPaidRows) {
+      const id = Number(row.contract_id);
+      const current = billing.get(id);
+      if (current && !current.last_paid) {
+        current.last_paid = row;
+      }
+    }
 
-    return {
-      pending_invoice: pendingInvoice || null,
-      last_paid: lastPaid || null,
-    };
+    return billing;
   }
 
   async getDashboard(slug: string, clientId: number, contractId: number) {
@@ -180,9 +248,33 @@ export class PortalService {
 
     data.provider_logo = data.company_logo || data.provider_logo;
 
-    const pendingInvoice = await this.getClientPendingInvoice(s, clientId);
+    const [pendingInvoice, contractsList, invoices, allInvoices] = await Promise.all([
+      this.getClientPendingInvoice(s, clientId),
+      this.listContracts(slug, clientId),
+      this.dataSource.query(
+        `
+        SELECT ${this.invoiceListSelect()}, paid_at
+        FROM \`${s}\`.invoices
+        WHERE contract_id = ? AND status IN ('pending', 'overdue', 'paid')
+        ORDER BY due_date DESC
+        LIMIT 12
+      `,
+        [contractId],
+      ),
+      this.dataSource.query(
+        `
+        SELECT ${this.invoiceListSelect('i')}, i.paid_at, sp.name AS plan_name
+        FROM \`${s}\`.invoices i
+        JOIN \`${s}\`.contracts ct ON ct.id = i.contract_id
+        JOIN \`${s}\`.service_plans sp ON sp.id = ct.service_plan_id
+        WHERE i.client_id = ? AND i.status IN ('pending', 'overdue', 'paid')
+        ORDER BY i.due_date DESC
+        LIMIT 24
+      `,
+        [clientId],
+      ),
+    ]);
 
-    const contractsList = await this.listContracts(slug, clientId);
     const flagged = await attachOnlineFlagsSafe(
       this.dataSource,
       slug,
@@ -190,9 +282,16 @@ export class PortalService {
       contractsList,
       this.logger,
     );
+    const billingByContract = await this.getContractsBilling(
+      s,
+      flagged.map((ct) => Number(ct.id)),
+    );
     const contracts = await Promise.all(
       flagged.map(async (ct: any) => {
-        const billing = await this.getContractBilling(s, ct.id);
+        const billing = billingByContract.get(Number(ct.id)) || {
+          pending_invoice: null,
+          last_paid: null,
+        };
         const connection_status = this.resolveConnectionStatus(ct.status, ct.is_online);
         const connection_ip = await this.getConnectionIp(slug, s, ct);
         const { nas_type, is_online, ...publicCt } = ct;
@@ -209,46 +308,13 @@ export class PortalService {
 
     const lastPaid = primary?.last_paid ?? null;
 
-    const invoices = await this.dataSource.query(
-      `
-      SELECT
-        id, total AS amount, due_date, paid_at, status,
-        gateway, payment_method, gateway_charge_id,
-        pix_qrcode, pix_qrcode_image,
-        boleto_barcode, boleto_link, boleto_pdf
-      FROM \`${s}\`.invoices
-      WHERE contract_id = ? AND status IN ('pending', 'overdue', 'paid')
-      ORDER BY due_date DESC
-      LIMIT 12
-    `,
-      [contractId],
-    );
-
-    const allInvoices = await this.dataSource.query(
-      `
-      SELECT
-        i.id, i.contract_id, i.total AS amount, i.due_date, i.paid_at, i.status,
-        i.gateway, i.payment_method, i.gateway_charge_id,
-        i.pix_qrcode, i.pix_qrcode_image,
-        i.boleto_barcode, i.boleto_link, i.boleto_pdf,
-        sp.name AS plan_name
-      FROM \`${s}\`.invoices i
-      JOIN \`${s}\`.contracts ct ON ct.id = i.contract_id
-      JOIN \`${s}\`.service_plans sp ON sp.id = ct.service_plan_id
-      WHERE ct.client_id = ? AND i.status IN ('pending', 'overdue', 'paid')
-      ORDER BY i.due_date DESC
-      LIMIT 24
-    `,
-      [clientId],
-    );
-
     return {
       client: data,
       pending_invoice: pendingInvoice || null,
       last_paid: lastPaid || null,
-      invoices,
+      invoices: invoices.map((row: Record<string, any>) => this.hydrateInvoicePayment(row)),
       contracts,
-      all_invoices: allInvoices,
+      all_invoices: allInvoices.map((row: Record<string, any>) => this.hydrateInvoicePayment(row)),
     };
   }
 
@@ -364,6 +430,37 @@ export class PortalService {
 
     if (!data) {
       throw new NotFoundException('Cobranca nao disponivel para esta fatura');
+    }
+
+    this.hydrateInvoicePayment(data);
+
+    const [pdfRow] = await this.dataSource.query(
+      `SELECT boleto_pdf FROM \`${s}\`.invoices WHERE id = ? LIMIT 1`,
+      [invoiceId],
+    );
+    data.boleto_pdf = this.asText(pdfRow?.boleto_pdf);
+    data.has_boleto_pdf = Boolean(data.has_boleto_pdf || data.boleto_pdf);
+
+    if (!data.pix_qrcode) {
+      const gateway = String(data.gateway || '').toLowerCase();
+      try {
+        const pix =
+          gateway === 'sicoob'
+            ? await this.sicoobService.ensureBoletoPix(slug, invoiceId)
+            : gateway === 'efi'
+              ? await this.efiService.ensureBoletoPix(slug, invoiceId)
+              : gateway === 'lytex'
+                ? await this.lytexService.ensureBoletoPix(slug, invoiceId)
+                : null;
+        if (pix?.pix_qrcode) {
+          data.pix_qrcode = this.asText(pix.pix_qrcode);
+          data.pix_qrcode_image = this.asText(pix.pix_qrcode_image);
+        }
+      } catch (err: any) {
+        this.logger.warn(
+          `Portal PIX ${gateway || 'gateway'} nao recuperado slug=${slug} invoice=${invoiceId}: ${err?.message || err}`,
+        );
+      }
     }
 
     return data;
