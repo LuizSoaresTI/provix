@@ -39,7 +39,8 @@ export class AsaasService {
   async getConfigById(slug: string, accountId: number) {
     const [config] = await this.dataSource.query(
       `
-      SELECT id, gateway, sandbox, client_id, client_secret, active
+      SELECT id, gateway, sandbox, client_id, client_secret, active,
+             fine_percent, daily_interest_percent
       FROM \`provix_isp_${slug}\`.gateway_configs
       WHERE id = ?
       LIMIT 1
@@ -236,6 +237,9 @@ export class AsaasService {
       ? new Date(invoice.due_date).toISOString().split('T')[0]
       : new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
 
+    const finePercent = Number(config.fine_percent ?? 2);
+    const dailyInterest = Number(config.daily_interest_percent ?? 0.033);
+
     const payRes = await fetch(`${baseUrl}/payments`, {
       method: 'POST',
       headers,
@@ -246,8 +250,8 @@ export class AsaasService {
         dueDate,
         description: `Fatura #${invoice.id} - ${invoice.plan_name}`,
         externalReference: `provix_invoice_${invoiceId}`,
-        fine: { value: 2 },
-        interest: { value: 0.033 },
+        fine: { value: finePercent },
+        interest: { value: dailyInterest },
         daysAfterDueDateToRegistrationCancellation: 30,
       }),
     });
