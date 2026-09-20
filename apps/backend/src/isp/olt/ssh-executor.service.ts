@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { Client } from 'ssh2';
+import { Client, Algorithms } from 'ssh2';
 import {
   buildDisplayServicePortCommand,
   buildProvisionPhase1,
@@ -41,6 +41,48 @@ export interface SshScriptOptions {
 @Injectable()
 export class SshExecutorService {
   private readonly logger = new Logger(SshExecutorService.name);
+
+  /**
+   * Padrao moderno (Campestre: curve25519 / group-exchange-sha256) + SHA1 das MA5608T.
+   */
+  private readonly sshAlgorithms: Algorithms = {
+    kex: [
+      'curve25519-sha256',
+      'curve25519-sha256@libssh.org',
+      'ecdh-sha2-nistp256',
+      'ecdh-sha2-nistp384',
+      'ecdh-sha2-nistp521',
+      'diffie-hellman-group-exchange-sha256',
+      'diffie-hellman-group14-sha256',
+      'diffie-hellman-group16-sha512',
+      'diffie-hellman-group18-sha512',
+      'diffie-hellman-group-exchange-sha1',
+      'diffie-hellman-group14-sha1',
+      'diffie-hellman-group1-sha1',
+    ],
+    cipher: [
+      'chacha20-poly1305@openssh.com',
+      'aes128-gcm@openssh.com',
+      'aes256-gcm@openssh.com',
+      'aes128-ctr',
+      'aes192-ctr',
+      'aes256-ctr',
+      'aes128-cbc',
+      'aes192-cbc',
+      'aes256-cbc',
+      '3des-cbc',
+    ],
+    serverHostKey: [
+      'ssh-ed25519',
+      'ecdsa-sha2-nistp256',
+      'ecdsa-sha2-nistp384',
+      'ecdsa-sha2-nistp521',
+      'rsa-sha2-512',
+      'rsa-sha2-256',
+      'ssh-rsa',
+    ],
+    hmac: ['hmac-sha2-256', 'hmac-sha2-512', 'hmac-sha1'],
+  };
 
   /**
    * Executa comandos em OLT Huawei aguardando prompts (#, >, Password:, More).
@@ -885,15 +927,7 @@ export class SshExecutorService {
         readyTimeout: Math.max(timeoutMs, 45000),
         keepaliveInterval: 10000,
         keepaliveCountMax: 5,
-        algorithms: {
-          kex: [
-            'diffie-hellman-group14-sha1',
-            'diffie-hellman-group1-sha1',
-            'diffie-hellman-group-exchange-sha1',
-            'ecdh-sha2-nistp256',
-          ],
-          cipher: ['aes128-ctr', 'aes192-ctr', 'aes256-ctr', 'aes128-cbc', '3des-cbc'],
-        },
+        algorithms: this.sshAlgorithms,
       });
     });
   }
