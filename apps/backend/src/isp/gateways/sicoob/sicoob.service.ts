@@ -862,6 +862,100 @@ export class SicoobService {
     return null;
   }
 
+  private extractBoletoPixEmv(resultado: any): string | null {
+    if (!resultado || typeof resultado !== 'object') return null;
+    const candidates = [
+      resultado.qrCode,
+      resultado.qr_code,
+      resultado.codigoQrCode,
+      resultado.codigoQrcode,
+      resultado.qrCodePix,
+      resultado.pixQrCode,
+      resultado.emv,
+      resultado.brcode,
+      resultado.pix?.qrCode,
+      resultado.pix?.qr_code,
+      resultado.pix?.emv,
+      resultado.pix?.brcode,
+    ];
+    for (const candidate of candidates) {
+      const value = String(candidate || '').trim();
+      if (value.startsWith('000201')) return value;
+    }
+    return null;
+  }
+
+  private async persistBoletoPix(slug: string, invoiceId: string | number, emv: string) {
+    const qrDataUrl = await QRCode.toDataURL(emv, {
+      errorCorrectionLevel: 'M',
+      margin: 2,
+      width: 256,
+    });
+    await this.dataSource.query(
+      `
+      UPDATE \`provix_isp_${slug}\`.invoices SET
+        pix_qrcode = COALESCE(?, pix_qrcode),
+        pix_qrcode_image = COALESCE(?, pix_qrcode_image),
+        updated_at = NOW()
+      WHERE id = ?
+    `,
+      [emv, qrDataUrl, invoiceId],
+    );
+    return { pix_qrcode: emv, pix_qrcode_image: qrDataUrl };
+  }
+
+  /**
+   * Recupera o EMV PIX do boleto Sicoob (segunda via) sem emitir novo titulo.
+   * Usado pela central do cliente quando o boleto existe mas pix_qrcode ficou vazio.
+   */
+  async ensureBoletoPix(slug: string, invoiceId: string | number) {
+    const [invoice] = await this.dataSource.query(
+      `
+      SELECT pix_qrcode, pix_qrcode_image, gateway, gateway_charge_id, payment_account_id
+      FROM \`provix_isp_${slug}\`.invoices
+      WHERE id = ?
+      LIMIT 1
+    `,
+      [invoiceId],
+    );
+    if (!invoice) {
+      throw new BadRequestException('Fatura nao encontrada');
+    }
+    const existing = String(invoice.pix_qrcode || '').trim();
+    if (existing.startsWith('000201')) {
+      return {
+        pix_qrcode: existing,
+        pix_qrcode_image: invoice.pix_qrcode_image || null,
+      };
+    }
+
+    const chargeId = String(invoice.gateway_charge_id || '').trim();
+    if (invoice.gateway !== 'sicoob' || !/^\d+$/.test(chargeId)) {
+      return { pix_qrcode: invoice.pix_qrcode || null, pix_qrcode_image: invoice.pix_qrcode_image || null };
+    }
+
+    const accountId = invoice.payment_account_id ? Number(invoice.payment_account_id) : undefined;
+    const config = await this.resolveConfig(slug, accountId);
+    const auth = await this.resolveSandboxAuth(slug, config, accountId ?? config.id);
+    const urls = this.getUrls(config.sandbox === 1);
+
+    let emv: string | null = null;
+    const segundaVia = await this.fetchBoletoPdf(config, urls, auth, chargeId);
+    emv = this.extractBoletoPixEmv(segundaVia);
+    if (!emv) {
+      const consulted = await this.consultarBoletoPorNossoNumero(config, urls, auth, chargeId);
+      emv = this.extractBoletoPixEmv(consulted);
+    }
+    if (!emv) {
+      this.logger.warn(
+        `Sicoob boleto sem EMV PIX slug=${slug} invoice=${invoiceId} nossoNumero=${chargeId}`,
+      );
+      return { pix_qrcode: null, pix_qrcode_image: null };
+    }
+
+    return this.persistBoletoPix(slug, invoiceId, emv);
+  }
+
   private async incluirBoletoComRecuperacao(
     config: SicoobConfig,
     urls: ReturnType<SicoobService['getUrls']>,
@@ -1083,24 +1177,15 @@ export class SicoobService {
     let linhaDigitavel = resultado?.linhaDigitavel || resultado?.linha_digitavel || '';
     let codigoBarras = resultado?.codigoBarras || resultado?.codigo_barras || '';
     let pdfRaw = resultado?.pdfBoleto || resultado?.pdf || null;
-    let qrCode =
-      resultado?.qrCode ||
-      resultado?.qr_code ||
-      resultado?.codigoQrCode ||
-      null;
+    let qrCode = this.extractBoletoPixEmv(resultado);
 
-    if (config.sandbox !== 1 && nossoNumero && !pdfRaw) {
+    if (config.sandbox !== 1 && nossoNumero && (!pdfRaw || !qrCode)) {
       const segundaVia = await this.fetchBoletoPdf(config, urls, auth, nossoNumero);
       if (segundaVia) {
         pdfRaw = segundaVia.pdfBoleto || segundaVia.pdf || pdfRaw;
         linhaDigitavel = linhaDigitavel || segundaVia.linhaDigitavel || segundaVia.linha_digitavel || '';
         codigoBarras = codigoBarras || segundaVia.codigoBarras || segundaVia.codigo_barras || '';
-        qrCode =
-          qrCode ||
-          segundaVia.qrCode ||
-          segundaVia.qr_code ||
-          segundaVia.codigoQrCode ||
-          null;
+        qrCode = qrCode || this.extractBoletoPixEmv(segundaVia);
       }
     }
     const pdfStored = pdfRaw

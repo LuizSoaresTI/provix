@@ -1348,13 +1348,8 @@ export class ContractsService {
         : parseFloat(contract.amount || contract.price || 0);
 
     for (let i = 0; i < months; i++) {
-      const dueDate = new Date();
-      dueDate.setMonth(dueDate.getMonth() + i);
-      if (contract.due_day) {
-        const lastDay = new Date(dueDate.getFullYear(), dueDate.getMonth() + 1, 0).getDate();
-        dueDate.setDate(Math.min(contract.due_day, lastDay));
-      }
-      const dueDateStr = dueDate.toISOString().split('T')[0];
+      const dueDate = this.carneService.addDueMonths(new Date(), i, contract.due_day || 10);
+      const dueDateStr = this.formatDateISO(dueDate);
       const refMonth = `${dueDate.getFullYear()}-${String(dueDate.getMonth() + 1).padStart(2, '0')}`;
 
       try {
@@ -2323,8 +2318,7 @@ export class ContractsService {
     );
 
     const newInvoicesPreview = pendingInvoices.map((_: any, i: number) => {
-      const dueDate = new Date(firstDueDate);
-      dueDate.setMonth(dueDate.getMonth() + i);
+      const dueDate = this.carneService.addDueMonths(firstDueDate, i, dueDay);
       return {
         numero: i + 1,
         due_date: this.formatDateISO(dueDate),
@@ -2434,8 +2428,7 @@ export class ContractsService {
       const months = pendingInvoices.length;
 
       for (let i = 0; i < months; i++) {
-        const dueDate = new Date(firstDueDate);
-        dueDate.setMonth(dueDate.getMonth() + i);
+        const dueDate = this.carneService.addDueMonths(firstDueDate, i, dueDay);
         const amount = i === 0 ? firstAmount : monthlyAmount;
         const dueDateStr = this.formatDateISO(dueDate);
         const refMonth = this.referenceMonth(dueDate);

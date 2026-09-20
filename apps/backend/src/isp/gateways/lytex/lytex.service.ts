@@ -2,9 +2,11 @@ import { Injectable, BadRequestException, Logger } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import { DataSource } from 'typeorm';
 import { InjectDataSource } from '@nestjs/typeorm';
+import * as QRCode from 'qrcode';
 import { ActivityLogsService } from '../../clients/activity-logs/activity-logs.service';
 import { applyUnifiedPlanName } from '../../contracts/unified-billing.util';
 import { assertValidProviderSlug } from '../gateway-webhook.util';
+import { extractPixEmvFromPdf } from './lytex-pix-from-pdf.util';
 
 export interface LytexConfig {
   id: number;
@@ -169,17 +171,110 @@ export class LytexService {
     return cents;
   }
 
+  private extractPixEmv(data: any): string | null {
+    const pix = data?.paymentMethods?.pix || data?.pix || {};
+    const boleto = data?.paymentMethods?.boleto || data?.boleto || {};
+    const pixQr = pix.qrCode && typeof pix.qrCode === 'object' ? pix.qrCode : {};
+    const boletoQr = boleto.qrCode && typeof boleto.qrCode === 'object' ? boleto.qrCode : {};
+    const candidates = [
+      pix.qrcode,
+      typeof pix.qrCode === 'string' ? pix.qrCode : null,
+      pix.emv,
+      pix.copyPaste,
+      pix.brCode,
+      pixQr.emv,
+      pixQr.qrcode,
+      pixQr.copyPaste,
+      typeof boleto.qrCode === 'string' ? boleto.qrCode : null,
+      boletoQr.emv,
+      boletoQr.qrcode,
+      boletoQr.copyPaste,
+    ];
+    for (const candidate of candidates) {
+      const value = String(candidate || '').trim();
+      if (value.startsWith('000201')) return value;
+    }
+    return null;
+  }
+
+  private sleep(ms: number) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  private async persistPixFields(
+    slug: string,
+    invoiceId: string | number,
+    emv: string | null,
+  ): Promise<string | null> {
+    const payload = String(emv || '').trim();
+    if (!payload.startsWith('000201')) return null;
+    let qrDataUrl: string | null = null;
+    try {
+      qrDataUrl = await QRCode.toDataURL(payload, {
+        errorCorrectionLevel: 'M',
+        margin: 4,
+        width: 384,
+      });
+    } catch (err: any) {
+      this.logger.warn(`Lytex QR image falhou fatura=#${invoiceId}: ${err?.message || err}`);
+    }
+    await this.dataSource.query(
+      `
+      UPDATE \`provix_isp_${slug}\`.invoices SET
+        pix_qrcode = COALESCE(?, pix_qrcode),
+        pix_qrcode_image = COALESCE(?, pix_qrcode_image),
+        updated_at = NOW()
+      WHERE id = ?
+    `,
+      [payload, qrDataUrl, invoiceId],
+    );
+    return payload;
+  }
+
+  private async waitForPixEmv(
+    slug: string,
+    lytexInvoiceId: string,
+    accountId: number | undefined,
+    first: LytexInvoiceResult,
+    retries = 4,
+  ): Promise<LytexInvoiceResult> {
+    let current = first;
+    if (this.extractPixEmv(current.raw) || current.paymentMethods.pix.qrcode) {
+      return current;
+    }
+    for (let attempt = 0; attempt < retries; attempt += 1) {
+      await this.sleep(500);
+      try {
+        current = await this.consultarFatura(slug, lytexInvoiceId, accountId);
+      } catch (err: any) {
+        this.logger.warn(
+          `Lytex waitForPixEmv consulta falhou id=${lytexInvoiceId}: ${err?.message || err}`,
+        );
+        continue;
+      }
+      if (this.extractPixEmv(current.raw) || current.paymentMethods.pix.qrcode) {
+        return current;
+      }
+    }
+    return current;
+  }
+
   private mapInvoice(data: any): LytexInvoiceResult {
     const pix = data?.paymentMethods?.pix || {};
     const boleto = data?.paymentMethods?.boleto || {};
+    const emv = this.extractPixEmv(data);
     return {
       _id: data?._id ? String(data._id) : null,
       _hashId: data?._hashId ? String(data._hashId) : null,
       status: data?.status != null ? String(data.status) : null,
       paymentMethods: {
         pix: {
-          qrcode: pix.qrcode ? String(pix.qrcode) : null,
-          txId: pix.txId ? String(pix.txId) : null,
+          qrcode: emv || (pix.qrcode ? String(pix.qrcode) : null),
+          txId: pix.txId
+            ? String(pix.txId)
+            : pix.qrCode && typeof pix.qrCode === 'object' && pix.qrCode.txId
+              ? String(pix.qrCode.txId)
+              : null,
         },
         boleto: {
           digitableLine: boleto.digitableLine ? String(boleto.digitableLine) : null,
@@ -508,6 +603,77 @@ export class LytexService {
     return this.emitProvixInvoice(slug, invoiceId, accountId, { pix: true, boleto: true });
   }
 
+  async ensureBoletoPix(
+    slug: string,
+    invoiceId: string | number,
+  ): Promise<{ pix_qrcode: string | null; pix_qrcode_image: string | null }> {
+    const [invoice] = await this.dataSource.query(
+      `
+      SELECT pix_qrcode, pix_qrcode_image, gateway, gateway_charge_id, payment_account_id
+      FROM \`provix_isp_${slug}\`.invoices
+      WHERE id = ?
+      LIMIT 1
+    `,
+      [invoiceId],
+    );
+    if (!invoice) throw new BadRequestException('Fatura nao encontrada');
+
+    const existing = String(invoice.pix_qrcode || '').trim();
+    if (existing.startsWith('000201')) {
+      if (!String(invoice.pix_qrcode_image || '').trim()) {
+        await this.persistPixFields(slug, invoiceId, existing);
+      }
+      const [fresh] = await this.dataSource.query(
+        `SELECT pix_qrcode, pix_qrcode_image FROM \`provix_isp_${slug}\`.invoices WHERE id = ? LIMIT 1`,
+        [invoiceId],
+      );
+      return {
+        pix_qrcode: fresh?.pix_qrcode || existing,
+        pix_qrcode_image: fresh?.pix_qrcode_image || invoice.pix_qrcode_image || null,
+      };
+    }
+
+    if (String(invoice.gateway || '').toLowerCase() !== 'lytex') {
+      return { pix_qrcode: invoice.pix_qrcode || null, pix_qrcode_image: invoice.pix_qrcode_image || null };
+    }
+
+    let emv: string | null = null;
+    const chargeId = String(invoice.gateway_charge_id || '').trim();
+    const accountId = invoice.payment_account_id ? Number(invoice.payment_account_id) : undefined;
+    if (chargeId) {
+      try {
+        const consulted = await this.consultarFatura(slug, chargeId, accountId);
+        const hydrated = await this.waitForPixEmv(slug, chargeId, accountId, consulted, 1);
+        emv = this.extractPixEmv(hydrated.raw) || hydrated.paymentMethods.pix.qrcode || null;
+      } catch (err: any) {
+        this.logger.warn(
+          `Lytex ensureBoletoPix consulta fatura=#${invoiceId}: ${err?.message || err}`,
+        );
+      }
+    }
+
+    if (!emv) {
+      const [pdfRow] = await this.dataSource.query(
+        `SELECT boleto_pdf FROM \`provix_isp_${slug}\`.invoices WHERE id = ? LIMIT 1`,
+        [invoiceId],
+      );
+      emv = await extractPixEmvFromPdf(pdfRow?.boleto_pdf || '');
+    }
+
+    if (!emv) {
+      return { pix_qrcode: null, pix_qrcode_image: invoice.pix_qrcode_image || null };
+    }
+    await this.persistPixFields(slug, invoiceId, emv);
+    const [fresh] = await this.dataSource.query(
+      `SELECT pix_qrcode, pix_qrcode_image FROM \`provix_isp_${slug}\`.invoices WHERE id = ? LIMIT 1`,
+      [invoiceId],
+    );
+    return {
+      pix_qrcode: fresh?.pix_qrcode || emv,
+      pix_qrcode_image: fresh?.pix_qrcode_image || null,
+    };
+  }
+
   private async emitProvixInvoice(
     slug: string,
     invoiceId: string,
@@ -516,6 +682,24 @@ export class LytexService {
   ) {
     const config = await this.resolveConfig(slug, accountId);
     const invoice = await this.getInvoiceData(slug, invoiceId);
+    const existingCharge = String(invoice.gateway_charge_id || '').trim();
+    if (existingCharge && String(invoice.gateway || '').toLowerCase() === 'lytex') {
+      const pix = await this.ensureBoletoPix(slug, invoiceId);
+      const pdf = methods.boleto ? await this.ensureBoletoPdf(slug, invoiceId) : null;
+      return {
+        charge_id: existingCharge,
+        barcode: null,
+        linha_digitavel: null,
+        link: null,
+        pdf,
+        pix_qrcode: pix.pix_qrcode,
+        pix_qrcode_image: pix.pix_qrcode_image,
+        expire_at: invoice.due_date
+          ? new Date(invoice.due_date).toISOString().split('T')[0]
+          : null,
+      };
+    }
+
     const docClean = String(invoice.client_document || '').replace(/\D/g, '');
     const isPj = docClean.length === 14 || invoice.client_person_type === 'pj';
     const dueDate = invoice.due_date
@@ -523,7 +707,7 @@ export class LytexService {
       : new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
     const amount = parseFloat(invoice.total || invoice.amount);
 
-    const result = await this.generateInvoice(
+    let result = await this.generateInvoice(
       slug,
       {
         client: {
@@ -560,7 +744,12 @@ export class LytexService {
       config.id,
     );
 
+    if (result._id && !this.extractPixEmv(result.raw) && !result.paymentMethods.pix.qrcode) {
+      result = await this.waitForPixEmv(slug, result._id, config.id, result);
+    }
+
     const pixEmv =
+      this.extractPixEmv(result.raw) ||
       result.paymentMethods.pix.qrcode ||
       result.paymentMethods.boleto.qrCode?.emv ||
       null;
@@ -568,6 +757,17 @@ export class LytexService {
       result.paymentMethods.boleto.barcode ||
       result.paymentMethods.boleto.digitableLine ||
       null;
+
+    const boletoPdf = methods.boleto
+      ? await this.downloadPrintPdf(result.linkBoleto)
+      : null;
+    const pixImage = pixEmv
+      ? await QRCode.toDataURL(pixEmv, {
+          errorCorrectionLevel: 'M',
+          margin: 2,
+          width: 256,
+        }).catch(() => null)
+      : null;
 
     await this.dataSource.query(
       `
@@ -578,7 +778,9 @@ export class LytexService {
         payment_method = ?,
         boleto_barcode = ?,
         boleto_link = ?,
+        boleto_pdf = COALESCE(?, boleto_pdf),
         pix_qrcode = ?,
+        pix_qrcode_image = COALESCE(?, pix_qrcode_image),
         updated_at = NOW()
       WHERE id = ?
     `,
@@ -588,7 +790,9 @@ export class LytexService {
         methods.boleto ? 'boleto' : 'pix',
         barcode,
         result.linkBoleto,
+        boletoPdf,
         pixEmv,
+        pixImage,
         invoiceId,
       ],
     );
@@ -598,9 +802,76 @@ export class LytexService {
       barcode,
       linha_digitavel: result.paymentMethods.boleto.digitableLine,
       link: result.linkBoleto,
+      pdf: boletoPdf,
       pix_qrcode: pixEmv,
+      pix_qrcode_image: pixImage,
       expire_at: dueDate,
     };
+  }
+
+  isLytexPrintUrl(url?: string | null): boolean {
+    if (!url) return false;
+    try {
+      const host = new URL(url).hostname.toLowerCase();
+      return host === 'lytex.com.br' || host.endsWith('.lytex.com.br');
+    } catch {
+      return false;
+    }
+  }
+
+  async downloadPrintPdf(url?: string | null): Promise<string | null> {
+    const link = String(url || '').trim();
+    if (!this.isLytexPrintUrl(link)) return null;
+    try {
+      const res = await fetch(link, {
+        redirect: 'follow',
+        signal: AbortSignal.timeout(20000),
+      });
+      if (!res.ok) {
+        this.logger.warn(`Lytex print PDF HTTP ${res.status} url=${link.slice(0, 80)}`);
+        return null;
+      }
+      const buf = Buffer.from(await res.arrayBuffer());
+      if (buf.subarray(0, 4).toString('utf8') !== '%PDF') {
+        this.logger.warn(`Lytex print URL nao retornou PDF url=${link.slice(0, 80)}`);
+        return null;
+      }
+      return `data:application/pdf;base64,${buf.toString('base64')}`;
+    } catch (err: any) {
+      this.logger.warn(`Lytex downloadPrintPdf falhou: ${err?.message || err}`);
+      return null;
+    }
+  }
+
+  async ensureBoletoPdf(slug: string, invoiceId: string | number): Promise<string | null> {
+    const [row] = await this.dataSource.query(
+      `
+      SELECT boleto_pdf, boleto_link
+      FROM \`provix_isp_${slug}\`.invoices
+      WHERE id = ?
+      LIMIT 1
+    `,
+      [invoiceId],
+    );
+    if (!row) return null;
+
+    const existing = String(row.boleto_pdf || '').trim();
+    if (existing && !this.isLytexPrintUrl(existing)) {
+      return existing;
+    }
+
+    const pdf = await this.downloadPrintPdf(row.boleto_link || existing);
+    if (!pdf) return existing || null;
+
+    await this.dataSource.query(
+      `
+      UPDATE \`provix_isp_${slug}\`.invoices
+      SET boleto_pdf = ?, updated_at = NOW()
+      WHERE id = ?
+    `,
+      [pdf, invoiceId],
+    );
+    return pdf;
   }
 
   async consultarFatura(

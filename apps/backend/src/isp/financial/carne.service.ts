@@ -13,6 +13,7 @@ import {
   resolvePaymentAccount,
   ResolvedPaymentAccount,
 } from '../gateways/gateway-billing.util';
+import { getUnifiedBillingGroup, resolveUnifiedPlanLabel } from '../contracts/unified-billing.util';
 
 export type CarneParcela = {
   numero: number;
@@ -37,7 +38,19 @@ export class CarneService {
 
   private buildDueDate(year: number, month: number, dueDay: number): Date {
     const lastDay = new Date(year, month + 1, 0).getDate();
-    return new Date(year, month, Math.min(dueDay, lastDay));
+    const day = Math.min(Math.max(dueDay, 1), lastDay);
+    return new Date(year, month, day);
+  }
+
+  /**
+   * Avanca meses civis sem estourar fevereiro (31/01 + 1 mes = 28/02, nao 03/03).
+   * Em meses de 31 dias volta para o dia 31; em meses de 30 fica no dia 30.
+   */
+  addDueMonths(from: Date, monthsToAdd: number, dueDay: number): Date {
+    const totalMonths = from.getFullYear() * 12 + from.getMonth() + monthsToAdd;
+    const year = Math.floor(totalMonths / 12);
+    const month = totalMonths % 12;
+    return this.buildDueDate(year, month, dueDay);
   }
 
   private formatDateISO(date: Date): string {
@@ -81,16 +94,17 @@ export class CarneService {
     const activationYear = activationDate.getFullYear();
 
     const daysInMonth = new Date(activationYear, activationMonth + 1, 0).getDate();
+    const effectiveDueDay = Math.min(dueDay, daysInMonth);
 
     let firstDueDate: Date;
     let firstAmount: number;
     let isProportional = false;
 
-    const daysUntilDue = dueDay - activationDay;
+    const daysUntilDue = effectiveDueDay - activationDay;
 
     const skipProportional =
-      activationDay === dueDay ||
-      activationDay > dueDay ||
+      activationDay === effectiveDueDay ||
+      activationDay > effectiveDueDay ||
       daysUntilDue <= 5;
 
     if (skipProportional) {
@@ -119,6 +133,7 @@ export class CarneService {
         ct.id, ct.client_id, ct.due_day, ct.gateway, ct.payment_account_id, ct.pppoe_username,
         sp.price AS monthly_amount, sp.name AS plan_name,
         cl.name AS client_name, cl.cpf_cnpj AS client_document,
+        cl.email AS client_email, cl.phone AS client_phone, cl.whatsapp AS client_whatsapp,
         cl.address_street AS client_address,
         cl.address_number AS client_number,
         cl.address_complement AS client_complement,
@@ -135,6 +150,18 @@ export class CarneService {
     );
 
     if (!contract) throw new BadRequestException('Contrato nao encontrado');
+
+    const group = await getUnifiedBillingGroup(this.dataSource, slug, contractId);
+    if (group?.isChild) {
+      throw new BadRequestException(
+        `Este contrato esta na cobranca unificada do contrato #${group.parentId}. Gere o carne no contrato principal.`,
+      );
+    }
+    if (group?.isParent) {
+      contract.monthly_amount = group.totalContractPrice;
+      contract.plan_name = group.boletoMessage;
+    }
+
     return contract;
   }
 
@@ -144,6 +171,7 @@ export class CarneService {
     isProportional: boolean,
     monthlyAmount: number,
     months: number,
+    dueDay: number,
   ): CarneParcela[] {
     const parcelas: CarneParcela[] = [];
 
@@ -155,8 +183,7 @@ export class CarneService {
     });
 
     for (let i = 1; i < months; i++) {
-      const dueDate = new Date(firstDueDate);
-      dueDate.setMonth(dueDate.getMonth() + i);
+      const dueDate = this.addDueMonths(firstDueDate, i, dueDay);
       parcelas.push({
         numero: i + 1,
         due_date: this.formatDateISO(dueDate),
@@ -273,6 +300,7 @@ export class CarneService {
       isProportional,
       monthlyAmount,
       safeMonths,
+      dueDay,
     );
 
     const totalValue = parcelas.reduce((s, p) => s + p.amount, 0);
@@ -341,6 +369,348 @@ export class CarneService {
     };
   }
 
+  private async listEmptyEfiInvoices(slug: string, contractId: number) {
+    return this.dataSource.query(
+      `
+      SELECT id, due_date, amount, total, reference_month
+      FROM \`provix_isp_${slug}\`.invoices
+      WHERE contract_id = ?
+        AND status IN ('pending', 'overdue')
+        AND gateway = 'efi'
+        AND (gateway_charge_id IS NULL OR gateway_charge_id = '')
+        AND (boleto_pdf IS NULL OR boleto_pdf = '')
+      ORDER BY due_date ASC, id ASC
+    `,
+      [contractId],
+    );
+  }
+
+  private pickEmptyInvoicesForEfiCarne(
+    existing: Array<{ id: number; due_date: string | Date; amount: number; total: number }>,
+    parcelas: CarneParcela[],
+  ) {
+    if (!existing.length) return [];
+    const byDue = new Map<string, (typeof existing)[number]>();
+    for (const row of existing) {
+      const key = this.formatDueDate(row.due_date);
+      if (!byDue.has(key)) byDue.set(key, row);
+    }
+    const matched = parcelas
+      .map((p) => byDue.get(p.due_date))
+      .filter((row): row is (typeof existing)[number] => Boolean(row));
+    if (matched.length === parcelas.length) return matched;
+    if (existing.length === parcelas.length) return existing;
+    if (existing.length > 0 && existing.length <= 24) return existing;
+    return existing.slice(0, parcelas.length);
+  }
+
+  private async applyEfiCarnetCharge(
+    slug: string,
+    invoiceId: number,
+    accountId: number,
+    charge: {
+      charge_id: string;
+      barcode?: string;
+      url?: string;
+      pdf?: string | null;
+      pix_qrcode?: string | null;
+      pix_qrcode_image?: string | null;
+    },
+  ) {
+    await this.dataSource.query(
+      `
+      UPDATE \`provix_isp_${slug}\`.invoices SET
+        gateway = 'efi',
+        payment_account_id = ?,
+        gateway_charge_id = ?,
+        payment_method = 'boleto',
+        boleto_barcode = ?,
+        boleto_link = ?,
+        boleto_pdf = ?,
+        pix_qrcode = ?,
+        pix_qrcode_image = ?,
+        updated_at = NOW()
+      WHERE id = ?
+    `,
+      [
+        accountId,
+        charge.charge_id,
+        charge.barcode || null,
+        charge.url || null,
+        charge.pdf || null,
+        charge.pix_qrcode || null,
+        charge.pix_qrcode_image || null,
+        invoiceId,
+      ],
+    );
+  }
+
+  private invoiceHasPrintCharge(inv: {
+    boleto_pdf?: string;
+    pix_qrcode?: string;
+    gateway_charge_id?: string;
+    boleto_link?: string;
+    boleto_barcode?: string;
+  }) {
+    return Boolean(
+      String(inv.boleto_pdf || '').trim() ||
+        String(inv.pix_qrcode || '').trim() ||
+        String(inv.gateway_charge_id || '').trim() ||
+        String(inv.boleto_link || '').trim() ||
+        String(inv.boleto_barcode || '').trim(),
+    );
+  }
+
+  private invoiceHasPrintableMedia(inv: { boleto_pdf?: string; pix_qrcode?: string }) {
+    return Boolean(String(inv.boleto_pdf || '').trim() || String(inv.pix_qrcode || '').trim());
+  }
+
+  private async hydrateLytexPrintPdfs(
+    slug: string,
+    invoices: Array<{
+      id: number;
+      gateway?: string;
+      boleto_pdf?: string | null;
+      pix_qrcode?: string | null;
+      pix_qrcode_image?: string | null;
+    }>,
+  ) {
+    for (const inv of invoices) {
+      if (String(inv.gateway || '').toLowerCase() !== 'lytex') continue;
+      try {
+        if (!this.invoiceHasPrintableMedia(inv)) {
+          const pdf = await this.lytexService.ensureBoletoPdf(slug, inv.id);
+          if (pdf) inv.boleto_pdf = pdf;
+        }
+        if (!String(inv.pix_qrcode || '').trim()) {
+          const pix = await this.lytexService.ensureBoletoPix(slug, inv.id);
+          if (pix.pix_qrcode) inv.pix_qrcode = pix.pix_qrcode;
+          if (pix.pix_qrcode_image) inv.pix_qrcode_image = pix.pix_qrcode_image;
+        }
+      } catch (err: any) {
+        this.logger.warn(
+          `Carne: midia Lytex nao hidratada fatura=#${inv.id}: ${err?.message || err}`,
+        );
+      }
+    }
+  }
+
+  async emitEfiCarnetOnExistingInvoices(
+    slug: string,
+    invoices: Array<{
+      id: number;
+      contract_id: number;
+      due_date: string | Date;
+      amount?: number;
+      total?: number;
+      payment_account_id?: number | null;
+    }>,
+  ) {
+    if (!invoices.length) return;
+
+    const byContract = new Map<number, typeof invoices>();
+    for (const inv of invoices) {
+      const cid = Number(inv.contract_id);
+      const list = byContract.get(cid) || [];
+      list.push(inv);
+      byContract.set(cid, list);
+    }
+
+    for (const [contractId, group] of byContract) {
+      const contract = await this.getContractData(slug, contractId);
+      const account = await this.resolveContractAccount(slug, contract);
+      if (account.gateway !== 'efi') {
+        throw new BadRequestException(
+          `Titulo(s) sem cobranca no contrato ${contractId} nao sao Efi. Gere o boleto antes de imprimir.`,
+        );
+      }
+
+      const sorted = [...group].sort((a, b) => {
+        const da = this.formatDueDate(a.due_date);
+        const db = this.formatDueDate(b.due_date);
+        if (da !== db) return da.localeCompare(db);
+        return Number(a.id) - Number(b.id);
+      });
+      const amounts = sorted.map((row) => parseFloat(String(row.total ?? row.amount)) || 0);
+      const allEqual = amounts.every((value) => Math.abs(value - amounts[0]) < 0.01);
+      const carneAmount = allEqual ? amounts[0] : parseFloat(String(contract.monthly_amount));
+
+      const carnet = await this.efiService.generateCarnet(slug, {
+        accountId: account.accountId,
+        expireAt: this.formatDueDate(sorted[0].due_date),
+        repeats: sorted.length,
+        amount: carneAmount,
+        planName: contract.plan_name,
+        contractId,
+        client: {
+          name: contract.client_name,
+          document: contract.client_document,
+          email: contract.client_email,
+          phone: contract.client_phone,
+          whatsapp: contract.client_whatsapp,
+          address: contract.client_address,
+          number: contract.client_number,
+          complement: contract.client_complement,
+          neighborhood: contract.client_neighborhood,
+          city: contract.client_city,
+          state: contract.client_state,
+          zip: contract.client_zip,
+        },
+      });
+
+      if (carnet.charges.length !== sorted.length) {
+        throw new BadRequestException(
+          `Carne Efi gerado com ${carnet.charges.length} parcelas, esperado ${sorted.length}`,
+        );
+      }
+
+      for (let i = 0; i < carnet.charges.length; i++) {
+        await this.applyEfiCarnetCharge(
+          slug,
+          Number(sorted[i].id),
+          account.accountId,
+          carnet.charges[i],
+        );
+      }
+    }
+  }
+
+  private async generateEfiNativeCarne(
+    slug: string,
+    contractId: number,
+    preview: Awaited<ReturnType<CarneService['previewCarne']>>,
+    contract: Awaited<ReturnType<CarneService['getContractData']>>,
+    account: ResolvedPaymentAccount,
+  ) {
+    const existing = await this.listEmptyEfiInvoices(slug, contractId);
+    const reuse = this.pickEmptyInvoicesForEfiCarne(existing, preview.parcelas);
+    const rows =
+      reuse.length > 0
+        ? reuse.map((row, idx) => ({
+            id: Number(row.id),
+            due_date: this.formatDueDate(row.due_date),
+            amount: parseFloat(String(row.total ?? row.amount)),
+            reference_month:
+              String((row as { reference_month?: string }).reference_month || '') ||
+              this.referenceMonth(new Date(this.formatDueDate(row.due_date) + 'T12:00:00')),
+            preview: preview.parcelas[idx] || preview.parcelas[preview.parcelas.length - 1],
+          }))
+        : preview.parcelas.map((parcela) => ({
+            id: 0,
+            due_date: parcela.due_date,
+            amount: parcela.amount,
+            reference_month: this.referenceMonth(new Date(parcela.due_date + 'T12:00:00')),
+            preview: parcela,
+          }));
+
+    const amounts = rows.map((row) => Math.round(row.amount * 100) / 100);
+    const allEqual = amounts.every((value) => Math.abs(value - amounts[0]) < 0.01);
+    const carneAmount = allEqual ? amounts[0] : parseFloat(String(contract.monthly_amount));
+    const expireAt = rows[0].due_date;
+    const repeats = rows.length;
+
+    const carnet = await this.efiService.generateCarnet(slug, {
+      accountId: account.accountId,
+      expireAt,
+      repeats,
+      amount: carneAmount,
+      planName: contract.plan_name,
+      contractId,
+      client: {
+        name: contract.client_name,
+        document: contract.client_document,
+        email: contract.client_email,
+        phone: contract.client_phone,
+        whatsapp: contract.client_whatsapp,
+        address: contract.client_address,
+        number: contract.client_number,
+        complement: contract.client_complement,
+        neighborhood: contract.client_neighborhood,
+        city: contract.client_city,
+        state: contract.client_state,
+        zip: contract.client_zip,
+      },
+    });
+
+    if (carnet.charges.length !== rows.length) {
+      throw new BadRequestException(
+        `Carne Efi gerado com ${carnet.charges.length} parcelas, esperado ${rows.length}`,
+      );
+    }
+
+    const invoiceIds: number[] = [];
+    for (let i = 0; i < carnet.charges.length; i++) {
+      const charge = carnet.charges[i];
+      const row = rows[i];
+      const dueDate = charge.expire_at || row.due_date;
+      const amount = Math.round((charge.value / 100) * 100) / 100;
+      let invoiceId = row.id;
+
+      if (!invoiceId) {
+        const result = await this.dataSource.query(
+          `
+          INSERT INTO \`provix_isp_${slug}\`.invoices
+            (contract_id, client_id, reference_month, amount, discount, fine, interest,
+             total, status, due_date, gateway, payment_account_id, payment_method)
+          VALUES (?, ?, ?, ?, 0, 0, 0, ?, 'pending', ?, 'efi', ?, 'boleto')
+        `,
+          [
+            contractId,
+            contract.client_id,
+            this.referenceMonth(new Date(dueDate + 'T12:00:00')),
+            amount,
+            amount,
+            dueDate,
+            account.accountId,
+          ],
+        );
+        invoiceId = result.insertId;
+      }
+
+      await this.applyEfiCarnetCharge(slug, invoiceId, account.accountId, charge);
+      invoiceIds.push(invoiceId);
+    }
+
+    const cover = await this.buildCoverData(slug, preview);
+    const parcelasComPix = [];
+    for (let i = 0; i < invoiceIds.length; i++) {
+      const invoiceId = invoiceIds[i];
+      const parcela = rows[i].preview;
+      const dueDate = new Date((carnet.charges[i].expire_at || parcela.due_date) + 'T12:00:00');
+      const [inv] = await this.dataSource.query(
+        `SELECT pix_qrcode, pix_qrcode_image, boleto_pdf, boleto_barcode
+         FROM \`provix_isp_${slug}\`.invoices WHERE id = ?`,
+        [invoiceId],
+      );
+      parcelasComPix.push({
+        ...parcela,
+        numero: i + 1,
+        invoice_id: invoiceId,
+        pix_qrcode: inv?.pix_qrcode,
+        pix_qrcode_image: inv?.pix_qrcode_image,
+        boleto_pdf: inv?.boleto_pdf,
+        boleto_barcode: inv?.boleto_barcode,
+        description: `Mensalidade referente a ${this.formatReferenceMonthLabel(this.referenceMonth(dueDate))}`,
+      });
+    }
+
+    const fineConfig = await this.resolveCarneFineConfig(slug, account.accountId);
+
+    return {
+      message: `Carne Efi gerado — ${repeats} parcelas (carnê ${carnet.carnet_id})`,
+      invoice_ids: invoiceIds,
+      carnet_id: carnet.carnet_id,
+      total_value: preview.total_value,
+      is_proportional: preview.is_proportional,
+      cover: {
+        ...cover,
+        fine_percent: fineConfig.fine_percent,
+        daily_interest_percent: fineConfig.daily_interest_percent,
+      },
+      parcelas: parcelasComPix,
+    };
+  }
+
   async generateCarne(
     slug: string,
     contractId: number,
@@ -350,6 +720,11 @@ export class CarneService {
     const preview = await this.previewCarne(slug, contractId, months, activationDate);
     const contract = await this.getContractData(slug, contractId);
     const account = await this.resolveContractAccount(slug, contract);
+
+    if (account.gateway === 'efi') {
+      return this.generateEfiNativeCarne(slug, contractId, preview, contract, account);
+    }
+
     const paymentMethod = account.gateway === 'internal' ? 'pix' : 'boleto';
     const invoiceIds: number[] = [];
     const chargeErrors: string[] = [];
@@ -461,7 +836,8 @@ export class CarneService {
 
     const invoices = await this.dataSource.query(
       `
-      SELECT id, total, amount, due_date, status, reference_month, gateway,
+      SELECT id, contract_id, total, amount, due_date, status, reference_month, gateway,
+             payment_account_id, gateway_charge_id,
              pix_qrcode, pix_qrcode_image, boleto_pdf, boleto_link, boleto_barcode
       FROM \`provix_isp_${slug}\`.invoices
       WHERE contract_id = ?
@@ -477,14 +853,39 @@ export class CarneService {
       );
     }
 
-    const withCharge = invoices.filter(
-      (inv: { pix_qrcode?: string; boleto_pdf?: string }) =>
-        Boolean(String(inv.pix_qrcode || '').trim() || String(inv.boleto_pdf || '').trim()),
+    await this.hydrateLytexPrintPdfs(slug, invoices);
+
+    const missing = invoices.filter(
+      (inv: { boleto_pdf?: string; pix_qrcode?: string; gateway_charge_id?: string; boleto_link?: string }) =>
+        !this.invoiceHasPrintCharge(inv),
+    );
+    if (missing.length) {
+      const efiMissing = missing.filter(
+        (inv: { gateway?: string }) => String(inv.gateway || '').toLowerCase() === 'efi',
+      );
+      if (efiMissing.length) {
+        await this.emitEfiCarnetOnExistingInvoices(slug, efiMissing);
+      }
+    }
+
+    const charged = await this.dataSource.query(
+      `
+      SELECT id, total, amount, due_date, status, reference_month, gateway,
+             pix_qrcode, pix_qrcode_image, boleto_pdf, boleto_link, boleto_barcode
+      FROM \`provix_isp_${slug}\`.invoices
+      WHERE contract_id = ?
+        AND status IN ('pending', 'overdue')
+      ORDER BY due_date ASC
+    `,
+      [contractId],
+    );
+    await this.hydrateLytexPrintPdfs(slug, charged);
+    const withCharge = charged.filter((inv: { pix_qrcode?: string; boleto_pdf?: string }) =>
+      this.invoiceHasPrintableMedia(inv),
     );
     if (!withCharge.length) {
-      const gw = String(invoices[0]?.gateway || 'gateway');
       throw new BadRequestException(
-        `Os titulos do carne existem, mas nenhum boleto/PIX foi emitido (${gw}). Gere o boleto em cada titulo. Se a Efi informar limite de emissoes, solicite aumento no suporte da Efi.`,
+        'Nenhum titulo deste carne tem boleto ou PIX para imprimir.',
       );
     }
 
@@ -558,11 +959,11 @@ export class CarneService {
     }
 
     const placeholders = ids.map(() => '?').join(', ');
-    const invoices = await this.dataSource.query(
+    let invoices = await this.dataSource.query(
       `
       SELECT
         i.id, i.contract_id, i.total, i.amount, i.due_date, i.status, i.reference_month, i.gateway,
-        i.payment_account_id, i.pix_qrcode, i.pix_qrcode_image, i.boleto_pdf, i.boleto_link, i.boleto_barcode,
+        i.payment_account_id, i.gateway_charge_id, i.pix_qrcode, i.pix_qrcode_image, i.boleto_pdf, i.boleto_link, i.boleto_barcode,
         ct.due_day, sp.price AS monthly_amount, sp.name AS plan_name,
         cl.id AS client_id, cl.name AS client_name, cl.cpf_cnpj AS client_document,
         cl.address_street AS client_address, cl.address_number AS client_number,
@@ -587,29 +988,64 @@ export class CarneService {
       );
     }
 
-    const found = new Set(invoices.map((inv: { id: number }) => Number(inv.id)));
-    const missing = ids.filter((id) => !found.has(id));
-    if (missing.length) {
-      throw new BadRequestException(
-        `Titulo(s) nao encontrado(s) ou sem cobranca em aberto: ${missing.join(', ')}`,
-      );
-    }
+    await this.hydrateLytexPrintPdfs(slug, invoices);
 
     const withoutCharge = invoices.filter(
-      (inv: { boleto_pdf?: string; pix_qrcode?: string }) =>
-        !String(inv.boleto_pdf || '').trim() && !String(inv.pix_qrcode || '').trim(),
+      (inv: { boleto_pdf?: string; pix_qrcode?: string; gateway?: string }) =>
+        !this.invoiceHasPrintableMedia(inv),
     );
     if (withoutCharge.length) {
+      const efiMissing = withoutCharge.filter(
+        (inv: { gateway?: string }) => String(inv.gateway || '').toLowerCase() === 'efi',
+      );
+      if (efiMissing.length) {
+        await this.emitEfiCarnetOnExistingInvoices(slug, efiMissing);
+        const refreshed = await this.dataSource.query(
+          `
+        SELECT
+          i.id, i.contract_id, i.total, i.amount, i.due_date, i.status, i.reference_month, i.gateway,
+          i.payment_account_id, i.gateway_charge_id, i.pix_qrcode, i.pix_qrcode_image, i.boleto_pdf, i.boleto_link, i.boleto_barcode,
+          ct.due_day, sp.price AS monthly_amount, sp.name AS plan_name,
+          cl.id AS client_id, cl.name AS client_name, cl.cpf_cnpj AS client_document,
+          cl.address_street AS client_address, cl.address_number AS client_number,
+          cl.address_complement AS client_complement,
+          cl.address_neighborhood AS client_neighborhood, cl.address_city AS client_city,
+          cl.address_state AS client_state, cl.address_zip AS client_zip
+        FROM \`provix_isp_${slug}\`.invoices i
+        JOIN \`provix_isp_${slug}\`.contracts ct ON ct.id = i.contract_id
+        JOIN \`provix_isp_${slug}\`.service_plans sp ON sp.id = ct.service_plan_id
+        JOIN \`provix_isp_${slug}\`.clients cl ON cl.id = i.client_id
+        WHERE i.client_id = ?
+          AND i.id IN (${placeholders})
+          AND i.status IN ('pending', 'overdue', 'open')
+        ORDER BY i.due_date ASC, i.id ASC
+      `,
+          [clientId, ...ids],
+        );
+        invoices = refreshed;
+        await this.hydrateLytexPrintPdfs(slug, invoices);
+      }
+    }
+
+    invoices = invoices.filter((inv: { boleto_pdf?: string; pix_qrcode?: string }) =>
+      this.invoiceHasPrintableMedia(inv),
+    );
+    if (!invoices.length) {
       throw new BadRequestException(
-        `Gere o boleto antes de imprimir. Titulo(s) sem cobranca: ${withoutCharge
-          .map((inv: { id: number }) => inv.id)
-          .join(', ')}`,
+        'Nenhum dos titulos selecionados tem boleto ou PIX para imprimir.',
       );
     }
+    const found = new Set(invoices.map((inv: { id: number }) => Number(inv.id)));
 
     const first = invoices[0];
     const monthlyAmount = parseFloat(first.monthly_amount);
     const planNames = [...new Set(invoices.map((inv: { plan_name?: string }) => inv.plan_name).filter(Boolean))];
+    const unifiedPlanName = await resolveUnifiedPlanLabel(
+      this.dataSource,
+      slug,
+      first.contract_id,
+      planNames.join(' / ') || first.plan_name,
+    );
     const parcelas = invoices.map((inv: any, idx: number) => {
       const amount = parseFloat(inv.total ?? inv.amount);
       return {
@@ -643,7 +1079,7 @@ export class CarneService {
       client_city: first.client_city,
       client_state: first.client_state,
       client_zip: first.client_zip,
-      plan_name: planNames.join(' / ') || first.plan_name,
+      plan_name: unifiedPlanName,
       monthly_amount: monthlyAmount,
       due_day: first.due_day || 10,
       months: parcelas.length,

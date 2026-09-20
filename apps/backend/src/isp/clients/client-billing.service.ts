@@ -25,6 +25,8 @@ import {
   ResolvedPaymentAccount,
 } from '../gateways/gateway-billing.util';
 import { InvoiceChargesService } from '../invoices/invoice-charges.service';
+import { billingTodayString, toDateOnlyString } from '../invoices/invoice-late-charges.util';
+import { CarneService } from '../financial/carne.service';
 
 @Injectable()
 export class ClientBillingService {
@@ -41,6 +43,7 @@ export class ClientBillingService {
     private activityLogsService: ActivityLogsService,
     private moduleRef: ModuleRef,
     private invoiceChargesService: InvoiceChargesService,
+    private carneService: CarneService,
   ) {}
 
   private assertFinancialRole(role?: string) {
@@ -130,6 +133,29 @@ export class ClientBillingService {
       [clientId, invoiceId],
     );
     if (!invoice) throw new NotFoundException('Titulo nao encontrado');
+    const invoiceGateway = String(invoice.gateway || '').toLowerCase();
+    if (invoiceGateway === 'lytex') {
+      try {
+        const pdf = await this.lytexService.ensureBoletoPdf(slug, invoice.id);
+        if (pdf) invoice.boleto_pdf = pdf;
+      } catch {
+        /* PDF opcional: o link da Lytex continua disponivel */
+      }
+    }
+    if (invoiceGateway === 'lytex' || invoiceGateway === 'efi' || invoiceGateway === 'sicoob') {
+      try {
+        const pix =
+          invoiceGateway === 'efi'
+            ? await this.efiService.ensureBoletoPix(slug, invoice.id)
+            : invoiceGateway === 'sicoob'
+              ? await this.sicoobService.ensureBoletoPix(slug, invoice.id)
+              : await this.lytexService.ensureBoletoPix(slug, invoice.id);
+        if (pix.pix_qrcode) invoice.pix_qrcode = pix.pix_qrcode;
+        if (pix.pix_qrcode_image) invoice.pix_qrcode_image = pix.pix_qrcode_image;
+      } catch {
+        /* PIX opcional: boleto/PDF continua disponivel */
+      }
+    }
     return invoice;
   }
 
@@ -227,6 +253,44 @@ export class ClientBillingService {
   ) {
     this.assertFinancialRole(userRole);
     const resolved = await this.resolveAccountForInvoice(slug, invoiceId, gateway);
+    if (resolved.gateway === 'efi') {
+      const [invoice] = await this.dataSource.query(
+        `
+        SELECT
+          i.id, i.contract_id, i.due_date, i.amount, i.total, i.payment_account_id,
+          i.gateway, i.gateway_charge_id, i.pix_qrcode, i.boleto_barcode, i.boleto_pdf
+        FROM \`provix_isp_${slug}\`.invoices i
+        WHERE i.id = ?
+        LIMIT 1
+      `,
+        [invoiceId],
+      );
+      if (!invoice) throw new NotFoundException('Titulo nao encontrado');
+      if (this.hasCobrancaGerada(invoice)) {
+        return { message: 'Cobranca Efi ja gerada neste titulo', invoice_id: invoice.id };
+      }
+      const siblings = await this.dataSource.query(
+        `
+        SELECT id, contract_id, due_date, amount, total, payment_account_id
+        FROM \`provix_isp_${slug}\`.invoices
+        WHERE contract_id = ?
+          AND status IN ('pending', 'overdue', 'open')
+          AND gateway = 'efi'
+          AND (gateway_charge_id IS NULL OR gateway_charge_id = '')
+          AND (boleto_pdf IS NULL OR boleto_pdf = '')
+          AND (pix_qrcode IS NULL OR pix_qrcode = '')
+        ORDER BY due_date ASC, id ASC
+      `,
+        [invoice.contract_id],
+      );
+      if (siblings.length >= 2) {
+        await this.carneService.emitEfiCarnetOnExistingInvoices(slug, siblings);
+        return {
+          message: `Carne Efi gerado com ${siblings.length} parcelas`,
+          invoice_ids: siblings.map((row: { id: number }) => row.id),
+        };
+      }
+    }
     return this.dispatchChargeGeneration(slug, invoiceId, resolved, 'boleto');
   }
 
@@ -606,11 +670,9 @@ export class ClientBillingService {
       }
     }
 
-    const today = new Date().toISOString().slice(0, 10);
-    const dueRaw = invoice.due_date
-      ? String(invoice.due_date).slice(0, 10)
-      : today;
-    const nextStatus = dueRaw < today ? 'overdue' : 'pending';
+    const today = billingTodayString();
+    const dueRaw = invoice.due_date ? toDateOnlyString(invoice.due_date) : today;
+    const nextStatus = dueRaw && dueRaw < today ? 'overdue' : 'pending';
 
     await this.dataSource.query(
       `

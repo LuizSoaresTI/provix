@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import axios from 'axios';
+import * as QRCode from 'qrcode';
 import { PdfService } from '../../shared/pdf/pdf.service';
 import { CarneService } from './carne.service';
 import {
@@ -14,6 +15,7 @@ import {
   preparePrintLogoDataUrl,
   preparePrintLogoPng,
 } from '../gateways/internal/print-logo.util';
+import { extractPixEmvFromPdf } from '../gateways/lytex/lytex-pix-from-pdf.util';
 
 type CarnePrintData = Awaited<ReturnType<CarneService['getCarnePrintData']>>;
 type CarneCover = CarnePrintData['cover'];
@@ -21,6 +23,8 @@ type CarneParcela = CarnePrintData['parcelas'][number] & {
   boleto_pdf?: string | null;
   boleto_link?: string | null;
   gateway?: string | null;
+  pix_qrcode?: string | null;
+  pix_qrcode_image?: string | null;
 };
 type CarneSlipLayout = 'efi-slip' | 'sicoob-slip' | 'asaas-slip' | 'internal-slip';
 type CarnePartLayout = CarneSlipLayout | 'full-page';
@@ -403,6 +407,68 @@ export class CarnePdfService {
       right: width,
       top: Math.min(height * 0.48, 404),
     };
+  }
+
+  /**
+   * Gera um QR PIX limpo (EMV) e desenha na ficha. Nao copia o recorte do PDF
+   * oficial — o recorte sai distorcido e o app da Caixa nao le.
+   */
+  private async stampLytexPixQrOnFicha(
+    pdfBuffer: Buffer,
+    parcela: CarneParcela,
+  ): Promise<Buffer> {
+    let emv = String(parcela.pix_qrcode || '').trim();
+    if (!emv.startsWith('000201')) {
+      emv = (await extractPixEmvFromPdf(pdfBuffer)) || '';
+      if (emv) parcela.pix_qrcode = emv;
+    }
+    if (!emv.startsWith('000201')) {
+      this.logger.warn(`Lytex QR sem EMV fatura=#${parcela.invoice_id}`);
+      return pdfBuffer;
+    }
+
+    let png: Buffer;
+    try {
+      png = await QRCode.toBuffer(emv, {
+        type: 'png',
+        errorCorrectionLevel: 'M',
+        margin: 4,
+        width: 384,
+        color: { dark: '#000000', light: '#FFFFFF' },
+      });
+    } catch (err: any) {
+      this.logger.warn(
+        `Lytex QR gerado falhou fatura=#${parcela.invoice_id}: ${err?.message || err}`,
+      );
+      return pdfBuffer;
+    }
+
+    const { PDFDocument, rgb } = await import('pdf-lib');
+    const doc = await PDFDocument.load(pdfBuffer, { ignoreEncryption: true });
+    const img = await doc.embedPng(png);
+
+    for (const page of doc.getPages()) {
+      const { width, height } = page.getSize();
+      const padX = Math.min(18, width * 0.03);
+      const padBottom = Math.min(14, height * 0.018);
+      const clipTop = height < 700 ? height : Math.min(410, height * 0.49);
+      const clipW = width - padX * 2;
+      const clipH = Math.max(80, clipTop - padBottom);
+      const size = Math.min(clipH * 0.22, clipW * 0.155);
+      const x = padX + clipW * 0.40;
+      const y = padBottom + clipH * 0.40;
+
+      page.drawRectangle({
+        x: x - 4,
+        y: y - 4,
+        width: size + 8,
+        height: size + 8,
+        color: rgb(1, 1, 1),
+      });
+      page.drawImage(img, { x, y, width: size, height: size });
+    }
+
+    return Buffer.from(await doc.save());
   }
 
   private async loadBoletoPdfBuffer(source: string, label: string): Promise<Buffer> {
@@ -933,6 +999,9 @@ export class CarnePdfService {
           const layout = this.partLayout(source, parcela.gateway);
           if (layout === 'sicoob-slip') {
             buffer = await this.stampSicoobPagadorAddress(buffer, data.cover);
+          }
+          if (String(parcela.gateway || '').toLowerCase() === 'lytex') {
+            buffer = await this.stampLytexPixQrOnFicha(buffer, parcela);
           }
           parts.push({
             buffer,
