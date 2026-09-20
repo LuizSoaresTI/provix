@@ -99,6 +99,55 @@ export class OltService {
     return { message: 'OLT atualizada' };
   }
 
+  async remove(slug: string, id: number) {
+    const olt = await this.findOne(slug, id);
+    const schema = `provix_isp_${slug}`;
+
+    const [linkedOnus] = await this.dataSource.query(
+      `SELECT COUNT(*) AS total FROM \`${schema}\`.\`contract_onus\`
+       WHERE olt_id = ? AND status IN ('pending', 'provisioned', 'error')`,
+      [id],
+    );
+    const onuCount = Number(linkedOnus?.total || 0);
+    if (onuCount > 0) {
+      throw new BadRequestException(
+        `Nao e possivel excluir: existem ${onuCount} ONU(s) vinculada(s) a esta OLT. Remova as ONUs dos contratos antes.`,
+      );
+    }
+
+    const [activeAuth] = await this.dataSource.query(
+      `SELECT COUNT(*) AS total FROM \`${schema}\`.\`authorized_onus\`
+       WHERE olt_id = ? AND status = 'active'`,
+      [id],
+    );
+    const authCount = Number(activeAuth?.total || 0);
+    if (authCount > 0) {
+      throw new BadRequestException(
+        `Nao e possivel excluir: existem ${authCount} ONU(s) autorizada(s) nesta OLT. Remova-as na aba ONU Autorizadas antes.`,
+      );
+    }
+
+    await this.dataSource.query(
+      `DELETE FROM \`${schema}\`.\`olt_templates\` WHERE olt_id = ?`,
+      [id],
+    );
+
+    const [parksTable] = await this.dataSource.query(
+      `SELECT 1 AS ok FROM information_schema.tables
+       WHERE table_schema = ? AND table_name = 'olt_parks_port_profiles' LIMIT 1`,
+      [schema],
+    );
+    if (parksTable) {
+      await this.dataSource.query(
+        `DELETE FROM \`${schema}\`.\`olt_parks_port_profiles\` WHERE olt_id = ?`,
+        [id],
+      );
+    }
+
+    await this.dataSource.query(`DELETE FROM \`${schema}\`.\`olts\` WHERE id = ?`, [id]);
+    return { message: `OLT "${olt.name}" excluida` };
+  }
+
   async testConnection(slug: string, id: number) {
     const olt = await this.findOne(slug, id);
 

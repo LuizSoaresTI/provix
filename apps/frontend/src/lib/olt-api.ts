@@ -5,6 +5,7 @@ export const getOlt = (id: number) => api.get(`/isp/olts/${id}`);
 export const createOlt = (data: Record<string, unknown>) => api.post('/isp/olts', data);
 export const updateOlt = (id: number, data: Record<string, unknown>) =>
   api.patch(`/isp/olts/${id}`, data);
+export const deleteOlt = (id: number) => api.delete(`/isp/olts/${id}`);
 export const testOltConnection = (id: number) => api.post(`/isp/olts/${id}/test-connection`);
 export const autofindOnus = (oltId: number) => api.post(`/isp/olts/${oltId}/autofind`);
 export const getOltOnuTypes = (oltId: number) => api.get(`/isp/olts/${oltId}/onu-types`);

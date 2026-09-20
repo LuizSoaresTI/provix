@@ -1,11 +1,11 @@
 'use client';
 
 import { Suspense, useCallback, useEffect, useState } from 'react';
-import { Loader2, Plus, RefreshCw, Server } from 'lucide-react';
+import { Loader2, Plus, RefreshCw, Server, Trash2 } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import AuthorizedOnusSection from '@/components/olt/AuthorizedOnusSection';
-import { createOlt, getOlts, getOlt, testOltConnection, updateOlt, listParksPortProfiles, createParksPortProfile, updateParksPortProfile, removeParksPortProfile } from '@/lib/olt-api';
+import { createOlt, deleteOlt, getOlts, getOlt, testOltConnection, updateOlt, listParksPortProfiles, createParksPortProfile, updateParksPortProfile, removeParksPortProfile } from '@/lib/olt-api';
 
 type OltRow = {
   id: number;
@@ -44,6 +44,7 @@ function OltsPageContent() {
   const [editId, setEditId] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
   const [testingId, setTestingId] = useState<number | null>(null);
+  const [deletingId, setDeletingId] = useState<number | null>(null);
   const [testResult, setTestResult] = useState('');
 
   const [form, setForm] = useState({
@@ -301,6 +302,26 @@ function OltsPageContent() {
     }
   };
 
+  const handleDelete = async (olt: OltRow) => {
+    if (
+      !confirm(
+        `Excluir a OLT "${olt.name}"?\n\nTemplates e perfis desta OLT tambem serao removidos. Esta acao nao pode ser desfeita.`,
+      )
+    ) {
+      return;
+    }
+    setDeletingId(olt.id);
+    try {
+      await deleteOlt(olt.id);
+      if (editId === olt.id) setFormOpen(false);
+      await load();
+    } catch (e: any) {
+      alert(e.response?.data?.message || 'Erro ao excluir OLT');
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
   return (
     <div className="p-6 max-w-6xl mx-auto">
       <div className="flex items-center justify-between mb-2">
@@ -433,6 +454,15 @@ function OltsPageContent() {
                           className="text-gray-600 hover:underline text-xs disabled:opacity-50"
                         >
                           {testingId === olt.id ? 'Testando...' : 'Testar'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDelete(olt)}
+                          disabled={deletingId === olt.id}
+                          className="inline-flex items-center gap-1 text-red-600 hover:underline text-xs disabled:opacity-50"
+                        >
+                          <Trash2 size={12} />
+                          {deletingId === olt.id ? 'Excluindo...' : 'Excluir'}
                         </button>
                         <button
                           type="button"
@@ -695,7 +725,24 @@ function OltsPageContent() {
                 {testResult}
               </pre>
             )}
-            <div className="flex justify-end gap-2 mt-6">
+            <div className="flex justify-between items-center gap-2 mt-6">
+              {editId ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const olt = olts.find((row) => row.id === editId);
+                    if (olt) handleDelete(olt);
+                  }}
+                  disabled={deletingId === editId}
+                  className="flex items-center gap-1 px-4 py-2 text-sm border border-red-200 text-red-600 rounded-lg disabled:opacity-50"
+                >
+                  <Trash2 size={14} />
+                  {deletingId === editId ? 'Excluindo...' : 'Excluir'}
+                </button>
+              ) : (
+                <span />
+              )}
+              <div className="flex gap-2">
               <button type="button" onClick={() => setFormOpen(false)} className="px-4 py-2 text-sm border rounded-lg">
                 Cancelar
               </button>
@@ -718,6 +765,7 @@ function OltsPageContent() {
               >
                 {saving ? 'Salvando...' : 'Salvar'}
               </button>
+              </div>
             </div>
           </div>
         </div>

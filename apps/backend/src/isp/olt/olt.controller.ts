@@ -74,6 +74,11 @@ export class OltController {
     return this.oltService.update(slug, id, dto);
   }
 
+  @Delete(':id')
+  remove(@ProviderSlug() slug: string, @Param('id', ParseIntPipe) id: number) {
+    return this.oltService.remove(slug, id);
+  }
+
   @Post(':id/test-connection')
   testConnection(@ProviderSlug() slug: string, @Param('id', ParseIntPipe) id: number) {
     return this.oltService.testConnection(slug, id);
