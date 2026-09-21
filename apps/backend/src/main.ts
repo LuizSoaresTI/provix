@@ -16,12 +16,15 @@ async function bootstrap() {
   // (http://170.233.123.26, sem porta) ja estava na lista — necessaria para o
   // painel no Apache e para o Try it out do Swagger (hospedado no srv-dev)
   // mirar em producao. Sem wildcard.
+  // http://170.233.123.28:8080 = frontend de teste no k3s-dev (porta distinta
+  // da API em :8081, origem cruzada no browser).
   app.enableCors({
     origin: [
       'http://localhost:3000',
       'https://app.provixisp.com.br',
       'http://170.233.123.26',
       'http://170.233.123.26:3000',
+      'http://170.233.123.28:8080',
     ],
     credentials: true,
   });
