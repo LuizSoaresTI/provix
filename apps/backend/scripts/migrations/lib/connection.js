@@ -9,7 +9,6 @@ function loadEnv() {
       DB_HOST: 'localhost',
       DB_PORT: '3306',
       DB_USER: 'provix',
-      DB_PASS: 'Pr0v1x2026SecureDB',
       DB_NAME: 'provix_core',
     };
   }
@@ -37,11 +36,15 @@ function getProvixRoot() {
 
 async function getConnection() {
   const env = loadEnv();
+  const password = process.env.DB_PASS || env.DB_PASS;
+  if (!password) {
+    throw new Error('DB_PASS nao definido — configure apps/backend/.env antes de rodar este script');
+  }
   return mysql.createConnection({
     host: process.env.DB_HOST || env.DB_HOST || 'localhost',
     port: +(process.env.DB_PORT || env.DB_PORT || 3306),
     user: process.env.DB_USER || env.DB_USER || 'provix',
-    password: process.env.DB_PASS || env.DB_PASS,
+    password,
     database: process.env.DB_NAME || env.DB_NAME || 'provix_core',
     multipleStatements: true,
   });

@@ -9,14 +9,9 @@ const mysql = require('mysql2/promise');
 function loadEnv() {
   const envPath = path.join(__dirname, '..', '.env');
   if (!fs.existsSync(envPath)) {
-    return {
-      DB_HOST: 'localhost',
-      DB_USER: 'provix',
-      DB_PASS: 'Pr0v1x2026SecureDB',
-      DB_NAME: 'provix_core',
-    };
+    throw new Error('DB_PASS nao definido — configure apps/backend/.env antes de rodar este script');
   }
-  return Object.fromEntries(
+  const env = Object.fromEntries(
     fs
       .readFileSync(envPath, 'utf8')
       .split('\n')
@@ -26,6 +21,10 @@ function loadEnv() {
         return [l.slice(0, i), l.slice(i + 1)];
       }),
   );
+  if (!env.DB_PASS) {
+    throw new Error('DB_PASS nao definido — configure apps/backend/.env antes de rodar este script');
+  }
+  return env;
 }
 
 async function applySchema(conn, schema) {
