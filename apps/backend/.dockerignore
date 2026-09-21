@@ -1,0 +1,14 @@
+node_modules
+dist
+.env
+.env.*
+!.env.example
+*.tsbuildinfo
+.git
+uploads
+certs
+*.md
+tmp
+coverage
+scripts/mkauth-import/test-fixtures
+scripts/mkauth-import/test-fixtures-robust
