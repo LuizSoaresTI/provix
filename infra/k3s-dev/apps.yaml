@@ -1,0 +1,188 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backend
+  namespace: provix-dev
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: backend
+  template:
+    metadata:
+      labels:
+        app: backend
+    spec:
+      containers:
+        - name: backend
+          image: 127.0.0.1:5000/provix/backend:teste2
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 3001
+          env:
+            - name: NODE_ENV
+              value: production
+            - name: PORT
+              value: "3001"
+            - name: DB_HOST
+              value: mariadb.provix-dev.svc.cluster.local
+            - name: DB_PORT
+              value: "3306"
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: mariadb-app
+                  key: username
+            - name: DB_PASS
+              valueFrom:
+                secretKeyRef:
+                  name: mariadb-app
+                  key: password
+            - name: DB_NAME
+              value: provix_core
+            - name: JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: backend-env
+                  key: JWT_SECRET
+            - name: TOTP_ENCRYPTION_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: backend-env
+                  key: TOTP_ENCRYPTION_KEY
+            - name: OLT_SERVICE_URL
+              value: http://olt-service.provix-dev.svc.cluster.local:5000
+            - name: SWAGGER_ENABLED
+              value: "false"
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            initialDelaySeconds: 20
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 12
+          livenessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            initialDelaySeconds: 40
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: backend
+  namespace: provix-dev
+spec:
+  type: ClusterIP
+  selector:
+    app: backend
+  ports:
+    - name: http
+      port: 3001
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: olt-service
+  namespace: provix-dev
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: olt-service
+  template:
+    metadata:
+      labels:
+        app: olt-service
+    spec:
+      containers:
+        - name: olt-service
+          image: 127.0.0.1:5000/provix/olt-service:teste
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 5000
+          env:
+            - name: OLT_SERVICE_HOST
+              value: "0.0.0.0"
+            - name: OLT_SERVICE_PORT
+              value: "5000"
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 20
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: olt-service
+  namespace: provix-dev
+spec:
+  type: ClusterIP
+  selector:
+    app: olt-service
+  ports:
+    - name: http
+      port: 5000
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: nfcom-service
+  namespace: provix-dev
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: nfcom-service
+  template:
+    metadata:
+      labels:
+        app: nfcom-service
+    spec:
+      containers:
+        - name: nfcom-service
+          image: 127.0.0.1:5000/provix/nfcom-service:teste
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 5001
+          readinessProbe:
+            tcpSocket:
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 20
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: nfcom-service
+  namespace: provix-dev
+spec:
+  type: ClusterIP
+  selector:
+    app: nfcom-service
+  ports:
+    - name: http
+      port: 5001
+      targetPort: http

@@ -1,0 +1,31 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: migrate
+  namespace: provix-dev
+spec:
+  restartPolicy: Never
+  containers:
+    - name: migrate
+      image: 127.0.0.1:5000/provix/backend:teste
+      imagePullPolicy: IfNotPresent
+      command: ["sleep", "3600"]
+      env:
+        - name: DB_HOST
+          value: mariadb.provix-dev.svc.cluster.local
+        - name: DB_PORT
+          value: "3306"
+        - name: DB_USER
+          valueFrom:
+            secretKeyRef:
+              name: mariadb-app
+              key: username
+        - name: DB_PASS
+          valueFrom:
+            secretKeyRef:
+              name: mariadb-app
+              key: password
+        - name: DB_NAME
+          value: provix_core
+        - name: PROVIX_ROOT
+          value: /tmp/provix-root
