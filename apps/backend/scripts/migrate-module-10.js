@@ -1,5 +1,28 @@
+const fs = require('fs');
+const path = require('path');
 const mysql = require('mysql2/promise');
 const bcrypt = require('bcrypt');
+
+function loadEnv() {
+  const envPath = path.join(__dirname, '..', '.env');
+  if (!fs.existsSync(envPath)) {
+    throw new Error('DB_PASS nao definido — configure apps/backend/.env antes de rodar este script');
+  }
+  const env = Object.fromEntries(
+    fs
+      .readFileSync(envPath, 'utf8')
+      .split('\n')
+      .filter((l) => l && !l.startsWith('#'))
+      .map((l) => {
+        const i = l.indexOf('=');
+        return [l.slice(0, i), l.slice(i + 1)];
+      }),
+  );
+  if (!env.DB_PASS) {
+    throw new Error('DB_PASS nao definido — configure apps/backend/.env antes de rodar este script');
+  }
+  return env;
+}
 
 const NEW_TABLE_SQL = (schema) => `
   CREATE TABLE IF NOT EXISTS \`${schema}\`.\`isp_users\` (
@@ -96,11 +119,13 @@ async function evolveTable(conn, schema) {
 }
 
 async function run() {
+  const env = loadEnv();
   const conn = await mysql.createConnection({
-    host: 'localhost',
-    user: 'provix',
-    password: 'Pr0v1x2026SecureDB',
-    database: 'provix_core',
+    host: env.DB_HOST || 'localhost',
+    port: +(env.DB_PORT || 3306),
+    user: env.DB_USER,
+    password: env.DB_PASS,
+    database: env.DB_NAME || 'provix_core',
     multipleStatements: true,
   });
 
