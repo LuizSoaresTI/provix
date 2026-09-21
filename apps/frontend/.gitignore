@@ -1,1 +1,3 @@
 .last-install-lock-hash
+.next-build-*/
+tmp/
