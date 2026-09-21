@@ -157,7 +157,7 @@ git pull origin main
 DB_HOST=localhost
 DB_PORT=3306
 DB_USER=provix
-DB_PASS=Pr0v1x2026SecureDB
+DB_PASS=(consulte o arquivo .env do backend — nunca documentado aqui)
 DB_NAME=provix_core
 JWT_SECRET=...
 \`\`\`
