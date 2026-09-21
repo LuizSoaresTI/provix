@@ -1,299 +1,245 @@
-# Provix — Regras do Projeto para o Cursor
+# Provix - Regras do Projeto para o Cursor
 
+> Versao 2 - atualizada em 2026-09-20 (substitui a versao de 11/06/2026).
 > Leia este arquivo antes de qualquer tarefa, junto com CONTEXTO.md e todos os arquivos da pasta modulos/.
-> Estas regras sao obrigatorias e nao podem ser ignoradas.
+> Estas regras sao obrigatorias e nao podem ser ignoradas. Em caso de conflito entre um prompt e este arquivo, PARE e pergunte.
 
 ---
 
-## 1. PAPEIS NO PROJETO
+## 1. EQUIPE E PAPEIS
 
-- Claude e Luiz sao os arquitetos do sistema — definem logica, arquitetura e decisoes tecnicas.
-- O Cursor e o executor — recebe os prompts e implementa o codigo.
-- O Cursor nao toma decisoes de arquitetura por conta propria. Em caso de duvida, perguntar antes de implementar.
-- Bugs e problemas encontrados serao descritos por Luiz ao Cursor para correcao.
-
----
-
-## 2. CONSCIENCIA SITUACIONAL — OBRIGATORIO ANTES DE QUALQUER TAREFA
-
-O Cursor esta conectado ao servidor de desenvolvimento via SSH remoto (perfil: srv-dev).
-Nao existe etapa de upload ou SCP. O Cursor edita e executa tudo diretamente no servidor.
-
-Antes de escrever ou alterar qualquer arquivo:
-
-1. Ler REGRAS.md, CONTEXTO.md e todos os arquivos em modulos/
-2. Listar a estrutura de diretorios relevante para a tarefa
-3. Ler os arquivos que serao alterados antes de modifica-los
-4. Verificar migrations existentes antes de criar novas
-5. Verificar modulos existentes no backend e frontend antes de criar novos
-6. So entao comecar a implementar
-
-Nunca assumir que um arquivo existe ou tem determinado conteudo — sempre verificar primeiro.
+- Arquitetos: Claude, Luiz e Carlos. Eles definem logica, arquitetura e decisoes tecnicas.
+- O Cursor e o executor unico. Nunca toma decisoes de arquitetura por conta propria. Em caso de duvida, pergunta antes de implementar.
+- Luiz e Carlos trabalham em modulos em paralelo, cada um com seu escopo, e se organizam entre si.
+- Autorizacao de deploy e de migration em producao: Luiz ou Carlos, qualquer um dos dois sozinho.
+- O Cursor de Luiz e o Cursor de Carlos acessam o MESMO srv-dev. Nao existe servidor de desenvolvimento individual.
+- O codigo nunca fica na maquina local de Luiz ou de Carlos: fica so no srv-dev, e o Cursor (rodando la via SSH) envia ao GitHub.
+- A regra "nunca alterar modulos concluidos sem instrucao explicita" vale para os modulos finalizados antes da entrada do Carlos; nao restringe modulos novos.
 
 ---
 
-## 3. AMBIENTE DO SERVIDOR
+## 2. FLUXO DE TRABALHO OBRIGATORIO
 
-| Item | Valor |
-|------|-------|
-| Conexao | SSH remoto — perfil: srv-dev |
-| IP (dev) | 170.233.123.26 |
-| VPS-APP (producao) | 187.77.237.188 (vps-app-provix) |
-| Usuario SSH | root |
-| Pasta do projeto | /var/www/provix/ |
-| Backend | /var/www/provix/apps/backend (porta 3001) |
-| Frontend | /var/www/provix/apps/frontend (porta 3000) |
-| OLT Huawei | NestJS SSH direto — apps/backend/src/isp/olt/ |
-| Microservico NFCom | /var/www/provix/nfcom-service (porta 5001) |
-| Dominio | app.provixisp.com.br (SSL Let's Encrypt) |
-| Proxy reverso | Apache2 |
-| Processos | PM2 + systemd |
-| Banco de dados | MariaDB 11.8 |
+1. Leia REGRAS.md, CONTEXTO.md e todos os arquivos de modulos/ antes de comecar.
+2. Antes de alterar qualquer coisa: liste a estrutura relevante, leia os arquivos que serao alterados e verifique migrations e modulos existentes. Nunca assuma que um arquivo existe.
+3. Um prompt de inspecao (somente leitura) sempre precede um prompt de implementacao.
+4. Um prompt por responsabilidade. Nao misture assuntos.
+5. Evidencia: relatorios sempre em key=value literal. Resumos em prosa nao sao aceitos como prova. Prosa so em campos observacao=.
+6. Nao implemente nada fora do escopo do prompt. Se identificar algo que pareca precisar de correcao, reporte como observacao e NAO corrija.
+7. Pare no primeiro erro e reporte o estado exato. Nao improvise alternativas que contornem regras deste arquivo.
+8. Prompts que escrevem no GitHub, na producao ou em servidores externos trazem uma trava (por exemplo AUTORIZADO_POR=). Se a trava estiver vazia, nao execute nada.
+9. Comandos leves, um por vez, de preferencia fora do horario de pico quando tocarem em producao (mesmo que so de leitura).
+
+---
+
+## 3. AMBIENTE
+
+| Maquina | IP | Papel |
+|---------|----|-------|
+| srv-dev | 170.233.123.26 | Desenvolvimento compartilhado. Onde o Cursor roda (SSH remoto, perfil srv-dev), onde vive o repositorio, a documentacao em modulos/ e os backups do banco. NAO e producao. |
+| VPS-APP | 187.77.237.188 | PRODUCAO da aplicacao (app.provixisp.com.br). |
+| VPS-BANCO | 187.77.238.94 | PRODUCAO do MariaDB 11.8 (schemas provix_core, provix_radius e provix_isp_{slug}). |
+| VM FreeRADIUS | 170.233.123.29 | Containers Docker do FreeRADIUS, um por provedor que usa RADIUS. |
+| k3s-dev | 170.233.123.28 | Maquina nova para o K3s de desenvolvimento (Debian 13). Nenhum servico do Provix roda la sem prompt especifico. |
+
+- NUNCA usar 45.169.83.155 (descomissionado).
+- Nao confundir 170.233.123.28 (k3s-dev) com 170.233.123.29 (FreeRADIUS). Havia um alias antigo "freeradius" no ssh config do srv-dev apontando para .28: nao usar esse alias.
+- Usuario SSH: root. Pasta do projeto: /var/www/provix/.
 
 Estrutura do projeto:
 
 ```
 /var/www/provix/
-├── apps/backend/    -> NestJS porta 3001
-├── apps/frontend/   -> Next.js porta 3000
-├── nfcom-service/   -> Python Flask porta 5001 (NFCom)
-├── modulos/         -> documentacao .md de cada modulo
-├── certs/           -> certificados .p12 dos gateways
-└── deploy.sh        -> script de deploy
+  apps/backend/     NestJS, porta 3001
+  apps/frontend/    Next.js 14, porta 3000
+  olt-service/      Python Flask, porta 5000 (OLTs Parks, ZTE e 2Flex)
+  nfcom-service/    Python Flask, porta 5001 (NFCom)
+  infra/            configuracoes de infraestrutura
+  modulos/          documentacao .md de cada modulo (NAO vai ao git)
+  certs/            certificados dos gateways (NAO vai ao git)
+  deploy.sh         script de deploy
 ```
 
-Apache faz proxy: /api -> 127.0.0.1:3001 e / -> 127.0.0.1:3000
+Apache faz proxy: /api para 127.0.0.1:3001/api, / para 127.0.0.1:3000 e /uploads para 127.0.0.1:3001/uploads.
+Processos: PM2 (backend, frontend, olt-service, nfcom-service). Stack: NestJS/TypeScript, Next.js 14 com Tailwind e shadcn/ui, MariaDB com TypeORM multi-schema.
 
 ---
 
-## 4. DEPLOY
+## 4. GIT E CODIGO EM PRODUCAO
 
-- O Cursor esta no servidor — nao existe upload via SCP.
-- Apos finalizar as alteracoes, rodar ./deploy.sh no terminal.
-- Opcoes do script:
-
-```bash
-./deploy.sh frontend   # apenas frontend
-./deploy.sh backend    # apenas backend
-./deploy.sh all        # backend + frontend
-```
-
-- Sempre rodar rm -rf .next antes de buildar o frontend.
-- Nunca dar pm2 restart sem rebuildar — o build antigo causara erros.
-- Se o deploy.sh falhar, reportar ao Luiz antes de tentar alternativa.
-- NEXT_PUBLIC_API_URL deve sempre apontar para https://app.provixisp.com.br/api — nunca direto para porta 3001.
-
-### DEPLOY EM PRODUCAO (rsync)
-
-NUNCA copiar `.env.local` do srv-dev para producao (frontend).
-NUNCA copiar `.env` do backend entre ambientes — o de producao tem `DB_HOST` do banco remoto.
-
-Comando correto para sincronizar o **backend**:
-
-```bash
-rsync -az --exclude node_modules --exclude dist --exclude .env \
-  /var/www/provix/apps/backend/ \
-  root@187.77.237.188:/var/www/provix/apps/backend/
-```
-
-Comando correto para sincronizar o **frontend**:
-
-```bash
-rsync -az --exclude node_modules --exclude .next --exclude .env.local \
-  /var/www/provix/apps/frontend/ \
-  root@187.77.237.188:/var/www/provix/apps/frontend/
-```
-
-Checklist obrigatorio apos rsync e antes de buildar em producao:
-
-1. Conferir `.env` do backend: `grep DB_HOST /var/www/provix/apps/backend/.env` — em producao deve ser `187.77.238.94`, nunca `localhost`
-2. Conferir `.env.local` do frontend: `cat /var/www/provix/apps/frontend/.env.local`
-3. Confirmar que o valor e exatamente: `NEXT_PUBLIC_API_URL=https://app.provixisp.com.br/api`
-4. Nunca usar IP direto, HTTP ou URL do srv-dev em producao
-5. Rodar `./deploy.sh` no servidor de producao — o script valida API + banco via `GET /api/health`
-6. Verificar no DevTools que chamadas vao para `https://app.provixisp.com.br/api`
+- O repositorio LuizSoaresTI/provisx no GitHub e a fonte da verdade. O main e exatamente o que roda em producao.
+- Nunca git add . nem git add -A nem git commit -a. Sempre caminhos explicitos.
+- Commits pequenos, por tema, com mensagem no formato tipo(escopo): descricao.
+- Push, avanco do main, reset, checkout, restore, stash, clean, rebase, merge e cherry-pick so quando o prompt mandar explicitamente. Force push e PROIBIDO. git reset --hard, git clean e apagar stash sao proibidos sem autorizacao explicita.
+- NADA de codigo pode existir so no disco de um servidor. Proibido deixar trabalho sem commit rodando em producao.
+- PROIBIDO copiar arquivos para a producao (rsync, scp, cp, editar direto). A producao recebe codigo SOMENTE pelo git pull do main dentro do ./deploy.sh.
+- Stashes existentes na VPS-APP (9) nunca sao apagados.
+- Nunca commitar segredos, .env, .env.local, certificados, dumps, backups, arquivos .bak ou logs.
+- Arquivos que ficam so no srv-dev e nunca vao ao git: modulos/*.md, certs/, backups/.
+- Compilacao de verificacao: tsc --noEmit --incremental false, para nao gerar arquivos .tsbuildinfo. Antes de nest build, remover dist e os tsbuildinfo (o script de build ja faz isso).
 
 ---
 
-## 5. CONEXAO SSH
+## 5. DEPLOY
 
-Se a conexao SSH falhar, executar antes de tentar novamente:
-
-```bash
-ssh-copy-id root@170.233.123.26    # srv-dev (Cursor)
-ssh-copy-id root@187.77.237.188    # VPS-APP (producao)
-```
-
----
-
-## 6. BANCO DE DADOS
-
-- NUNCA usar synchronize: true no TypeORM — sempre false.
-- NUNCA executar DROP TABLE, DROP DATABASE ou DROP SCHEMA sem confirmacao explicita de Luiz.
-- Sempre usar ADD COLUMN IF NOT EXISTS e CREATE TABLE IF NOT EXISTS.
-- Alteracoes de schema: exclusivamente via migrations versionadas.
-- Migrations existentes (v001 a v005): nunca alterar.
-- Novas migrations: v006_descricao.sql, v007_descricao.sql, etc.
-- Executar migrations para todos os provedores ativos em provix_core.providers.
-- Chaves primarias: INT UNSIGNED AUTO_INCREMENT — nunca UUID.
-- Schema central: provix_core
-- Schema por provedor: provix_isp_{slug} (ex: provix_isp_bflink, provix_isp_superget)
-
-| Item | Valor |
-|------|-------|
-| Usuario | provix |
-| Senha | Pr0v1x2026SecureDB |
+- Fluxo unico: srv-dev, GitHub (main) e VPS-APP via ./deploy.sh executado NA VPS-APP.
+- Nunca fazer build local. Nunca rodar ./deploy.sh sem escopo definido e sem autorizacao de Luiz ou Carlos.
+- Opcoes: ./deploy.sh backend, ./deploy.sh frontend e ./deploy.sh all. O "all" NAO reinicia olt-service nem nfcom-service: reinicie manualmente quando tiverem sido alterados.
+- Nunca dar pm2 restart sem rebuildar.
+- Migrations em producao exigem autorizacao explicita e sempre comecam pelo schema bflink (homologacao). Nunca rodar migration em todos os provedores sem autorizacao.
+- O deploy valida API e banco por GET /api/health. Se o ./deploy.sh falhar, reporte antes de tentar qualquer alternativa.
+- NEXT_PUBLIC_API_URL: ver secao 18.
 
 ---
 
-## 7. REGRAS DE CODIGO
+## 6. CONEXAO SSH
 
-- Nunca usar emojis — icones vem exclusivamente da pasta /icones do projeto.
-- Nunca alterar modulos concluidos sem instrucao explicita dos arquitetos.
-- providerSlug sempre via @ProviderSlug() decorator do JWT — nunca via body ou query param.
-- Nunca usar SELECT * — sempre especificar os campos.
-- Nunca deixar console.log em codigo de producao.
-- Sempre usar try/catch em operacoes com Mikrotik, OLT e servicos externos.
-- Soft delete em todos os registros — nunca DELETE FROM em clientes, usuarios ou contratos.
+- O Cursor acessa o srv-dev por SSH remoto (perfil srv-dev). Se a conexao falhar, importe a chave SSH primeiro (ssh-copy-id) antes de tentar de novo.
+- O srv-dev acessa a producao (VPS-BANCO e VPS-APP) com a chave ja existente, SOMENTE para as tarefas que o prompt mandar.
+- O acesso ao k3s-dev usa a chave dedicada /root/.ssh/id_ed25519_k3sdev (alias k3s-dev). Nunca reutilizar a chave da producao para outros hosts.
+- Nunca criar acesso novo nem usar chaves encontradas em outros lugares sem instrucao explicita.
+
+---
+
+## 7. BANCO DE DADOS
+
+- NUNCA synchronize: true no TypeORM. Sempre false.
+- NUNCA DROP TABLE, DROP DATABASE ou DROP SCHEMA sem confirmacao explicita de Luiz ou Carlos.
+- Alteracoes de schema: exclusivamente por migrations versionadas em apps/backend/scripts/migrations/ (arquivos v0XX_descricao.js). Ja existem migrations ate v080. Novas migrations continuam a numeracao. Nunca alterar migrations existentes (v001 a v005 em particular).
+- Sempre ADD COLUMN IF NOT EXISTS e CREATE TABLE IF NOT EXISTS (migrations idempotentes).
+- Chaves primarias: INT UNSIGNED AUTO_INCREMENT. Nunca UUID.
+- Schema central: provix_core. Schema por provedor: provix_isp_{slug}. Tabelas do RADIUS: provix_radius, multi-tenant por provider_slug.
+- Queries SQL sempre com crases nas tabelas. Nunca SELECT *: campos explicitos.
+- As credenciais do banco ficam SOMENTE nos arquivos .env (permissao 600). Nunca em documentacao, prompts, relatorios ou git (ver secao 8).
+- O srv-dev usa um MariaDB LOCAL de desenvolvimento (DB_HOST=localhost). Nunca apontar o backend do srv-dev para o banco de producao.
+
+---
+
+## 8. SEGREDOS
+
+- Nenhuma senha, token, chave de API, chave privada ou certificado pode aparecer neste arquivo, no CONTEXTO.md, em prompts, em relatorios, em modulos/*.md ou no git.
+- Segredos vivem em .env e em arquivos protegidos (permissao 600, diretorios 700). Relatorios mostram apenas NOMES de variaveis, nunca valores.
+- Se encontrar um segredo em texto puro em qualquer documentacao, reporte o arquivo e a linha SEM copiar o valor.
+- Nunca copiar .env ou .env.local entre ambientes.
+- OLTs: as senhas em olts.password e olts.enable_password estao em texto puro no banco, aceito conscientemente por Luiz. Nao alterar sem instrucao explicita.
+
+---
+
+## 9. REGRAS DE CODIGO
+
+- Nunca usar emojis. Icones vem exclusivamente de lucide-react (nao existe pasta /icones).
+- providerSlug sempre via decorator @ProviderSlug() do JWT, nunca por body ou query.
+- Nunca console.log em codigo de producao.
+- Sempre try/catch em operacoes com Mikrotik, OLT e servicos externos.
+- Soft delete: nunca DELETE FROM em clientes, usuarios ou contratos.
 - Dependencias com conflito: usar --legacy-peer-deps.
-- Queries SQL sempre com backticks nas tabelas.
-- Antes de alterar qualquer arquivo existente, ler o arquivo completo primeiro.
-
----
-
-## 8. CORRECAO DE BUGS
-
-- Corrigir apenas o que foi apontado — nao alterar arquivos sem relacao com o problema.
+- Antes de alterar um arquivo existente, leia o arquivo completo.
 - Nunca reverter implementacoes anteriores que estejam funcionando.
-- Confirmar apos a correcao que o restante do sistema continua funcionando.
 
 ---
 
-## 9. EXCLUSAO DE TABELAS OU COLUNAS
+## 10. CORRECAO DE BUGS
 
-Se for necessario excluir tabela, coluna ou dado permanentemente:
-
-1. Informar qual tabela ou coluna precisa ser excluida
-2. Explicar o motivo
-3. Aguardar confirmacao explicita de Luiz
-4. Nunca executar DROP sem confirmacao
+- Corrija apenas o que foi apontado. Nao altere arquivos sem relacao com o problema.
+- Depois da correcao, confirme que o restante do sistema continua funcionando.
+- Se precisar excluir tabela, coluna ou dado permanentemente: informe o que e por que, e aguarde confirmacao explicita de Luiz ou Carlos. Nunca execute DROP sem ela.
 
 ---
 
-## 10. MIKROTIK
+## 11. MIKROTIK
 
-- Suspensao: alterar perfil PPPoE para "bloqueado" — NUNCA desabilitar o usuario.
-- Mikrotik offline nao bloqueia cadastro — salvar com mikrotik_sync = false.
-- Erros do Mikrotik nao devem travar o sistema — tratar com try/catch e logar.
-
----
-
-## 11. OLT HUAWEI
-
-OLT Huawei, via NestJS direto por SSH:
-
-- Comunicacao via SSH direto do NestJS usando a biblioteca ssh2, atraves do SshExecutorService.
-- Nao existe microservico Python separado para OLT, diferente do NFCom, que usa microservico na porta 5001.
-- Modulo em apps/backend/src/isp/olt/
-- Componentes: OltService, OnuService, SshExecutorService, OltTemplatesService, AuthorizedOnusService
-- Apache tem ProxyTimeout 300 configurado para operacoes longas de SSH/OLT.
+- Suspensao: alterar o perfil PPPoE para "bloqueado". NUNCA desabilitar o usuario.
+- Mikrotik offline nao bloqueia cadastro: salvar com mikrotik_sync = false.
+- Erros do Mikrotik nao podem travar o sistema: try/catch e log.
 
 ---
 
-## 12. IDENTIDADE VISUAL
+## 12. OLT E RADIUS
 
-- Cor primaria: #DC2626 (vermelho)
-- Sidebar: fundo preto (#0a0a0a claro / #111111 escuro), hover laranja #F97316
-- Modo padrao: escuro (dark mode)
-
----
-
-## 13. DOCUMENTACAO OBRIGATORIA
-
-Toda atualizacao ou alteracao deve gerar um arquivo .md em modulos/:
-
-- Novo modulo: modulo-10.md
-- Atualizacao: modulo-10-atualizacao.md
-- Correcao: correcao-badge-suspenso.md
-
-O arquivo deve conter:
-- Nome e descricao do modulo/atualizacao
-- O que foi implementado ou alterado
-- Arquivos criados e arquivos modificados
-- Endpoints criados (se houver)
-- Observacoes importantes
-
-Os arquivos .md nao precisam ser enviados ao servidor — ficam apenas no repositorio.
+- OLT Huawei: NestJS por SSH direto (biblioteca ssh2, SshExecutorService) em apps/backend/src/isp/olt/.
+- OLTs Parks, ZTE e 2Flex: pelo microservico Python olt-service, porta 5000 (telnet).
+- Nao criar novas conexoes diretas do Node para OLTs que ja tem driver no olt-service, e vice-versa. Qualquer mudanca nessa divisao e decisao dos arquitetos.
+- Apache tem ProxyTimeout 300 para operacoes longas de OLT.
+- RADIUS: FreeRADIUS em containers Docker na VM 170.233.123.29. As regras DOCKER-USER do firewall devem filtrar pelo IP interno do container, nunca pela porta do host, senao o isolamento entre provedores quebra.
 
 ---
 
-## 14. MODULOS CONCLUIDOS — NAO ALTERAR SEM INSTRUCAO
+## 13. BACKUP DO BANCO
 
-| Modulo | Descricao |
-|--------|-----------|
-| 01 | Base NestJS + Next.js + JWT + autenticacao |
-| 02 | Gestao de provedores e planos SaaS |
-| 03 | Clientes e contratos |
-| 04 | Financeiro — faturas |
-| 05 | Rede — POP, NAS, Mikrotik RouterOS |
-| 06 | Formulario unificado cliente + contrato + OS |
-| 07 | OLT Huawei GPON via NestJS SSH (SshExecutorService) |
-| 08 | Planos de servico com promocao |
-| 09.1 | Integracao Gerencianet Efi — PIX + Boleto + Webhook |
-| 10 | Gestao de usuarios e permissoes |
-| Corr. | Suspensao PPPoE + perfil suspenso no Mikrotik |
-| Corr. | Badge SUSPENSO + logs de conexao |
-| Corr. | Ocorrencias + Ordem de Servico + impressao OS |
-| Corr. | Deploy script + anti-cache + NEXT_PUBLIC_API_URL |
+- O backup automatico roda no srv-dev: timer do systemd provix-backup.timer, a cada 6 horas (00h, 06h, 12h e 18h), dump de cada schema por SSH a partir da VPS-BANCO, compressao zstd e criptografia GPG SOMENTE com a chave publica.
+- Arquivos em /root/backup-provix/: bin/ (scripts), dumps/ (backups criptografados, retencao de 28 execucoes), recuperacao/ (chave privada, senha e kit de recuperacao), keys/ e gnupg-publico/ (chave publica).
+- NAO alterar scripts, timer, service, dumps nem chaves sem instrucao explicita. NUNCA imprimir, copiar para outro lugar, versionar ou enviar ao armazenamento externo o conteudo de recuperacao/. Um envio externo futuro copia SOMENTE dumps/.
+- Nenhum dado do banco em texto puro em disco durante backup ou teste de restauracao. Testes de restauracao rodam numa instancia descartavel em memoria (/dev/shm), nunca na instancia de desenvolvimento.
+- A verificacao periodica usa o prompt de verificacao do backup.
 
 ---
 
-## 15. PROXIMOS MODULOS
+## 14. INFRAESTRUTURA NOVA (DECISOES REGISTRADAS)
 
-| Modulo | Descricao | Status |
-|--------|-----------|--------|
-| 09.2 | Integracao Asaas | Prompt pronto |
-| 09.3 | Scheduler de cobrancas automaticas | Pendente |
-| 11 | API Publica | Pendente |
+Estas decisoes orientam o planejamento, mas NADA delas e implementado sem prompt especifico.
+
+- Orquestracao: K3s (Kubernetes leve), com etcd embutido para crescer a 3 nos sem reinstalar. O k3s-dev (170.233.123.28) e o cluster de desenvolvimento de 1 no.
+- Banco isolado em servidores proprios (MariaDB primario e replica, com arbitro para failover), nunca no mesmo servidor da aplicacao.
+- Aplicacao em containers, um container atendendo um grupo de ate 10 provedores.
+- A producao atual permanece intocada ate a troca planejada (cutover). Ambientes novos nascem em maquinas novas, a partir do main.
+- Antes de rodar mais de uma instancia da aplicacao, os 7 crons do backend precisam de um papel de scheduler (senao duplicam cobranca, multa e suspensao). O PIX do Lytex usa o binario pdftoppm (poppler-utils), que a imagem precisa incluir.
 
 ---
 
-## 16. PROVEDORES ATIVOS
+## 15. IDENTIDADE VISUAL
+
+- Cor primaria: #DC2626 (vermelho).
+- Sidebar: fundo preto (#0a0a0a claro, #111111 escuro), hover laranja #F97316.
+- Modo padrao: escuro.
+
+---
+
+## 16. DOCUMENTACAO OBRIGATORIA
+
+Toda alteracao gera um arquivo .md em modulos/ no srv-dev, no formato modulo-XX-descricao.md (a numeracao continua; o ultimo numero conhecido no momento desta versao e 131).
+- Os arquivos .md de modulos/ NAO vao ao git nem ao servidor de producao: ficam so no srv-dev.
+- O arquivo contem: nome e descricao, o que foi implementado ou alterado, arquivos criados e modificados, endpoints criados e observacoes importantes.
+- Documentacao tecnica de referencia (colecoes Postman, manuais de hardware) fica em docs/ e essa SIM e versionada.
+- Nunca colocar segredos na documentacao.
+
+---
+
+## 17. PROVEDORES ATIVOS
 
 | Provedor | Slug | Observacao |
 |----------|------|------------|
-| bflink | bflink | Provedor de teste — admin: Ramon@bflink.com.br |
-| SuperGet | superget | Primeiro provedor real |
+| bflink | bflink | Homologacao e teste. Sempre o primeiro em migrations e deploys de teste. |
+| SuperGet | superget | Producao real, cobranca real, gateway Sicoob. |
+| Hi Digital | hi-digital | Cliente real. |
+| LV Telecom | lv-telecom | Ativo. |
+| Carlos Net | carlos-net | Usa FreeRADIUS e Lytex como gateway ativo. |
+| MK-Auth import | mkauth-import-test | Teste de importacao. |
+
+Gateways em uso: Sicoob, Efi, Asaas, Lytex e Interno. Integracao com WhatsApp: n8n e a camada de integracao com a Evolution API (decisao consciente, nao e gambiarra).
 
 ---
 
-*Provix — REGRAS.md — atualizado em 11/06/2026*
+## 18. REGRA CRITICA - NEXT_PUBLIC_API_URL
 
----
+NUNCA usar IP direto ou HTTP no NEXT_PUBLIC_API_URL. O valor correto e SEMPRE:
 
-## 17. REGRA CRITICA — NEXT_PUBLIC_API_URL
-
-NUNCA usar IP direto ou HTTP no NEXT_PUBLIC_API_URL.
-
-O valor correto e SEMPRE:
 ```
 NEXT_PUBLIC_API_URL=https://app.provixisp.com.br/api
 ```
 
-NUNCA usar:
-- http://170.233.123.26/api
-- http://187.77.237.188/api
-- http://localhost:3001/api
-- Qualquer URL com HTTP (sem S)
-- Qualquer URL com IP diretamente
+Nunca usar http://170.233.123.26/api, http://187.77.237.188/api, http://localhost:3001/api ou qualquer URL com HTTP ou com IP.
+Antes de qualquer deploy do frontend, verifique .env.local e .env.production. Se o valor nao for exatamente o acima, corrija ANTES de buildar. Mixed Content (HTTP em pagina HTTPS) bloqueia todas as requisicoes do sistema.
 
-Antes de qualquer deploy do frontend, verificar o arquivo .env.local ou .env.production:
-```bash
-cat /var/www/provix/apps/frontend/.env.local
-cat /var/www/provix/apps/frontend/.env.production
-```
+---
 
-Se o valor nao for exatamente https://app.provixisp.com.br/api, CORRIGIR ANTES de buildar.
+## 19. LICOES REGISTRADAS
 
-Mixed Content (HTTP em pagina HTTPS) bloqueia todas as requisicoes do sistema.
-Esta regra nao pode ser ignorada sob nenhuma circunstancia.
+- Codigo rodando em producao fora do git ja causou perda de rastreabilidade (cerca de 75 arquivos). Regra: tudo passa por commit e pelo main.
+- O Cursor ja implementou funcionalidades fora do escopo do prompt, causando regressao. Regra: pare e reporte qualquer coisa fora do escopo.
+- Lytex nao documenta assinatura de webhook: sempre confirmar pagamento por consulta autenticada (consultarFatura) antes de baixar.
+- Bug do boleto Sicoob (404 intermitente do gateway) esta encerrado: nao reabrir sem novo sintoma.
+- O TypeORM nao usa pool por schema: as consultas trocam de schema na mesma conexao.
+
+---
+
+*Provix - REGRAS.md v2 - atualizado em 2026-09-20*
