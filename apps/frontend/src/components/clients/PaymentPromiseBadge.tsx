@@ -1,12 +1,14 @@
 'use client';
 
+import { formatDateBr } from '@/lib/format-date';
+
 type Props = {
   promisedDate: string;
   onCancel?: () => void;
   cancelDisabled?: boolean;
 };
 
-const fmtDate = (d: string) => new Date(d).toLocaleDateString('pt-BR');
+const fmtDate = (d: string) => formatDateBr(d);
 
 export default function PaymentPromiseBadge({ promisedDate, onCancel, cancelDisabled }: Props) {
   return (

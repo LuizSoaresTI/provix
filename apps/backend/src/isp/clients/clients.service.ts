@@ -203,8 +203,12 @@ export class ClientsService {
 
   async create(providerSlug: string, dto: CreateClientDto, createdBy: string) {
     const schema = `provix_isp_${providerSlug}`;
+    // QueryRunner: INSERT + SELECT na mesma conexao MaxScale (evita "Cliente nao encontrado"
+    // quando o pool pega outra conexao e o readwritesplit le a replica antes do lag=0).
+    const qr = this.dataSource.createQueryRunner();
+    await qr.connect();
     try {
-      const result = await this.dataSource.query(
+      const result = await qr.query(
         `INSERT INTO \`${schema}\`.\`clients\` (name, cpf_cnpj, person_type, email, phone, whatsapp, birth_date, status, address_street, address_number, address_complement, address_neighborhood, address_city, address_state, address_ibge_code, address_zone, address_zip, address_lat, address_lng, notes, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           dto.name,
@@ -230,10 +234,24 @@ export class ClientsService {
           createdBy,
         ],
       );
-      return this.findOne(providerSlug, result.insertId);
+      const insertId = result.insertId;
+      let client: any;
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const rows = await qr.query(
+          `SELECT * FROM \`${schema}\`.\`clients\` WHERE id = ? LIMIT 1`,
+          [insertId],
+        );
+        client = rows[0];
+        if (client) break;
+        await new Promise((r) => setTimeout(r, 50 * (attempt + 1)));
+      }
+      if (!client) throw new NotFoundException('Cliente não encontrado');
+      return client;
     } catch (error: any) {
       if (error.errno === 1062) throw new ConflictException('Já existe um cliente com esses dados.');
       throw error;
+    } finally {
+      await qr.release();
     }
   }
 

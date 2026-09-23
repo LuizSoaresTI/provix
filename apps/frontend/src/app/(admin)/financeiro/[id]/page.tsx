@@ -12,6 +12,7 @@ import {
   isExternalBoletoPage,
   usePdfDisplayUrl,
 } from '@/lib/pdf-blob';
+import { formatDateBr } from '@/lib/format-date';
 
 const fmt = (v: number) => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(v);
 
@@ -144,8 +145,8 @@ export default function InvoiceDetailPage() {
           <div className="flex justify-between"><span className="text-gray-500">Cliente</span><span>{inv.client_name}</span></div>
           <div className="flex justify-between"><span className="text-gray-500">Plano</span><span>{inv.service_plan_name}</span></div>
           <div className="flex justify-between"><span className="text-gray-500">Mês referência</span><span>{inv.reference_month}</span></div>
-          <div className="flex justify-between"><span className="text-gray-500">Vencimento</span><span>{new Date(inv.due_date).toLocaleDateString('pt-BR')}</span></div>
-          {inv.paid_at && <div className="flex justify-between"><span className="text-gray-500">Pago em</span><span>{new Date(inv.paid_at).toLocaleDateString('pt-BR')}</span></div>}
+          <div className="flex justify-between"><span className="text-gray-500">Vencimento</span><span>{formatDateBr(inv.due_date)}</span></div>
+          {inv.paid_at && <div className="flex justify-between"><span className="text-gray-500">Pago em</span><span>{formatDateBr(inv.paid_at)}</span></div>}
           {inv.payment_method && <div className="flex justify-between"><span className="text-gray-500">Forma</span><span className="capitalize">{inv.payment_method}</span></div>}
         </div>
         <div className="provix-card space-y-3 text-sm">

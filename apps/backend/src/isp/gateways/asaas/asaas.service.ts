@@ -7,6 +7,7 @@ import {
   buildAccountWebhookUrls,
 } from '../gateway-webhook.util';
 import { applyUnifiedPlanName } from '../../contracts/unified-billing.util';
+import { toDateOnlyString } from '../../invoices/invoice-late-charges.util';
 
 @Injectable()
 export class AsaasService {
@@ -167,7 +168,7 @@ export class AsaasService {
     const headers = this.getHeaders(config.client_secret);
 
     const dueDate = invoice.due_date
-      ? new Date(invoice.due_date).toISOString().split('T')[0]
+      ? toDateOnlyString(invoice.due_date)
       : new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
 
     const payRes = await fetch(`${baseUrl}/payments`, {
@@ -234,7 +235,7 @@ export class AsaasService {
     const headers = this.getHeaders(config.client_secret);
 
     const dueDate = invoice.due_date
-      ? new Date(invoice.due_date).toISOString().split('T')[0]
+      ? toDateOnlyString(invoice.due_date)
       : new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
 
     const finePercent = Number(config.fine_percent ?? 2);

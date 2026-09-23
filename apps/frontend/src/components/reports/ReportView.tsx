@@ -12,6 +12,7 @@ import { getOlts } from '@/lib/olt-api';
 import { fetchReport } from '@/lib/reports-api';
 import { exportToExcel } from '@/lib/report-export';
 import type { ReportDef } from '@/lib/report-config';
+import { formatDateBr } from '@/lib/format-date';
 
 type Props = {
   def: ReportDef;
@@ -536,8 +537,8 @@ export default function ReportView({ def }: Props) {
                   </div>
                   {def.dateRange && (
                     <div className="text-sm">
-                      Periodo: {new Date(startDate).toLocaleDateString('pt-BR')} a{' '}
-                      {new Date(endDate).toLocaleDateString('pt-BR')}
+                      Periodo: {formatDateBr(startDate)} a{' '}
+                      {formatDateBr(endDate)}
                     </div>
                   )}
                   <div className="text-sm">

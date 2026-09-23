@@ -148,7 +148,7 @@ export class InvoicesService {
     if (filters?.referenceMonth) { where += ' AND i.reference_month = ?'; params.push(filters.referenceMonth); }
     const [cnt] = await this.dataSource.query(`SELECT COUNT(*) as total FROM \`${schema}\`.\`invoices\` i ${where}`, params);
     const data = await this.dataSource.query(
-      `SELECT i.*, c.name as client_name, c.cpf_cnpj as client_cpf_cnpj, ct.pppoe_username, sp.name as service_plan_name FROM \`${schema}\`.\`invoices\` i JOIN \`${schema}\`.\`clients\` c ON c.id = i.client_id JOIN \`${schema}\`.\`contracts\` ct ON ct.id = i.contract_id JOIN \`${schema}\`.\`service_plans\` sp ON sp.id = ct.service_plan_id ${where} ORDER BY i.due_date DESC LIMIT ? OFFSET ?`,
+      `SELECT i.*, c.name as client_name, c.cpf_cnpj as client_cpf_cnpj, ct.pppoe_username, sp.name as service_plan_name FROM \`${schema}\`.\`invoices\` i JOIN \`${schema}\`.\`clients\` c ON c.id = i.client_id JOIN \`${schema}\`.\`contracts\` ct ON ct.id = i.contract_id JOIN \`${schema}\`.\`service_plans\` sp ON sp.id = ct.service_plan_id ${where} ORDER BY i.due_date ASC, i.id ASC LIMIT ? OFFSET ?`,
       [...params, limit, offset]
     );
     return { data, total: +cnt.total, page, limit, totalPages: Math.ceil(+cnt.total / limit) };
@@ -390,7 +390,7 @@ export class InvoicesService {
   private invoicePublicSelect() {
     return `
       i.id, i.contract_id, i.client_id, i.reference_month, i.amount, i.discount,
-      i.fine, i.interest, i.total, i.status, i.due_date, i.paid_at,
+      i.fine, i.interest, i.total, i.status, DATE_FORMAT(i.due_date, '%Y-%m-%d') AS due_date, i.paid_at,
       i.payment_method, i.gateway, i.created_at, i.pix_qrcode
     `;
   }
@@ -418,7 +418,7 @@ export class InvoicesService {
       SELECT ${this.invoicePublicSelect()}
       FROM \`${schema}\`.\`invoices\` i
       ${where}
-      ORDER BY i.due_date DESC
+      ORDER BY i.due_date ASC, i.id ASC
       LIMIT ? OFFSET ?
     `,
       [...params, limit, offset],

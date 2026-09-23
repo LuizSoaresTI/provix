@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { Copy, Download, X } from 'lucide-react';
 import { getClientBillingInvoice } from '@/lib/api';
 import { boletoPdfSourceFromInvoice, downloadPdfFromSource, isExternalBoletoPage, usePdfDisplayUrl } from '@/lib/pdf-blob';
+import { formatDateBr } from '@/lib/format-date';
 
 type Invoice = {
   id: number | string;
@@ -28,7 +29,7 @@ type Props = {
 const fmtMoney = (v: number | string | undefined) =>
   new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(Number(v || 0));
 
-const fmtDate = (d: string) => (d ? new Date(d).toLocaleDateString('pt-BR') : '—');
+const fmtDate = (d: string) => formatDateBr(d);
 
 export function BoletoPdfModal({ clientId, invoice, onClose }: Props) {
   const [detail, setDetail] = useState<Invoice>(invoice);

@@ -7,6 +7,7 @@ import { getInvoiceStats, updateOverdue } from '@/lib/invoices-api';
 import { searchFinancialInvoices, cancelTitulo } from '@/lib/api';
 import InvoiceStatusBadge from '@/components/invoices/InvoiceStatusBadge';
 import { useAuth } from '@/hooks/useAuth';
+import { formatDateBr } from '@/lib/format-date';
 
 type InvoiceRow = {
   id: number | string;
@@ -228,7 +229,7 @@ export default function FinanceiroPage() {
                     <td className="font-medium">{inv.client_name}</td>
                     <td className="text-gray-500">{inv.service_plan_name}</td>
                     <td>{inv.reference_month}</td>
-                    <td>{new Date(inv.due_date).toLocaleDateString('pt-BR')}</td>
+                    <td>{formatDateBr(inv.due_date)}</td>
                     <td className="text-right">{fmt(inv.amount)}</td>
                     <td className="text-right font-medium">{fmt(inv.total)}</td>
                     <td>

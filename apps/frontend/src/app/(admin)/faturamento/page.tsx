@@ -4,6 +4,7 @@ import { useRouter } from 'next/navigation';
 import { Plus, Receipt, Settings } from 'lucide-react';
 import { getSaasInvoices, getSaasStats, paySaasInvoice, cancelSaasInvoice } from '@/lib/saas-invoices-api';
 import InvoiceStatusBadge from '@/components/invoices/InvoiceStatusBadge';
+import { formatDateBr } from '@/lib/format-date';
 
 const fmt = (v: number) => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(v);
 
@@ -71,7 +72,7 @@ export default function FaturamentoSaasPage() {
                 <td className="p-3 font-medium">{inv.provider?.company_name || '-'}</td>
                 <td className="p-3">{inv.reference_month}</td>
                 <td className="p-3 text-right">{fmt(+inv.amount)}</td>
-                <td className="p-3">{new Date(inv.due_date).toLocaleDateString('pt-BR')}</td>
+                <td className="p-3">{formatDateBr(inv.due_date)}</td>
                 <td className="p-3"><InvoiceStatusBadge status={inv.status} /></td>
                 <td className="p-3"><button onClick={() => router.push(`/faturamento/${inv.id}`)} className="text-primary text-xs hover:underline">Detalhes</button></td>
               </tr>

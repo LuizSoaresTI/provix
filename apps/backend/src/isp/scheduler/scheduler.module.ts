@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { BillingSchedulerService } from './billing-scheduler.service';
 import { PppoeSessionsSchedulerService } from './pppoe-sessions-scheduler.service';
 import { LytexReconciliationService } from './lytex-reconciliation.service';
+import { EfiReconciliationService } from './efi-reconciliation.service';
 import { ContractsModule } from '../contracts/contracts.module';
 import { ClientsModule } from '../clients/clients.module';
 import { PaymentPromisesModule } from '../payment-promises/payment-promises.module';
@@ -20,7 +21,17 @@ import { GatewaysModule } from '../gateways/gateways.module';
     InvoiceChargesModule,
     GatewaysModule,
   ],
-  providers: [BillingSchedulerService, PppoeSessionsSchedulerService, LytexReconciliationService],
-  exports: [BillingSchedulerService, PppoeSessionsSchedulerService, LytexReconciliationService],
+  providers: [
+    BillingSchedulerService,
+    PppoeSessionsSchedulerService,
+    LytexReconciliationService,
+    EfiReconciliationService,
+  ],
+  exports: [
+    BillingSchedulerService,
+    PppoeSessionsSchedulerService,
+    LytexReconciliationService,
+    EfiReconciliationService,
+  ],
 })
 export class SchedulerModule {}

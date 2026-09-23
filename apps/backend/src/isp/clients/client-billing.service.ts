@@ -70,7 +70,7 @@ export class ClientBillingService {
         i.fine,
         i.interest,
         i.total,
-        i.due_date,
+        DATE_FORMAT(i.due_date, '%Y-%m-%d') AS due_date,
         i.status,
         i.paid_at,
         i.paid_by,
@@ -94,7 +94,7 @@ export class ClientBillingService {
       JOIN \`provix_isp_${slug}\`.contracts ct ON ct.id = i.contract_id
       JOIN \`provix_isp_${slug}\`.service_plans sp ON sp.id = ct.service_plan_id
       WHERE ct.client_id = ? ${whereContract}
-      ORDER BY i.due_date DESC
+      ORDER BY i.due_date ASC, i.id ASC
     `,
       params,
     );
@@ -112,7 +112,7 @@ export class ClientBillingService {
         i.fine,
         i.interest,
         i.total,
-        i.due_date,
+        DATE_FORMAT(i.due_date, '%Y-%m-%d') AS due_date,
         i.status,
         i.gateway,
         i.payment_method,
@@ -422,7 +422,7 @@ export class ClientBillingService {
       SELECT
         i.id              AS invoice_id,
         i.total           AS amount,
-        i.due_date,
+        DATE_FORMAT(i.due_date, '%Y-%m-%d') AS due_date,
         i.paid_at,
         i.status,
         i.payment_method,

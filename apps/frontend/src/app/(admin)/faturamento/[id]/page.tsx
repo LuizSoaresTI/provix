@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { Copy } from 'lucide-react';
 import { getSaasInvoice, paySaasInvoice, cancelSaasInvoice, getSaasInvoicePix, downloadSaasInvoicePdf } from '@/lib/saas-invoices-api';
 import InvoiceStatusBadge from '@/components/invoices/InvoiceStatusBadge';
+import { formatDateBr } from '@/lib/format-date';
 
 const fmt = (v: number) => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(v);
 
@@ -115,8 +116,8 @@ export default function SaasInvoiceDetailPage() {
         <div className="flex justify-between"><span className="text-muted-foreground">Provedor</span><span>{inv.provider?.company_name}</span></div>
         <div className="flex justify-between"><span className="text-muted-foreground">Mes referencia</span><span>{inv.reference_month}</span></div>
         <div className="flex justify-between"><span className="text-muted-foreground">Valor</span><span className="font-bold">{fmt(+inv.amount)}</span></div>
-        <div className="flex justify-between"><span className="text-muted-foreground">Vencimento</span><span>{new Date(inv.due_date).toLocaleDateString('pt-BR')}</span></div>
-        {inv.paid_at && <div className="flex justify-between"><span className="text-muted-foreground">Pago em</span><span>{new Date(inv.paid_at).toLocaleDateString('pt-BR')}</span></div>}
+        <div className="flex justify-between"><span className="text-muted-foreground">Vencimento</span><span>{formatDateBr(inv.due_date)}</span></div>
+        {inv.paid_at && <div className="flex justify-between"><span className="text-muted-foreground">Pago em</span><span>{formatDateBr(inv.paid_at)}</span></div>}
         {inv.payment_method && <div className="flex justify-between"><span className="text-muted-foreground">Forma</span><span>{inv.payment_method}</span></div>}
         {inv.notes && <div className="flex justify-between"><span className="text-muted-foreground">Obs</span><span>{inv.notes}</span></div>}
       </div>

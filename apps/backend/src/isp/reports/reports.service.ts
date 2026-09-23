@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { contractNasNameExpr } from '../common/contract-nas-name.sql';
@@ -6,7 +6,14 @@ import { nasLinkedToPopExpr } from '../nas/nas-pop.util';
 
 @Injectable()
 export class ReportsService {
+  private readonly logger = new Logger(ReportsService.name);
+
   constructor(@InjectDataSource() private dataSource: DataSource) {}
+
+  /** Evita ERROR 1267 quando uma tabela veio com collation do MariaDB 11.8. */
+  private usernameEq(left: string, right: string): string {
+    return `${left} COLLATE utf8mb4_unicode_ci = ${right} COLLATE utf8mb4_unicode_ci`;
+  }
 
   private schema(slug: string) {
     return `provix_isp_${slug}`;
@@ -410,14 +417,15 @@ export class ReportsService {
 
   private parseIpList(raw?: string): string[] {
     if (!raw?.trim()) return [];
-    return [
-      ...new Set(
-        raw
-          .split(/[\s,;]+/)
-          .map((v) => v.trim())
-          .filter(Boolean),
-      ),
-    ];
+    const values = new Set<string>();
+    for (const part of raw.split(/[\s,;]+/)) {
+      const value = part.trim();
+      if (!value) continue;
+      values.add(value);
+      const ipv4 = value.match(/^(\d{1,3}(?:\.\d{1,3}){3})(?::\d+)?$/);
+      if (ipv4) values.add(ipv4[1]);
+    }
+    return [...values];
   }
 
   private toSqlDateTime(value: string, endOfDay = false): string {
@@ -551,7 +559,7 @@ export class ReportsService {
           n.name AS nas_name,
           pa.authdate AS event_at
         FROM \`${radius}\`.\`radpostauth\` pa
-        LEFT JOIN \`${s}\`.\`contracts\` ct ON ct.pppoe_username = pa.username
+        LEFT JOIN \`${s}\`.\`contracts\` ct ON ${this.usernameEq('ct.pppoe_username', 'pa.username')}
         LEFT JOIN \`${s}\`.\`clients\` cl ON cl.id = ct.client_id
         LEFT JOIN \`${s}\`.\`nas\` n ON n.id = ct.nas_id
         WHERE ${postWhere.join(' AND ')}
@@ -612,7 +620,7 @@ export class ReportsService {
           COALESCE(n.name, ra.nasipaddress) AS nas_name,
           ra.acctstoptime AS event_at
         FROM \`${radius}\`.\`radacct\` ra
-        LEFT JOIN \`${s}\`.\`contracts\` ct ON ct.pppoe_username = ra.username
+        LEFT JOIN \`${s}\`.\`contracts\` ct ON ${this.usernameEq('ct.pppoe_username', 'ra.username')}
         LEFT JOIN \`${s}\`.\`clients\` cl ON cl.id = ct.client_id
         LEFT JOIN \`${s}\`.\`nas\` n ON n.id = ct.nas_id
         WHERE ${acctWhere.join(' AND ')}
@@ -693,8 +701,9 @@ export class ReportsService {
         authWhere.push(`pal.event_type = 'login'`);
       }
 
-      rows = await this.dataSource.query(
-        `
+      try {
+        rows = await this.dataSource.query(
+          `
         SELECT
           pal.id,
           pal.username,
@@ -712,16 +721,19 @@ export class ReportsService {
           pal.nas_name,
           pal.event_at
         FROM \`${s}\`.pppoe_auth_logs pal
-        LEFT JOIN \`${s}\`.contracts ct ON ct.pppoe_username = pal.username
+        LEFT JOIN \`${s}\`.contracts ct ON ${this.usernameEq('ct.pppoe_username', 'pal.username')}
         LEFT JOIN \`${s}\`.clients cl ON cl.id = ct.client_id
         WHERE ${authWhere.join(' AND ')}
         ORDER BY pal.event_at DESC
         LIMIT 2000
       `,
-        authParams,
-      );
-
-      source = 'pppoe_auth_logs';
+          authParams,
+        );
+        source = 'pppoe_auth_logs';
+      } catch (err: any) {
+        this.logger.error(`logsAutenticacao pppoe_auth_logs slug=${slug}: ${err?.message}`);
+        rows = [];
+      }
 
       if (rows.length === 0) {
         const sessionWhere: string[] = [
@@ -763,7 +775,7 @@ export class ReportsService {
             ps.ip_address,
             ps.ipv6_prefix,
             ps.ipv6_pd,
-            ps.interface AS caller_id,
+            ps.\`interface\` AS caller_id,
             NULL AS failure_reason,
             ps.duration_seconds,
             ps.bytes_in,
@@ -785,17 +797,22 @@ export class ReportsService {
     }
 
     if (sources.includeRadius) {
-      const radiusRows = await this.queryRadiusAuthLogs(slug, {
-        startDate,
-        endDate,
-        ips,
-        ipv6Pd,
-        ipv6Prefix,
-        username,
-        onlineOnly: !!filters.onlineOnly,
-        radiusNasId: sources.radiusNasId,
-        radiusNasHosts: sources.radiusNasHosts,
-      });
+      let radiusRows: any[] = [];
+      try {
+        radiusRows = await this.queryRadiusAuthLogs(slug, {
+          startDate,
+          endDate,
+          ips,
+          ipv6Pd,
+          ipv6Prefix,
+          username,
+          onlineOnly: !!filters.onlineOnly,
+          radiusNasId: sources.radiusNasId,
+          radiusNasHosts: sources.radiusNasHosts,
+        });
+      } catch (err: any) {
+        this.logger.error(`logsAutenticacao radius slug=${slug}: ${err?.message}`);
+      }
       if (!sources.includeMikrotik) {
         rows = radiusRows;
         source = 'radius';

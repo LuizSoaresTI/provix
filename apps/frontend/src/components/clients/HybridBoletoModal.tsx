@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Copy } from 'lucide-react';
 import { getHybridBoletoPdf } from '@/lib/api';
+import { formatDateBr } from '@/lib/format-date';
 
 export type HybridBoletoData = {
   invoice_id: string;
@@ -116,8 +117,7 @@ export function HybridBoletoModal({ data, clientId, onClose }: Props) {
     anchor.remove();
   };
 
-  const formatDate = (d: string) =>
-    d ? new Date(d).toLocaleDateString('pt-BR') : '—';
+  const formatDate = (d: string) => formatDateBr(d);
 
   const formatMoney = (v: number) =>
     `R$ ${parseFloat(String(v)).toFixed(2).replace('.', ',')}`;

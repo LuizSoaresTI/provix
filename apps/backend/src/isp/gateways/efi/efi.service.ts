@@ -925,6 +925,50 @@ export class EfiService {
     return buildAccountWebhookUrls('efi', slug, accountId);
   }
 
+  async logRawWebhook(
+    slug: string,
+    payload: unknown,
+    headers: Record<string, unknown>,
+    accountId?: number | null,
+  ): Promise<number | null> {
+    try {
+      await assertValidProviderSlug(this.dataSource, slug);
+      const rawPayload = JSON.stringify(payload ?? null);
+      const rawHeaders = JSON.stringify(headers ?? null);
+      const result = await this.dataSource.query(
+        `
+        INSERT INTO \`provix_isp_${slug}\`.gateway_webhook_logs
+          (gateway, account_id, raw_payload, headers, processed)
+        VALUES ('efi', ?, ?, ?, 0)
+      `,
+        [accountId ?? null, rawPayload, rawHeaders],
+      );
+      return (result?.insertId as number) || null;
+    } catch (err: any) {
+      this.logger.warn(
+        `Efi webhook log falhou slug=${slug}: ${err?.message || err}`,
+      );
+      return null;
+    }
+  }
+
+  async markWebhookProcessed(slug: string, logId: number): Promise<void> {
+    try {
+      await this.dataSource.query(
+        `
+        UPDATE \`provix_isp_${slug}\`.gateway_webhook_logs
+        SET processed = 1
+        WHERE id = ? AND gateway = 'efi'
+      `,
+        [logId],
+      );
+    } catch (err: any) {
+      this.logger.warn(
+        `Efi webhook mark processed falhou slug=${slug} id=${logId}: ${err?.message || err}`,
+      );
+    }
+  }
+
   async processChargeNotification(slug: string, token: string, accountId?: number): Promise<void> {
     await assertValidProviderSlug(this.dataSource, slug);
     if (accountId != null) {

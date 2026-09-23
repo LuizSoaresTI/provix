@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { getCashflow } from '@/lib/api';
-import { currentMonth, fmtBRL, previousMonth } from '@/lib/company-finance-utils';
+import { currentMonth, fmtBRL, fmtDate, previousMonth } from '@/lib/company-finance-utils';
 import { StatCard } from '@/components/company-finance/CompanyFinanceUi';
 import { OpenInvoicesByNasWidget } from '@/components/company-finance/OpenInvoicesByNasWidget';
 
@@ -135,7 +135,7 @@ export default function EmpresaDashboardPage() {
           <OpenInvoicesByNasWidget />
 
           <p className="mt-4 text-xs text-gray-500">
-            Periodo: {new Date(data.period.from).toLocaleDateString('pt-BR')} a {new Date(data.period.to).toLocaleDateString('pt-BR')}
+            Periodo: {fmtDate(data.period.from)} a {fmtDate(data.period.to)}
           </p>
         </>
       ) : (

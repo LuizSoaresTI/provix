@@ -7,6 +7,7 @@ import { ActivityLogsService } from '../../clients/activity-logs/activity-logs.s
 import { applyUnifiedPlanName } from '../../contracts/unified-billing.util';
 import { assertValidProviderSlug } from '../gateway-webhook.util';
 import { extractPixEmvFromPdf } from './lytex-pix-from-pdf.util';
+import { toDateOnlyString } from '../../invoices/invoice-late-charges.util';
 
 export interface LytexConfig {
   id: number;
@@ -695,7 +696,7 @@ export class LytexService {
         pix_qrcode: pix.pix_qrcode,
         pix_qrcode_image: pix.pix_qrcode_image,
         expire_at: invoice.due_date
-          ? new Date(invoice.due_date).toISOString().split('T')[0]
+          ? toDateOnlyString(invoice.due_date)
           : null,
       };
     }
@@ -703,7 +704,7 @@ export class LytexService {
     const docClean = String(invoice.client_document || '').replace(/\D/g, '');
     const isPj = docClean.length === 14 || invoice.client_person_type === 'pj';
     const dueDate = invoice.due_date
-      ? new Date(invoice.due_date).toISOString().split('T')[0]
+      ? toDateOnlyString(invoice.due_date)
       : new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
     const amount = parseFloat(invoice.total || invoice.amount);
 

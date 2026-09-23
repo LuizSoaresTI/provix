@@ -14,6 +14,7 @@ import {
   ResolvedPaymentAccount,
 } from '../gateways/gateway-billing.util';
 import { getUnifiedBillingGroup, resolveUnifiedPlanLabel } from '../contracts/unified-billing.util';
+import { toDateOnlyString } from '../invoices/invoice-late-charges.util';
 
 export type CarneParcela = {
   numero: number;
@@ -822,6 +823,8 @@ export class CarneService {
   }
 
   private formatDueDate(value: string | Date): string {
+    const iso = toDateOnlyString(value);
+    if (iso) return iso;
     if (value instanceof Date) return this.formatDateISO(value);
     const raw = String(value).trim();
     if (/^\d{4}-\d{2}-\d{2}/.test(raw)) return raw.slice(0, 10);

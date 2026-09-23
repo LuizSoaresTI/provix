@@ -20,7 +20,7 @@ export class FinancialService {
         i.reference_month,
         i.amount,
         i.total,
-        i.due_date,
+        DATE_FORMAT(i.due_date, '%Y-%m-%d') AS due_date,
         i.status,
         i.payment_method,
         i.gateway,
@@ -38,7 +38,7 @@ export class FinancialService {
           cl.name LIKE ?
           ${isNumeric ? 'OR cl.id = ? OR i.id = ?' : ''}
         )
-      ORDER BY i.due_date DESC
+      ORDER BY i.due_date ASC, i.id ASC
       LIMIT 50
     `,
       isNumeric ? [`%${q}%`, parseInt(q, 10), parseInt(q, 10)] : [`%${q}%`],

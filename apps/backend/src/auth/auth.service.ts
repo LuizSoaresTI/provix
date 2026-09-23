@@ -1,4 +1,9 @@
-import { Injectable, UnauthorizedException, ForbiddenException } from '@nestjs/common';
+import {
+  Injectable,
+  UnauthorizedException,
+  ForbiddenException,
+  Logger,
+} from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
@@ -17,8 +22,16 @@ export interface AuthRequestMeta {
   userAgent?: string;
 }
 
+function asPasswordHash(value: unknown): string {
+  if (typeof value === 'string') return value;
+  if (Buffer.isBuffer(value)) return value.toString('utf8');
+  return String(value ?? '');
+}
+
 @Injectable()
 export class AuthService {
+  private readonly logger = new Logger(AuthService.name);
+
   constructor(
     private jwtService: JwtService,
     private usersService: UsersService,
@@ -108,54 +121,71 @@ export class AuthService {
     );
 
     for (const provider of activeProviders) {
+      let users: Array<{
+        id: string | number;
+        name: string;
+        email: string;
+        login?: string;
+        password_hash: unknown;
+        role: string;
+        permissions: unknown;
+        token_version?: number;
+      }>;
       try {
-        const users = await this.dataSource.query(
+        users = await this.dataSource.query(
           `SELECT id, name, email, login, password_hash, role, permissions
            FROM \`${provider.db_schema}\`.isp_users
            WHERE (email = ? OR login = ?) AND (COALESCE(active, is_active) = 1)`,
           [email, email],
         );
-
-        if (users && users.length > 0) {
-          const ispUser = users[0];
-          const isPasswordValid = await bcrypt.compare(password, ispUser.password_hash);
-
-          if (isPasswordValid) {
-            const totpOn = await isIspTotpRolledOut(this.dataSource, provider.slug);
-            if (totpOn) {
-              const [totpRow] = await this.dataSource.query(
-                `SELECT totp_enabled, token_version
-                 FROM \`${provider.db_schema}\`.isp_users WHERE id = ? LIMIT 1`,
-                [ispUser.id],
-              );
-              if (Number(totpRow?.totp_enabled) === 1) {
-                const pre_auth_token = this.jwtService.sign(
-                  {
-                    sub: ispUser.id,
-                    type: 'provider-2fa-pending',
-                    providerSlug: provider.slug,
-                  },
-                  { expiresIn: '5m' },
-                );
-                return { requires_2fa: true, pre_auth_token };
-              }
-              ispUser.token_version = totpRow?.token_version;
-            }
-
-            return this.issueProviderAccess(provider, ispUser, meta);
-          }
-
-          await this.accessLogsService.recordLoginFailed(
-            provider.slug,
-            ispUser.name,
-            meta.ip,
-            meta.userAgent,
-            ispUser.id,
-          );
-        }
-      } catch {
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err);
+        this.logger.warn(`loginProvider: falha ao consultar ${provider.slug}: ${msg}`);
         continue;
       }
+
+      if (!users?.length) continue;
+
+      const ispUser = users[0];
+      const isPasswordValid = await bcrypt.compare(
+        password,
+        asPasswordHash(ispUser.password_hash),
+      );
+
+      if (!isPasswordValid) {
+        await this.accessLogsService.recordLoginFailed(
+          provider.slug,
+          ispUser.name,
+          meta.ip,
+          meta.userAgent,
+          ispUser.id,
+        );
+        continue;
+      }
+
+      // Senha valida: nao engolir erros (antes o catch vazio convertia falha interna em 401).
+      const totpOn = await isIspTotpRolledOut(this.dataSource, provider.slug);
+      if (totpOn) {
+        const [totpRow] = await this.dataSource.query(
+          `SELECT totp_enabled, token_version
+           FROM \`${provider.db_schema}\`.isp_users WHERE id = ? LIMIT 1`,
+          [ispUser.id],
+        );
+        if (Number(totpRow?.totp_enabled) === 1) {
+          const pre_auth_token = this.jwtService.sign(
+            {
+              sub: ispUser.id,
+              type: 'provider-2fa-pending',
+              providerSlug: provider.slug,
+            },
+            { expiresIn: '5m' },
+          );
+          return { requires_2fa: true, pre_auth_token };
+        }
+        ispUser.token_version = totpRow?.token_version;
+      }
+
+      return this.issueProviderAccess(provider, ispUser, meta);
     }
 
     throw new UnauthorizedException('Credenciais inválidas');

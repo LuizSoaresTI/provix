@@ -18,6 +18,7 @@ import { getContractStock } from '@/lib/stock-api';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import { TabBar } from '@/components/ui/TabBar';
 import { PageHeader } from '@/components/ui/PageHeader';
+import { formatDateBr } from '@/lib/format-date';
 import api from '@/lib/api';
 import ContractTechnicalTab from '@/components/contracts/ContractTechnicalTab';
 import ContractStockTab from '@/components/contracts/ContractStockTab';
@@ -419,7 +420,7 @@ export default function ContractDetailPage() {
               </div>
               <div>
                 <span className="provix-label block">Inicio</span>
-                <span className="provix-value">{contract.start_date ? new Date(contract.start_date).toLocaleDateString('pt-BR') : '-'}</span>
+                <span className="provix-value">{contract.start_date ? formatDateBr(contract.start_date) : '-'}</span>
               </div>
               <div>
                 <span className="provix-label block">Mikrotik</span>

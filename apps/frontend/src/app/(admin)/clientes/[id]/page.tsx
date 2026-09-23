@@ -8,6 +8,7 @@ import {
   Check,
 } from 'lucide-react';
 import { getClient } from '@/lib/isp-api';
+import { formatDateBr } from '@/lib/format-date';
 import MapLocationPicker from '@/components/common/MapLocationPicker';
 import { parseCoord } from '@/lib/map-address-query';
 import { StatusBadge } from '@/components/ui/StatusBadge';
@@ -216,7 +217,7 @@ export default function ClienteDetailPage() {
             <div className="provix-data-row"><span className="provix-label">Nome</span><span className="provix-value">{client.name}</span></div>
             <div className="provix-data-row"><span className="provix-label">CPF/CNPJ</span><span className="provix-value">{client.cpf_cnpj || '-'}</span></div>
             <div className="provix-data-row"><span className="provix-label">RG</span><span className="provix-value">{client.rg || '-'}</span></div>
-            <div className="provix-data-row"><span className="provix-label">Nascimento</span><span className="provix-value">{client.birth_date ? new Date(client.birth_date).toLocaleDateString('pt-BR') : '-'}</span></div>
+            <div className="provix-data-row"><span className="provix-label">Nascimento</span><span className="provix-value">{client.birth_date ? formatDateBr(client.birth_date) : '-'}</span></div>
           </div>
           <div className="provix-card">
             <h3 className="provix-card-title">

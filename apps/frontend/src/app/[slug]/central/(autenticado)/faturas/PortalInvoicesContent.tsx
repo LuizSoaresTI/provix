@@ -16,9 +16,15 @@ export default function PortalInvoicesContent() {
   const [boletoInvoice, setBoletoInvoice] = useState<any>(null);
   const [receiptId, setReceiptId] = useState<number | null>(null);
 
-  const invoices = (data?.all_invoices || data?.invoices || []).filter((inv: any) =>
-    isVisiblePortalInvoice(String(inv?.status || '')),
-  );
+  const invoices = (data?.all_invoices || data?.invoices || [])
+    .filter((inv: any) => isVisiblePortalInvoice(String(inv?.status || '')))
+    .slice()
+    .sort((a: any, b: any) => {
+      const da = String(a.due_date || '').slice(0, 10);
+      const db = String(b.due_date || '').slice(0, 10);
+      if (da !== db) return da.localeCompare(db);
+      return Number(a.id) - Number(b.id);
+    });
 
   useEffect(() => {
     const id = searchParams.get('receipt');

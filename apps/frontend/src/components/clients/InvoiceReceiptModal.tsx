@@ -2,6 +2,7 @@
 
 import { useRef } from 'react';
 import { useReactToPrint } from 'react-to-print';
+import { formatDateBr } from '@/lib/format-date';
 
 export type ReceiptData = {
   invoice_id: string;
@@ -38,8 +39,7 @@ export function InvoiceReceiptModal({ data, onClose }: Props) {
     documentTitle: `Comprovante-Fatura-${String(data.invoice_id).slice(0, 8)}`,
   });
 
-  const formatDate = (d: string) =>
-    d ? new Date(d).toLocaleDateString('pt-BR') : '—';
+  const formatDate = (d: string) => formatDateBr(d);
 
   const formatDateTime = (d: string) =>
     d ? new Date(d).toLocaleString('pt-BR') : '—';

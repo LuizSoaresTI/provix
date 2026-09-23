@@ -42,6 +42,7 @@ import { blobFromApiResponse, apiErrorMessage, createPdfObjectUrl, revokePdfObje
 import { useToast } from '@/components/ui/Toast';
 import { generateInvoice } from '@/lib/invoices-api';
 import { extractApiError, MESSAGING_CHANNEL_LABELS, sendInvoicePdf } from '@/lib/messaging';
+import { formatDateBr } from '@/lib/format-date';
 
 type Contract = {
   id: string | number;
@@ -107,7 +108,7 @@ type Props = {
 const fmt = (v: number | string) =>
   new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(+v);
 
-const fmtDate = (d?: string) => (d ? new Date(d).toLocaleDateString('pt-BR') : '—');
+const fmtDate = (d?: string) => formatDateBr(d);
 
 const MESES_REF = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
 
@@ -283,9 +284,15 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
   }, [contractFilter, contracts]);
 
   const filteredInvoices = useMemo(() => {
-    if (section === 'pagos') return invoices.filter((i) => i.status === 'paid');
-    if (section === 'cancelados') return invoices.filter((i) => i.status === 'cancelled');
-    return invoices.filter((i) => isOpenInvoice(i.status));
+    const byDueAsc = (a: Invoice, b: Invoice) => {
+      const da = String(a.due_date || '').slice(0, 10);
+      const db = String(b.due_date || '').slice(0, 10);
+      if (da !== db) return da.localeCompare(db);
+      return Number(a.id) - Number(b.id);
+    };
+    if (section === 'pagos') return invoices.filter((i) => i.status === 'paid').sort(byDueAsc);
+    if (section === 'cancelados') return invoices.filter((i) => i.status === 'cancelled').sort(byDueAsc);
+    return invoices.filter((i) => isOpenInvoice(i.status)).sort(byDueAsc);
   }, [invoices, section]);
 
   const sectionCounts = useMemo(

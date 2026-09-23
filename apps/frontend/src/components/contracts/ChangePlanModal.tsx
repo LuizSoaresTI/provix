@@ -4,6 +4,7 @@ import { useEffect, useState, type MouseEvent } from 'react';
 import { Loader2 } from 'lucide-react';
 import { changePlan, getChangePlanPreview } from '@/lib/api';
 import { getServicePlans, getServicePlansByPop } from '@/lib/isp-api';
+import { formatDateBr } from '@/lib/format-date';
 
 type Plan = {
   id: number;
@@ -72,13 +73,7 @@ export function ChangePlanButton({
 const fmt = (v: number | string) =>
   new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(Number(v || 0));
 
-const fmtDate = (value: string) => {
-  const raw = String(value).trim();
-  if (/^\d{4}-\d{2}-\d{2}/.test(raw)) {
-    return new Date(`${raw.slice(0, 10)}T12:00:00`).toLocaleDateString('pt-BR');
-  }
-  return new Date(raw).toLocaleDateString('pt-BR');
-};
+const fmtDate = (value: string) => formatDateBr(value);
 
 export default function ChangePlanModal({
   open,

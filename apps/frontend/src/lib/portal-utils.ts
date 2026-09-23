@@ -1,3 +1,5 @@
+import { formatDateBr, formatMonthYearBr } from './format-date';
+
 const storageKey = (slug: string) => `provix_portal_${slug}`;
 
 export function getPortalToken(slug: string): string | null {
@@ -92,20 +94,13 @@ export function fmtMoney(value: number | string | null | undefined) {
 }
 
 export function fmtDate(value?: string | null) {
-  if (!value) return '-';
-  const raw = String(value).trim();
-  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
-    return new Date(`${raw}T12:00:00`).toLocaleDateString('pt-BR');
-  }
-  const d = new Date(raw);
-  if (Number.isNaN(d.getTime())) return '-';
-  return d.toLocaleDateString('pt-BR');
+  const formatted = formatDateBr(value);
+  return formatted === '—' ? '-' : formatted;
 }
 
 export function fmtMonthYear(value?: string | null) {
-  if (!value) return '-';
-  const d = new Date(value);
-  return d.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
+  const formatted = formatMonthYearBr(value);
+  return formatted === '—' ? '-' : formatted;
 }
 
 export function fmtMoneyPlain(value: number | string | null | undefined) {

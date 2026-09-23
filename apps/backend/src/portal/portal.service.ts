@@ -110,7 +110,7 @@ export class PortalService {
   private invoiceListSelect(alias?: string) {
     const p = alias ? `${alias}.` : '';
     return `
-      ${p}id, ${p}contract_id, ${p}total AS amount, ${p}due_date, ${p}status,
+      ${p}id, ${p}contract_id, ${p}total AS amount, DATE_FORMAT(${p}due_date, '%Y-%m-%d') AS due_date, ${p}status,
       ${p}gateway, ${p}payment_method, ${p}gateway_charge_id,
       ${p}pix_qrcode,
       ${p}boleto_barcode, ${p}boleto_link,
@@ -256,7 +256,7 @@ export class PortalService {
         SELECT ${this.invoiceListSelect()}, paid_at
         FROM \`${s}\`.invoices
         WHERE contract_id = ? AND status IN ('pending', 'overdue', 'paid')
-        ORDER BY due_date DESC
+        ORDER BY due_date ASC, id ASC
         LIMIT 12
       `,
         [contractId],
@@ -268,7 +268,7 @@ export class PortalService {
         JOIN \`${s}\`.contracts ct ON ct.id = i.contract_id
         JOIN \`${s}\`.service_plans sp ON sp.id = ct.service_plan_id
         WHERE i.client_id = ? AND i.status IN ('pending', 'overdue', 'paid')
-        ORDER BY i.due_date DESC
+        ORDER BY i.due_date ASC, i.id ASC
         LIMIT 24
       `,
         [clientId],

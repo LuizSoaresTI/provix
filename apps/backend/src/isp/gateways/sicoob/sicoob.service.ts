@@ -14,6 +14,7 @@ import {
   validateWebhookAccount,
 } from '../gateway-webhook.util';
 import { applyUnifiedPlanName } from '../../contracts/unified-billing.util';
+import { toDateOnlyString } from '../../invoices/invoice-late-charges.util';
 
 interface SicoobConfig {
   id?: number;
@@ -440,7 +441,7 @@ export class SicoobService {
   }
 
   private formatDate(date: Date | string): string {
-    return new Date(date).toISOString().split('T')[0];
+    return toDateOnlyString(date) || new Date(date).toISOString().split('T')[0];
   }
 
   private addDays(date: Date | string, days: number): string {

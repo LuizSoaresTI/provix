@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { formatDateBr } from '@/lib/format-date';
 
 type InvoiceInfo = {
   id: string | number;
@@ -20,7 +21,7 @@ type Props = {
 const fmt = (v: number | string) =>
   new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(+v);
 
-const fmtDate = (d?: string) => (d ? new Date(d).toLocaleDateString('pt-BR') : '—');
+const fmtDate = (d?: string) => formatDateBr(d);
 
 function formatLocalDate(date: Date): string {
   const y = date.getFullYear();
