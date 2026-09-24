@@ -308,6 +308,14 @@ export const cancelFinancing = (id: number) =>
 export const getCashflow = (params?: object) =>
   api.get('/isp/company-finance/cashflow', { params });
 
+export const getUserCashboxes = (params?: { date_from?: string; date_to?: string }) =>
+  api.get('/isp/company-finance/cashboxes', { params });
+
+export const getUserCashbox = (
+  id: number,
+  params?: { date_from?: string; date_to?: string },
+) => api.get(`/isp/company-finance/cashboxes/${id}`, { params });
+
 export const getOpenInvoicesByNas = () =>
   api.get('/isp/company-finance/open-invoices-by-nas');
 

@@ -30,6 +30,7 @@ const financeiroItems = [
 
 const financeiroEmpresaItems = [
   { href: '/financeiro/empresa', label: 'Dashboard' },
+  { href: '/financeiro/empresa/caixa', label: 'Caixa' },
   { href: '/financeiro/empresa/contas-pagar', label: 'Contas a Pagar' },
   { href: '/financeiro/empresa/contas-receber', label: 'Contas a Receber' },
   { href: '/financeiro/empresa/lancamentos', label: 'Lancamentos' },

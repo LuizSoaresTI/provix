@@ -19,6 +19,7 @@ import { AccountsReceivableService } from './accounts-receivable.service';
 import { TransactionsService } from './transactions.service';
 import { CashflowService } from './cashflow.service';
 import { FinancingService } from './financing.service';
+import { UserCashboxService } from './user-cashbox.service';
 import { CreateCategoryDto } from './dto/create-category.dto';
 import { UpdateCategoryDto } from './dto/update-category.dto';
 import { CreateAccountsPayableDto } from './dto/create-accounts-payable.dto';
@@ -42,6 +43,7 @@ export class CompanyFinanceController {
     private transactionsService: TransactionsService,
     private cashflowService: CashflowService,
     private financingService: FinancingService,
+    private userCashboxService: UserCashboxService,
   ) {}
 
   @Get('categories')
@@ -209,6 +211,27 @@ export class CompanyFinanceController {
   @Get('cashflow')
   cashflow(@ProviderSlug() slug: string, @Query() filters: CashflowFilterDto) {
     return this.cashflowService.getSummary(slug, filters);
+  }
+
+  @Get('cashboxes')
+  listCashboxes(
+    @ProviderSlug() slug: string,
+    @Query('date_from') dateFrom: string | undefined,
+    @Query('date_to') dateTo: string | undefined,
+    @Request() req: { user?: { id?: string | number; role?: string } },
+  ) {
+    return this.userCashboxService.list(slug, req.user || {}, { dateFrom, dateTo });
+  }
+
+  @Get('cashboxes/:id')
+  getCashbox(
+    @ProviderSlug() slug: string,
+    @Param('id', ParseIntPipe) id: number,
+    @Query('date_from') dateFrom: string | undefined,
+    @Query('date_to') dateTo: string | undefined,
+    @Request() req: { user?: { id?: string | number; role?: string } },
+  ) {
+    return this.userCashboxService.getEntries(slug, id, req.user || {}, { dateFrom, dateTo });
   }
 
   @Get('open-invoices-by-nas')

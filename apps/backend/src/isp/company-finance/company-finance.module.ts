@@ -6,6 +6,7 @@ import { AccountsReceivableService } from './accounts-receivable.service';
 import { TransactionsService } from './transactions.service';
 import { CashflowService } from './cashflow.service';
 import { FinancingService } from './financing.service';
+import { UserCashboxService } from './user-cashbox.service';
 
 @Module({
   controllers: [CompanyFinanceController],
@@ -16,6 +17,8 @@ import { FinancingService } from './financing.service';
     TransactionsService,
     CashflowService,
     FinancingService,
+    UserCashboxService,
   ],
+  exports: [UserCashboxService],
 })
 export class CompanyFinanceModule {}

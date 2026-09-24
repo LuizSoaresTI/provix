@@ -27,6 +27,7 @@ import {
 import { InvoiceChargesService } from '../invoices/invoice-charges.service';
 import { billingTodayString, toDateOnlyString } from '../invoices/invoice-late-charges.util';
 import { CarneService } from '../financial/carne.service';
+import { UserCashboxService } from '../company-finance/user-cashbox.service';
 
 @Injectable()
 export class ClientBillingService {
@@ -44,6 +45,7 @@ export class ClientBillingService {
     private moduleRef: ModuleRef,
     private invoiceChargesService: InvoiceChargesService,
     private carneService: CarneService,
+    private userCashboxService: UserCashboxService,
   ) {}
 
   private assertFinancialRole(role?: string) {
@@ -324,9 +326,10 @@ export class ClientBillingService {
 
     const [invoice] = await this.dataSource.query(
       `
-      SELECT i.id, i.status, i.contract_id, ct.client_id
+      SELECT i.id, i.status, i.contract_id, i.total, ct.client_id, cl.name AS client_name
       FROM \`provix_isp_${slug}\`.invoices i
       JOIN \`provix_isp_${slug}\`.contracts ct ON ct.id = i.contract_id
+      JOIN \`provix_isp_${slug}\`.clients cl ON cl.id = ct.client_id
       WHERE i.id = ?
     `,
       [invoiceId],
@@ -360,6 +363,20 @@ export class ClientBillingService {
     `,
       [paidValue, userName, userId || null, method, invoiceId],
     );
+
+    try {
+      await this.userCashboxService.registerManualPay(slug, {
+        userId: userId || 0,
+        userName,
+        invoiceId,
+        clientId: invoice.client_id,
+        clientName: invoice.client_name,
+        amount: Number(invoice.total),
+        paymentMethod: method,
+      });
+    } catch {
+      /* caixa do operador nao bloqueia a baixa — valor ja entrou no caixa da empresa */
+    }
 
     await this.activityLogsService.log(slug, {
       clientId: invoice.client_id,

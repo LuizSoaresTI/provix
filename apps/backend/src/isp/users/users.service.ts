@@ -5,6 +5,7 @@ import * as bcrypt from 'bcrypt';
 import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
 import { PROVIDER_SLUG_RE } from '../../common/provider-slug';
+import { UserCashboxService } from '../company-finance/user-cashbox.service';
 
 export const DEFAULT_PERMISSIONS = {
   admin: {
@@ -100,7 +101,10 @@ const ACTIVE_WHERE = '(COALESCE(active, is_active) = 1)';
 
 @Injectable()
 export class UsersService {
-  constructor(@InjectDataSource() private dataSource: DataSource) {}
+  constructor(
+    @InjectDataSource() private dataSource: DataSource,
+    private userCashboxService: UserCashboxService,
+  ) {}
 
   private schema(slug: string) {
     return `provix_isp_${slug}`;
@@ -179,6 +183,8 @@ export class UsersService {
         permissions ? JSON.stringify(permissions) : null,
       ],
     );
+
+    await this.ensureUserCashbox(slug, result.insertId, dto.name, dto.role, permissions);
 
     return { id: result.insertId, message: 'Usuário criado com sucesso' };
   }
@@ -269,6 +275,15 @@ export class UsersService {
       params,
     );
 
+    const updated = await this.findOne(slug, id);
+    await this.ensureUserCashbox(
+      slug,
+      updated.id,
+      updated.name,
+      updated.role,
+      updated.permissions,
+    );
+
     return { message: 'Usuário atualizado com sucesso' };
   }
 
@@ -286,6 +301,7 @@ export class UsersService {
         [id],
       );
       const base = DEFAULT_PERMISSIONS[user.role] || DEFAULT_PERMISSIONS.attendant;
+      await this.ensureUserCashbox(slug, user.id, user.name, user.role, base);
       return { message: 'Permissões restauradas ao padrão do perfil', permissions: base };
     }
 
@@ -297,6 +313,7 @@ export class UsersService {
       [JSON.stringify(merged), id],
     );
 
+    await this.ensureUserCashbox(slug, user.id, user.name, user.role, merged);
     return { message: 'Permissões atualizadas', permissions: merged };
   }
 
@@ -323,6 +340,21 @@ export class UsersService {
   async getEffectivePermissions(slug: string, id: string) {
     const user = await this.findOne(slug, id);
     return resolveEffectivePermissions(user.role, user.permissions);
+  }
+
+  private async ensureUserCashbox(
+    slug: string,
+    userId: string | number,
+    userName: string,
+    role: string,
+    permissions: unknown,
+  ) {
+    if (!this.userCashboxService.hasFinancialAccess(role, permissions)) return;
+    try {
+      await this.userCashboxService.ensureForUser(slug, userId, userName);
+    } catch {
+      /* caixa e criado na primeira baixa ou na tela de caixa */
+    }
   }
 
   async bumpTokenVersion(slug: string, userId: string | number): Promise<void> {

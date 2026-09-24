@@ -671,6 +671,37 @@ async function createSchema(conn, slug) {
       CONSTRAINT \`fk_fin_financing_installments_financing\`
         FOREIGN KEY (\`financing_id\`) REFERENCES \`${schema}\`.\`fin_financing\` (\`id\`)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+    `CREATE TABLE IF NOT EXISTS \`${schema}\`.\`fin_user_cashboxes\` (
+      \`id\` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+      \`user_id\` INT UNSIGNED NOT NULL,
+      \`user_name\` VARCHAR(150) NOT NULL,
+      \`active\` TINYINT(1) NOT NULL DEFAULT 1,
+      \`created_at\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      \`updated_at\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      PRIMARY KEY (\`id\`),
+      UNIQUE KEY \`uq_fin_user_cashboxes_user\` (\`user_id\`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+    `CREATE TABLE IF NOT EXISTS \`${schema}\`.\`fin_user_cashbox_entries\` (
+      \`id\` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+      \`cashbox_id\` INT UNSIGNED NOT NULL,
+      \`user_id\` INT UNSIGNED NOT NULL,
+      \`invoice_id\` INT UNSIGNED NULL,
+      \`client_id\` INT UNSIGNED NULL,
+      \`client_name\` VARCHAR(150) NULL,
+      \`amount\` DECIMAL(10,2) NOT NULL,
+      \`payment_method\` VARCHAR(50) NOT NULL,
+      \`description\` VARCHAR(255) NOT NULL,
+      \`created_at\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (\`id\`),
+      UNIQUE KEY \`uq_fin_user_cashbox_entries_invoice\` (\`invoice_id\`),
+      KEY \`idx_fin_user_cashbox_entries_cashbox\` (\`cashbox_id\`),
+      KEY \`idx_fin_user_cashbox_entries_user\` (\`user_id\`),
+      KEY \`idx_fin_user_cashbox_entries_created\` (\`created_at\`),
+      CONSTRAINT \`fk_fin_user_cashbox_entries_cashbox\`
+        FOREIGN KEY (\`cashbox_id\`) REFERENCES \`${schema}\`.\`fin_user_cashboxes\` (\`id\`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
   ];
 
   for (const sql of tables) {
@@ -748,6 +779,13 @@ async function createSchema(conn, slug) {
       console.log(`  Senha gerada: ${adminPassword}`);
     }
     console.log('  TROCAR A SENHA NO PRIMEIRO ACESSO!');
+    await conn.query(
+      `
+      INSERT INTO \`${schema}\`.\`fin_user_cashboxes\` (\`user_id\`, \`user_name\`)
+      VALUES (?, 'Administrador')
+      `,
+      [result.insertId],
+    );
   }
 
   const root = getProvixRoot();

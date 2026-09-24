@@ -14,6 +14,7 @@ import { GatewaysModule } from '../gateways/gateways.module';
 import { IspCompanyModule } from '../company/isp-company.module';
 import { InvoiceChargesModule } from '../invoices/invoice-charges.module';
 import { FinancialModule } from '../financial/financial.module';
+import { CompanyFinanceModule } from '../company-finance/company-finance.module';
 
 @Module({
   imports: [
@@ -21,6 +22,7 @@ import { FinancialModule } from '../financial/financial.module';
     IspCompanyModule,
     InvoiceChargesModule,
     forwardRef(() => FinancialModule),
+    CompanyFinanceModule,
   ],
   providers: [
     ClientsService,
