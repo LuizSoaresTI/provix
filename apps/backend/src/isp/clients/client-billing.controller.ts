@@ -121,6 +121,7 @@ export class ClientBillingController {
     @Param('invoiceId') invoiceId: string,
     @Body('paid_at') paidAt: string | undefined,
     @Body('payment_method') paymentMethod: string | undefined,
+    @Body('remove_interest') removeInterest: boolean | undefined,
     @Request() req: any,
   ) {
     return this.clientBillingService.manualPay(
@@ -131,6 +132,7 @@ export class ClientBillingController {
       req.user?.id,
       getClientIp(req) || undefined,
       paymentMethod,
+      Boolean(removeInterest),
     );
   }
 

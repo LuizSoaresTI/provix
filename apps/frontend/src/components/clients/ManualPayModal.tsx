@@ -14,15 +14,38 @@ export type ManualPayMethod = (typeof MANUAL_PAY_METHODS)[number]['value'];
 type Props = {
   open: boolean;
   tituloLabel: string;
+  interest?: number | string;
+  total?: number | string;
   onClose: () => void;
-  onConfirm: (paymentMethod: ManualPayMethod) => Promise<void>;
+  onConfirm: (paymentMethod: ManualPayMethod, removeInterest: boolean) => Promise<void>;
 };
 
-export default function ManualPayModal({ open, tituloLabel, onClose, onConfirm }: Props) {
+const fmtBRL = (v: number | string) =>
+  new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(+v || 0);
+
+export default function ManualPayModal({
+  open,
+  tituloLabel,
+  interest,
+  total,
+  onClose,
+  onConfirm,
+}: Props) {
   const [method, setMethod] = useState<ManualPayMethod | ''>('');
+  const [removeInterest, setRemoveInterest] = useState(false);
   const [busy, setBusy] = useState(false);
 
   if (!open) return null;
+
+  const juros = Number(interest ?? 0);
+  const totalAtual = Number(total ?? 0);
+  const totalSemJuros = +(totalAtual - juros).toFixed(2);
+
+  const resetAndClose = () => {
+    setMethod('');
+    setRemoveInterest(false);
+    onClose();
+  };
 
   const handleConfirm = async () => {
     if (!method) {
@@ -31,9 +54,8 @@ export default function ManualPayModal({ open, tituloLabel, onClose, onConfirm }
     }
     setBusy(true);
     try {
-      await onConfirm(method);
-      setMethod('');
-      onClose();
+      await onConfirm(method, removeInterest);
+      resetAndClose();
     } catch (err: unknown) {
       const error = err as { response?: { data?: { message?: string } } };
       alert(error.response?.data?.message || 'Erro na baixa manual');
@@ -46,7 +68,7 @@ export default function ManualPayModal({ open, tituloLabel, onClose, onConfirm }
     <div
       className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/60 p-4"
       onClick={(e) => {
-        if (e.target === e.currentTarget && !busy) onClose();
+        if (e.target === e.currentTarget && !busy) resetAndClose();
       }}
     >
       <div className="w-full max-w-md rounded-xl border border-gray-200 bg-white p-5 dark:border-gray-800 dark:bg-[#111111]">
@@ -69,10 +91,34 @@ export default function ManualPayModal({ open, tituloLabel, onClose, onConfirm }
           ))}
         </select>
 
+        <label className="mt-4 flex cursor-pointer items-start gap-2 text-sm">
+          <input
+            type="checkbox"
+            checked={removeInterest}
+            onChange={(e) => setRemoveInterest(e.target.checked)}
+            disabled={busy}
+            className="mt-0.5"
+          />
+          <span>
+            Remover Juros
+            {juros > 0 ? (
+              <span className="mt-0.5 block text-xs text-gray-400">
+                {removeInterest
+                  ? `Juros ${fmtBRL(juros)} removidos — receber ${fmtBRL(totalSemJuros)}`
+                  : `Juros atuais ${fmtBRL(juros)}`}
+              </span>
+            ) : (
+              <span className="mt-0.5 block text-xs text-gray-400">
+                Este titulo nao tem juros de atraso.
+              </span>
+            )}
+          </span>
+        </label>
+
         <div className="mt-5 flex justify-end gap-2">
           <button
             type="button"
-            onClick={onClose}
+            onClick={resetAndClose}
             disabled={busy}
             className="rounded-lg px-4 py-2 text-sm text-gray-600 hover:bg-gray-100 dark:hover:bg-gray-800"
           >

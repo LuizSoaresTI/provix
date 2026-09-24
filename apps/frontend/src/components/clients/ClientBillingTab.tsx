@@ -59,6 +59,8 @@ type Invoice = {
   contract_id: string | number;
   reference_month?: string;
   amount: number | string;
+  fine?: number | string;
+  interest?: number | string;
   total: number | string;
   due_date: string;
   status: string;
@@ -575,11 +577,14 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
     setManualPayTarget(invoice);
   };
 
-  const confirmManualPay = async (paymentMethod: ManualPayMethod) => {
+  const confirmManualPay = async (paymentMethod: ManualPayMethod, removeInterest: boolean) => {
     if (!manualPayTarget) return;
     setBusy(true);
     try {
-      await manualPayInvoice(clientId, manualPayTarget.id, { payment_method: paymentMethod });
+      await manualPayInvoice(clientId, manualPayTarget.id, {
+        payment_method: paymentMethod,
+        remove_interest: removeInterest,
+      });
       refreshAll();
     } finally {
       setBusy(false);
@@ -1508,6 +1513,8 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
             ? `Titulo ${manualPayTarget.id} — ${fmt(manualPayTarget.total || manualPayTarget.amount)} — venc. ${fmtDate(manualPayTarget.due_date)}`
             : ''
         }
+        interest={manualPayTarget?.interest}
+        total={manualPayTarget?.total || manualPayTarget?.amount}
         onClose={() => setManualPayTarget(null)}
         onConfirm={confirmManualPay}
       />

@@ -304,6 +304,7 @@ export class ClientBillingService {
     userId?: string,
     ipAddress?: string,
     paymentMethod?: string,
+    removeInterest = false,
   ) {
     this.assertFinancialRole(userRole);
 
@@ -324,9 +325,12 @@ export class ClientBillingService {
       boleto: 'Boleto',
     };
 
+    await this.invoiceChargesService.refreshInvoice(slug, invoiceId);
+
     const [invoice] = await this.dataSource.query(
       `
-      SELECT i.id, i.status, i.contract_id, i.total, ct.client_id, cl.name AS client_name
+      SELECT i.id, i.status, i.contract_id, i.amount, i.discount, i.fine, i.interest, i.total,
+             ct.client_id, cl.name AS client_name
       FROM \`provix_isp_${slug}\`.invoices i
       JOIN \`provix_isp_${slug}\`.contracts ct ON ct.id = i.contract_id
       JOIN \`provix_isp_${slug}\`.clients cl ON cl.id = ct.client_id
@@ -336,6 +340,16 @@ export class ClientBillingService {
     );
     if (!invoice) throw new BadRequestException('Fatura nao encontrada');
     if (invoice.status === 'paid') throw new BadRequestException('Fatura ja paga');
+
+    const amount = Number(invoice.amount);
+    const discount = Number(invoice.discount || 0);
+    const fine = Number(invoice.fine || 0);
+    let interest = Number(invoice.interest || 0);
+    let paidTotal = Number(invoice.total);
+    if (removeInterest) {
+      interest = 0;
+      paidTotal = +(amount - discount + fine).toFixed(2);
+    }
 
     let userName = 'Sistema';
     if (userId) {
@@ -358,10 +372,12 @@ export class ClientBillingService {
         paid_by = ?,
         paid_by_id = ?,
         payment_method = ?,
+        interest = ?,
+        total = ?,
         updated_at = NOW()
       WHERE id = ?
     `,
-      [paidValue, userName, userId || null, method, invoiceId],
+      [paidValue, userName, userId || null, method, interest, paidTotal, invoiceId],
     );
 
     try {
@@ -371,13 +387,14 @@ export class ClientBillingService {
         invoiceId,
         clientId: invoice.client_id,
         clientName: invoice.client_name,
-        amount: Number(invoice.total),
+        amount: paidTotal,
         paymentMethod: method,
       });
     } catch {
       /* caixa do operador nao bloqueia a baixa — valor ja entrou no caixa da empresa */
     }
 
+    const jurosLabel = removeInterest ? ' com juros removidos' : '';
     await this.activityLogsService.log(slug, {
       clientId: invoice.client_id,
       contractId: invoice.contract_id,
@@ -385,7 +402,7 @@ export class ClientBillingService {
       userId,
       userName,
       relatedObject: `Fatura #${invoiceId.slice(0, 8)}`,
-      action: `Baixa manual (${methodLabels[method] || method}) realizada por ${userName} — Fatura #${invoiceId.slice(0, 8)}`,
+      action: `Baixa manual (${methodLabels[method] || method})${jurosLabel} realizada por ${userName} — Fatura #${invoiceId.slice(0, 8)}`,
       ipAddress,
     });
 
