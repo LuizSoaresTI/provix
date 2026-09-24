@@ -14,6 +14,7 @@ export type ManualPayMethod = (typeof MANUAL_PAY_METHODS)[number]['value'];
 type Props = {
   open: boolean;
   tituloLabel: string;
+  fine?: number | string;
   interest?: number | string;
   total?: number | string;
   onClose: () => void;
@@ -26,6 +27,7 @@ const fmtBRL = (v: number | string) =>
 export default function ManualPayModal({
   open,
   tituloLabel,
+  fine,
   interest,
   total,
   onClose,
@@ -37,9 +39,11 @@ export default function ManualPayModal({
 
   if (!open) return null;
 
+  const multa = Number(fine ?? 0);
   const juros = Number(interest ?? 0);
+  const encargos = +(multa + juros).toFixed(2);
   const totalAtual = Number(total ?? 0);
-  const totalSemJuros = +(totalAtual - juros).toFixed(2);
+  const totalSemJuros = +(totalAtual - encargos).toFixed(2);
 
   const resetAndClose = () => {
     setMethod('');
@@ -101,11 +105,11 @@ export default function ManualPayModal({
           />
           <span>
             Remover Juros
-            {juros > 0 ? (
+            {encargos > 0 ? (
               <span className="mt-0.5 block text-xs text-gray-400">
                 {removeInterest
-                  ? `Juros ${fmtBRL(juros)} removidos — receber ${fmtBRL(totalSemJuros)}`
-                  : `Juros atuais ${fmtBRL(juros)}`}
+                  ? `Juros ${fmtBRL(encargos)} removidos — receber ${fmtBRL(totalSemJuros)}`
+                  : `Juros atuais ${fmtBRL(encargos)}`}
               </span>
             ) : (
               <span className="mt-0.5 block text-xs text-gray-400">

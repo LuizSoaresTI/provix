@@ -17,6 +17,7 @@ import { ProviderSlug } from '../../common/decorators/provider-slug.decorator';
 import { ClientBillingService } from './client-billing.service';
 import { CarnePdfService } from '../financial/carne-pdf.service';
 import { getClientIp } from '../../common/client-ip';
+import { parseFormBoolean } from '../../common/utils/parse-form-boolean';
 
 @UseGuards(JwtAuthGuard)
 @Controller('isp/clients/:clientId/billing')
@@ -132,7 +133,7 @@ export class ClientBillingController {
       req.user?.id,
       getClientIp(req) || undefined,
       paymentMethod,
-      Boolean(removeInterest),
+      parseFormBoolean(removeInterest),
     );
   }
 

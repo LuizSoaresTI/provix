@@ -1513,6 +1513,7 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
             ? `Titulo ${manualPayTarget.id} — ${fmt(manualPayTarget.total || manualPayTarget.amount)} — venc. ${fmtDate(manualPayTarget.due_date)}`
             : ''
         }
+        fine={manualPayTarget?.fine}
         interest={manualPayTarget?.interest}
         total={manualPayTarget?.total || manualPayTarget?.amount}
         onClose={() => setManualPayTarget(null)}

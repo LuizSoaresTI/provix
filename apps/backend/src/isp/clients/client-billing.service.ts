@@ -343,12 +343,13 @@ export class ClientBillingService {
 
     const amount = Number(invoice.amount);
     const discount = Number(invoice.discount || 0);
-    const fine = Number(invoice.fine || 0);
+    let fine = Number(invoice.fine || 0);
     let interest = Number(invoice.interest || 0);
     let paidTotal = Number(invoice.total);
     if (removeInterest) {
+      fine = 0;
       interest = 0;
-      paidTotal = +(amount - discount + fine).toFixed(2);
+      paidTotal = +(amount - discount).toFixed(2);
     }
 
     let userName = 'Sistema';
@@ -372,12 +373,13 @@ export class ClientBillingService {
         paid_by = ?,
         paid_by_id = ?,
         payment_method = ?,
+        fine = ?,
         interest = ?,
         total = ?,
         updated_at = NOW()
       WHERE id = ?
     `,
-      [paidValue, userName, userId || null, method, interest, paidTotal, invoiceId],
+      [paidValue, userName, userId || null, method, fine, interest, paidTotal, invoiceId],
     );
 
     try {
