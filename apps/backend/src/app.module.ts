@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { APP_INTERCEPTOR } from '@nestjs/core';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { ScheduleModule } from '@nestjs/schedule';
@@ -46,6 +47,7 @@ import { HealthModule } from './health/health.module';
 import { PublicApiModule } from './public-api/public-api.module';
 import { IspApiKeysModule } from './isp/api-keys/isp-api-keys.module';
 import { GeocodingModule } from './geocoding/geocoding.module';
+import { UppercaseTextInterceptor } from './common/uppercase-text.interceptor';
 
 @Module({
   imports: [
@@ -114,5 +116,6 @@ import { GeocodingModule } from './geocoding/geocoding.module';
     IspApiKeysModule,
     GeocodingModule,
   ],
+  providers: [{ provide: APP_INTERCEPTOR, useClass: UppercaseTextInterceptor }],
 })
 export class AppModule {}

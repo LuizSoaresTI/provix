@@ -562,3 +562,8 @@ body {
     font-size: 11px;
   }
 }
+
+.provix-uppercase-form input[type='text']:not([data-case='preserve']):not([name*='email' i]):not([name*='login' i]):not([name*='password' i]):not([name*='pppoe' i]):not([name*='username' i]):not([name*='host' i]):not([name*='mac' i]):not([name*='serial' i]):not([name*='token' i]):not([name*='secret' i]):not([name*='cpf' i]):not([name*='cnpj' i]):not([name*='phone' i]):not([name*='whatsapp' i]):not([name*='zip' i]):not([name*='cep' i]):not([autocomplete='username']):not([autocomplete='email']):not([autocomplete='current-password']):not([autocomplete='new-password']),
+.provix-uppercase-form textarea:not([data-case='preserve']):not(.font-mono) {
+  text-transform: uppercase;
+}
