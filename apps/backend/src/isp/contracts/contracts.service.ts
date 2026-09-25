@@ -1279,16 +1279,46 @@ export class ContractsService {
       } else {
         const { profile, rateLimit } = await this.getPlanMikrotikInfo(providerSlug, contract.service_plan_id);
         const result = await this.applyMikrotik(providerSlug, contract, async (mkNas, password) => {
-          await this.mikrotikService.reactivatePppoeSecret(
-            mkNas.host,
-            mkNas.port,
-            mkNas.username,
-            password,
-            contract.pppoe_username,
-            profile,
-            rateLimit,
-            mikrotikVpnOptionsFromNas(mkNas),
-          );
+          const vpnOpts = mikrotikVpnOptionsFromNas(mkNas);
+          try {
+            await this.mikrotikService.reactivatePppoeSecret(
+              mkNas.host,
+              mkNas.port,
+              mkNas.username,
+              password,
+              contract.pppoe_username,
+              profile,
+              rateLimit,
+              vpnOpts,
+            );
+          } catch (err: any) {
+            const msg = String(err?.message || '');
+            if (!msg.includes("nao encontrado no Mikrotik")) {
+              throw err;
+            }
+            // Secret sumiu: recria como na ativacao, senao o contrato fica active sem PPPoE.
+            await this.mikrotikService.syncPppoeSecret(
+              mkNas.host,
+              mkNas.port,
+              mkNas.username,
+              password,
+              contract.pppoe_username,
+              contract.pppoe_password,
+              profile,
+              rateLimit,
+              true,
+              vpnOpts,
+              this.contractRemoteAddressParam(contract.ip_address),
+            );
+            await this.mikrotikService.terminateSession(
+              mkNas.host,
+              mkNas.port,
+              mkNas.username,
+              password,
+              contract.pppoe_username,
+              vpnOpts,
+            );
+          }
         });
         if (!result.applied) {
           mikrotikWarning = result.warning;
