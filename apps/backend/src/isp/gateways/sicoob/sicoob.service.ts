@@ -1,4 +1,5 @@
 import { Injectable, BadRequestException, Logger } from '@nestjs/common';
+import { ModuleRef } from '@nestjs/core';
 import { DataSource } from 'typeorm';
 import { InjectDataSource } from '@nestjs/typeorm';
 import * as fs from 'fs';
@@ -60,6 +61,7 @@ export class SicoobService {
   constructor(
     @InjectDataSource() private dataSource: DataSource,
     private activityLogsService: ActivityLogsService,
+    private moduleRef: ModuleRef,
   ) {}
 
   private getUrls(sandbox: boolean) {
@@ -1573,6 +1575,32 @@ export class SicoobService {
     });
   }
 
+  private async reactivateAfterSicoobPayment(slug: string, invoiceId: number): Promise<void> {
+    try {
+      const [inv] = await this.dataSource.query(
+        `
+        SELECT contract_id
+        FROM \`provix_isp_${slug}\`.invoices
+        WHERE id = ?
+        LIMIT 1
+      `,
+        [invoiceId],
+      );
+      if (!inv?.contract_id) return;
+      // require dinamico evita dependencia circular SicoobService <-> ContractsService
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { ContractsService } = require('../../contracts/contracts.service');
+      const contracts = this.moduleRef.get(ContractsService, { strict: false });
+      if (!contracts) return;
+      await contracts.reactivateIfNoOverdueDebt(slug, inv.contract_id, {
+        userName: 'Sistema',
+        action: `Contrato reativado apos baixa automatica via gateway Sicoob — fatura #${invoiceId}`,
+      });
+    } catch {
+      /* reativacao best-effort — baixa da fatura ja aplicada */
+    }
+  }
+
   private extractBoletoPaidAt(item: any): Date {
     const raw =
       item?.dataPagamento ??
@@ -1626,6 +1654,7 @@ export class SicoobService {
         const paidAt = pix.horario ? new Date(pix.horario) : new Date();
         await this.markInvoicePaid(slug, invoice.id, paidAt);
         await this.logSicoobWebhookPayment(slug, invoice.id, 'pix', txid);
+        await this.reactivateAfterSicoobPayment(slug, invoice.id);
       } catch {
         // try/catch por item — nao interrompe os demais
       }
@@ -1705,6 +1734,7 @@ export class SicoobService {
         const paidAt = this.extractBoletoPaidAt(item);
         await this.markInvoicePaid(slug, invoice.id, paidAt);
         await this.logSicoobWebhookPayment(slug, invoice.id, 'boleto', nossoNumero);
+        await this.reactivateAfterSicoobPayment(slug, invoice.id);
       } catch {
         // try/catch por item — nao interrompe os demais
       }
