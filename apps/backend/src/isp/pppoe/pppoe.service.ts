@@ -1452,7 +1452,7 @@ export class PppoeService {
           .join(', ')})`,
     );
 
-    const byLogin = new Map(
+    const byLogin = new Map<string, { id: number; client_id: number; pppoe_username: string }>(
       suspendedContracts.map((row: { id: number; client_id: number; pppoe_username: string }) => [
         String(row.pppoe_username).trim().toLowerCase(),
         row,
