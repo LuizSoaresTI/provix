@@ -37,6 +37,7 @@ import { OnuService } from '../olt/onu.service';
 import { OccurrencesService } from '../occurrences/occurrences.service';
 import { OccurrenceServiceOrdersService } from '../occurrences/occurrence-service-orders.service';
 import { CarneService } from '../financial/carne.service';
+import { assertAllowedDueDay } from '../company/due-days.util';
 import { InternalBillingService } from '../gateways/internal/internal-billing.service';
 import {
   isTechnologyAllowedForMedium,
@@ -712,6 +713,7 @@ export class ContractsService {
     let id: number;
 
     this.validateDiciAccessFields(dto.accessMedium, dto.accessTechnology);
+    await assertAllowedDueDay(this.dataSource, schema, dto.dueDay);
 
     let gateway = dto.gateway || null;
     let paymentAccountId: number | null = null;
@@ -857,6 +859,9 @@ export class ContractsService {
       const nextTechnology =
         dto.accessTechnology !== undefined ? dto.accessTechnology : contract.access_technology;
       this.validateDiciAccessFields(nextMedium || undefined, nextTechnology || undefined);
+    }
+    if (dto.dueDay !== undefined && Number(dto.dueDay) !== Number(contract.due_day)) {
+      await assertAllowedDueDay(this.dataSource, schema, dto.dueDay);
     }
 
     const fields: string[] = [];
@@ -1883,13 +1888,17 @@ export class ContractsService {
     return s ? s : null;
   }
 
+  private upperOrNull(value: unknown): string | null {
+    return this.nullIfEmpty(value)?.toLocaleUpperCase('pt-BR') ?? null;
+  }
+
   private installAddressCreateValues(dto: CreateContractDto): any[] {
     return [
-      this.nullIfEmpty(dto.installAddressStreet),
-      this.nullIfEmpty(dto.installAddressNumber),
-      this.nullIfEmpty(dto.installAddressComplement),
-      this.nullIfEmpty(dto.installAddressNeighborhood),
-      this.nullIfEmpty(dto.installAddressCity),
+      this.upperOrNull(dto.installAddressStreet),
+      this.upperOrNull(dto.installAddressNumber),
+      this.upperOrNull(dto.installAddressComplement),
+      this.upperOrNull(dto.installAddressNeighborhood),
+      this.upperOrNull(dto.installAddressCity),
       dto.installAddressState ? String(dto.installAddressState).toUpperCase() : null,
       this.nullIfEmpty(dto.installAddressIbgeCode),
       dto.installAddressZone || null,
@@ -1903,23 +1912,23 @@ export class ContractsService {
   private applyInstallAddressUpdate(dto: UpdateContractDto, fields: string[], values: any[]) {
     if (dto.installAddressStreet !== undefined) {
       fields.push('install_address_street = ?');
-      values.push(this.nullIfEmpty(dto.installAddressStreet));
+      values.push(this.upperOrNull(dto.installAddressStreet));
     }
     if (dto.installAddressNumber !== undefined) {
       fields.push('install_address_number = ?');
-      values.push(this.nullIfEmpty(dto.installAddressNumber));
+      values.push(this.upperOrNull(dto.installAddressNumber));
     }
     if (dto.installAddressComplement !== undefined) {
       fields.push('install_address_complement = ?');
-      values.push(this.nullIfEmpty(dto.installAddressComplement));
+      values.push(this.upperOrNull(dto.installAddressComplement));
     }
     if (dto.installAddressNeighborhood !== undefined) {
       fields.push('install_address_neighborhood = ?');
-      values.push(this.nullIfEmpty(dto.installAddressNeighborhood));
+      values.push(this.upperOrNull(dto.installAddressNeighborhood));
     }
     if (dto.installAddressCity !== undefined) {
       fields.push('install_address_city = ?');
-      values.push(this.nullIfEmpty(dto.installAddressCity));
+      values.push(this.upperOrNull(dto.installAddressCity));
     }
     if (dto.installAddressState !== undefined) {
       fields.push('install_address_state = ?');
@@ -2560,12 +2569,24 @@ export class ContractsService {
             providerSlug,
             contract,
             async (radiusNas, radiusSecret) => {
-              await this.radiusService.updateRadiusBandwidth(
-                providerSlug,
-                contract.pppoe_username,
-                downloadMbps,
-                uploadMbps,
-              );
+              if (contract.status === 'suspended') {
+                await this.radiusService.setRadiusSuspendedState(
+                  providerSlug,
+                  contract.pppoe_username,
+                  true,
+                  undefined,
+                  undefined,
+                  this.resolveRadiusBloqueioCidr(radiusNas),
+                  String(radiusNas.host || ''),
+                );
+              } else {
+                await this.radiusService.updateRadiusBandwidth(
+                  providerSlug,
+                  contract.pppoe_username,
+                  downloadMbps,
+                  uploadMbps,
+                );
+              }
               const activeSession = await this.radiusService.getActiveSessionForDisconnect(
                 providerSlug,
                 contract.pppoe_username,
@@ -2610,6 +2631,8 @@ export class ContractsService {
       } else {
         try {
           const { profile, rateLimit } = await this.getPlanMikrotikInfo(providerSlug, newPlanId);
+          const targetProfile =
+            contract.status === 'suspended' ? MIKROTIK_SUSPENDED_PROFILE : profile;
           const result = await this.applyMikrotik(providerSlug, contract, async (mkNas, password) => {
             const vpnOpts = mikrotikVpnOptionsFromNas(mkNas);
             await this.mikrotikService.changePppoeProfile(
@@ -2618,7 +2641,7 @@ export class ContractsService {
               mkNas.username,
               password,
               contract.pppoe_username,
-              profile,
+              targetProfile,
               rateLimit,
               vpnOpts,
             );

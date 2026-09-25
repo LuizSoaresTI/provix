@@ -5,6 +5,15 @@ import { RouterOSAPI } from 'node-routeros';
 export const MIKROTIK_SUSPENDED_PROFILE = 'suspenso';
 export const MIKROTIK_BLOCKING_POOL = 'bloqueio';
 
+/** IP de bloqueio Mikrotik: 10.24.0.0/22. */
+export function isMikrotikBlockingIp(ip?: string | null): boolean {
+  const value = String(ip || '').trim();
+  const m = value.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (!m) return false;
+  const octet3 = Number(m[3]);
+  return Number(m[1]) === 10 && Number(m[2]) === 24 && octet3 >= 0 && octet3 <= 3;
+}
+
 /** Service-name do servidor PPPoE no Mikrotik (ex: VLAN-1001-OLT-HW-NVC, internet). */
 export function formatPppoeServerInterfaceLabel(serviceName: string): string {
   const trimmed = String(serviceName || '').trim();
@@ -245,9 +254,6 @@ export class MikrotikService {
     let api: RouterOSAPI | undefined;
     try {
       api = await this.connect(host, port, username, password, vpnOptions);
-      const profile = await this.findByName(api, '/ppp/profile/print', MIKROTIK_SUSPENDED_PROFILE);
-      if (profile) return;
-
       let pool = await this.findByName(api, '/ip/pool/print', MIKROTIK_BLOCKING_POOL);
       if (!pool) {
         await api.write('/ip/pool/add', [
@@ -258,6 +264,22 @@ export class MikrotikService {
         pool = await this.findByName(api, '/ip/pool/print', MIKROTIK_BLOCKING_POOL);
       }
       const poolName = this.actualPoolName(pool);
+
+      const profile = await this.findByName(api, '/ppp/profile/print', MIKROTIK_SUSPENDED_PROFILE);
+      if (profile) {
+        const remote = String(profile['remote-address'] || '').trim();
+        if (remote !== poolName) {
+          await this.safeApiWrite(api, '/ppp/profile/set', [
+            `=.id=${profile['.id']}`,
+            `=remote-address=${poolName}`,
+            '=local-address=10.24.0.1',
+          ]);
+          this.logger.warn(
+            `Perfil '${MIKROTIK_SUSPENDED_PROFILE}' em ${host} tinha remote-address='${remote || 'vazio'}' — corrigido para ${poolName}`,
+          );
+        }
+        return;
+      }
 
       await api.write('/ppp/profile/add', [
         `=name=${MIKROTIK_SUSPENDED_PROFILE}`,
@@ -971,12 +993,14 @@ export class MikrotikService {
             );
           }
           let dropped = false;
-          if (changed) {
-            const session = await this.findActivePppSession(api, login);
-            if (session) {
-              await this.safeApiWrite(api, '/ppp/active/remove', [`=.id=${session['.id']}`]);
-              dropped = true;
-            }
+          const session = await this.findActivePppSession(api, login);
+          const sessionIp = String(session?.address || '').trim();
+          if (session && (changed || !isMikrotikBlockingIp(sessionIp))) {
+            await this.safeApiWrite(api, '/ppp/active/remove', [`=.id=${session['.id']}`]);
+            dropped = true;
+            this.logger.warn(
+              `Sessao de '${login}' derrubada em ${host} para aplicar IP de bloqueio (ip atual: ${sessionIp || 'vazio'})`,
+            );
           }
           results.push({ login, changed, dropped });
         } catch (err: any) {

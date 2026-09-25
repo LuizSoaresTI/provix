@@ -1420,35 +1420,27 @@ export class PppoeService {
     );
     if (suspendedContracts.length > 0) {
       try {
-        const secrets = await this.mikrotikService.listSecrets(
+        const remediations = await this.mikrotikService.enforceSuspendedSecrets(
           creds.host,
           creds.port,
           creds.user,
           creds.password,
+          suspendedContracts.map((row: { pppoe_username: string }) => row.pppoe_username),
           vpnOpts,
         );
-        const profileByLogin = new Map<string, string>();
-        for (const secret of secrets || []) {
-          const login = String(secret?.name || '').trim().toLowerCase();
-          const profile = String(secret?.profile || '').trim();
-          if (login && profile) profileByLogin.set(login, profile);
-        }
-        const drifted = suspendedContracts.filter((row: { pppoe_username: string }) => {
-          const current = profileByLogin.get(String(row.pppoe_username).trim().toLowerCase());
-          return current && current !== 'suspenso';
-        });
-        if (drifted.length > 0) {
+        const remediado = remediations.filter((row) => row.changed || row.dropped);
+        if (remediado.length > 0) {
           this.logger.warn(
-            `${slug} NAS ${nas.name || nas.id}: ${drifted.length} contrato(s) suspenso(s) com profile diferente de suspenso no Mikrotik` +
-              ` (${drifted
+            `${slug} NAS ${nas.name || nas.id}: bloqueio reaplicado em ${remediado.length} contrato(s) suspenso(s)` +
+              ` (${remediado
                 .slice(0, 8)
-                .map((row: { pppoe_username: string }) => row.pppoe_username)
+                .map((row) => row.login)
                 .join(', ')})`,
           );
         }
       } catch (err: any) {
         this.logger.error(
-          `${slug} NAS ${nas.name || nas.id}: falha ao auditar secrets suspensos — ${err?.message || err}`,
+          `${slug} NAS ${nas.name || nas.id}: falha ao reaplicar suspensao no Mikrotik — ${err?.message || err}`,
         );
       }
     }
