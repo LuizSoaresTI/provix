@@ -112,7 +112,7 @@ async function remediateNas(conn, slug, nas) {
 
   const [contracts] = await conn.query(
     `
-    SELECT id, pppoe_username, pppoe_password
+    SELECT id, pppoe_username
     FROM \`${schema}\`.\`contracts\`
     WHERE nas_id = ?
       AND status = 'suspended'
@@ -141,29 +141,11 @@ async function remediateNas(conn, slug, nas) {
     for (const row of contracts) {
       const login = String(row.pppoe_username).trim();
       try {
-        let secret = await findSecret(api, login);
+        const secret = await findSecret(api, login);
         if (!secret) {
-          const pwd = String(row.pppoe_password || '');
-          if (!pwd) {
-            stats.missing += 1;
-            console.log(`MISSING ${slug} contrato=${row.id} login=${login} sem senha`);
-            continue;
-          }
-          await api.write('/ppp/secret/add', [
-            `=name=${login}`,
-            `=password=${pwd}`,
-            `=profile=${SUSPENSO}`,
-            '=service=pppoe',
-            '=disabled=no',
-          ]);
-          secret = await findSecret(api, login);
-          stats.changed += 1;
-          console.log(`CREATED ${slug} contrato=${row.id} login=${login} profile=${SUSPENSO}`);
-          if (!secret) {
-            stats.missing += 1;
-            console.log(`MISSING ${slug} contrato=${row.id} login=${login} apos criar`);
-            continue;
-          }
+          stats.missing += 1;
+          console.log(`MISSING ${slug} contrato=${row.id} login=${login}`);
+          continue;
         }
         const current = String(secret.profile || '').trim();
         let changed = false;

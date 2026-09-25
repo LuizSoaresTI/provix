@@ -948,30 +948,19 @@ export class MikrotikService {
   }
 
   /**
-   * Garante profile `suspenso` nos secrets informados e derruba sessao ativa
-   * se o perfil estava diferente. Usado para remediacao de dessincronia.
+   * Garante profile `suspenso` nos secrets existentes e derruba sessao ativa
+   * se o IP nao for de bloqueio. Nao cria secret.
    */
   async enforceSuspendedSecrets(
     host: string,
     port: number,
     username: string,
     password: string,
-    targets: Array<string | { login: string; password?: string }>,
+    logins: string[],
     vpnOptions?: MikrotikVpnOptions,
   ): Promise<Array<{ login: string; changed: boolean; dropped: boolean }>> {
-    const normalized = new Map<string, string | undefined>();
-    for (const target of targets) {
-      if (typeof target === 'string') {
-        const login = target.trim();
-        if (login && !normalized.has(login)) normalized.set(login, undefined);
-        continue;
-      }
-      const login = String(target?.login || '').trim();
-      if (!login) continue;
-      const pwd = String(target.password || '');
-      if (!normalized.has(login) || pwd) normalized.set(login, pwd || undefined);
-    }
-    if (normalized.size === 0) return [];
+    const unique = [...new Set(logins.map((login) => String(login || '').trim()).filter(Boolean))];
+    if (unique.length === 0) return [];
 
     await this.ensureSuspensionSetup(host, port, username, password, vpnOptions);
 
@@ -979,23 +968,10 @@ export class MikrotikService {
     const results: Array<{ login: string; changed: boolean; dropped: boolean }> = [];
     try {
       api = await this.connect(host, port, username, password, vpnOptions);
-      for (const [login, pppoePassword] of normalized) {
-        let secret = await this.findPppoeSecret(api, login);
-        if (!secret && pppoePassword) {
-          await this.safeApiWrite(api, '/ppp/secret/add', [
-            `=name=${login}`,
-            `=password=${pppoePassword}`,
-            `=profile=${MIKROTIK_SUSPENDED_PROFILE}`,
-            '=service=pppoe',
-            '=disabled=no',
-          ]);
-          secret = await this.findPppoeSecret(api, login);
-          this.logger.warn(
-            `Secret '${login}' ausente no ${host} — recriado com profile '${MIKROTIK_SUSPENDED_PROFILE}'`,
-          );
-        }
+      for (const login of unique) {
+        const secret = await this.findPppoeSecret(api, login);
         if (!secret) {
-          this.logger.error(`Secret '${login}' nao encontrado no ${host} e sem senha para recriar`);
+          this.logger.error(`Secret '${login}' nao encontrado no ${host} — profile nao alterado`);
           results.push({ login, changed: false, dropped: false });
           continue;
         }

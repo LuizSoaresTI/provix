@@ -1420,7 +1420,7 @@ export class PppoeService {
     vpnOpts: ReturnType<typeof mikrotikVpnOptionsFromNas>,
   ): Promise<void> {
     const suspendedContracts = await this.dataSource.query(
-      `SELECT id, client_id, pppoe_username, pppoe_password
+      `SELECT id, client_id, pppoe_username
        FROM \`${this.schema(slug)}\`.\`contracts\`
        WHERE nas_id = ?
          AND status = 'suspended'
@@ -1435,10 +1435,7 @@ export class PppoeService {
       creds.port,
       creds.user,
       creds.password,
-      suspendedContracts.map((row: { pppoe_username: string; pppoe_password?: string }) => ({
-        login: row.pppoe_username,
-        password: row.pppoe_password,
-      })),
+      suspendedContracts.map((row: { pppoe_username: string }) => row.pppoe_username),
       vpnOpts,
     );
     const remediado = remediations.filter((row) => row.changed || row.dropped);
