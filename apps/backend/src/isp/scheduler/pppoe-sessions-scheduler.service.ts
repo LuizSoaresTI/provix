@@ -7,11 +7,26 @@ import { PppoeService } from '../pppoe/pppoe.service';
 @Injectable()
 export class PppoeSessionsSchedulerService {
   private readonly logger = new Logger(PppoeSessionsSchedulerService.name);
+  private enforceRunning = false;
 
   constructor(
     @InjectDataSource() private dataSource: DataSource,
     private pppoeService: PppoeService,
   ) {}
+
+  /** A cada 1 minuto — contrato suspenso tem que estar bloqueado no Mikrotik. */
+  @Cron('* * * * *')
+  async enforceSuspendedBlocks(): Promise<void> {
+    if (this.enforceRunning) return;
+    this.enforceRunning = true;
+    try {
+      await this.pppoeService.enforceAllSuspendedForAllProviders();
+    } catch (err: any) {
+      this.logger.error(`Falha ao reaplicar bloqueio de suspensos — ${err?.message || err}`);
+    } finally {
+      this.enforceRunning = false;
+    }
+  }
 
   /** A cada 5 minutos — reconcilia pppoe_sessions com sessoes ativas no Mikrotik. */
   @Cron('*/5 * * * *')

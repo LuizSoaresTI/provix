@@ -998,17 +998,37 @@ export class ContractsService {
       } else {
         const result = await this.applyMikrotik(providerSlug, contract, async (mkNas, password) => {
           const vpnOpts = mikrotikVpnOptionsFromNas(mkNas);
-          await this.mikrotikService.ensureSuspensionSetup(mkNas.host, mkNas.port, mkNas.username, password, vpnOpts);
-          await this.mikrotikService.changePppoeProfile(
-            mkNas.host,
-            mkNas.port,
-            mkNas.username,
-            password,
-            contract.pppoe_username,
-            MIKROTIK_SUSPENDED_PROFILE,
-            undefined,
-            vpnOpts,
+          const [fresh] = await this.dataSource.query(
+            `SELECT pppoe_password FROM \`${schema}\`.\`contracts\` WHERE id = ? LIMIT 1`,
+            [contractId],
           );
+          const pppoePassword = String(fresh?.pppoe_password || contract.pppoe_password || '');
+          if (pppoePassword) {
+            await this.mikrotikService.syncPppoeSecret(
+              mkNas.host,
+              mkNas.port,
+              mkNas.username,
+              password,
+              contract.pppoe_username,
+              pppoePassword,
+              MIKROTIK_SUSPENDED_PROFILE,
+              undefined,
+              true,
+              vpnOpts,
+            );
+          } else {
+            await this.mikrotikService.ensureSuspensionSetup(mkNas.host, mkNas.port, mkNas.username, password, vpnOpts);
+            await this.mikrotikService.changePppoeProfile(
+              mkNas.host,
+              mkNas.port,
+              mkNas.username,
+              password,
+              contract.pppoe_username,
+              MIKROTIK_SUSPENDED_PROFILE,
+              undefined,
+              vpnOpts,
+            );
+          }
           await this.mikrotikService.terminateSession(
             mkNas.host,
             mkNas.port,

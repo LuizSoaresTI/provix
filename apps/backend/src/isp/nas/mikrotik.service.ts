@@ -956,13 +956,22 @@ export class MikrotikService {
     port: number,
     username: string,
     password: string,
-    pppoeLogins: string[],
+    targets: Array<string | { login: string; password?: string }>,
     vpnOptions?: MikrotikVpnOptions,
   ): Promise<Array<{ login: string; changed: boolean; dropped: boolean }>> {
-    const unique = Array.from(
-      new Set(pppoeLogins.map((login) => String(login || '').trim()).filter(Boolean)),
-    );
-    if (unique.length === 0) return [];
+    const normalized = new Map<string, string | undefined>();
+    for (const target of targets) {
+      if (typeof target === 'string') {
+        const login = target.trim();
+        if (login && !normalized.has(login)) normalized.set(login, undefined);
+        continue;
+      }
+      const login = String(target?.login || '').trim();
+      if (!login) continue;
+      const pwd = String(target.password || '');
+      if (!normalized.has(login) || pwd) normalized.set(login, pwd || undefined);
+    }
+    if (normalized.size === 0) return [];
 
     await this.ensureSuspensionSetup(host, port, username, password, vpnOptions);
 
@@ -970,9 +979,23 @@ export class MikrotikService {
     const results: Array<{ login: string; changed: boolean; dropped: boolean }> = [];
     try {
       api = await this.connect(host, port, username, password, vpnOptions);
-      for (const login of unique) {
-        const secret = await this.findPppoeSecret(api, login);
+      for (const [login, pppoePassword] of normalized) {
+        let secret = await this.findPppoeSecret(api, login);
+        if (!secret && pppoePassword) {
+          await this.safeApiWrite(api, '/ppp/secret/add', [
+            `=name=${login}`,
+            `=password=${pppoePassword}`,
+            `=profile=${MIKROTIK_SUSPENDED_PROFILE}`,
+            '=service=pppoe',
+            '=disabled=no',
+          ]);
+          secret = await this.findPppoeSecret(api, login);
+          this.logger.warn(
+            `Secret '${login}' ausente no ${host} — recriado com profile '${MIKROTIK_SUSPENDED_PROFILE}'`,
+          );
+        }
         if (!secret) {
+          this.logger.error(`Secret '${login}' nao encontrado no ${host} e sem senha para recriar`);
           results.push({ login, changed: false, dropped: false });
           continue;
         }

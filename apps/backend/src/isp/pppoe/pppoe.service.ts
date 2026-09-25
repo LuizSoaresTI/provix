@@ -1383,6 +1383,101 @@ export class PppoeService {
     }
   }
 
+  async enforceAllSuspendedForAllProviders(): Promise<void> {
+    const providers = await this.dataSource.query(
+      `SELECT slug FROM provix_core.providers WHERE status IN ('active', 'trial')`,
+    );
+    for (const provider of providers) {
+      const slug = String(provider.slug);
+      const s = this.schema(slug);
+      const nasList = await this.dataSource.query(
+        `SELECT id, name, host, port, username, password_encrypted, connection_type, vpn_tunnel_ip
+         FROM \`${s}\`.\`nas\`
+         WHERE is_active = 1 AND type = 'mikrotik_api'`,
+      );
+      for (const nas of nasList) {
+        if (!nas.password_encrypted) continue;
+        try {
+          await this.enforceSuspendedContractsOnNas(
+            slug,
+            nas,
+            this.nasCredentials(nas),
+            mikrotikVpnOptionsFromNas(nas),
+          );
+        } catch (err: any) {
+          this.logger.error(
+            `${slug} NAS ${nas.name || nas.id}: falha ao reaplicar suspensos — ${err?.message || err}`,
+          );
+        }
+      }
+    }
+  }
+
+  private async enforceSuspendedContractsOnNas(
+    slug: string,
+    nas: { id: number | string; name?: string },
+    creds: { host: string; port: number; user: string; password: string },
+    vpnOpts: ReturnType<typeof mikrotikVpnOptionsFromNas>,
+  ): Promise<void> {
+    const suspendedContracts = await this.dataSource.query(
+      `SELECT id, client_id, pppoe_username, pppoe_password
+       FROM \`${this.schema(slug)}\`.\`contracts\`
+       WHERE nas_id = ?
+         AND status = 'suspended'
+         AND pppoe_username IS NOT NULL
+         AND TRIM(pppoe_username) != ''`,
+      [nas.id],
+    );
+    if (suspendedContracts.length === 0) return;
+
+    const remediations = await this.mikrotikService.enforceSuspendedSecrets(
+      creds.host,
+      creds.port,
+      creds.user,
+      creds.password,
+      suspendedContracts.map((row: { pppoe_username: string; pppoe_password?: string }) => ({
+        login: row.pppoe_username,
+        password: row.pppoe_password,
+      })),
+      vpnOpts,
+    );
+    const remediado = remediations.filter((row) => row.changed || row.dropped);
+    if (remediado.length === 0) return;
+
+    this.logger.warn(
+      `${slug} NAS ${nas.name || nas.id}: bloqueio reaplicado em ${remediado.length} contrato(s) suspenso(s)` +
+        ` (${remediado
+          .slice(0, 8)
+          .map((row) => row.login)
+          .join(', ')})`,
+    );
+
+    const byLogin = new Map(
+      suspendedContracts.map((row: { id: number; client_id: number; pppoe_username: string }) => [
+        String(row.pppoe_username).trim().toLowerCase(),
+        row,
+      ]),
+    );
+    for (const item of remediado) {
+      const contract = byLogin.get(String(item.login).trim().toLowerCase());
+      if (!contract) continue;
+      try {
+        await this.activityLogsService.log(slug, {
+          clientId: contract.client_id,
+          contractId: contract.id,
+          application: 'provix',
+          userName: 'Sistema',
+          relatedObject: `Contrato #${contract.id}`,
+          action: item.dropped
+            ? 'Bloqueio reaplicado no Mikrotik — sessao de navegacao derrubada'
+            : 'Bloqueio reaplicado no Mikrotik — profile suspenso restaurado',
+        });
+      } catch {
+        /* log nao bloqueia remediacao */
+      }
+    }
+  }
+
   /**
    * Reconcilia pppoe_sessions de um NAS com /ppp/active/print do Mikrotik.
    * Usado pelo scheduler periodico (modulo 57).
@@ -1409,41 +1504,7 @@ export class PppoeService {
     const creds = this.nasCredentials(nas);
     const vpnOpts = mikrotikVpnOptionsFromNas(nas);
 
-    const suspendedContracts = await this.dataSource.query(
-      `SELECT id, pppoe_username
-       FROM \`${this.schema(slug)}\`.\`contracts\`
-       WHERE nas_id = ?
-         AND status = 'suspended'
-         AND pppoe_username IS NOT NULL
-         AND TRIM(pppoe_username) != ''`,
-      [nas.id],
-    );
-    if (suspendedContracts.length > 0) {
-      try {
-        const remediations = await this.mikrotikService.enforceSuspendedSecrets(
-          creds.host,
-          creds.port,
-          creds.user,
-          creds.password,
-          suspendedContracts.map((row: { pppoe_username: string }) => row.pppoe_username),
-          vpnOpts,
-        );
-        const remediado = remediations.filter((row) => row.changed || row.dropped);
-        if (remediado.length > 0) {
-          this.logger.warn(
-            `${slug} NAS ${nas.name || nas.id}: bloqueio reaplicado em ${remediado.length} contrato(s) suspenso(s)` +
-              ` (${remediado
-                .slice(0, 8)
-                .map((row) => row.login)
-                .join(', ')})`,
-          );
-        }
-      } catch (err: any) {
-        this.logger.error(
-          `${slug} NAS ${nas.name || nas.id}: falha ao reaplicar suspensao no Mikrotik — ${err?.message || err}`,
-        );
-      }
-    }
+    await this.enforceSuspendedContractsOnNas(slug, nas, creds, vpnOpts);
 
     const mikrotikSessions = await this.mikrotikService.listActivePppoeSessions(
       creds.host,
