@@ -18,12 +18,11 @@ import {
 } from '@/lib/occurrences-api';
 import OccurrenceStatusBadge from '../contracts/OccurrenceStatusBadge';
 import { openServiceOrderPrint, DEFAULT_SERVICES_DONE } from '../contracts/ServiceOrderPrint';
+import { OS_REASONS, resolveOsReason } from '@/lib/os-reasons';
 import { useAuth } from '@/hooks/useAuth';
 import { hasModulePermission } from '@/lib/permissions';
 
 type View = 'list' | 'occurrence' | 'os';
-
-const OS_REASONS = ['Instalação', 'Corretiva', 'Manutenção', 'Mudança de Endereço', 'Recolhimento', 'Outros'];
 
 const CONTRACT_STATUS: Record<string, string> = {
   active: 'Ativo',
@@ -137,7 +136,7 @@ export default function ClientOccurrencesTab({
       setGeoSuccessNotice('');
       setGeoNotice('');
       setSoForm({
-        reason: so.reason,
+        reason: resolveOsReason(so.reason),
         complaint: so.complaint || '',
         technicianId: so.technician_id || '',
         scheduledAt: so.scheduled_at ? so.scheduled_at.slice(0, 16) : '',
@@ -330,8 +329,8 @@ export default function ClientOccurrencesTab({
         )}
         <div className="space-y-3">
           <div><label className="block text-sm mb-1">Motivo *</label>
-            <select value={newOs.reason} onChange={(e) => setNewOs({ ...newOs, reason: e.target.value })} className={inp}>
-              {OS_REASONS.map((r) => <option key={r}>{r}</option>)}
+            <select value={resolveOsReason(newOs.reason)} onChange={(e) => setNewOs({ ...newOs, reason: e.target.value })} className={inp}>
+              {OS_REASONS.map((r) => <option key={r} value={r}>{r}</option>)}
             </select></div>
           <div><label className="block text-sm mb-1">Reclamação</label>
             <textarea value={newOs.complaint} onChange={(e) => setNewOs({ ...newOs, complaint: e.target.value })} rows={3} className={inp} /></div>
@@ -386,8 +385,8 @@ export default function ClientOccurrencesTab({
         )}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 provix-card">
           <div><label className="block text-gray-500 mb-1">Motivo</label>
-            <select value={soForm.reason} onChange={(e) => setSoForm({ ...soForm, reason: e.target.value })} className={inp}>
-              {OS_REASONS.map((r) => <option key={r}>{r}</option>)}
+            <select value={resolveOsReason(soForm.reason)} onChange={(e) => setSoForm({ ...soForm, reason: e.target.value })} className={inp}>
+              {OS_REASONS.map((r) => <option key={r} value={r}>{r}</option>)}
             </select></div>
           <div><label className="block text-gray-500 mb-1">Status</label>
             <select value={soForm.status} onChange={(e) => setSoForm({ ...soForm, status: e.target.value })} className={inp}>
