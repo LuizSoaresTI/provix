@@ -35,6 +35,11 @@ function formatContractCreatedAt(value: unknown): string {
   return raw.toLocaleDateString('pt-BR');
 }
 
+function clientHeaderStatus(clientStatus: string, contracts: any[]): string {
+  if (contracts.some((c) => String(c.status) === 'suspended')) return 'suspended';
+  return clientStatus;
+}
+
 function unifiedGroupIds(list: any[]): number[] {
   const children = list.filter((c) => c.unified_billing_parent_id != null && c.unified_billing_parent_id !== '');
   if (!children.length) return [];
@@ -194,7 +199,7 @@ export default function ClienteDetailPage() {
         avatar={client.name?.slice(0, 2).toUpperCase()}
         title={client.name}
         subtitle={subtitle}
-        badge={<StatusBadge status={client.status} />}
+        badge={<StatusBadge status={clientHeaderStatus(client.status, contracts)} />}
         actions={
           canEditClient ? (
           <button type="button" onClick={() => router.push(`/clientes/${id}/editar`)} className="btn-neutral">
