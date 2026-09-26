@@ -454,43 +454,16 @@ export class PppoeService {
       };
     }
 
-    const radiusUsername = buildRadiusUsername(contract.pppoe_username, slug);
-    const [onlineRow] = await this.dataSource.query(
-      `SELECT radacctid FROM \`provix_radius\`.\`radacct\`
-       WHERE username = ?
-         AND provider_slug = ?
-         AND acctstoptime IS NULL
-         AND ${RADIUS_ACCT_NOT_STALE_SQL}
-       ORDER BY radacctid DESC LIMIT 1`,
-      [radiusUsername, slug],
-    );
-
     const logs = await this.radiusService.getAuthLogs(
       slug,
       contract.pppoe_username,
       limit,
     );
 
-    // Cliente online: so o ultimo Access-Accept (visao limpa)
-    if (onlineRow) {
-      const lastAccept = (logs || []).find((row: any) =>
-        /accept/i.test(String(row?.reply || '')),
-      );
-      return {
-        applicable: true,
-        source: 'freeradius_radpostauth',
-        mode: 'last_accept',
-        online: true,
-        logs: lastAccept ? [lastAccept] : [],
-      };
-    }
-
-    // Offline / falhas: historico diagnostico (senha + MAC)
     return {
       applicable: true,
       source: 'freeradius_radpostauth',
-      mode: 'diagnostic',
-      online: false,
+      mode: 'live',
       logs: logs || [],
     };
   }

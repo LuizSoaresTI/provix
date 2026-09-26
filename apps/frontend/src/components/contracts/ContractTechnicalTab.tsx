@@ -122,7 +122,6 @@ export default function ContractTechnicalTab({
   const [radiusLogs, setRadiusLogs] = useState<RadiusAuthLog[]>([]);
   const [loadingRadiusLogs, setLoadingRadiusLogs] = useState(false);
   const [radiusLogsError, setRadiusLogsError] = useState('');
-  const [radiusLogsMode, setRadiusLogsMode] = useState<string>('');
   const [unbindingMac, setUnbindingMac] = useState(false);
   const [restartingSession, setRestartingSession] = useState(false);
   const [resettingRadius, setResettingRadius] = useState(false);
@@ -248,25 +247,46 @@ export default function ContractTechnicalTab({
   const isRadiusNas = session?.nas_type === 'radius_nas';
   const historyNasName = session?.nas_name || null;
 
-  const openRadiusLogs = async () => {
-    setShowRadiusLogsModal(true);
-    setLoadingRadiusLogs(true);
-    setRadiusLogsError('');
-    setRadiusLogs([]);
-    setRadiusLogsMode('');
-    try {
-      const { data } = await getRadiusLogs(contractId, 100);
-      setRadiusLogs(Array.isArray(data?.logs) ? data.logs : []);
-      setRadiusLogsMode(String(data?.mode || ''));
-      if (data?.applicable === false && data?.message) {
-        setRadiusLogsError(data.message);
+  const loadRadiusLogs = useCallback(
+    async (silent = false) => {
+      if (!silent) {
+        setLoadingRadiusLogs(true);
+        setRadiusLogsError('');
       }
-    } catch (e: any) {
-      setRadiusLogsError(e.response?.data?.message || 'Erro ao carregar logs RADIUS');
-    } finally {
-      setLoadingRadiusLogs(false);
-    }
+      try {
+        const { data } = await getRadiusLogs(contractId, 100);
+        setRadiusLogs(Array.isArray(data?.logs) ? data.logs : []);
+        if (data?.applicable === false && data?.message) {
+          setRadiusLogsError(data.message);
+        }
+      } catch (e: any) {
+        setRadiusLogsError(e.response?.data?.message || 'Erro ao carregar logs RADIUS');
+      } finally {
+        if (!silent) setLoadingRadiusLogs(false);
+      }
+    },
+    [contractId],
+  );
+
+  const openRadiusLogs = () => {
+    setShowRadiusLogsModal(true);
+    setRadiusLogs([]);
   };
+
+  useEffect(() => {
+    if (!showRadiusLogsModal) return;
+    let cancelled = false;
+    const tick = async (silent: boolean) => {
+      if (cancelled) return;
+      await loadRadiusLogs(silent);
+    };
+    void tick(false);
+    const id = setInterval(() => void tick(true), 3000);
+    return () => {
+      cancelled = true;
+      clearInterval(id);
+    };
+  }, [showRadiusLogsModal, loadRadiusLogs]);
 
   const handleUnbindMac = async () => {
     if (
@@ -698,15 +718,12 @@ export default function ContractTechnicalTab({
                 <p className="text-red-500 text-center py-8">{radiusLogsError}</p>
               ) : radiusLogs.length === 0 ? (
                 <p className="text-gray-500 text-center py-8">
-                  Nenhuma tentativa de autenticacao registrada
+                  Nenhuma tentativa no momento
                 </p>
               ) : (
                 <>
                   <p className="text-xs text-gray-500 mb-3">
-                    Fonte: FreeRADIUS (`radpostauth`)
-                    {radiusLogsMode === 'last_accept'
-                      ? ' — cliente online: exibindo apenas o ultimo Access-Accept'
-                      : ' — diagnostico: Accept/Reject com senha e MAC tentados'}
+                    Ao vivo — so pedidos dos ultimos 5 minutos. Sem pedido agora, a lista fica vazia.
                   </p>
                   <table className="w-full text-sm">
                     <thead>

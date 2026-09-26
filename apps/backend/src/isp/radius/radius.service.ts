@@ -591,19 +591,27 @@ export class RadiusService {
   }
 
   /**
-   * Tentativas de autenticacao (radpostauth / FreeRADIUS) — senha, MAC, Accept/Reject.
+   * Tentativas de autenticacao ao vivo (radpostauth).
+   * Sem pedido recente, devolve lista vazia — nao devolve historico antigo.
    */
-  async getAuthLogs(providerSlug: string, pppoeUsername: string, limit = 100) {
+  async getAuthLogs(
+    providerSlug: string,
+    pppoeUsername: string,
+    limit = 100,
+    sinceMinutes = 5,
+  ) {
     const username = buildRadiusUsername(pppoeUsername, providerSlug);
     const safeLimit = Math.min(Math.max(1, Number(limit) || 100), 500);
+    const windowMin = Math.min(Math.max(1, Number(sinceMinutes) || 5), 60);
     const rows = await this.dataSource.query(
       `SELECT authdate, reply, pass, username, callingstationid
        FROM \`${this.RADIUS_SCHEMA}\`.\`radpostauth\`
        WHERE username = ?
          AND provider_slug = ?
+         AND authdate >= DATE_SUB(NOW(), INTERVAL ? MINUTE)
        ORDER BY authdate DESC
        LIMIT ${safeLimit}`,
-      [username, providerSlug],
+      [username, providerSlug, windowMin],
     );
     return rows;
   }
