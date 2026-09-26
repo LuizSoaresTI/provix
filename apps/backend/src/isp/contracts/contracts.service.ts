@@ -89,6 +89,35 @@ export class ContractsService {
     return status === 'active' || status === 'inactive' || status === 'suspended';
   }
 
+  /** Impede dois contratos nao cancelados com o mesmo login PPPoE. */
+  private async assertUniquePppoeUsername(
+    providerSlug: string,
+    username: string | undefined | null,
+    excludeContractId?: number,
+  ): Promise<void> {
+    const trimmed = String(username || '').trim();
+    if (!trimmed) return;
+    const schema = `provix_isp_${providerSlug}`;
+    const params: Array<string | number> = [trimmed];
+    let sql = `
+      SELECT id, client_id, status
+      FROM \`${schema}\`.\`contracts\`
+      WHERE LOWER(pppoe_username) = LOWER(?)
+        AND status <> 'cancelled'
+    `;
+    if (excludeContractId != null) {
+      sql += ' AND id <> ?';
+      params.push(excludeContractId);
+    }
+    sql += ' LIMIT 1';
+    const [row] = await this.dataSource.query(sql, params);
+    if (row) {
+      throw new BadRequestException(
+        `Login PPPoE ${trimmed} ja esta em uso no contrato #${row.id}. Informe um login diferente.`,
+      );
+    }
+  }
+
   private formatDateISO(date: Date): string {
     const y = date.getFullYear();
     const m = String(date.getMonth() + 1).padStart(2, '0');
@@ -714,6 +743,7 @@ export class ContractsService {
 
     this.validateDiciAccessFields(dto.accessMedium, dto.accessTechnology);
     await assertAllowedDueDay(this.dataSource, schema, dto.dueDay);
+    await this.assertUniquePppoeUsername(providerSlug, dto.pppoeUsername);
 
     let gateway = dto.gateway || null;
     let paymentAccountId: number | null = null;
@@ -862,6 +892,13 @@ export class ContractsService {
     }
     if (dto.dueDay !== undefined && Number(dto.dueDay) !== Number(contract.due_day)) {
       await assertAllowedDueDay(this.dataSource, schema, dto.dueDay);
+    }
+    if (
+      dto.pppoeUsername !== undefined &&
+      String(dto.pppoeUsername || '').trim() &&
+      String(dto.pppoeUsername).trim() !== String(contract.pppoe_username || '').trim()
+    ) {
+      await this.assertUniquePppoeUsername(providerSlug, dto.pppoeUsername, id);
     }
 
     const fields: string[] = [];
@@ -1748,6 +1785,9 @@ export class ContractsService {
 
     if (!username) throw new BadRequestException('Contrato sem login PPPoE');
     if (!password) throw new BadRequestException('Informe a senha PPPoE');
+    if (trimmedUser && trimmedUser !== oldUsername) {
+      await this.assertUniquePppoeUsername(providerSlug, trimmedUser, Number(contractId));
+    }
 
     const nas = await this.getNasForContract(providerSlug, contract);
     let boundMac: string | null = null;
