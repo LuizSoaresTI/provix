@@ -712,7 +712,7 @@ export class CarnePdfService {
     const pendingSlips: { slip: EmbeddedSlip; layout: CarneSlipLayout }[] = [];
     let pendingLayout: CarneSlipLayout | null = null;
 
-    const slipsPerPage = (layout: CarneSlipLayout) => (layout === 'sicoob-slip' ? 2 : 3);
+    const slipsPerPage = (_layout: CarneSlipLayout) => 3;
 
     const drawInSlot = (
       page: ReturnType<typeof out.addPage>,
@@ -744,11 +744,11 @@ export class CarnePdfService {
       page: ReturnType<typeof out.addPage>,
       items: EmbeddedSlip[],
       coverCount = 0,
+      perPage = 3,
     ) => {
-      const perPage = 2;
-      const gap = 10;
-      const marginX = 14;
-      const marginY = 16;
+      const gap = 6;
+      const marginX = 10;
+      const marginY = 8;
       const maxW = a4Width - marginX * 2;
       const slotHeight = (a4Height - marginY * 2 - gap * (perPage - 1)) / perPage;
       const slipScale = (el: EmbeddedSlip) =>
@@ -809,7 +809,7 @@ export class CarnePdfService {
         offset += size;
         const page = out.addPage([a4Width, a4Height]);
         if (fillWidth) {
-          drawSicoobColumn(page, group.map((item) => item.slip));
+          drawSicoobColumn(page, group.map((item) => item.slip), 0, perPage);
         } else {
           for (let g = 0; g < group.length; g += 1) {
             drawInSlot(page, group[g].slip, g, perPage, 8, 'top');
@@ -840,7 +840,7 @@ export class CarnePdfService {
         while (packed.length < perPage && pendingSlips.length) {
           packed.push(pendingSlips.shift()!.slip);
         }
-        drawSicoobColumn(page, packed, 1);
+        drawSicoobColumn(page, packed, 1, perPage);
       } else {
         drawInSlot(page, coverEmbedded, 0, perPage, 8, 'bottom');
         drawInSlot(page, first.slip, 1, perPage, 8, 'top');
