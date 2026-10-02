@@ -366,6 +366,28 @@ export class CarnePdfService {
     return 'internal-slip';
   }
 
+  /**
+   * Ficha no PDF oficial Sicoob (A4, origem embaixo a esquerda):
+   * logo y=401..433, "756" e linha digitavel y~396, codigo de barras y=74 altura 37pt (~13 mm).
+   * A linha tracejada do recibo fica em y=440. Abaixo do codigo so ha branco.
+   */
+  private sicoobFichaFrame(width = 595, height = 842) {
+    const left = 22;
+    const bottom = 60;
+    const top = Math.min(height - 2, 438);
+    return {
+      left,
+      bottom,
+      right: Math.max(left + 100, width - left),
+      top,
+    };
+  }
+
+  /** Endereco do pagador na ficha. Fica acima do codigo (topo das barras = y=111). */
+  private sicoobPagadorMask() {
+    return { x: 32, y: 128, w: 386, h: 52, borderX: 418.8 };
+  }
+
   private slipClipBox(width: number, height: number, layout: CarneSlipLayout) {
     if (height < 700) {
       return { left: 0, bottom: 0, right: width, top: height };
@@ -379,17 +401,7 @@ export class CarnePdfService {
       };
     }
     if (layout === 'sicoob-slip') {
-      // O PDF oficial (594x839) tem ~29pt de branco nas laterais e ~16pt abaixo
-      // do codigo de barras. Recortar isso permite ampliar a ficha ate a largura da A4
-      // sem distorcer QR/codigo de barras. Tres fichas (~13,4 cm cada) nao cabem.
-      const padX = Math.min(28, width * 0.048);
-      const padBottom = Math.min(16, height * 0.02);
-      return {
-        left: padX,
-        bottom: padBottom,
-        right: width - padX,
-        top: Math.min(395, height * 0.47),
-      };
+      return this.sicoobFichaFrame(width, height);
     }
     if (layout === 'asaas-slip') {
       const padX = Math.min(18, width * 0.03);
@@ -616,9 +628,9 @@ export class CarnePdfService {
 
       // Recibo (topo): nao encostar no "Numero do Documento" (~x=405).
       stamp((248 / 839) * height, 34, 369, 230, 72, 404.9);
-      // Ficha (o que o carne mostra): cobre CPF/CEP originais a direita e
-      // redesenha a linha do Pagador (~x=418.8) para nao "comer" a coluna.
-      stamp((707 / 839) * height, 32, 386, 230, 53, 418.8);
+      // Ficha: cobre o endereco original do pagador, sem atingir o codigo de barras.
+      const mask = this.sicoobPagadorMask();
+      stamp(height - mask.y - mask.h, mask.x, mask.w, 230, mask.h, mask.borderX);
     }
 
     return Buffer.from(await doc.save());
@@ -634,24 +646,15 @@ export class CarnePdfService {
     drawH: number,
     cover: CarneCover & { client_complement?: string },
   ) {
-    const clipLeft = 28;
-    const clipBottom = 16;
-    const clipTop = 395;
-    const origWidth = 594;
-    const origHeight = 839;
-    const scaleX = drawW / (origWidth - clipLeft * 2);
-    const scaleY = drawH / (clipTop - clipBottom);
-    const maskX = 32;
-    const maskYFromTop = 707;
-    const maskW = 386;
-    const maskH = 53;
-    const borderXOrig = 418.8;
-    const maskYOrig = origHeight - maskYFromTop - maskH;
-    const x = drawX + (maskX - clipLeft) * scaleX;
-    const y = drawY + (maskYOrig - clipBottom) * scaleY;
-    const width = maskW * scaleX;
-    const height = maskH * scaleY;
-    const borderX = drawX + (borderXOrig - clipLeft) * scaleX;
+    const frame = this.sicoobFichaFrame();
+    const mask = this.sicoobPagadorMask();
+    const scaleX = drawW / (frame.right - frame.left);
+    const scaleY = drawH / (frame.top - frame.bottom);
+    const x = drawX + (mask.x - frame.left) * scaleX;
+    const y = drawY + (mask.y - frame.bottom) * scaleY;
+    const width = mask.w * scaleX;
+    const height = mask.h * scaleY;
+    const borderX = drawX + (mask.borderX - frame.left) * scaleX;
     const size = 6.2;
     const lineHeight = 7;
     const textW = Math.max(120, width - 16);
@@ -709,7 +712,7 @@ export class CarnePdfService {
     const pendingSlips: { slip: EmbeddedSlip; layout: CarneSlipLayout }[] = [];
     let pendingLayout: CarneSlipLayout | null = null;
 
-    const slipsPerPage = (_layout: CarneSlipLayout) => 3;
+    const slipsPerPage = (layout: CarneSlipLayout) => (layout === 'sicoob-slip' ? 2 : 3);
 
     const drawInSlot = (
       page: ReturnType<typeof out.addPage>,
@@ -742,46 +745,37 @@ export class CarnePdfService {
       items: EmbeddedSlip[],
       coverCount = 0,
     ) => {
-      const perPage = 3;
-      const gap = 2;
-      const marginX = 20;
+      const perPage = 2;
+      const gap = 10;
+      const marginX = 14;
       const marginY = 16;
       const maxW = a4Width - marginX * 2;
       const slotHeight = (a4Height - marginY * 2 - gap * (perPage - 1)) / perPage;
-      const refSlipW = Math.min(555, maxW);
-      const refSlipH = Math.min(267, slotHeight);
-      const packFromTop = coverCount > 0;
-      const slipsAfter = Math.max(0, items.length - coverCount);
-      const reservedSlips = slipsAfter * refSlipH + Math.max(0, slipsAfter) * gap;
-      const maxCoverH = a4Height - marginY * 2 - reservedSlips;
+      const slipScale = (el: EmbeddedSlip) =>
+        Math.min(maxW / el.width, slotHeight / el.height);
       let cursorTop = a4Height - marginY;
       for (let idx = 0; idx < items.length; idx += 1) {
         const el = items[idx];
         const isCover = idx < coverCount;
-        let drawW: number;
-        let drawH: number;
-        if (isCover && packFromTop) {
-          const scale = Math.min(maxW / el.width, 1);
-          drawW = el.width * scale;
-          drawH = el.height * scale;
-          if (drawH > maxCoverH && maxCoverH > 80) {
-            const fit = maxCoverH / drawH;
-            drawW *= fit;
-            drawH = maxCoverH;
+        let scale: number;
+        if (isCover) {
+          const slipsAfter = Math.max(0, items.length - coverCount);
+          const sample = items[coverCount];
+          const reserved = sample
+            ? slipsAfter * sample.height * slipScale(sample) + slipsAfter * gap
+            : 0;
+          const maxCoverH = a4Height - marginY * 2 - reserved;
+          scale = Math.min(maxW / el.width, 1);
+          if (el.height * scale > maxCoverH && maxCoverH > 80) {
+            scale = maxCoverH / el.height;
           }
-        } else if (isCover) {
-          const slotScale = Math.min(maxW / el.width, slotHeight / el.height, 1);
-          drawW = el.width * slotScale;
-          drawH = el.height * slotScale;
         } else {
-          drawW = refSlipW;
-          drawH = refSlipH;
+          scale = slipScale(el);
         }
-        const slotTop = packFromTop
-          ? cursorTop
-          : a4Height - marginY - idx * (slotHeight + gap);
+        const drawW = el.width * scale;
+        const drawH = el.height * scale;
         const drawX = (a4Width - drawW) / 2;
-        const drawY = slotTop - drawH;
+        const drawY = cursorTop - drawH;
         page.drawPage(el, {
           x: drawX,
           y: drawY,
@@ -800,9 +794,7 @@ export class CarnePdfService {
             pagadorCover,
           );
         }
-        if (packFromTop) {
-          cursorTop = drawY - gap;
-        }
+        cursorTop = drawY - gap;
       }
     };
 
@@ -845,7 +837,9 @@ export class CarnePdfService {
       const first = pendingSlips.shift()!;
       if (fillWidth) {
         const packed = [coverEmbedded, first.slip];
-        if (pendingSlips.length) packed.push(pendingSlips.shift()!.slip);
+        while (packed.length < perPage && pendingSlips.length) {
+          packed.push(pendingSlips.shift()!.slip);
+        }
         drawSicoobColumn(page, packed, 1);
       } else {
         drawInSlot(page, coverEmbedded, 0, perPage, 8, 'bottom');
