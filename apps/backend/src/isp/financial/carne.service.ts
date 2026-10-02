@@ -26,6 +26,7 @@ export type CarneParcela = {
 @Injectable()
 export class CarneService {
   private readonly logger = new Logger(CarneService.name);
+  private readonly carneLocks = new Set<string>();
 
   constructor(
     @InjectDataSource() private dataSource: DataSource,
@@ -216,6 +217,27 @@ export class CarneService {
     return resolved;
   }
 
+  private async mapWithConcurrency<T>(
+    items: T[],
+    limit: number,
+    fn: (item: T, index: number) => Promise<void>,
+  ): Promise<void> {
+    if (!items.length) return;
+    let next = 0;
+    const worker = async () => {
+      while (next < items.length) {
+        const index = next;
+        next += 1;
+        await fn(items[index], index);
+      }
+    };
+    const workers = Array.from(
+      { length: Math.min(limit, items.length) },
+      () => worker(),
+    );
+    await Promise.all(workers);
+  }
+
   private async generateCarneCharge(
     slug: string,
     invoiceId: number,
@@ -241,6 +263,17 @@ export class CarneService {
       return;
     }
     await this.internalBillingService.generatePix(slug, id, amount, accountId);
+  }
+
+  private isSicoobSisbrRefusal(message: string): boolean {
+    const msg = String(message || '').toUpperCase();
+    return (
+      msg.includes('[5001]') ||
+      msg.includes('[0004]') ||
+      msg.includes('NAO FOI POSSIVEL REALIZAR OPERACAO') ||
+      msg.includes('NÃO FOI POSSÍVEL REALIZAR OPERAÇÃO') ||
+      msg.includes('ERRO INTERNO DO SERVIDOR')
+    );
   }
 
   private chargeErrorMessage(error: unknown): string {
@@ -712,7 +745,66 @@ export class CarneService {
     };
   }
 
+  private carneLockKey(slug: string, contractId: number): string {
+    return `${slug}:${contractId}`;
+  }
+
+  private async findOpenInvoiceByDueDate(
+    slug: string,
+    contractId: number,
+    dueDate: string,
+  ): Promise<{ id: number; gateway_charge_id: string | null } | null> {
+    const [row] = await this.dataSource.query(
+      `
+      SELECT id, gateway_charge_id
+      FROM \`provix_isp_${slug}\`.invoices
+      WHERE contract_id = ?
+        AND status IN ('pending', 'overdue')
+        AND due_date = ?
+      ORDER BY id ASC
+      LIMIT 1
+    `,
+      [contractId, dueDate],
+    );
+    return row || null;
+  }
+
+  private async discardFailedCarneInvoice(slug: string, invoiceId: number): Promise<void> {
+    await this.dataSource.query(
+      `
+      UPDATE \`provix_isp_${slug}\`.invoices
+      SET status = 'cancelled',
+          cancelled_at = NOW(),
+          cancellation_reason = 'Falha na emissao do carne — titulo descartado para nao duplicar boleto'
+      WHERE id = ?
+        AND status = 'pending'
+        AND (gateway_charge_id IS NULL OR gateway_charge_id = '')
+    `,
+      [invoiceId],
+    );
+  }
+
   async generateCarne(
+    slug: string,
+    contractId: number,
+    months: number,
+    activationDate?: Date,
+  ) {
+    const lockKey = this.carneLockKey(slug, contractId);
+    if (this.carneLocks.has(lockKey)) {
+      throw new BadRequestException(
+        'Ja existe uma geracao de carne em andamento para este contrato. Aguarde terminar para nao duplicar boletos.',
+      );
+    }
+    this.carneLocks.add(lockKey);
+    try {
+      return await this.generateCarneLocked(slug, contractId, months, activationDate);
+    } finally {
+      this.carneLocks.delete(lockKey);
+    }
+  }
+
+  private async generateCarneLocked(
     slug: string,
     contractId: number,
     months: number,
@@ -723,16 +815,40 @@ export class CarneService {
     const account = await this.resolveContractAccount(slug, contract);
 
     if (account.gateway === 'efi') {
+      const efiBlocked: string[] = [];
+      for (const parcela of preview.parcelas) {
+        const existing = await this.findOpenInvoiceByDueDate(slug, contractId, parcela.due_date);
+        if (existing?.gateway_charge_id) efiBlocked.push(parcela.due_date);
+      }
+      if (efiBlocked.length === preview.parcelas.length) {
+        throw new BadRequestException(
+          'Este contrato ja tem titulos em aberto nestes vencimentos. Nao foi gerado um novo carne para evitar boletos duplicados.',
+        );
+      }
       return this.generateEfiNativeCarne(slug, contractId, preview, contract, account);
     }
 
     const paymentMethod = account.gateway === 'internal' ? 'pix' : 'boleto';
-    const invoiceIds: number[] = [];
+    const invoiceIds: Array<number | undefined> = new Array(preview.parcelas.length);
     const chargeErrors: string[] = [];
+    const skippedDueDates: string[] = [];
+    let createdCount = 0;
+    let sisbrRefusal = '';
 
-    for (const parcela of preview.parcelas) {
+    const emitParcela = async (parcela: CarneParcela, index: number) => {
+      if (sisbrRefusal) return;
       const dueDate = new Date(parcela.due_date + 'T12:00:00');
       const refMonth = this.referenceMonth(dueDate);
+      const existing = await this.findOpenInvoiceByDueDate(slug, contractId, parcela.due_date);
+      if (sisbrRefusal) return;
+      if (existing) {
+        skippedDueDates.push(parcela.due_date);
+        invoiceIds[index] = Number(existing.id);
+        this.logger.warn(
+          `Carne: parcela ${parcela.due_date} do contrato #${contractId} ja tem titulo #${existing.id} — nao gerou outro`,
+        );
+        return;
+      }
 
       const result = await this.dataSource.query(
         `
@@ -754,8 +870,9 @@ export class CarneService {
         ],
       );
 
-      const invoiceId = result.insertId;
-      invoiceIds.push(invoiceId);
+      const invoiceId = Number(result.insertId);
+      invoiceIds[index] = invoiceId;
+      createdCount += 1;
 
       try {
         await this.generateCarneCharge(slug, invoiceId, account, parcela.amount);
@@ -763,10 +880,34 @@ export class CarneService {
         const msg = this.chargeErrorMessage(error);
         chargeErrors.push(msg);
         this.logger.warn(`Carne: falha ao gerar cobranca da fatura #${invoiceId}: ${msg}`);
+        await this.discardFailedCarneInvoice(slug, invoiceId);
+        if (this.isSicoobSisbrRefusal(msg)) {
+          sisbrRefusal = msg;
+        }
+      }
+    };
+
+    if (account.gateway === 'sicoob') {
+      await this.mapWithConcurrency(preview.parcelas, 4, emitParcela);
+    } else {
+      for (let i = 0; i < preview.parcelas.length; i++) {
+        await emitParcela(preview.parcelas[i], i);
       }
     }
 
-    if (invoiceIds.length && chargeErrors.length === invoiceIds.length) {
+    if (sisbrRefusal) {
+      throw new BadRequestException(
+        `Sicoob recusou a emissao (${sisbrRefusal.includes('0004') ? '0004' : '5001'}). Nenhum titulo ficou aberto. Aguarde alguns minutos e gere o carne de novo — o Sisbr estava instavel.`,
+      );
+    }
+
+    if (createdCount === 0 && skippedDueDates.length) {
+      throw new BadRequestException(
+        'Este contrato ja tem titulos em aberto nestes vencimentos. Nao foi gerado um novo carne para evitar boletos duplicados.',
+      );
+    }
+
+    if (createdCount && chargeErrors.length === createdCount) {
       throw new BadRequestException(
         `Nenhum boleto/PIX foi gerado no gateway. ${chargeErrors[0]}`,
       );
@@ -786,6 +927,7 @@ export class CarneService {
     for (let i = 0; i < preview.parcelas.length; i++) {
       const parcela = preview.parcelas[i];
       const invoiceId = invoiceIds[i];
+      if (invoiceId == null) continue;
       const dueDate = new Date(parcela.due_date + 'T12:00:00');
       const [inv] = await this.dataSource.query(
         `SELECT pix_qrcode, pix_qrcode_image, boleto_pdf, boleto_barcode
@@ -809,8 +951,10 @@ export class CarneService {
     );
 
     return {
-      message: `Carne gerado com sucesso — ${preview.months} parcelas`,
-      invoice_ids: invoiceIds,
+      message: skippedDueDates.length
+        ? `Carne gerado — ${createdCount} parcela(s) nova(s). ${skippedDueDates.length} vencimento(s) ja tinham titulo e foram ignorados.`
+        : `Carne gerado com sucesso — ${preview.months} parcelas`,
+      invoice_ids: invoiceIds.filter((id): id is number => id != null),
       total_value: preview.total_value,
       is_proportional: preview.is_proportional,
       cover: {

@@ -1,7 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
-import { buildProvisionScriptPreview } from './olt-huawei-scripts';
+import { buildProvisionScriptPreview, parseTemplateGemport } from './olt-huawei-scripts';
 
 @Injectable()
 export class OltTemplatesService {
@@ -160,6 +160,7 @@ export class OltTemplatesService {
             srvprofile,
             vlan,
             pppoe_login: String(contract?.pppoe_username || ''),
+            gemport: parseTemplateGemport(template.script_provision),
           },
           ontId,
         )

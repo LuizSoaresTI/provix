@@ -428,6 +428,7 @@ async function createSchema(conn, slug) {
       \`boleto_footer_message\` TEXT NULL,
       \`boleto_address\` VARCHAR(255) NULL,
       \`os_default_note\` TEXT NULL,
+      \`allowed_due_days\` VARCHAR(100) NULL,
       \`updated_at\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
       PRIMARY KEY (\`id\`)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,

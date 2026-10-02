@@ -12,6 +12,7 @@ import {
   installAddressToCreatePayload,
   validateInstallAddressForm,
 } from '@/lib/contract-install-address';
+import { pickDefaultDueDay, useAllowedDueDays } from '@/hooks/useAllowedDueDays';
 
 export default function NovoContratoPage() {
   const router = useRouter();
@@ -39,6 +40,13 @@ export default function NovoContratoPage() {
     accessTechnology: '',
   });
   const [installAddress, setInstallAddress] = useState(emptyInstallAddressForm);
+  const { dueDays: dueDayOptions } = useAllowedDueDays();
+
+  useEffect(() => {
+    setForm((f) =>
+      dueDayOptions.includes(f.dueDay) ? f : { ...f, dueDay: pickDefaultDueDay(dueDayOptions) },
+    );
+  }, [dueDayOptions]);
 
   useEffect(() => {
     getClients({ limit: 200 }).then(r => setClients(r.data.data)).catch(() => {});
@@ -116,7 +124,6 @@ export default function NovoContratoPage() {
     }
   };
 
-  const dueDayOptions = [5, 10, 15, 20, 30];
   const selectClass = 'w-full px-3 py-2 rounded-md border border-border bg-background text-sm';
   const inputClass = 'w-full px-3 py-2 rounded-md border border-border bg-background text-sm focus:ring-2 focus:ring-primary focus:outline-none';
 

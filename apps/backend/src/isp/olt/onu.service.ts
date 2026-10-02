@@ -12,6 +12,7 @@ import {
   isRemoveFromOltOk,
   isResetFromOltOk,
   isServicePortCommandOk,
+  parseTemplateGemport,
   trimOltSessionLog,
 } from './olt-huawei-scripts';
 import { OltParksProfilesService } from './olt-parks-profiles.service';
@@ -238,6 +239,7 @@ export class OnuService {
       srvprofile,
       vlan,
       pppoe_login: String(contract?.pppoe_username || resolvedOnuData.descricao || ''),
+      gemport: parseTemplateGemport(template.script_provision),
     };
 
     const fallbackOntId = provisionData.ont_id;

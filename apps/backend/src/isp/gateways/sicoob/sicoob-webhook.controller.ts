@@ -21,13 +21,13 @@ export class SicoobWebhookController {
     return { ok: true };
   }
 
-  @Get('pix/:slug/:accountId')
+  @Get('pix/:slug/:accountId(\\d+)')
   @HttpCode(200)
   validateWebhookByAccount() {
     return { ok: true };
   }
 
-  @Post('pix/:slug/:accountId')
+  @Post('pix/:slug/:accountId(\\d+)')
   @HttpCode(200)
   async receivePixWebhookByAccount(
     @Param('slug') slug: string,
@@ -72,13 +72,13 @@ export class SicoobWebhookController {
     return { ok: true };
   }
 
-  @Get('boleto/:slug/:accountId')
+  @Get('boleto/:slug/:accountId(\\d+)')
   @HttpCode(200)
   validateBoletoWebhookByAccount() {
     return { ok: true };
   }
 
-  @Post('boleto/:slug/:accountId')
+  @Post('boleto/:slug/:accountId(\\d+)')
   @HttpCode(200)
   async receiveBoletoWebhookByAccount(
     @Param('slug') slug: string,

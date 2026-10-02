@@ -53,6 +53,14 @@ export interface SicoobBoletoResult {
 export class SicoobService {
   private readonly logger = new Logger(SicoobService.name);
   private tokenCache = new Map<string, { token: string; expiresAt: number }>();
+  private agentCache = new Map<string, https.Agent>();
+  private boletoSlots = new Map<string, number>();
+  private boletoWaits = new Map<string, Array<() => void>>();
+  private emissionDepth = 0;
+  /** txid de PIX ja conciliado ou sem fatura — evita consultar a cobranca a cada ciclo. */
+  private pixReconcileSkipUntil = new Map<string, number>();
+  private static readonly SICOOB_HTTP_TIMEOUT_MS = 20000;
+  private static readonly SICOOB_BOLETO_CONCURRENCY = 3;
 
   /** Bearer estatico publico do sandbox Sicoob — documentacao oficial de homologacao. */
   private static readonly SANDBOX_BOLETO_BEARER =
@@ -99,7 +107,77 @@ export class SicoobService {
         'Senha do certificado Sicoob incorreta ou arquivo .pfx invalido. Reenvie o certificado com a senha correta em Configuracoes > Gateway > Sicoob.',
       );
     }
+    if (msg === 'timeout' || /ETIMEDOUT|ESOCKETTIMEDOUT/i.test(msg)) {
+      return new BadRequestException(
+        'Sicoob demorou demais para responder. Tente gerar o boleto novamente em instantes.',
+      );
+    }
     return new BadRequestException(`Erro de conexao com Sicoob: ${msg}`);
+  }
+
+  private getHttpsAgent(
+    certPath?: string | null,
+    certPassword?: string | null,
+  ): https.Agent | undefined {
+    if (!certPath) return undefined;
+    const cached = this.agentCache.get(certPath);
+    if (cached) return cached;
+    if (!fs.existsSync(certPath)) {
+      throw new BadRequestException('Certificado Sicoob nao encontrado');
+    }
+    const pfx = fs.readFileSync(certPath);
+    const agent = new https.Agent({
+      pfx,
+      passphrase: certPassword || '',
+      rejectUnauthorized: true,
+      keepAlive: true,
+      maxSockets: 8,
+    });
+    this.agentCache.set(certPath, agent);
+    return agent;
+  }
+
+  isEmitting(): boolean {
+    return this.emissionDepth > 0;
+  }
+
+  private async withBoletoLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
+    await this.acquireBoletoSlot(key);
+    this.emissionDepth += 1;
+    try {
+      return await fn();
+    } finally {
+      this.emissionDepth -= 1;
+      this.releaseBoletoSlot(key);
+    }
+  }
+
+  private acquireBoletoSlot(key: string): Promise<void> {
+    const used = this.boletoSlots.get(key) ?? 0;
+    if (used < SicoobService.SICOOB_BOLETO_CONCURRENCY) {
+      this.boletoSlots.set(key, used + 1);
+      return Promise.resolve();
+    }
+    return new Promise((resolve) => {
+      const queue = this.boletoWaits.get(key) ?? [];
+      queue.push(() => {
+        resolve();
+      });
+      this.boletoWaits.set(key, queue);
+    });
+  }
+
+  private releaseBoletoSlot(key: string): void {
+    const queue = this.boletoWaits.get(key);
+    const next = queue?.shift();
+    if (queue && queue.length === 0) this.boletoWaits.delete(key);
+    if (next) {
+      next();
+      return;
+    }
+    const used = this.boletoSlots.get(key) ?? 1;
+    if (used <= 1) this.boletoSlots.delete(key);
+    else this.boletoSlots.set(key, used - 1);
   }
 
   private httpsRequest(
@@ -114,29 +192,32 @@ export class SicoobService {
     return new Promise((resolve, reject) => {
       const parsed = new URL(url);
       let agent: https.Agent | undefined;
-
-      if (certPath) {
-        if (!fs.existsSync(certPath)) {
-          reject(new BadRequestException('Certificado Sicoob nao encontrado'));
-          return;
-        }
-        const pfx = fs.readFileSync(certPath);
-        try {
-          agent = new https.Agent({
-            pfx,
-            passphrase: certPassword || '',
-            rejectUnauthorized: true,
-          });
-        } catch (err) {
-          reject(SicoobService.mapTlsError(err as Error));
-          return;
-        }
+      try {
+        agent = this.getHttpsAgent(certPath, certPassword);
+      } catch (err) {
+        reject(err instanceof BadRequestException ? err : SicoobService.mapTlsError(err as Error));
+        return;
       }
 
       const reqHeaders: Record<string, string | number> = { ...headers };
       if (body) {
         reqHeaders['Content-Length'] = Buffer.byteLength(body);
       }
+
+      let settled = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const finishOk = (status: number, data: any) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve({ status, data });
+      };
+      const finishErr = (err: unknown) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        reject(err);
+      };
 
       let req: ReturnType<typeof https.request>;
       try {
@@ -163,31 +244,35 @@ export class SicoobService {
             const status = res.statusCode || 200;
             if (status >= 400) {
               if (status === 404 && SicoobService.extractBoletoResult(data)) {
-                resolve({ status: 200, data });
+                finishOk(200, data);
                 return;
               }
               if (!throwOnHttpError) {
-                resolve({ status, data });
+                finishOk(status, data);
                 return;
               }
-              reject(
+              finishErr(
                 new BadRequestException(
                   SicoobService.formatSicoobError(status, data, raw),
                 ),
               );
               return;
             }
-            resolve({ status, data });
+            finishOk(status, data);
           });
         },
       );
       } catch (err) {
-        reject(SicoobService.mapTlsError(err as Error));
+        finishErr(SicoobService.mapTlsError(err as Error));
         return;
       }
 
+      timer = setTimeout(() => {
+        req.destroy(new Error('timeout'));
+      }, SicoobService.SICOOB_HTTP_TIMEOUT_MS);
+
       req.on('error', (err) => {
-        reject(SicoobService.mapTlsError(err));
+        finishErr(SicoobService.mapTlsError(err));
       });
 
       if (body) req.write(body);
@@ -298,11 +383,35 @@ export class SicoobService {
     return data;
   }
 
+  private sicoobConfigSelect(): string {
+    return `id, client_id, sandbox, sicoob_cert_path, sicoob_cert_password,
+            sicoob_numero_cooperativa, sicoob_numero_conta, sicoob_conta_cedente,
+            sicoob_numero_contrato_cobranca, sicoob_pix_key, fine_percent, daily_interest_percent`;
+  }
+
+  /** Todas as contas Sicoob ativas do provedor. A baixa por PIX nao usa Efi, Lytex nem Asaas. */
+  private async listActiveSicoobConfigs(slug: string): Promise<SicoobConfig[]> {
+    const fields = this.sicoobConfigSelect();
+    try {
+      return await this.dataSource.query(
+        `SELECT ${fields}
+         FROM \`provix_isp_${slug}\`.gateway_configs
+         WHERE gateway = 'sicoob' AND active = 1 AND deleted_at IS NULL
+         ORDER BY id ASC`,
+      );
+    } catch {
+      return await this.dataSource.query(
+        `SELECT ${fields}
+         FROM \`provix_isp_${slug}\`.gateway_configs
+         WHERE gateway = 'sicoob' AND active = 1
+         ORDER BY id ASC`,
+      );
+    }
+  }
+
   async getConfig(slug: string): Promise<SicoobConfig> {
     const [config] = await this.dataSource.query(
-      `SELECT id, client_id, sandbox, sicoob_cert_path, sicoob_cert_password,
-              sicoob_numero_cooperativa, sicoob_numero_conta, sicoob_conta_cedente,
-              sicoob_numero_contrato_cobranca, sicoob_pix_key, fine_percent, daily_interest_percent
+      `SELECT ${this.sicoobConfigSelect()}
        FROM \`provix_isp_${slug}\`.gateway_configs
        WHERE gateway = 'sicoob' AND active = 1 LIMIT 1`,
     );
@@ -368,7 +477,7 @@ export class SicoobService {
       grant_type: 'client_credentials',
       client_id: cfg.client_id,
       scope:
-        'cob.read cob.write pix.read pix.write webhook.read webhook.write boletos_inclusao boletos_consulta boletos_alteracao webhooks_inclusao webhooks_consulta webhooks_alteracao',
+        'cob.read cob.write cobv.read cobv.write pix.read pix.write webhook.read webhook.write boletos_inclusao boletos_consulta boletos_alteracao webhooks_inclusao webhooks_consulta webhooks_alteracao',
     }).toString();
 
     const tokenData = await this.makeRequest(urls.auth, 'POST', cfg.sicoob_cert_path, certPassword, {
@@ -414,7 +523,8 @@ export class SicoobService {
     const [invoice] = await this.dataSource.query(
       `
       SELECT
-        i.*,
+        i.id, i.status, i.amount, i.total, i.due_date, i.gateway, i.payment_method,
+        i.gateway_charge_id,
         cl.name           AS client_name,
         cl.cpf_cnpj       AS client_document,
         cl.email          AS client_email,
@@ -608,7 +718,7 @@ export class SicoobService {
     if (!boleto) return false;
     const seu = String(boleto.seuNumero || boleto.seu_numero || '').trim();
     const invoiceId = String(invoice.id).slice(0, 15);
-    if (seu && seu === invoiceId) return true;
+    if (seu) return seu === invoiceId;
     const boletoValor = Number(
       boleto.valor || boleto.valorOriginal || boleto.valorDocumento || 0,
     );
@@ -717,73 +827,6 @@ export class SicoobService {
     return null;
   }
 
-  private async getProximoNossoNumero(
-    config: SicoobConfig,
-    urls: ReturnType<SicoobService['getUrls']>,
-    auth: { token: string; certPath: string | null; certPassword: string | null },
-  ): Promise<number | null> {
-    const params = new URLSearchParams({
-      numeroCliente: String(Number(config.sicoob_conta_cedente)),
-      codigoModalidade: '1',
-      quantidade: '1',
-    });
-    const numeroContratoCobranca = this.resolveNumeroContratoCobranca(config);
-    if (numeroContratoCobranca !== null) {
-      params.set('numeroContratoCobranca', String(numeroContratoCobranca));
-    }
-    const response = await this.makeRequest(
-      `${urls.boleto}/boletos/faixas-nosso-numero?${params.toString()}`,
-      'GET',
-      auth.certPath,
-      auth.certPassword,
-      {
-        token: auth.token,
-        clientId: config.client_id,
-        allowNotFound: true,
-      },
-    );
-    const payload = response?.data || response;
-    const faixas = Array.isArray(payload?.resultado) ? payload.resultado : [];
-    let melhor: { numeroInicial?: number; quantidade?: number } | null = null;
-    for (const faixa of faixas) {
-      const quantidade = Number(faixa?.quantidade || 0);
-      if (!melhor || quantidade > Number(melhor.quantidade || 0)) {
-        melhor = faixa;
-      }
-    }
-    const inicial = Number(melhor?.numeroInicial);
-    return Number.isFinite(inicial) && inicial > 0 ? inicial : null;
-  }
-
-  private async findBoletoNaFaixaRecente(
-    config: SicoobConfig,
-    urls: ReturnType<SicoobService['getUrls']>,
-    auth: { token: string; certPath: string | null; certPassword: string | null },
-    seuNumero: string,
-    proximoAntes: number | null,
-    proximoAgora: number | null,
-  ) {
-    const candidatos = new Set<number>();
-    if (proximoAgora && proximoAntes && proximoAgora > proximoAntes) {
-      for (let nn = proximoAgora - 1; nn >= proximoAntes; nn -= 1) {
-        candidatos.add(nn);
-      }
-    } else if (proximoAgora) {
-      candidatos.add(proximoAgora - 1);
-      candidatos.add(proximoAgora - 2);
-      candidatos.add(proximoAgora - 3);
-    }
-    for (const nn of candidatos) {
-      if (!Number.isFinite(nn) || nn <= 0) continue;
-      const boleto = await this.consultarBoletoPorNossoNumero(config, urls, auth, String(nn));
-      if (!boleto) continue;
-      if (String(boleto.seuNumero || boleto.seu_numero || '') === seuNumero) {
-        return boleto;
-      }
-    }
-    return null;
-  }
-
   private async findBoletoBySeuNumero(
     config: SicoobConfig,
     urls: ReturnType<SicoobService['getUrls']>,
@@ -805,58 +848,40 @@ export class SicoobService {
     }
 
     const cpfCnpj = String(invoice.client_document || '').replace(/\D/g, '');
-    if (cpfCnpj.length >= 11) {
-      const queries = [
-        new URLSearchParams({
-          numeroCliente: String(Number(config.sicoob_conta_cedente)),
-          codigoSituacao: '1',
-        }),
-        new URLSearchParams({
-          numeroCliente: String(Number(config.sicoob_conta_cedente)),
-        }),
-      ];
-      for (const params of queries) {
-        const response = await this.makeRequest(
-          `${urls.boleto}/pagadores/${encodeURIComponent(cpfCnpj)}/boletos?${params.toString()}`,
-          'GET',
-          auth.certPath,
-          auth.certPassword,
-          {
-            token: auth.token,
-            clientId: config.client_id,
-            allowNotFound: true,
-          },
-        );
-        const payload = response?.data || response;
-        const lista = Array.isArray(payload?.resultado)
-          ? payload.resultado
-          : Array.isArray(payload)
-            ? payload
-            : [];
-        const found = lista.find(
-          (item: { seuNumero?: string }) => String(item?.seuNumero || '') === seuNumero,
-        );
-        if (found?.nossoNumero) {
-          return (
-            (await this.consultarBoletoPorNossoNumero(
-              config,
-              urls,
-              auth,
-              String(found.nossoNumero),
-            )) || found
-          );
-        }
-      }
-    }
+    if (cpfCnpj.length < 11) return null;
 
-    const proximo = await this.getProximoNossoNumero(config, urls, auth);
-    return this.findBoletoNaFaixaRecente(
-      config,
-      urls,
-      auth,
-      seuNumero,
-      proximo ? proximo - 8 : null,
-      proximo,
+    const params = new URLSearchParams({
+      numeroCliente: String(Number(config.sicoob_conta_cedente)),
+      codigoSituacao: '1',
+    });
+    const response = await this.makeRequest(
+      `${urls.boleto}/pagadores/${encodeURIComponent(cpfCnpj)}/boletos?${params.toString()}`,
+      'GET',
+      auth.certPath,
+      auth.certPassword,
+      {
+        token: auth.token,
+        clientId: config.client_id,
+        allowNotFound: true,
+      },
+    );
+    const payload = response?.data || response;
+    const lista = Array.isArray(payload?.resultado)
+      ? payload.resultado
+      : Array.isArray(payload)
+        ? payload
+        : [];
+    const found = lista.find(
+      (item: { seuNumero?: string }) => String(item?.seuNumero || '') === seuNumero,
+    );
+    if (!found?.nossoNumero) return null;
+    return (
+      (await this.consultarBoletoPorNossoNumero(
+        config,
+        urls,
+        auth,
+        String(found.nossoNumero),
+      )) || found
     );
   }
 
@@ -866,35 +891,35 @@ export class SicoobService {
     auth: { token: string; certPath: string | null; certPassword: string | null },
     nossoNumero: string,
   ) {
-    for (let attempt = 1; attempt <= 3; attempt++) {
-      for (const withContrato of [true, false]) {
-        const params = this.boletoQueryParams(
-          config,
-          { nossoNumero: String(nossoNumero), gerarPdf: 'true' },
-          withContrato,
-        );
-        const response = await this.makeRequest(
-          `${urls.boleto}/boletos/segunda-via?${params.toString()}`,
-          'GET',
-          auth.certPath,
-          auth.certPassword,
-          {
-            token: auth.token,
-            clientId: config.client_id,
-            allowNotFound: true,
-          },
-        );
-        const resultado = SicoobService.extractBoletoResult(response?.data || response);
-        if (resultado?.pdfBoleto || resultado?.pdf || resultado?.linhaDigitavel) {
-          return resultado;
-        }
-      }
-      this.logger.warn(
-        `Sicoob segunda-via 404 vazio nossoNumero=${nossoNumero} tentativa=${attempt}`,
+    const tryOnce = async (withContrato: boolean) => {
+      const params = this.boletoQueryParams(
+        config,
+        { nossoNumero: String(nossoNumero), gerarPdf: 'true' },
+        withContrato,
       );
-      await this.sleep(400 * attempt);
-    }
-    return null;
+      const response = await this.makeRequest(
+        `${urls.boleto}/boletos/segunda-via?${params.toString()}`,
+        'GET',
+        auth.certPath,
+        auth.certPassword,
+        {
+          token: auth.token,
+          clientId: config.client_id,
+          allowNotFound: true,
+        },
+      );
+      const resultado = SicoobService.extractBoletoResult(response?.data || response);
+      if (resultado?.pdfBoleto || resultado?.pdf || resultado?.linhaDigitavel) {
+        return resultado;
+      }
+      return null;
+    };
+
+    const first = (await tryOnce(true)) || (await tryOnce(false));
+    if (first) return first;
+    this.logger.warn(`Sicoob segunda-via vazia nossoNumero=${nossoNumero}`);
+    await this.sleep(500);
+    return (await tryOnce(true)) || null;
   }
 
   private extractBoletoPixEmv(resultado: any): string | null {
@@ -1012,36 +1037,23 @@ export class SicoobService {
         },
       );
 
-    const recover = async (proximoAntes: number | null, proximoAgora?: number | null) => {
-      const bySeu = await this.findBoletoBySeuNumero(config, urls, auth, invoice);
-      if (bySeu) return bySeu;
-      const agora = proximoAgora ?? (await this.getProximoNossoNumero(config, urls, auth));
-      return this.findBoletoNaFaixaRecente(
-        config,
-        urls,
-        auth,
-        String(invoice.id).slice(0, 15),
-        proximoAntes,
-        agora,
-      );
-    };
-
-    const proximoAntes = await this.getProximoNossoNumero(config, urls, auth);
-    const alreadyRegistered = await recover(proximoAntes);
-    if (alreadyRegistered) {
-      this.logger.log(
-        `Sicoob boleto ja registrado para seuNumero=${invoice.id} nossoNumero=${alreadyRegistered.nossoNumero || alreadyRegistered.nosso_numero}`,
-      );
-      return alreadyRegistered;
-    }
-
     const payloads: Record<string, unknown>[] = [body];
     const withoutPix = { ...body };
     delete withoutPix.codigoCadastrarPIX;
     payloads.push(withoutPix);
 
+    const isSisbrRefusal = (response: { status?: number; data?: any }) => {
+      const code = String(response?.data?.mensagens?.[0]?.codigo || '');
+      return response?.status === 500 && (code === '5001' || code === '0004');
+    };
+
     for (let index = 0; index < payloads.length; index++) {
-      const response = await post(payloads[index]);
+      let response = await post(payloads[index]);
+      if (isSisbrRefusal(response) && index === 0) {
+        this.logger.warn(`Sicoob POST /boletos ${response.data?.mensagens?.[0]?.codigo} invoice=${invoice.id} — nova tentativa em 2s`);
+        await this.sleep(2000);
+        response = await post(payloads[index]);
+      }
       const resultado = SicoobService.extractBoletoResult(response?.data);
       if (resultado) {
         return resultado;
@@ -1056,38 +1068,16 @@ export class SicoobService {
         );
       }
       this.logger.warn(
-        `Sicoob POST /boletos 404 vazio invoice=${invoice.id} payload=${index + 1}`,
+        `Sicoob POST /boletos sem confirmacao invoice=${invoice.id} payload=${index + 1} status=${response?.status}`,
       );
-
-      for (let round = 1; round <= 5; round++) {
-        await this.sleep(800 * round);
-        const proximoAgora = await this.getProximoNossoNumero(config, urls, auth);
-        const recovered = await recover(proximoAntes, proximoAgora);
-        if (recovered) {
-          return recovered;
-        }
-        if (proximoAntes && proximoAgora && proximoAgora > proximoAntes) {
-          const emitido = await this.consultarBoletoPorNossoNumero(
-            config,
-            urls,
-            auth,
-            String(proximoAgora - 1),
-          );
-          if (emitido) {
-            return emitido;
-          }
-        }
+      await this.sleep(700);
+      const recovered = await this.findBoletoBySeuNumero(config, urls, auth, invoice);
+      if (recovered) {
+        this.logger.log(
+          `Sicoob boleto recuperado para seuNumero=${invoice.id} nossoNumero=${recovered.nossoNumero || recovered.nosso_numero}`,
+        );
+        return recovered;
       }
-
-      const proximoAgora = await this.getProximoNossoNumero(config, urls, auth);
-      if (proximoAntes && proximoAgora && proximoAgora > proximoAntes) {
-        break;
-      }
-    }
-
-    const lastTry = await recover(proximoAntes);
-    if (lastTry) {
-      return lastTry;
     }
 
     throw new BadRequestException(
@@ -1182,11 +1172,9 @@ export class SicoobService {
     }
 
     const valor = parseFloat(invoice.total || invoice.amount);
+    const started = Date.now();
 
-    let resultado: any;
-    if (config.sandbox === 1) {
-      resultado = await this.fetchBoletoSegundaViaSandbox(config, urls, invoice, auth);
-    } else {
+    const emitir = async () => {
       const chargeId = String(invoice.gateway_charge_id || '').trim();
       let existing: any = null;
       if (
@@ -1197,17 +1185,21 @@ export class SicoobService {
         existing = await this.consultarBoletoPorNossoNumero(config, urls, auth, chargeId);
       }
       if (this.boletoBelongsToInvoice(existing, invoice)) {
-        resultado = existing;
-      } else {
-        resultado = await this.incluirBoletoComRecuperacao(
-          config,
-          urls,
-          auth,
-          invoice,
-          this.buildBoletoBody(config, invoice),
-        );
+        return existing;
       }
-    }
+      return this.incluirBoletoComRecuperacao(
+        config,
+        urls,
+        auth,
+        invoice,
+        this.buildBoletoBody(config, invoice),
+      );
+    };
+
+    const resultado =
+      config.sandbox === 1
+        ? await this.fetchBoletoSegundaViaSandbox(config, urls, invoice, auth)
+        : await this.withBoletoLock(`sicoob:${slug}:${config.id}`, emitir);
     const nossoNumero = String(resultado?.nossoNumero || resultado?.nosso_numero || '');
     let linhaDigitavel = resultado?.linhaDigitavel || resultado?.linha_digitavel || '';
     let codigoBarras = resultado?.codigoBarras || resultado?.codigo_barras || '';
@@ -1261,6 +1253,10 @@ export class SicoobService {
         qrDataUrl,
         invoiceId,
       ],
+    );
+
+    this.logger.log(
+      `Sicoob boleto emitido slug=${slug} invoice=${invoiceId} nossoNumero=${nossoNumero || '-'} em ${Date.now() - started}ms`,
     );
 
     return {
@@ -1478,53 +1474,31 @@ export class SicoobService {
     return null;
   }
 
-  private parsePixValor(pix: Record<string, any>): number | null {
-    const raw = pix?.valor ?? pix?.valorPago ?? pix?.valorOriginal;
-    if (raw === undefined || raw === null) return null;
-    const parsed = Number(String(raw).replace(',', '.'));
-    return Number.isFinite(parsed) ? parsed : null;
-  }
-
+  /**
+   * PIX de boleto Sicoob chega com txid, nao com o nosso numero.
+   * So baixa a fatura cujo QR contem esse txid.
+   * Nao casar por valor: o carnê mais recente do provedor recebia o PIX de outro cliente.
+   */
   private async findSicoobBoletoByPixFallback(
     slug: string,
     pix: Record<string, any>,
   ): Promise<{ id: number } | null> {
     const schema = `provix_isp_${slug}`;
-    const txid = pix?.txid ? String(pix.txid) : null;
+    const txid = pix?.txid ? String(pix.txid).trim() : '';
+    if (txid.length < 20) return null;
 
-    if (txid) {
-      const [byQr] = await this.dataSource.query(
-        `
-        SELECT id FROM \`${schema}\`.\`invoices\`
-        WHERE gateway = 'sicoob'
-          AND payment_method = 'boleto'
-          AND status != 'paid'
-          AND pix_qrcode LIKE ?
-        LIMIT 1
-      `,
-        [`%${txid}%`],
-      );
-      if (byQr) return byQr;
-    }
-
-    const valor = this.parsePixValor(pix);
-    if (valor !== null) {
-      const [byValue] = await this.dataSource.query(
-        `
-        SELECT id FROM \`${schema}\`.\`invoices\`
-        WHERE gateway = 'sicoob'
-          AND payment_method = 'boleto'
-          AND status != 'paid'
-          AND ABS(total - ?) < 0.01
-        ORDER BY updated_at DESC
-        LIMIT 1
-      `,
-        [valor],
-      );
-      if (byValue) return byValue;
-    }
-
-    return null;
+    const [byQr] = await this.dataSource.query(
+      `
+      SELECT id FROM \`${schema}\`.\`invoices\`
+      WHERE gateway = 'sicoob'
+        AND payment_method = 'boleto'
+        AND status != 'paid'
+        AND pix_qrcode LIKE ?
+      LIMIT 1
+    `,
+      [`%${txid}%`],
+    );
+    return byQr || null;
   }
 
   private async markInvoicePaid(slug: string, invoiceId: number, paidAt: Date): Promise<void> {
@@ -1546,6 +1520,7 @@ export class SicoobService {
     invoiceId: number,
     channel: 'pix' | 'boleto',
     reference?: string,
+    origem: 'webhook' | 'conciliacao' = 'webhook',
   ): Promise<void> {
     const [inv] = await this.dataSource.query(
       `
@@ -1571,7 +1546,7 @@ export class SicoobService {
       application: 'provix',
       userName: 'Sicoob',
       relatedObject: `Fatura #${String(invoiceId).slice(0, 8)}`,
-      action: `Pagamento recebido — Baixa automatica Sicoob (${canal} webhook) — R$ ${valor}${ref}`,
+      action: `Pagamento recebido — Baixa automatica Sicoob (${canal} ${origem}) — R$ ${valor}${ref}`,
     });
   }
 
@@ -1623,42 +1598,296 @@ export class SicoobService {
 
     for (const pix of payload.pix) {
       try {
-        const txid = pix.txid;
+        const txid = String(pix?.txid || '').trim();
         if (!txid) continue;
 
-        let invoice: { id: number } | null = null;
-
-        const params: unknown[] = [txid];
-        let accountFilter = '';
-        if (accountId != null) {
-          accountFilter = ' AND payment_account_id = ?';
-          params.push(accountId);
+        const invoice = await this.findOpenInvoiceForSicoobPix(slug, pix, accountId);
+        if (!invoice) {
+          this.logger.warn(
+            `Sicoob PIX webhook: boleto nao identificado txid=${txid} slug=${slug}`,
+          );
+          continue;
         }
-
-        const [byTxid] = await this.dataSource.query(
-          `
-          SELECT id FROM \`provix_isp_${slug}\`.invoices
-          WHERE gateway_charge_id = ? AND gateway = 'sicoob' AND status != 'paid'${accountFilter}
-          LIMIT 1
-        `,
-          params,
-        );
-        invoice = byTxid || null;
-
-        if (!invoice && accountId == null) {
-          invoice = await this.findSicoobBoletoByPixFallback(slug, pix);
-        }
-
-        if (!invoice) continue;
 
         const paidAt = pix.horario ? new Date(pix.horario) : new Date();
-        await this.markInvoicePaid(slug, invoice.id, paidAt);
-        await this.logSicoobWebhookPayment(slug, invoice.id, 'pix', txid);
-        await this.reactivateAfterSicoobPayment(slug, invoice.id);
-      } catch {
-        // try/catch por item — nao interrompe os demais
+        await this.settleInvoiceFromSicoobPix(slug, invoice, paidAt, txid, 'webhook');
+      } catch (err: any) {
+        this.logger.warn(
+          `Sicoob PIX webhook: falha ao baixar txid=${pix?.txid} slug=${slug}: ${err?.message || err}`,
+        );
       }
     }
+  }
+
+  /**
+   * PIX do QR do boleto chega com txid da cobranca, que nao esta no EMV salvo na fatura.
+   * A cobranca CONCLUIDA traz a location (UUID) que existe no pix_qrcode.
+   * O boleto pode continuar "Em Aberto" mesmo com o PIX creditado.
+   */
+  async reconcileRecentPixPayments(
+    slug: string,
+  ): Promise<{ checked: number; settled: number; errors: number }> {
+    const stats = { checked: 0, settled: 0, errors: 0 };
+    const configs = await this.listActiveSicoobConfigs(slug);
+    for (const config of configs) {
+      if (config.sandbox === 1) continue;
+      try {
+        const part = await this.reconcilePixPaymentsForAccount(slug, config);
+        stats.checked += part.checked;
+        stats.settled += part.settled;
+        stats.errors += part.errors;
+      } catch (err: any) {
+        stats.errors += 1;
+        this.logger.warn(
+          `Sicoob conciliacao PIX: falha conta=${config.id} slug=${slug}: ${err?.message || err}`,
+        );
+      }
+    }
+    return stats;
+  }
+
+  private async reconcilePixPaymentsForAccount(
+    slug: string,
+    config: SicoobConfig,
+  ): Promise<{ checked: number; settled: number; errors: number }> {
+    const stats = { checked: 0, settled: 0, errors: 0 };
+    const auth = await this.resolveSandboxAuth(slug, config, config.id);
+    const urls = this.getUrls(false);
+    const fim = new Date();
+    const inicio = new Date(fim.getTime() - 15 * 24 * 60 * 60 * 1000);
+    const receipts = await this.listReceivedPix(config, urls, auth, inicio, fim);
+    const accountId = config.id != null ? Number(config.id) : undefined;
+    const cacheScope = String(accountId ?? 0);
+
+    for (const pix of receipts) {
+      const txid = String(pix?.txid || '').trim();
+      if (txid.length < 20) continue;
+      const cacheKey = `${cacheScope}:${txid}`;
+      const skipUntil = this.pixReconcileSkipUntil.get(cacheKey) || 0;
+      if (skipUntil > Date.now()) continue;
+      if (this.pixNetValue(pix) <= 0) {
+        this.rememberPixTxid(cacheKey, 12 * 60 * 60 * 1000);
+        continue;
+      }
+
+      stats.checked += 1;
+      try {
+        const invoice = await this.findOpenInvoiceForSicoobPix(slug, pix, accountId);
+        if (!invoice) {
+          this.rememberPixTxid(cacheKey, 6 * 60 * 60 * 1000);
+          continue;
+        }
+        const paidAt = pix.horario ? new Date(pix.horario) : new Date();
+        const settled = await this.settleInvoiceFromSicoobPix(
+          slug,
+          invoice,
+          paidAt,
+          txid,
+          'conciliacao',
+        );
+        if (settled) {
+          stats.settled += 1;
+          this.logger.log(
+            `Sicoob conciliacao PIX: fatura #${invoice.id} slug=${slug} baixada txid=${txid}`,
+          );
+        }
+        this.rememberPixTxid(cacheKey, 7 * 24 * 60 * 60 * 1000);
+      } catch (err: any) {
+        stats.errors += 1;
+        this.logger.warn(
+          `Sicoob conciliacao PIX: falha txid=${txid} slug=${slug}: ${err?.message || err}`,
+        );
+      }
+    }
+
+    return stats;
+  }
+
+  private rememberPixTxid(txid: string, ttlMs: number): void {
+    this.pixReconcileSkipUntil.set(txid, Date.now() + ttlMs);
+    if (this.pixReconcileSkipUntil.size > 4000) {
+      const now = Date.now();
+      for (const [key, until] of this.pixReconcileSkipUntil) {
+        if (until <= now) this.pixReconcileSkipUntil.delete(key);
+      }
+    }
+  }
+
+  private pixNetValue(pix: Record<string, any>): number {
+    const valor = Number(pix?.valor || 0);
+    const devolucoes = Array.isArray(pix?.devolucoes) ? pix.devolucoes : [];
+    const devolvido = devolucoes.reduce((sum: number, item: any) => {
+      const status = String(item?.status || 'DEVOLVIDO').toUpperCase();
+      if (status === 'NAO_REALIZADO') return sum;
+      return sum + Number(item?.valor || 0);
+    }, 0);
+    return valor - devolvido;
+  }
+
+  private async listReceivedPix(
+    config: SicoobConfig,
+    urls: ReturnType<SicoobService['getUrls']>,
+    auth: { token: string; certPath: string | null; certPassword: string | null },
+    inicio: Date,
+    fim: Date,
+  ): Promise<any[]> {
+    const receipts: any[] = [];
+    for (let page = 0; page < 5; page += 1) {
+      const params = new URLSearchParams({
+        inicio: inicio.toISOString(),
+        fim: fim.toISOString(),
+      });
+      if (page > 0) {
+        params.set('paginacao.paginaAtual', String(page));
+        params.set('paginacao.itensPorPagina', '100');
+      }
+      const data = await this.makeRequest(
+        `${urls.pix}/pix?${params.toString()}`,
+        'GET',
+        auth.certPath,
+        auth.certPassword,
+        { token: auth.token, clientId: config.client_id },
+      );
+      const batch = Array.isArray(data?.pix) ? data.pix : [];
+      receipts.push(...batch);
+      const pages = Number(data?.parametros?.paginacao?.quantidadeDePaginas || 1);
+      if (batch.length === 0 || page + 1 >= pages) break;
+    }
+    return receipts;
+  }
+
+  private async findOpenInvoiceForSicoobPix(
+    slug: string,
+    pix: Record<string, any>,
+    accountId?: number,
+  ): Promise<{ id: number; gateway_charge_id: string | null } | null> {
+    const txid = String(pix?.txid || '').trim();
+    if (txid.length < 20) return null;
+
+    const byCharge = await this.findSicoobInvoiceByChargeId(slug, txid, undefined, accountId);
+    if (byCharge) {
+      return { id: byCharge.id, gateway_charge_id: null };
+    }
+
+    const byTxidInQr = await this.findOpenInvoiceByQrFragment(slug, txid, accountId);
+    if (byTxidInQr) return byTxidInQr;
+
+    if (accountId == null) {
+      const byFallback = await this.findSicoobBoletoByPixFallback(slug, pix);
+      if (byFallback) {
+        const [row] = await this.dataSource.query(
+          `
+          SELECT id, gateway_charge_id
+          FROM \`provix_isp_${slug}\`.invoices
+          WHERE id = ?
+          LIMIT 1
+        `,
+          [byFallback.id],
+        );
+        if (row) return row;
+      }
+    }
+
+    const locationId = await this.lookupCobvLocationId(slug, txid, accountId);
+    if (!locationId) return null;
+    return this.findOpenInvoiceByQrFragment(slug, locationId, accountId);
+  }
+
+  private async findOpenInvoiceByQrFragment(
+    slug: string,
+    fragment: string,
+    accountId?: number,
+  ): Promise<{ id: number; gateway_charge_id: string | null } | null> {
+    const safe = String(fragment || '').replace(/[^0-9a-zA-Z-]/g, '');
+    if (safe.length < 8) return null;
+
+    const params: unknown[] = [`%${safe}%`];
+    let accountFilter = '';
+    if (accountId != null) {
+      accountFilter = ' AND payment_account_id = ?';
+      params.push(accountId);
+    }
+
+    const [row] = await this.dataSource.query(
+      `
+      SELECT id, gateway_charge_id
+      FROM \`provix_isp_${slug}\`.invoices
+      WHERE gateway = 'sicoob'
+        AND status IN ('pending', 'overdue')
+        AND pix_qrcode LIKE ?${accountFilter}
+      LIMIT 1
+    `,
+      params,
+    );
+    return row || null;
+  }
+
+  private cobvLocationId(location: unknown): string | null {
+    const match = String(location || '').match(
+      /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i,
+    );
+    return match ? match[0].toLowerCase() : null;
+  }
+
+  private async lookupCobvLocationId(
+    slug: string,
+    txid: string,
+    accountId?: number,
+  ): Promise<string | null> {
+    const config = await this.resolveConfig(slug, accountId);
+    if (config.sandbox === 1) return null;
+    const auth = await this.resolveSandboxAuth(slug, config, accountId ?? config.id);
+    const urls = this.getUrls(false);
+    const paths = [`cobv/${encodeURIComponent(txid)}`, `cob/${encodeURIComponent(txid)}`];
+
+    for (const path of paths) {
+      const response = await this.makeRequest(
+        `${urls.pix}/${path}`,
+        'GET',
+        auth.certPath,
+        auth.certPassword,
+        {
+          token: auth.token,
+          clientId: config.client_id,
+          allowNotFound: true,
+        },
+      );
+      const status = Number(response?.status || 0);
+      const data = response?.data ?? response;
+      if (status >= 400 || !data || typeof data !== 'object') continue;
+      if (String(data.status || '').toUpperCase() !== 'CONCLUIDA') continue;
+      const locationId = this.cobvLocationId(data.location);
+      if (locationId) return locationId;
+    }
+    return null;
+  }
+
+  private async settleInvoiceFromSicoobPix(
+    slug: string,
+    invoice: { id: number; gateway_charge_id?: string | null },
+    paidAt: Date,
+    txid: string,
+    origem: 'webhook' | 'conciliacao',
+  ): Promise<boolean> {
+    const when = Number.isNaN(paidAt.getTime()) ? new Date() : paidAt;
+    const updated = await this.dataSource.query(
+      `
+      UPDATE \`provix_isp_${slug}\`.invoices SET
+        status = 'paid',
+        paid_at = ?,
+        gateway_paid_at = ?,
+        updated_at = NOW()
+      WHERE id = ?
+        AND status <> 'paid'
+    `,
+      [when, when, invoice.id],
+    );
+    const affected = Number(updated?.affectedRows ?? updated?.[0]?.affectedRows ?? 1);
+    if (affected < 1) return false;
+
+    await this.logSicoobWebhookPayment(slug, invoice.id, 'pix', txid, origem);
+    await this.reactivateAfterSicoobPayment(slug, invoice.id);
+    return true;
   }
 
   async registrarWebhook(slug: string): Promise<any> {
@@ -1715,6 +1944,129 @@ export class SicoobService {
     }
   }
 
+  private isBoletoLiquidado(resultado: any): boolean {
+    const situacao = String(resultado?.situacaoBoleto || resultado?.situacao || '').toLowerCase();
+    if (situacao.includes('liquid')) return true;
+    const historico = Array.isArray(resultado?.listaHistorico) ? resultado.listaHistorico : [];
+    return historico.some((item: any) => /liquida/i.test(String(item?.descricaoHistorico || '')));
+  }
+
+  private extractLiquidacaoPaidAt(resultado: any): Date {
+    const historico = Array.isArray(resultado?.listaHistorico) ? resultado.listaHistorico : [];
+    const liquidacao = [...historico]
+      .reverse()
+      .find((item: any) => /liquida/i.test(String(item?.descricaoHistorico || '')));
+    const raw = liquidacao?.dataHistorico;
+    if (raw) {
+      const paidAt = new Date(`${String(raw).slice(0, 10)}T12:00:00`);
+      if (!Number.isNaN(paidAt.getTime())) return paidAt;
+    }
+    return new Date();
+  }
+
+  /**
+   * Consulta o boleto no Sicoob e baixa a fatura se a situacao for Liquidado.
+   * Usado pela conciliacao quando o webhook nao chega ou e desativado pelo banco.
+   */
+  async reconcileInvoicePayment(
+    slug: string,
+    invoiceId: number,
+    accountId?: number,
+  ): Promise<{ reconciled: boolean; situacao?: string; message: string }> {
+    const [invoice] = await this.dataSource.query(
+      `
+      SELECT id, status, gateway, gateway_charge_id, payment_account_id
+      FROM \`provix_isp_${slug}\`.invoices
+      WHERE id = ?
+      LIMIT 1
+    `,
+      [invoiceId],
+    );
+    if (!invoice) {
+      return { reconciled: false, message: 'Fatura nao encontrada' };
+    }
+    if (invoice.status === 'paid') {
+      return { reconciled: false, situacao: 'paid', message: 'Fatura ja esta paga' };
+    }
+
+    const chargeId = String(invoice.gateway_charge_id || '').trim();
+    if (invoice.gateway !== 'sicoob' || !/^\d+$/.test(chargeId)) {
+      return { reconciled: false, message: 'Fatura sem boleto Sicoob vinculado' };
+    }
+
+    const resolvedAccount =
+      accountId ??
+      (invoice.payment_account_id != null ? Number(invoice.payment_account_id) : undefined);
+    const config = await this.resolveConfig(slug, resolvedAccount);
+    const auth = await this.resolveSandboxAuth(slug, config, resolvedAccount ?? config.id);
+    const urls = this.getUrls(config.sandbox === 1);
+    const resultado = await this.consultarBoletoPorNossoNumero(config, urls, auth, chargeId);
+    const situacao = String(resultado?.situacaoBoleto || resultado?.situacao || 'desconhecida');
+    if (!this.isBoletoLiquidado(resultado)) {
+      return {
+        reconciled: false,
+        situacao,
+        message: `Boleto ainda nao liquidado (${situacao})`,
+      };
+    }
+
+    const paidAt = this.extractLiquidacaoPaidAt(resultado);
+    await this.markInvoicePaid(slug, invoice.id, paidAt);
+    await this.logSicoobWebhookPayment(slug, invoice.id, 'boleto', chargeId, 'conciliacao');
+    await this.reactivateAfterSicoobPayment(slug, invoice.id);
+    return {
+      reconciled: true,
+      situacao,
+      message: `Fatura #${invoice.id} baixada (conciliacao Sicoob)`,
+    };
+  }
+
+  /** Recria o webhook de boleto se o Sicoob o tiver inativado (ex.: resposta 403). */
+  async ensureBoletoWebhookActive(slug: string): Promise<void> {
+    const config = await this.getConfig(slug);
+    if (config.sandbox === 1) return;
+
+    const auth = await this.resolveSandboxAuth(slug, config);
+    const urls = this.getUrls(false);
+    const expected = this.getBoletoWebhookUrl(slug);
+    const numeroCliente = String(Number(config.sicoob_conta_cedente));
+    const listed = await this.makeRequest(
+      `${urls.boleto}/webhooks?numeroCliente=${encodeURIComponent(numeroCliente)}`,
+      'GET',
+      auth.certPath,
+      auth.certPassword,
+      { token: auth.token, clientId: config.client_id },
+    );
+    const items = Array.isArray(listed?.resultado) ? listed.resultado : [];
+    const matches = items.filter((item: any) => String(item?.url || '') === expected);
+    const isInactive = (item: any) => {
+      const desc = String(item?.descricaoSituacao || '').toLowerCase();
+      return desc.includes('inativ') || Number(item?.codigoSituacao) === 3;
+    };
+    if (matches.some((item: any) => !isInactive(item))) return;
+
+    for (const item of matches.filter(isInactive)) {
+      const idWebhook = item?.idWebhook;
+      if (idWebhook == null) continue;
+      try {
+        await this.makeRequest(
+          `${urls.boleto}/webhooks/${encodeURIComponent(String(idWebhook))}`,
+          'DELETE',
+          auth.certPath,
+          auth.certPassword,
+          { token: auth.token, clientId: config.client_id, allowNotFound: true },
+        );
+      } catch (err: any) {
+        this.logger.warn(
+          `Sicoob: falha ao remover webhook inativo id=${idWebhook} slug=${slug}: ${err?.message || err}`,
+        );
+      }
+    }
+
+    await this.registrarWebhookBoleto(slug);
+    this.logger.log(`Sicoob: webhook de boleto reativado slug=${slug}`);
+  }
+
   async processBoletoPagamento(slug: string, payload: any, accountId?: number): Promise<void> {
     await assertValidProviderSlug(this.dataSource, slug);
     if (accountId != null) {
@@ -1729,14 +2081,21 @@ export class SicoobService {
         if (!nossoNumero) continue;
 
         const invoice = await this.findSicoobInvoiceByChargeId(slug, nossoNumero, item, accountId);
-        if (!invoice) continue;
+        if (!invoice) {
+          this.logger.warn(
+            `Sicoob boleto webhook: fatura nao encontrada nossoNumero=${nossoNumero} slug=${slug}`,
+          );
+          continue;
+        }
 
         const paidAt = this.extractBoletoPaidAt(item);
         await this.markInvoicePaid(slug, invoice.id, paidAt);
         await this.logSicoobWebhookPayment(slug, invoice.id, 'boleto', nossoNumero);
         await this.reactivateAfterSicoobPayment(slug, invoice.id);
-      } catch {
-        // try/catch por item — nao interrompe os demais
+      } catch (err: any) {
+        this.logger.warn(
+          `Sicoob boleto webhook: falha ao baixar nossoNumero=${this.extractNossoNumero(item)} slug=${slug}: ${err?.message || err}`,
+        );
       }
     }
   }

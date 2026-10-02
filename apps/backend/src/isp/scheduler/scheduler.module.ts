@@ -3,6 +3,7 @@ import { BillingSchedulerService } from './billing-scheduler.service';
 import { PppoeSessionsSchedulerService } from './pppoe-sessions-scheduler.service';
 import { LytexReconciliationService } from './lytex-reconciliation.service';
 import { EfiReconciliationService } from './efi-reconciliation.service';
+import { SicoobReconciliationService } from './sicoob-reconciliation.service';
 import { ContractsModule } from '../contracts/contracts.module';
 import { ClientsModule } from '../clients/clients.module';
 import { PaymentPromisesModule } from '../payment-promises/payment-promises.module';
@@ -26,12 +27,14 @@ import { GatewaysModule } from '../gateways/gateways.module';
     PppoeSessionsSchedulerService,
     LytexReconciliationService,
     EfiReconciliationService,
+    SicoobReconciliationService,
   ],
   exports: [
     BillingSchedulerService,
     PppoeSessionsSchedulerService,
     LytexReconciliationService,
     EfiReconciliationService,
+    SicoobReconciliationService,
   ],
 })
 export class SchedulerModule {}

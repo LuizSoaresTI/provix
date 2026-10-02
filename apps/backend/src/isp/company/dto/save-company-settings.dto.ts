@@ -1,4 +1,4 @@
-import { IsEmail, IsOptional, IsString } from 'class-validator';
+import { ArrayMinSize, IsArray, IsEmail, IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
 
 export class SaveCompanySettingsDto {
   @IsOptional() @IsString() name?: string;
@@ -18,4 +18,6 @@ export class SaveCompanySettingsDto {
   @IsOptional() @IsString() boletoFooterMessage?: string;
   @IsOptional() @IsString() boletoAddress?: string;
   @IsOptional() @IsString() osDefaultNote?: string;
+  @IsOptional() @IsArray() @ArrayMinSize(1) @IsInt({ each: true }) @Min(1, { each: true }) @Max(30, { each: true })
+  allowedDueDays?: number[];
 }

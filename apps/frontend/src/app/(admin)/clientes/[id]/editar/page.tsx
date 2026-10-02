@@ -173,7 +173,7 @@ export default function EditarClientePage() {
                 required
                 value={form.name}
                 onChange={(e) => set('name', e.target.value)}
-                className={inp}
+                className={`${inp} uppercase`}
               />
             </div>
             <div>
@@ -282,7 +282,7 @@ export default function EditarClientePage() {
               <input
                 value={form.addressStreet}
                 onChange={(e) => set('addressStreet', e.target.value)}
-                className={inp}
+                className={`${inp} uppercase`}
               />
             </div>
             <div>
@@ -290,7 +290,7 @@ export default function EditarClientePage() {
               <input
                 value={form.addressNumber}
                 onChange={(e) => set('addressNumber', e.target.value)}
-                className={inp}
+                className={`${inp} uppercase`}
               />
             </div>
             <div>
@@ -298,7 +298,7 @@ export default function EditarClientePage() {
               <input
                 value={form.addressComplement}
                 onChange={(e) => set('addressComplement', e.target.value)}
-                className={inp}
+                className={`${inp} uppercase`}
               />
             </div>
             <div>
@@ -306,7 +306,7 @@ export default function EditarClientePage() {
               <input
                 value={form.addressNeighborhood}
                 onChange={(e) => set('addressNeighborhood', e.target.value)}
-                className={inp}
+                className={`${inp} uppercase`}
               />
             </div>
             <div>
@@ -314,7 +314,7 @@ export default function EditarClientePage() {
               <input
                 value={form.addressCity}
                 onChange={(e) => set('addressCity', e.target.value)}
-                className={inp}
+                className={`${inp} uppercase`}
               />
             </div>
             <div>
@@ -323,7 +323,7 @@ export default function EditarClientePage() {
                 value={form.addressState}
                 onChange={(e) => set('addressState', e.target.value)}
                 maxLength={2}
-                className={inp}
+                className={`${inp} uppercase`}
               />
             </div>
             <div>
@@ -373,7 +373,7 @@ export default function EditarClientePage() {
             value={form.notes}
             onChange={(e) => set('notes', e.target.value)}
             rows={3}
-            className={inp}
+            className={`${inp} uppercase`}
           />
         </section>
 

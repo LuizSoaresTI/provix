@@ -12,6 +12,7 @@ import {
   validateInstallAddressForm,
   type InstallAddressForm,
 } from '@/lib/contract-install-address';
+import { useAllowedDueDays } from '@/hooks/useAllowedDueDays';
 
 type Pop = { id: number; name: string };
 type Nas = { id: number; name: string; pop_id?: number };
@@ -88,6 +89,12 @@ export default function EditContractModal({
   const [price, setPrice] = useState('');
   const [paymentType, setPaymentType] = useState('boleto');
   const [dueDay, setDueDay] = useState('10');
+  const { dueDays: allowedDueDays } = useAllowedDueDays();
+  const currentDueDay = contract?.due_day != null ? Number(contract.due_day) : null;
+  const dueDayOptions =
+    currentDueDay != null && !allowedDueDays.includes(currentDueDay)
+      ? [...allowedDueDays, currentDueDay].sort((a, b) => a - b)
+      : allowedDueDays;
   const [startDate, setStartDate] = useState('');
   const [popId, setPopId] = useState('');
   const [nasId, setNasId] = useState('');
@@ -176,8 +183,8 @@ export default function EditContractModal({
   const handleSave = async () => {
     setError('');
     const due = Number(dueDay);
-    if (!Number.isInteger(due) || due < 1 || due > 31) {
-      setError('Dia de vencimento deve ser entre 1 e 31.');
+    if (!dueDayOptions.includes(due)) {
+      setError(`Dia de vencimento nao liberado. Dias permitidos: ${allowedDueDays.join(', ')}.`);
       return;
     }
     if (!TYPE_OPTIONS.some((o) => o.value === type)) {
@@ -284,14 +291,14 @@ export default function EditContractModal({
             </div>
             <div>
               <label className="mb-1 block text-sm font-medium">Dia de Vencimento</label>
-              <input
-                type="number"
-                min={1}
-                max={31}
-                value={dueDay}
-                onChange={(e) => setDueDay(e.target.value)}
-                className={inp}
-              />
+              <select value={dueDay} onChange={(e) => setDueDay(e.target.value)} className={inp}>
+                {dueDayOptions.map((d) => (
+                  <option key={d} value={String(d)}>
+                    Dia {d}
+                    {d === currentDueDay && !allowedDueDays.includes(d) ? ' (atual)' : ''}
+                  </option>
+                ))}
+              </select>
             </div>
             <div>
               <label className="mb-1 block text-sm font-medium">Data Inicio *</label>

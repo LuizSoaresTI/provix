@@ -19,6 +19,7 @@ import PaymentAccountSelect, { usePaymentAccountSelection } from '@/components/c
 import MapLocationPicker from '@/components/common/MapLocationPicker';
 import { buildMapAddressQuery } from '@/lib/map-address-query';
 import type { AccessMedium } from '@/lib/contract-dici';
+import { pickDefaultDueDay, useAllowedDueDays } from '@/hooks/useAllowedDueDays';
 
 export default function NovoClientePage() {
   const router = useRouter();
@@ -88,9 +89,15 @@ export default function NovoClientePage() {
   // Comodato
   const [comodato, setComodato] = useState({ equipmentType: '', brand: '', model: '', serialNumber: '', macAddress: '', deliveredAt: '' });
 
+  const { dueDays } = useAllowedDueDays();
+
   useEffect(() => {
     api.get('/isp/pops').then(r => setPops(r.data)).catch(() => {});
   }, []);
+
+  useEffect(() => {
+    setContract((c) => (dueDays.includes(c.dueDay) ? c : { ...c, dueDay: pickDefaultDueDay(dueDays) }));
+  }, [dueDays]);
 
   const handlePopChange = async (popId: string) => {
     setContract(c => ({ ...c, popId, nasId: '', servicePlanId: '', price: 0 }));
@@ -200,7 +207,6 @@ export default function NovoClientePage() {
     }
   };
 
-  const dueDays = [5, 10, 15, 20, 30];
   const inp = "w-full px-3 py-2 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-sm focus:ring-2 focus:ring-primary focus:outline-none";
 
   return (
@@ -212,7 +218,7 @@ export default function NovoClientePage() {
         <section>
           <h2 className="text-lg font-semibold mb-4 text-primary">Dados Cadastrais</h2>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div className="md:col-span-2"><label className="block text-sm font-medium mb-1">Nome completo *</label><input required value={client.name} onChange={e => setClient({...client, name: e.target.value})} className={inp} /></div>
+            <div className="md:col-span-2"><label className="block text-sm font-medium mb-1">Nome completo *</label><input required value={client.name} onChange={e => setClient({...client, name: e.target.value})} className={`${inp} uppercase`} /></div>
             <div>
               <label className="block text-sm font-medium mb-1">CPF/CNPJ</label>
               <input value={client.cpfCnpj} onChange={(e) => handleCpfChange(e.target.value)} className={inp} />
@@ -262,12 +268,12 @@ export default function NovoClientePage() {
           </div>
           <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mt-4">
             <div><label className="block text-sm font-medium mb-1">CEP</label><div className="flex gap-1"><input value={client.addressZip} onChange={e => setClient({...client, addressZip: e.target.value})} className={inp} /><button type="button" onClick={handleCepSearch} className="px-2 py-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">Buscar</button></div></div>
-            <div className="md:col-span-2"><label className="block text-sm font-medium mb-1">Rua</label><input value={client.addressStreet} onChange={e => setClient({...client, addressStreet: e.target.value})} className={inp} /></div>
-            <div><label className="block text-sm font-medium mb-1">Número</label><input value={client.addressNumber} onChange={e => setClient({...client, addressNumber: e.target.value})} className={inp} /></div>
-            <div><label className="block text-sm font-medium mb-1">Complemento</label><input value={client.addressComplement} onChange={e => setClient({...client, addressComplement: e.target.value})} className={inp} /></div>
-            <div><label className="block text-sm font-medium mb-1">Bairro</label><input value={client.addressNeighborhood} onChange={e => setClient({...client, addressNeighborhood: e.target.value})} className={inp} /></div>
-            <div><label className="block text-sm font-medium mb-1">Cidade</label><input value={client.addressCity} onChange={e => setClient({...client, addressCity: e.target.value})} className={inp} /></div>
-            <div><label className="block text-sm font-medium mb-1">Estado</label><input value={client.addressState} onChange={e => setClient({...client, addressState: e.target.value})} maxLength={2} className={inp} /></div>
+            <div className="md:col-span-2"><label className="block text-sm font-medium mb-1">Rua</label><input value={client.addressStreet} onChange={e => setClient({...client, addressStreet: e.target.value})} className={`${inp} uppercase`} /></div>
+            <div><label className="block text-sm font-medium mb-1">Número</label><input value={client.addressNumber} onChange={e => setClient({...client, addressNumber: e.target.value})} className={`${inp} uppercase`} /></div>
+            <div><label className="block text-sm font-medium mb-1">Complemento</label><input value={client.addressComplement} onChange={e => setClient({...client, addressComplement: e.target.value})} className={`${inp} uppercase`} /></div>
+            <div><label className="block text-sm font-medium mb-1">Bairro</label><input value={client.addressNeighborhood} onChange={e => setClient({...client, addressNeighborhood: e.target.value})} className={`${inp} uppercase`} /></div>
+            <div><label className="block text-sm font-medium mb-1">Cidade</label><input value={client.addressCity} onChange={e => setClient({...client, addressCity: e.target.value})} className={`${inp} uppercase`} /></div>
+            <div><label className="block text-sm font-medium mb-1">Estado</label><input value={client.addressState} onChange={e => setClient({...client, addressState: e.target.value})} maxLength={2} className={`${inp} uppercase`} /></div>
             <div>
               <label className="block text-sm font-medium mb-1">Codigo IBGE</label>
               <input value={client.addressIbgeCode} readOnly className={`${inp} bg-gray-50 dark:bg-gray-900`} placeholder="Preenchido pela busca de CEP" />
@@ -351,7 +357,7 @@ export default function NovoClientePage() {
               <div className="flex gap-2 mt-1">{['boleto', 'carne'].map(m => <button key={m} type="button" onClick={() => setContract({...contract, paymentMethod: m})} className={`px-3 py-1.5 rounded text-xs font-medium ${contract.paymentMethod === m ? 'bg-[#DC2626] text-white' : 'border border-gray-200 dark:border-gray-700'}`}>{m === 'boleto' ? 'Boleto' : 'Carnê'}</button>)}</div>
             </div>
             <div><label className="block text-sm font-medium mb-1">Vencimento</label>
-              <div className="flex gap-1 mt-1">{dueDays.map(d => <button key={d} type="button" onClick={() => setContract({...contract, dueDay: d})} className={`px-3 py-1.5 rounded text-xs font-medium ${contract.dueDay === d ? 'bg-[#DC2626] text-white' : 'border border-gray-200 dark:border-gray-700'}`}>{d}</button>)}</div>
+              <div className="flex flex-wrap gap-1 mt-1">{dueDays.map(d => <button key={d} type="button" onClick={() => setContract({...contract, dueDay: d})} className={`px-3 py-1.5 rounded text-xs font-medium ${contract.dueDay === d ? 'bg-[#DC2626] text-white' : 'border border-gray-200 dark:border-gray-700'}`}>{d}</button>)}</div>
             </div>
             <div><label className="block text-sm font-medium mb-1">Data início</label><input type="date" value={contract.startDate} onChange={e => setContract({...contract, startDate: e.target.value})} className={inp} /></div>
           </div>

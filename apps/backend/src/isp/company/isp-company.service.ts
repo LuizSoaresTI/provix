@@ -4,6 +4,7 @@ import { DataSource, Repository } from 'typeorm';
 import { Provider } from '../../providers/provider.entity';
 import { SaveCompanySettingsDto } from './dto/save-company-settings.dto';
 import { getUploadsDir } from '../../common/paths';
+import { parseDueDays, serializeDueDays } from './due-days.util';
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -60,10 +61,13 @@ export class IspCompanyService {
       boleto_footer_message: settings.boleto_footer_message,
       boleto_address: settings.boleto_address,
       os_default_note: settings.os_default_note,
+      allowed_due_days: parseDueDays(settings.allowed_due_days),
     };
   }
 
   async saveSettings(slug: string, dto: SaveCompanySettingsDto) {
+    const dueDaysCsv =
+      dto.allowedDueDays !== undefined ? serializeDueDays(dto.allowedDueDays) : undefined;
     const provider = await this.getProviderBySlug(slug);
     const settings = await this.getOrCreateSettings(slug);
 
@@ -96,6 +100,10 @@ export class IspCompanyService {
     if (dto.osDefaultNote !== undefined) {
       updates.push('os_default_note = ?');
       params.push(dto.osDefaultNote);
+    }
+    if (dueDaysCsv !== undefined) {
+      updates.push('allowed_due_days = ?');
+      params.push(dueDaysCsv);
     }
     if (updates.length) {
       params.push(settings.id);

@@ -78,7 +78,7 @@ export default function ContractInstallAddressSection({ value, onChange, inputCl
             <input
               value={value.street}
               onChange={(e) => set({ street: e.target.value })}
-              className={inputClass}
+              className={`${inputClass} uppercase`}
             />
           </div>
           <div>
@@ -86,7 +86,7 @@ export default function ContractInstallAddressSection({ value, onChange, inputCl
             <input
               value={value.number}
               onChange={(e) => set({ number: e.target.value })}
-              className={inputClass}
+              className={`${inputClass} uppercase`}
             />
           </div>
           <div>
@@ -94,7 +94,7 @@ export default function ContractInstallAddressSection({ value, onChange, inputCl
             <input
               value={value.complement}
               onChange={(e) => set({ complement: e.target.value })}
-              className={inputClass}
+              className={`${inputClass} uppercase`}
             />
           </div>
           <div>
@@ -102,7 +102,7 @@ export default function ContractInstallAddressSection({ value, onChange, inputCl
             <input
               value={value.neighborhood}
               onChange={(e) => set({ neighborhood: e.target.value })}
-              className={inputClass}
+              className={`${inputClass} uppercase`}
             />
           </div>
           <div>
@@ -110,7 +110,7 @@ export default function ContractInstallAddressSection({ value, onChange, inputCl
             <input
               value={value.city}
               onChange={(e) => set({ city: e.target.value })}
-              className={inputClass}
+              className={`${inputClass} uppercase`}
             />
           </div>
           <div>
@@ -119,7 +119,7 @@ export default function ContractInstallAddressSection({ value, onChange, inputCl
               value={value.state}
               onChange={(e) => set({ state: e.target.value.toUpperCase() })}
               maxLength={2}
-              className={inputClass}
+              className={`${inputClass} uppercase`}
             />
           </div>
           <div>

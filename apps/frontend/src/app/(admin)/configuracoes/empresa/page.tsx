@@ -3,6 +3,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { Loader2, Upload } from 'lucide-react';
 import { getCompanySettings, saveCompanySettings, uploadCompanyLogo } from '@/lib/api';
+import { DEFAULT_DUE_DAYS, MAX_DUE_DAY, normalizeDueDays } from '@/hooks/useAllowedDueDays';
+
+const ALL_DUE_DAYS = Array.from({ length: MAX_DUE_DAY }, (_, i) => i + 1);
 
 export default function EmpresaConfigPage() {
   const [loading, setLoading] = useState(false);
@@ -31,6 +34,12 @@ export default function EmpresaConfigPage() {
   });
   const [logoUrl, setLogoUrl] = useState('');
   const [logoPrintUrl, setLogoPrintUrl] = useState('');
+  const [dueDays, setDueDays] = useState<number[]>(DEFAULT_DUE_DAYS);
+
+  const toggleDueDay = (day: number) =>
+    setDueDays((days) =>
+      days.includes(day) ? days.filter((d) => d !== day) : [...days, day].sort((a, b) => a - b),
+    );
 
   useEffect(() => {
     getCompanySettings()
@@ -57,6 +66,7 @@ export default function EmpresaConfigPage() {
         });
         setLogoUrl(d.logo_url || '');
         setLogoPrintUrl(d.logo_print_url || '');
+        setDueDays(normalizeDueDays(d.allowed_due_days));
       })
       .catch(() => {})
       .finally(() => setFetching(false));
@@ -82,9 +92,13 @@ export default function EmpresaConfigPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!dueDays.length) {
+      alert('Selecione ao menos um dia de vencimento.');
+      return;
+    }
     setLoading(true);
     try {
-      await saveCompanySettings(form);
+      await saveCompanySettings({ ...form, allowedDueDays: dueDays });
       alert('Configuracoes salvas com sucesso!');
     } catch (err: any) {
       alert(err.response?.data?.message || 'Erro ao salvar');
@@ -193,6 +207,34 @@ export default function EmpresaConfigPage() {
               <input value={form.state} onChange={(e) => setForm({ ...form, state: e.target.value })} maxLength={2} className={inp} />
             </div>
           </div>
+        </section>
+
+        <section>
+          <h2 className="text-sm font-semibold text-[#DC2626] mb-1">Dias de vencimento</h2>
+          <p className="text-xs text-gray-500 mb-3">
+            Marque os dias que aparecem no cadastro de clientes e contratos. Nos meses com menos dias, o vencimento cai no ultimo dia do mes.
+          </p>
+          <div className="grid grid-cols-6 sm:grid-cols-10 gap-2">
+            {ALL_DUE_DAYS.map((day) => {
+              const active = dueDays.includes(day);
+              return (
+                <button
+                  key={day}
+                  type="button"
+                  onClick={() => toggleDueDay(day)}
+                  aria-pressed={active}
+                  className={`py-1.5 rounded text-xs font-medium ${active ? 'bg-[#DC2626] text-white' : 'border border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-800'}`}
+                >
+                  {day}
+                </button>
+              );
+            })}
+          </div>
+          <p className="text-xs text-gray-500 mt-2">
+            {dueDays.length
+              ? `Selecionados: ${dueDays.join(', ')}`
+              : 'Nenhum dia selecionado — selecione ao menos um.'}
+          </p>
         </section>
 
         <section>

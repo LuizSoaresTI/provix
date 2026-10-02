@@ -40,6 +40,26 @@ export interface HuaweiProvisionData {
   srvprofile: string;
   vlan: number;
   pppoe_login: string;
+  /** GEM index do line-profile na OLT (padrao 1) */
+  gemport?: number;
+}
+
+export const DEFAULT_HUAWEI_GEMPORT = 1;
+
+/** GEM index definido na linha service-port do template (ex.: Campestre usa gemport 200) */
+export function parseTemplateGemport(script: unknown): number | undefined {
+  const match = String(script || '').match(/\bservice-port\b[^\n]*\bgemport\s+(\d{1,4})\b/i);
+  if (!match) return undefined;
+  const gemport = parseInt(match[1], 10);
+  return Number.isNaN(gemport) ? undefined : gemport;
+}
+
+function resolveGemport(data: HuaweiProvisionData): number {
+  return data.gemport != null && data.gemport >= 0 ? data.gemport : DEFAULT_HUAWEI_GEMPORT;
+}
+
+function buildServicePortLine(data: HuaweiProvisionData, ontId: number): string {
+  return `service-port vlan ${data.vlan} gpon 0/${data.slot}/${data.port} ont ${ontId} gemport ${resolveGemport(data)} multi-service user-vlan ${data.vlan} tag-transform translate`;
 }
 
 export interface HuaweiRemoveData {
@@ -67,7 +87,7 @@ export function buildProvisionPhase2InGponSession(
   return [
     `ont port native-vlan ${data.port} ${ontId} eth 1 vlan ${data.vlan}`,
     'quit',
-    `service-port vlan ${data.vlan} gpon 0/${data.slot}/${data.port} ont ${ontId} gemport 1 multi-service user-vlan ${data.vlan} tag-transform translate`,
+    buildServicePortLine(data, ontId),
   ].join('\n');
 }
 
@@ -80,7 +100,7 @@ export function buildProvisionPhase2FromConfig(
     `interface gpon 0/${data.slot}`,
     `ont port native-vlan ${data.port} ${ontId} eth 1 vlan ${data.vlan}`,
     'quit',
-    `service-port vlan ${data.vlan} gpon 0/${data.slot}/${data.port} ont ${ontId} gemport 1 multi-service user-vlan ${data.vlan} tag-transform translate`,
+    buildServicePortLine(data, ontId),
   ].join('\n');
 }
 
@@ -263,7 +283,7 @@ export function buildProvisionScriptPreview(data: HuaweiProvisionData, ontId: nu
     `ont add ${data.port} sn-auth ${data.serial_number} omci ont-lineprofile-id ${data.lineprofile} ont-srvprofile-id ${data.srvprofile} desc "${login}"`,
     `ont port native-vlan ${data.port} ${ontId} eth 1 vlan ${data.vlan}`,
     'quit',
-    `service-port vlan ${data.vlan} gpon 0/${data.slot}/${data.port} ont ${ontId} gemport 1 multi-service user-vlan ${data.vlan} tag-transform translate`,
+    buildServicePortLine(data, ontId),
   ].join('\n');
 }
 
