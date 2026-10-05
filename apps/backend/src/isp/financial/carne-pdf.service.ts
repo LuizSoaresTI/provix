@@ -28,6 +28,12 @@ type CarneParcela = CarnePrintData['parcelas'][number] & {
 };
 type CarneSlipLayout = 'efi-slip' | 'sicoob-slip' | 'asaas-slip' | 'internal-slip';
 type CarnePartLayout = CarneSlipLayout | 'full-page';
+type SicoobBox = { x: number; y: number; w: number; h: number };
+type SicoobGeom = {
+  frame: { left: number; bottom: number; right: number; top: number };
+  qr?: SicoobBox;
+  pagador: { x: number; y: number; w: number; h: number; borderX: number };
+};
 
 @Injectable()
 export class CarnePdfService {
@@ -367,39 +373,137 @@ export class CarnePdfService {
   }
 
   /**
-   * Ficha no PDF oficial Sicoob (A4, origem embaixo a esquerda).
-   * Logo da ficha termina em y~384. A linha tracejada do recibo fica em y~396.
-   * O texto do recibo ("atraves do cheque") fica acima disso e nao entra no carne.
-   * Codigo de barras: imagem em y=20, altura 37. A linha do beneficiario final e y=71.
+   * Modelo oficial atual do Sicoob: logo da ficha em y~401, codigo de barras em y~74,
+   * linha tracejada do recibo em y~440. O texto do cheque fica acima disso.
    */
   private sicoobFichaFrame(width = 595, height = 842) {
-    const left = 20;
-    const bottom = 12;
-    const top = Math.min(height - 4, 392);
-    const right = Math.max(left + 200, Math.min(width - 14, 574));
+    const left = 16;
+    const bottom = 62;
+    const top = Math.min(height - 4, 446);
+    const right = Math.max(left + 200, Math.min(width - 10, 580));
     return { left, bottom, right, top };
   }
 
-  /**
-   * Endereco do pagador na ficha (texto original em y=88..121).
-   * A largura para antes do QR (x=326) para nao cobrir o codigo PIX.
-   */
   private sicoobPagadorMask() {
-    return { x: 32, y: 80, w: 286, h: 50, borderX: 418.8 };
+    return { x: 32, y: 126, w: 378, h: 56, borderX: 418.8 };
   }
 
-  /**
-   * QR oficial da ficha: 50x50 em (350, 171).
-   * A celula util fica entre as linhas y=141 e y=229, coluna x=419.
-   * O quadrado fica dentro da celula, acima da linha do pagador.
-   */
-  private sicoobFichaQrBox() {
-    return { x: 336, y: 150, size: 74 };
+  private sicoobFallbackGeom(width = 595, height = 842): SicoobGeom {
+    return {
+      frame: this.sicoobFichaFrame(width, height),
+      qr: { x: 338, y: 199, w: 75, h: 75 },
+      pagador: this.sicoobPagadorMask(),
+    };
   }
 
-  /** Barras oficiais em (30, 20). Sobe ate y=68, abaixo da linha y=71, para nao ficar espremido. */
-  private sicoobBarcodeBox() {
-    return { x: 30, y: 19, w: 316, h: 49 };
+  private xobjectSize(
+    page: {
+      node: { Resources: () => { lookup: (name: unknown) => any } | undefined };
+      doc: { context: { lookup: (ref: unknown) => any } };
+    },
+    name: string,
+  ): { w: number; h: number } | null {
+    try {
+      const { PDFName } = require('pdf-lib') as typeof import('pdf-lib');
+      const xobj = page.node.Resources()?.lookup(PDFName.of('XObject'));
+      if (!xobj?.get) return null;
+      const obj = page.doc.context.lookup(xobj.get(PDFName.of(name)));
+      const dict = obj?.dict;
+      if (!dict?.get) return null;
+      const bbox = dict.get(PDFName.of('BBox'));
+      if (bbox && typeof bbox.size === 'function' && bbox.size() >= 4) {
+        const num = (index: number) => {
+          const value = bbox.lookup(index);
+          return typeof value?.asNumber === 'function' ? value.asNumber() : Number(value);
+        };
+        return { w: num(2) - num(0), h: num(3) - num(1) };
+      }
+      const w = dict.get(PDFName.of('Width'));
+      const h = dict.get(PDFName.of('Height'));
+      if (w && h) {
+        const nw = typeof w.asNumber === 'function' ? w.asNumber() : Number(w);
+        const nh = typeof h.asNumber === 'function' ? h.asNumber() : Number(h);
+        if (nw > 1 && nh > 1) return { w: nw, h: nh };
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+
+  /** Acha logo, barras e QR no PDF oficial. O Sicoob mudou a posicao desses blocos. */
+  private detectSicoobGeom(page: {
+    getSize: () => { width: number; height: number };
+    node: {
+      Contents: () => unknown;
+      Resources: () => { lookup: (name: unknown) => any } | undefined;
+    };
+    doc: { context: { lookup: (ref: unknown) => any } };
+  }): SicoobGeom {
+    const { width, height } = page.getSize();
+    const fallback = this.sicoobFallbackGeom(width, height);
+    try {
+      const text = this.readPdfContent(page);
+      const draws: SicoobBox[] = [];
+      const re =
+        /q\s+([\d.]+)\s+0\s+0\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)\s+cm\s+\/([A-Za-z0-9]+)\s+Do/g;
+      let match: RegExpExecArray | null;
+      while ((match = re.exec(text))) {
+        let w = Number(match[1]);
+        let h = Number(match[2]);
+        if (w <= 2 && h <= 2) {
+          const box = this.xobjectSize(page, match[5]);
+          if (box) {
+            w = box.w;
+            h = box.h;
+          }
+        }
+        draws.push({ x: Number(match[3]), y: Number(match[4]), w, h });
+      }
+      const logo = draws
+        .filter((item) => item.w >= 80 && item.w <= 220 && item.h >= 24 && item.h <= 48 && item.y < 560)
+        .sort((a, b) => a.y - b.y)[0];
+      const barcode = draws
+        .filter((item) => item.w >= 160 && item.h >= 28 && item.h <= 55 && item.y < 180)
+        .sort((a, b) => a.y - b.y)[0];
+      const qr = draws
+        .filter(
+          (item) =>
+            item.w >= 40 &&
+            item.w <= 110 &&
+            Math.abs(item.w - item.h) < 8 &&
+            item.x > 200 &&
+            item.y < 450,
+        )
+        .sort((a, b) => a.y - b.y)[0];
+      if (!logo && !barcode) return fallback;
+
+      const frame = {
+        left: 16,
+        bottom: barcode ? Math.max(8, barcode.y - 10) : fallback.frame.bottom,
+        top: logo
+          ? Math.min(height - 4, logo.y + logo.h + 10)
+          : fallback.frame.top,
+        right: Math.max(220, Math.min(width - 10, 580)),
+      };
+      if (frame.top - frame.bottom < 200) return fallback;
+
+      const barTop = barcode ? barcode.y + barcode.h : frame.bottom + 40;
+      const qrBottom = qr ? qr.y : barTop + 70;
+      const maskY = Math.min(barTop + 6, qrBottom - 52);
+      const maskTop = Math.min(qrBottom - 8, maskY + 70);
+      const pagador = {
+        x: 32,
+        y: maskY,
+        w: 378,
+        h: Math.max(48, maskTop - maskY),
+        borderX: 418.8,
+      };
+      return { frame, qr, pagador };
+    } catch (err: any) {
+      this.logger.warn(`Sicoob layout padrao: ${err?.message || err}`);
+      return fallback;
+    }
   }
 
   private slipClipBox(width: number, height: number, layout: CarneSlipLayout) {
@@ -642,8 +746,8 @@ export class CarnePdfService {
 
       // Recibo (topo): nao encostar no "Numero do Documento" (~x=405).
       stamp((248 / 839) * height, 34, 369, 230, 72, 404.9);
-      // Ficha: cobre o endereco original do pagador, sem atingir o codigo de barras.
-      const mask = this.sicoobPagadorMask();
+      // Ficha: cobre o endereco original do pagador, sem atingir barras nem QR.
+      const mask = this.detectSicoobGeom(page).pagador;
       stamp(height - mask.y - mask.h, mask.x, mask.w, 230, mask.h, mask.borderX);
     }
 
@@ -659,9 +763,10 @@ export class CarnePdfService {
     drawW: number,
     drawH: number,
     cover: CarneCover & { client_complement?: string },
+    geom?: SicoobGeom,
   ) {
-    const frame = this.sicoobFichaFrame();
-    const mask = this.sicoobPagadorMask();
+    const frame = geom?.frame || this.sicoobFichaFrame();
+    const mask = geom?.pagador || this.sicoobPagadorMask();
     const scaleX = drawW / (frame.right - frame.left);
     const scaleY = drawH / (frame.top - frame.bottom);
     const x = drawX + (mask.x - frame.left) * scaleX;
@@ -811,41 +916,31 @@ export class CarnePdfService {
     drawW: number,
     drawH: number,
     qr?: { width: number; height: number },
-    barcode?: { width: number; height: number },
+    geom?: SicoobGeom,
   ) {
-    if (!qr && !barcode) return;
-    const frame = this.sicoobFichaFrame();
+    if (!qr || !geom?.qr) return;
+    const frame = geom.frame;
     const scaleX = drawW / (frame.right - frame.left);
     const scaleY = drawH / (frame.top - frame.bottom);
-    const mapRect = (x: number, y: number, w: number, h: number) => ({
-      x: drawX + (x - frame.left) * scaleX,
-      y: drawY + (y - frame.bottom) * scaleY,
-      width: w * scaleX,
-      height: h * scaleY,
+    const box = geom.qr;
+    const slot = {
+      x: drawX + (box.x - frame.left) * scaleX,
+      y: drawY + (box.y - frame.bottom) * scaleY,
+      width: box.w * scaleX,
+      height: box.h * scaleY,
+    };
+    const size = Math.min(slot.width, slot.height);
+    const x = slot.x + (slot.width - size) / 2;
+    const y = slot.y + (slot.height - size) / 2;
+    const white = rgb(1, 1, 1);
+    page.drawRectangle({
+      x: slot.x - 1,
+      y: slot.y - 1,
+      width: slot.width + 2,
+      height: slot.height + 2,
+      color: white,
     });
-    if (barcode) {
-      const box = this.sicoobBarcodeBox();
-      page.drawImage(barcode, mapRect(box.x, box.y, box.w, box.h));
-    }
-    if (qr) {
-      const white = rgb(1, 1, 1);
-      // Apaga o QR original, que fica achatado com a ficha esticada na largura.
-      const oldQr = mapRect(346, 167, 58, 58);
-      page.drawRectangle({ ...oldQr, color: white });
-      const box = this.sicoobFichaQrBox();
-      const slot = mapRect(box.x, box.y, box.size, box.size);
-      const size = Math.min(slot.width, slot.height);
-      const x = slot.x + slot.width - size;
-      const y = slot.y + (slot.height - size) / 2;
-      page.drawRectangle({
-        x: x - 1.5,
-        y: y - 1.5,
-        width: size + 3,
-        height: size + 3,
-        color: white,
-      });
-      page.drawImage(qr, { x, y, width: size, height: size });
-    }
+    page.drawImage(qr, { x, y, width: size, height: size });
   }
 
   private balancedChunkSizes(total: number, maxPerPage: number): number[] {
@@ -877,6 +972,7 @@ export class CarnePdfService {
       layout: CarneSlipLayout;
       qr?: SlipImage;
       barcode?: SlipImage;
+      geom?: SicoobGeom;
     };
     const pendingSlips: PendingSlip[] = [];
     let pendingLayout: CarneSlipLayout | null = null;
@@ -911,7 +1007,7 @@ export class CarnePdfService {
 
     const drawSicoobColumn = (
       page: ReturnType<typeof out.addPage>,
-      items: { slip: EmbeddedSlip; qr?: SlipImage; barcode?: SlipImage }[],
+      items: { slip: EmbeddedSlip; qr?: SlipImage; geom?: SicoobGeom }[],
       coverCount = 0,
       perPage = 3,
     ) => {
@@ -963,6 +1059,7 @@ export class CarnePdfService {
             drawW,
             drawH,
             pagadorCover,
+            item.geom,
           );
         }
         if (!isCover) {
@@ -974,7 +1071,7 @@ export class CarnePdfService {
             drawW,
             drawH,
             item.qr,
-            item.barcode,
+            item.geom,
           );
         }
         cursorTop = drawY - gap;
@@ -1019,7 +1116,7 @@ export class CarnePdfService {
       const page = out.addPage([a4Width, a4Height]);
       const first = pendingSlips.shift()!;
       if (fillWidth) {
-        const packed: { slip: EmbeddedSlip; qr?: SlipImage; barcode?: SlipImage }[] = [
+        const packed: { slip: EmbeddedSlip; qr?: SlipImage; geom?: SicoobGeom }[] = [
           { slip: coverEmbedded },
           first,
         ];
@@ -1053,7 +1150,10 @@ export class CarnePdfService {
       }
       pendingLayout = slipLayout;
       const pages = src.getPages();
-      const boxes = pages.map((page) => {
+      const geoms =
+        slipLayout === 'sicoob-slip' ? pages.map((page) => this.detectSicoobGeom(page)) : [];
+      const boxes = pages.map((page, index) => {
+        if (geoms[index]) return geoms[index].frame;
         const { width, height } = page.getSize();
         return this.slipClipBox(width, height, slipLayout);
       });
@@ -1065,7 +1165,6 @@ export class CarnePdfService {
                 const raster = this.sicoobRasterAssets(page);
                 return {
                   qr: await this.embedSicoobJpeg(out, raster.qr),
-                  barcode: await this.embedSicoobJpeg(out, raster.barcode),
                 };
               }),
             )
@@ -1075,7 +1174,7 @@ export class CarnePdfService {
           slip,
           layout: slipLayout,
           qr: assets[index]?.qr as PendingSlip['qr'],
-          barcode: assets[index]?.barcode as PendingSlip['barcode'],
+          geom: geoms[index],
         })),
       );
     }
