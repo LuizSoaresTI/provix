@@ -367,25 +367,39 @@ export class CarnePdfService {
   }
 
   /**
-   * Ficha no PDF oficial Sicoob (A4, origem embaixo a esquerda):
-   * logo y=401..433, "756" e linha digitavel y~396, codigo de barras y=74 altura 37pt (~13 mm).
-   * A linha tracejada do recibo fica em y=440. Abaixo do codigo so ha branco.
+   * Ficha no PDF oficial Sicoob (A4, origem embaixo a esquerda).
+   * Logo da ficha termina em y~384. A linha tracejada do recibo fica em y~396.
+   * O texto do recibo ("atraves do cheque") fica acima disso e nao entra no carne.
+   * Codigo de barras: imagem em y=20, altura 37. A linha do beneficiario final e y=71.
    */
   private sicoobFichaFrame(width = 595, height = 842) {
-    const left = 22;
-    const bottom = 60;
-    const top = Math.min(height - 2, 438);
-    return {
-      left,
-      bottom,
-      right: Math.max(left + 100, width - left),
-      top,
-    };
+    const left = 20;
+    const bottom = 12;
+    const top = Math.min(height - 4, 392);
+    const right = Math.max(left + 200, Math.min(width - 14, 574));
+    return { left, bottom, right, top };
   }
 
-  /** Endereco do pagador na ficha. Fica acima do codigo (topo das barras = y=111). */
+  /**
+   * Endereco do pagador na ficha (texto original em y=88..121).
+   * A largura para antes do QR (x=326) para nao cobrir o codigo PIX.
+   */
   private sicoobPagadorMask() {
-    return { x: 32, y: 128, w: 386, h: 52, borderX: 418.8 };
+    return { x: 32, y: 80, w: 286, h: 50, borderX: 418.8 };
+  }
+
+  /**
+   * QR oficial da ficha: 50x50 em (350, 171).
+   * A celula util fica entre as linhas y=141 e y=229, coluna x=419.
+   * O quadrado fica dentro da celula, acima da linha do pagador.
+   */
+  private sicoobFichaQrBox() {
+    return { x: 336, y: 150, size: 74 };
+  }
+
+  /** Barras oficiais em (30, 20). Sobe ate y=68, abaixo da linha y=71, para nao ficar espremido. */
+  private sicoobBarcodeBox() {
+    return { x: 30, y: 19, w: 316, h: 49 };
   }
 
   private slipClipBox(width: number, height: number, layout: CarneSlipLayout) {
@@ -686,6 +700,154 @@ export class CarnePdfService {
     });
   }
 
+  private readPdfContent(page: {
+    node: { Contents: () => unknown };
+    doc: { context: { lookup: (ref: unknown) => unknown } };
+  }): string {
+    const ctx = page.doc.context;
+    const chunks: Uint8Array[] = [];
+    const visit = (node: unknown) => {
+      if (!node) return;
+      const stream = node as { getContents?: () => Uint8Array };
+      if (typeof stream.getContents === 'function') {
+        chunks.push(stream.getContents());
+        return;
+      }
+      const looked = ctx.lookup(node) as {
+        getContents?: () => Uint8Array;
+        size?: () => number;
+        lookup?: (index: number) => unknown;
+      };
+      if (!looked || looked === node) return;
+      if (typeof looked.getContents === 'function') {
+        chunks.push(looked.getContents());
+        return;
+      }
+      if (typeof looked.size === 'function' && typeof looked.lookup === 'function') {
+        for (let i = 0; i < looked.size(); i += 1) visit(looked.lookup(i));
+      }
+    };
+    visit(page.node.Contents());
+    return chunks.map((chunk) => Buffer.from(chunk).toString('latin1')).join('\n');
+  }
+
+  /** JPEG do QR da ficha e do codigo de barras, para redesenhar sem achatar. */
+  private sicoobRasterAssets(page: {
+    node: {
+      Contents: () => unknown;
+      Resources: () => { lookup: (name: unknown) => unknown } | undefined;
+    };
+    doc: { context: { lookup: (ref: unknown) => unknown } };
+  }): { qr?: Uint8Array; barcode?: Uint8Array } {
+    try {
+      const { PDFName } = require('pdf-lib') as typeof import('pdf-lib');
+      const resources = page.node.Resources();
+      const xobj = resources?.lookup(PDFName.of('XObject')) as {
+        entries?: () => Iterable<[unknown, unknown]>;
+      } | undefined;
+      if (!xobj?.entries) return {};
+      const images = new Map<string, { w: number; h: number; bytes: Uint8Array; jpeg: boolean }>();
+      for (const [name, ref] of xobj.entries()) {
+        const obj = page.doc.context.lookup(ref) as {
+          dict?: { get: (key: unknown) => { toString: () => string } | undefined };
+          getContents?: () => Uint8Array;
+        };
+        const dict = obj?.dict;
+        if (!dict?.get || !obj.getContents) continue;
+        if (String(dict.get(PDFName.of('Subtype'))) !== '/Image') continue;
+        const filter = String(dict.get(PDFName.of('Filter')) || '');
+        const raw = obj.getContents();
+        images.set(String(name).replace(/^\//, ''), {
+          w: Number(dict.get(PDFName.of('Width'))),
+          h: Number(dict.get(PDFName.of('Height'))),
+          bytes: Uint8Array.from(raw),
+          jpeg: filter.includes('DCT'),
+        });
+      }
+      const text = this.readPdfContent(page);
+      const re =
+        /q\s+([\d.]+)\s+0\s+0\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)\s+cm\s+\/([A-Za-z0-9]+)\s+Do/g;
+      let qr: Uint8Array | undefined;
+      let barcode: Uint8Array | undefined;
+      let qrY = Number.POSITIVE_INFINITY;
+      let match: RegExpExecArray | null;
+      while ((match = re.exec(text))) {
+        const img = images.get(match[5]);
+        if (!img?.jpeg) continue;
+        const y = Number(match[4]);
+        if (img.w >= 200 && img.h >= 200 && Math.abs(img.w - img.h) < 30 && y < 400 && y < qrY) {
+          qr = img.bytes;
+          qrY = y;
+        }
+        if (img.w >= 200 && img.h >= 20 && img.h <= 80 && y < 120) {
+          barcode = img.bytes;
+        }
+      }
+      return { qr, barcode };
+    } catch (err: any) {
+      this.logger.warn(`Sicoob raster ignorado: ${err?.message || err}`);
+      return {};
+    }
+  }
+
+  private async embedSicoobJpeg(
+    out: { embedJpg: (bytes: Uint8Array) => Promise<unknown> },
+    bytes?: Uint8Array,
+  ) {
+    if (!bytes?.length) return undefined;
+    try {
+      return await out.embedJpg(bytes);
+    } catch (err: any) {
+      this.logger.warn(`Sicoob JPEG ignorado: ${err?.message || err}`);
+      return undefined;
+    }
+  }
+
+  private paintSicoobSlipGraphics(
+    page: any,
+    rgb: (r: number, g: number, b: number) => unknown,
+    drawX: number,
+    drawY: number,
+    drawW: number,
+    drawH: number,
+    qr?: { width: number; height: number },
+    barcode?: { width: number; height: number },
+  ) {
+    if (!qr && !barcode) return;
+    const frame = this.sicoobFichaFrame();
+    const scaleX = drawW / (frame.right - frame.left);
+    const scaleY = drawH / (frame.top - frame.bottom);
+    const mapRect = (x: number, y: number, w: number, h: number) => ({
+      x: drawX + (x - frame.left) * scaleX,
+      y: drawY + (y - frame.bottom) * scaleY,
+      width: w * scaleX,
+      height: h * scaleY,
+    });
+    if (barcode) {
+      const box = this.sicoobBarcodeBox();
+      page.drawImage(barcode, mapRect(box.x, box.y, box.w, box.h));
+    }
+    if (qr) {
+      const white = rgb(1, 1, 1);
+      // Apaga o QR original, que fica achatado com a ficha esticada na largura.
+      const oldQr = mapRect(346, 167, 58, 58);
+      page.drawRectangle({ ...oldQr, color: white });
+      const box = this.sicoobFichaQrBox();
+      const slot = mapRect(box.x, box.y, box.size, box.size);
+      const size = Math.min(slot.width, slot.height);
+      const x = slot.x + slot.width - size;
+      const y = slot.y + (slot.height - size) / 2;
+      page.drawRectangle({
+        x: x - 1.5,
+        y: y - 1.5,
+        width: size + 3,
+        height: size + 3,
+        color: white,
+      });
+      page.drawImage(qr, { x, y, width: size, height: size });
+    }
+  }
+
   private balancedChunkSizes(total: number, maxPerPage: number): number[] {
     if (total <= 0) return [];
     if (total <= maxPerPage) return [total];
@@ -709,7 +871,14 @@ export class CarnePdfService {
       : null;
 
     type EmbeddedSlip = Awaited<ReturnType<typeof out.embedPages>>[number];
-    const pendingSlips: { slip: EmbeddedSlip; layout: CarneSlipLayout }[] = [];
+    type SlipImage = Awaited<ReturnType<typeof out.embedJpg>>;
+    type PendingSlip = {
+      slip: EmbeddedSlip;
+      layout: CarneSlipLayout;
+      qr?: SlipImage;
+      barcode?: SlipImage;
+    };
+    const pendingSlips: PendingSlip[] = [];
     let pendingLayout: CarneSlipLayout | null = null;
 
     const slipsPerPage = (_layout: CarneSlipLayout) => 3;
@@ -742,39 +911,41 @@ export class CarnePdfService {
 
     const drawSicoobColumn = (
       page: ReturnType<typeof out.addPage>,
-      items: EmbeddedSlip[],
+      items: { slip: EmbeddedSlip; qr?: SlipImage; barcode?: SlipImage }[],
       coverCount = 0,
       perPage = 3,
     ) => {
-      const gap = 6;
-      const marginX = 10;
-      const marginY = 8;
+      const gap = 2;
+      const marginX = 6;
+      const marginY = 4;
       const maxW = a4Width - marginX * 2;
       const slotHeight = (a4Height - marginY * 2 - gap * (perPage - 1)) / perPage;
-      const slipScale = (el: EmbeddedSlip) =>
-        Math.min(maxW / el.width, slotHeight / el.height);
       let cursorTop = a4Height - marginY;
       for (let idx = 0; idx < items.length; idx += 1) {
-        const el = items[idx];
+        const item = items[idx];
+        const el = item.slip;
         const isCover = idx < coverCount;
-        let scale: number;
+        let drawW: number;
+        let drawH: number;
+        let drawX: number;
         if (isCover) {
           const slipsAfter = Math.max(0, items.length - coverCount);
-          const sample = items[coverCount];
-          const reserved = sample
-            ? slipsAfter * sample.height * slipScale(sample) + slipsAfter * gap
-            : 0;
+          const reserved = slipsAfter * (slotHeight + gap);
           const maxCoverH = a4Height - marginY * 2 - reserved;
-          scale = Math.min(maxW / el.width, 1);
+          let scale = Math.min(maxW / el.width, 1);
           if (el.height * scale > maxCoverH && maxCoverH > 80) {
             scale = maxCoverH / el.height;
           }
+          drawW = el.width * scale;
+          drawH = el.height * scale;
+          drawX = (a4Width - drawW) / 2;
         } else {
-          scale = slipScale(el);
+          // Preenche a largura da folha e o terco vertical. A escala uniforme
+          // deixava a ficha estreita no centro e o QR pequeno.
+          drawW = maxW;
+          drawH = slotHeight;
+          drawX = marginX;
         }
-        const drawW = el.width * scale;
-        const drawH = el.height * scale;
-        const drawX = (a4Width - drawW) / 2;
         const drawY = cursorTop - drawH;
         page.drawPage(el, {
           x: drawX,
@@ -794,6 +965,18 @@ export class CarnePdfService {
             pagadorCover,
           );
         }
+        if (!isCover) {
+          this.paintSicoobSlipGraphics(
+            page,
+            rgb,
+            drawX,
+            drawY,
+            drawW,
+            drawH,
+            item.qr,
+            item.barcode,
+          );
+        }
         cursorTop = drawY - gap;
       }
     };
@@ -809,7 +992,7 @@ export class CarnePdfService {
         offset += size;
         const page = out.addPage([a4Width, a4Height]);
         if (fillWidth) {
-          drawSicoobColumn(page, group.map((item) => item.slip), 0, perPage);
+          drawSicoobColumn(page, group, 0, perPage);
         } else {
           for (let g = 0; g < group.length; g += 1) {
             drawInSlot(page, group[g].slip, g, perPage, 8, 'top');
@@ -836,9 +1019,12 @@ export class CarnePdfService {
       const page = out.addPage([a4Width, a4Height]);
       const first = pendingSlips.shift()!;
       if (fillWidth) {
-        const packed = [coverEmbedded, first.slip];
+        const packed: { slip: EmbeddedSlip; qr?: SlipImage; barcode?: SlipImage }[] = [
+          { slip: coverEmbedded },
+          first,
+        ];
         while (packed.length < perPage && pendingSlips.length) {
-          packed.push(pendingSlips.shift()!.slip);
+          packed.push(pendingSlips.shift()!);
         }
         drawSicoobColumn(page, packed, 1, perPage);
       } else {
@@ -872,7 +1058,26 @@ export class CarnePdfService {
         return this.slipClipBox(width, height, slipLayout);
       });
       const embedded = await out.embedPages(pages, boxes);
-      pendingSlips.push(...embedded.map((slip) => ({ slip, layout: slipLayout })));
+      const assets =
+        slipLayout === 'sicoob-slip'
+          ? await Promise.all(
+              pages.map(async (page) => {
+                const raster = this.sicoobRasterAssets(page);
+                return {
+                  qr: await this.embedSicoobJpeg(out, raster.qr),
+                  barcode: await this.embedSicoobJpeg(out, raster.barcode),
+                };
+              }),
+            )
+          : [];
+      pendingSlips.push(
+        ...embedded.map((slip, index) => ({
+          slip,
+          layout: slipLayout,
+          qr: assets[index]?.qr as PendingSlip['qr'],
+          barcode: assets[index]?.barcode as PendingSlip['barcode'],
+        })),
+      );
     }
 
     if (coverPdf && pendingSlips.length) {
