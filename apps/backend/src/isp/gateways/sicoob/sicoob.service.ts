@@ -16,6 +16,7 @@ import {
 } from '../gateway-webhook.util';
 import { applyUnifiedPlanName } from '../../contracts/unified-billing.util';
 import { toDateOnlyString } from '../../invoices/invoice-late-charges.util';
+import { splitPixQueryRange } from './sicoob-pix-range.util';
 
 interface SicoobConfig {
   id?: number;
@@ -1655,7 +1656,11 @@ export class SicoobService {
     const urls = this.getUrls(false);
     const fim = new Date();
     const inicio = new Date(fim.getTime() - 15 * 24 * 60 * 60 * 1000);
-    const receipts = await this.listReceivedPix(config, urls, auth, inicio, fim);
+    const receipts: any[] = [];
+    for (const slice of splitPixQueryRange(inicio, fim)) {
+      const batch = await this.listReceivedPix(config, urls, auth, slice.inicio, slice.fim);
+      receipts.push(...batch);
+    }
     const accountId = config.id != null ? Number(config.id) : undefined;
     const cacheScope = String(accountId ?? 0);
 
