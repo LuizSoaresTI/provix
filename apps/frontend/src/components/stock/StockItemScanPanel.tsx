@@ -1,7 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
-import { CheckCircle2, Loader2, Package, ScanLine, XCircle } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { CheckCircle2, Loader2, Package, ScanLine, Search, X, XCircle } from 'lucide-react';
 import StockTombamentoQrLabel from './StockTombamentoQrLabel';
 import api from '@/lib/api';
 import { extractError } from '@/lib/company-finance-utils';
@@ -38,6 +38,21 @@ type ContractOption = {
   pppoe_username?: string | null;
   status: string;
 };
+
+const INSTALLABLE_CONTRACT_STATUSES = new Set(['active', 'inactive', 'suspended']);
+
+const CONTRACT_STATUS_LABELS: Record<string, string> = {
+  active: 'Ativo',
+  inactive: 'Inativo',
+  suspended: 'Suspenso',
+};
+
+function formatContractOption(contract: ContractOption) {
+  const status = CONTRACT_STATUS_LABELS[contract.status] || contract.status;
+  const pppoe = contract.pppoe_username ? ` (${contract.pppoe_username})` : '';
+  return `#${contract.id} — ${contract.client_name || 'Cliente'}${pppoe} — ${status}`;
+}
+
 type LocationOption = { id: number; name: string; city: string | null };
 
 type Props = {
@@ -61,6 +76,11 @@ export default function StockItemScanPanel({
   const [destinationLocationId, setDestinationLocationId] = useState('');
   const [destinationTechnicianId, setDestinationTechnicianId] = useState('');
   const [contractId, setContractId] = useState('');
+  const [contractQuery, setContractQuery] = useState('');
+  const [contractResults, setContractResults] = useState<ContractOption[]>([]);
+  const [contractSearchLoading, setContractSearchLoading] = useState(false);
+  const [contractSearchOpen, setContractSearchOpen] = useState(false);
+  const [selectedContract, setSelectedContract] = useState<ContractOption | null>(null);
   const [notes, setNotes] = useState('');
   const [executing, setExecuting] = useState(false);
   const [successMsg, setSuccessMsg] = useState('');
@@ -70,7 +90,8 @@ export default function StockItemScanPanel({
 
   const [locations, setLocations] = useState<LocationOption[]>([]);
   const [technicians, setTechnicians] = useState<Technician[]>([]);
-  const [contracts, setContracts] = useState<ContractOption[]>([]);
+  const contractSearchRef = useRef<HTMLDivElement>(null);
+  const contractDebounceRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const loadItem = useCallback(async (options?: { preserveFeedback?: boolean }) => {
     if (!tombamentoCode) {
@@ -121,17 +142,80 @@ export default function StockItemScanPanel({
       .get<Technician[]>('/isp/users/technicians')
       .then((r) => setTechnicians(r.data || []))
       .catch(() => setTechnicians([]));
-
-    getContracts({ status: 'active', limit: 200 })
-      .then((r) => setContracts(r.data?.data || []))
-      .catch(() => setContracts([]));
   }, []);
+
+  const searchContracts = useCallback((value: string) => {
+    setContractQuery(value);
+    clearTimeout(contractDebounceRef.current);
+
+    if (value.trim().length < 2) {
+      setContractResults([]);
+      setContractSearchLoading(false);
+      setContractSearchOpen(value.trim().length > 0);
+      return;
+    }
+
+    setContractSearchLoading(true);
+    setContractSearchOpen(true);
+    contractDebounceRef.current = setTimeout(async () => {
+      try {
+        const { data } = await getContracts({
+          search: value.trim(),
+          limit: 50,
+        });
+        const rows = (data?.data || []) as ContractOption[];
+        setContractResults(
+          rows.filter((contract) => INSTALLABLE_CONTRACT_STATUSES.has(contract.status)),
+        );
+      } catch {
+        setContractResults([]);
+      } finally {
+        setContractSearchLoading(false);
+      }
+    }, 300);
+  }, []);
+
+  useEffect(() => {
+    const onClickOutside = (event: MouseEvent) => {
+      if (
+        contractSearchRef.current &&
+        !contractSearchRef.current.contains(event.target as Node)
+      ) {
+        setContractSearchOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onClickOutside);
+    return () => {
+      document.removeEventListener('mousedown', onClickOutside);
+      clearTimeout(contractDebounceRef.current);
+    };
+  }, []);
+
+  const selectContract = (contract: ContractOption) => {
+    setSelectedContract(contract);
+    setContractId(String(contract.id));
+    setContractQuery('');
+    setContractResults([]);
+    setContractSearchOpen(false);
+    setActionError('');
+  };
+
+  const clearSelectedContract = () => {
+    setSelectedContract(null);
+    setContractId('');
+    setContractQuery('');
+    setContractResults([]);
+  };
 
   const resetActionForm = () => {
     setSelectedAction(null);
     setDestinationLocationId('');
     setDestinationTechnicianId('');
     setContractId('');
+    setContractQuery('');
+    setContractResults([]);
+    setContractSearchOpen(false);
+    setSelectedContract(null);
     setNotes('');
     setActionError('');
   };
@@ -441,22 +525,91 @@ export default function StockItemScanPanel({
           )}
 
           {actionNeedsContract(selectedAction) && (
-            <div>
+            <div ref={contractSearchRef} className="relative">
               <StockFieldLabel>Contrato do cliente *</StockFieldLabel>
-              <select
-                value={contractId}
-                onChange={(e) => setContractId(e.target.value)}
-                className={stockSelectClass}
-                required
-              >
-                <option value="">Selecione o contrato</option>
-                {contracts.map((contract) => (
-                  <option key={contract.id} value={contract.id}>
-                    #{contract.id} — {contract.client_name || 'Cliente'}
-                    {contract.pppoe_username ? ` (${contract.pppoe_username})` : ''}
-                  </option>
-                ))}
-              </select>
+              {selectedContract ? (
+                <div className="flex items-start gap-2 rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm dark:border-gray-700 dark:bg-[#0a0a0a]">
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate font-medium">
+                      {selectedContract.client_name || 'Cliente'}
+                    </p>
+                    <p className="mt-0.5 break-words text-xs text-gray-500">
+                      {formatContractOption(selectedContract)}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={clearSelectedContract}
+                    className="shrink-0 rounded p-1 text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-800"
+                    title="Trocar cliente"
+                  >
+                    <X size={16} />
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <div className="relative">
+                    <Search
+                      size={16}
+                      className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400"
+                    />
+                    <input
+                      type="text"
+                      value={contractQuery}
+                      onChange={(e) => searchContracts(e.target.value)}
+                      onFocus={() => {
+                        if (contractQuery.trim().length >= 2 || contractResults.length > 0) {
+                          setContractSearchOpen(true);
+                        }
+                      }}
+                      placeholder="Buscar por nome, CPF, PPPoE ou numero do contrato"
+                      className={stockInputClass}
+                      style={{ paddingLeft: '2.25rem' }}
+                      autoComplete="off"
+                    />
+                    {contractSearchLoading && (
+                      <Loader2
+                        size={14}
+                        className="absolute right-3 top-1/2 -translate-y-1/2 animate-spin text-gray-400"
+                      />
+                    )}
+                  </div>
+                  <p className="mt-1 text-xs text-gray-500">
+                    A busca inclui contratos ativos, inativos e suspensos.
+                  </p>
+                  {contractSearchOpen && (
+                    <div className="absolute left-0 right-0 top-full z-20 mt-1 max-h-64 overflow-y-auto rounded-lg border border-gray-200 bg-white shadow-lg dark:border-gray-700 dark:bg-[#111111]">
+                      {contractQuery.trim().length < 2 ? (
+                        <p className="px-3 py-2 text-xs text-gray-500">
+                          Digite ao menos 2 caracteres
+                        </p>
+                      ) : contractSearchLoading ? (
+                        <p className="px-3 py-2 text-xs text-gray-500">Buscando...</p>
+                      ) : contractResults.length === 0 ? (
+                        <p className="px-3 py-2 text-xs text-gray-500">
+                          Nenhum contrato encontrado
+                        </p>
+                      ) : (
+                        contractResults.map((contract) => (
+                          <button
+                            key={contract.id}
+                            type="button"
+                            onClick={() => selectContract(contract)}
+                            className="w-full border-b border-gray-100 px-3 py-2 text-left text-sm last:border-0 hover:bg-gray-50 dark:border-gray-800 dark:hover:bg-gray-800/60"
+                          >
+                            <span className="font-medium">
+                              {contract.client_name || 'Cliente'}
+                            </span>
+                            <span className="mt-0.5 block text-xs text-gray-500">
+                              {formatContractOption(contract)}
+                            </span>
+                          </button>
+                        ))
+                      )}
+                    </div>
+                  )}
+                </>
+              )}
             </div>
           )}
 
