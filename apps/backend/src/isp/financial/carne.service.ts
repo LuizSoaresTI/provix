@@ -162,6 +162,7 @@ export class CarneService {
     if (group?.isParent) {
       contract.monthly_amount = group.totalContractPrice;
       contract.plan_name = group.boletoMessage;
+      contract.unified_parent = true;
     }
 
     return contract;
@@ -753,10 +754,21 @@ export class CarneService {
     slug: string,
     contractId: number,
     dueDate: string,
-  ): Promise<{ id: number; gateway_charge_id: string | null } | null> {
+  ): Promise<{
+    id: number;
+    amount: number | string;
+    total: number | string;
+    gateway: string | null;
+    gateway_charge_id: string | null;
+    payment_account_id: number | null;
+    payment_method: string | null;
+    boleto_barcode: string | null;
+    pix_qrcode: string | null;
+  } | null> {
     const [row] = await this.dataSource.query(
       `
-      SELECT id, gateway_charge_id
+      SELECT id, amount, total, gateway, gateway_charge_id, payment_account_id,
+             payment_method, boleto_barcode, pix_qrcode
       FROM \`provix_isp_${slug}\`.invoices
       WHERE contract_id = ?
         AND status IN ('pending', 'overdue')
@@ -767,6 +779,95 @@ export class CarneService {
       [contractId, dueDate],
     );
     return row || null;
+  }
+
+  private async cancelOpenCarneCharge(
+    slug: string,
+    invoice: {
+      id: number;
+      gateway: string | null;
+      gateway_charge_id: string | null;
+      payment_account_id: number | null;
+      payment_method: string | null;
+      boleto_barcode: string | null;
+      pix_qrcode: string | null;
+    },
+  ): Promise<void> {
+    const chargeId = String(invoice.gateway_charge_id || '').trim();
+    if (!chargeId) return;
+
+    const gateway = String(invoice.gateway || '').toLowerCase();
+    const accountId =
+      invoice.payment_account_id != null ? Number(invoice.payment_account_id) : undefined;
+
+    if (gateway === 'lytex') {
+      await this.lytexService.cancelarFatura(slug, chargeId, accountId);
+      return;
+    }
+    if (gateway === 'efi') {
+      await this.efiService.cancelarTituloGateway(slug, invoice);
+      return;
+    }
+    if (gateway === 'sicoob') {
+      await this.sicoobService.cancelarTituloGateway(slug, invoice);
+      return;
+    }
+    if (gateway === 'internal') return;
+
+    throw new BadRequestException(
+      `Nao foi possivel atualizar o titulo #${invoice.id}: cancele a cobranca ${gateway || 'do portador'} antes de gerar o carne com o valor unificado.`,
+    );
+  }
+
+  private async replaceOpenInvoiceAmount(
+    slug: string,
+    invoice: {
+      id: number;
+      gateway: string | null;
+      gateway_charge_id: string | null;
+      payment_account_id: number | null;
+      payment_method: string | null;
+      boleto_barcode: string | null;
+      pix_qrcode: string | null;
+    },
+    amount: number,
+    account: ResolvedPaymentAccount,
+    notes: string | null,
+  ): Promise<void> {
+    await this.cancelOpenCarneCharge(slug, invoice);
+    const paymentMethod = account.gateway === 'internal' ? 'pix' : 'boleto';
+    await this.dataSource.query(
+      `
+      UPDATE \`provix_isp_${slug}\`.invoices SET
+        amount = ?,
+        discount = 0,
+        fine = 0,
+        interest = 0,
+        total = ?,
+        notes = ?,
+        gateway = ?,
+        payment_account_id = ?,
+        payment_method = ?,
+        gateway_charge_id = NULL,
+        boleto_barcode = NULL,
+        boleto_link = NULL,
+        boleto_pdf = NULL,
+        pix_qrcode = NULL,
+        pix_qrcode_image = NULL,
+        updated_at = NOW()
+      WHERE id = ?
+        AND status IN ('pending', 'overdue')
+    `,
+      [
+        amount,
+        amount,
+        notes,
+        account.gateway,
+        account.accountId,
+        paymentMethod,
+        invoice.id,
+      ],
+    );
   }
 
   private async discardFailedCarneInvoice(slug: string, invoiceId: number): Promise<void> {
@@ -833,7 +934,9 @@ export class CarneService {
     const chargeErrors: string[] = [];
     const skippedDueDates: string[] = [];
     let createdCount = 0;
+    let updatedCount = 0;
     let sisbrRefusal = '';
+    const unifiedNotes = contract.unified_parent ? String(contract.plan_name || '') : null;
 
     const emitParcela = async (parcela: CarneParcela, index: number) => {
       if (sisbrRefusal) return;
@@ -842,11 +945,46 @@ export class CarneService {
       const existing = await this.findOpenInvoiceByDueDate(slug, contractId, parcela.due_date);
       if (sisbrRefusal) return;
       if (existing) {
-        skippedDueDates.push(parcela.due_date);
-        invoiceIds[index] = Number(existing.id);
-        this.logger.warn(
-          `Carne: parcela ${parcela.due_date} do contrato #${contractId} ja tem titulo #${existing.id} — nao gerou outro`,
+        const existingAmount =
+          Math.round(parseFloat(String(existing.amount ?? existing.total)) * 100) / 100;
+        const target = Math.round(Number(parcela.amount) * 100) / 100;
+        const hasCharge = Boolean(
+          String(existing.gateway_charge_id || '').trim() ||
+            String(existing.boleto_barcode || '').trim() ||
+            String(existing.pix_qrcode || '').trim(),
         );
+        const needsUnifiedAmount =
+          Boolean(contract.unified_parent) && Math.abs(existingAmount - target) >= 0.01;
+        const needsCharge = Boolean(contract.unified_parent) && !hasCharge && !needsUnifiedAmount;
+
+        if (!needsUnifiedAmount && !needsCharge) {
+          skippedDueDates.push(parcela.due_date);
+          invoiceIds[index] = Number(existing.id);
+          this.logger.warn(
+            `Carne: parcela ${parcela.due_date} do contrato #${contractId} ja tem titulo #${existing.id} — nao gerou outro`,
+          );
+          return;
+        }
+
+        const invoiceId = Number(existing.id);
+        try {
+          if (needsUnifiedAmount) {
+            await this.replaceOpenInvoiceAmount(slug, existing, target, account, unifiedNotes);
+          }
+          await this.generateCarneCharge(slug, invoiceId, account, target);
+          invoiceIds[index] = invoiceId;
+          createdCount += 1;
+          updatedCount += 1;
+        } catch (error) {
+          const msg = this.chargeErrorMessage(error);
+          chargeErrors.push(msg);
+          this.logger.warn(
+            `Carne: falha ao atualizar titulo #${invoiceId} para o valor unificado: ${msg}`,
+          );
+          if (this.isSicoobSisbrRefusal(msg)) {
+            sisbrRefusal = msg;
+          }
+        }
         return;
       }
 
@@ -901,6 +1039,12 @@ export class CarneService {
       );
     }
 
+    if (createdCount === 0 && chargeErrors.length) {
+      throw new BadRequestException(
+        `Nenhum boleto/PIX foi atualizado para o valor unificado. ${chargeErrors[0]}`,
+      );
+    }
+
     if (createdCount === 0 && skippedDueDates.length) {
       throw new BadRequestException(
         'Este contrato ja tem titulos em aberto nestes vencimentos. Nao foi gerado um novo carne para evitar boletos duplicados.',
@@ -950,9 +1094,22 @@ export class CarneService {
       contract.payment_account_id != null ? Number(contract.payment_account_id) : null,
     );
 
+    const messageParts: string[] = [];
+    if (updatedCount) {
+      messageParts.push(
+        `${updatedCount} parcela(s) atualizada(s) para o valor unificado de R$ ${Number(preview.monthly_amount).toFixed(2)}`,
+      );
+    }
+    const newCount = createdCount - updatedCount;
+    if (newCount > 0) messageParts.push(`${newCount} parcela(s) nova(s)`);
+    if (skippedDueDates.length) {
+      messageParts.push(`${skippedDueDates.length} vencimento(s) ja estavam com o valor correto`);
+    }
+    if (chargeErrors.length) messageParts.push(`Falhas: ${chargeErrors[0]}`);
+
     return {
-      message: skippedDueDates.length
-        ? `Carne gerado — ${createdCount} parcela(s) nova(s). ${skippedDueDates.length} vencimento(s) ja tinham titulo e foram ignorados.`
+      message: messageParts.length
+        ? `Carne gerado — ${messageParts.join('. ')}`
         : `Carne gerado com sucesso — ${preview.months} parcelas`,
       invoice_ids: invoiceIds.filter((id): id is number => id != null),
       total_value: preview.total_value,

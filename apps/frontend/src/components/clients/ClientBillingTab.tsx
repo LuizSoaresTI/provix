@@ -52,6 +52,7 @@ type Contract = {
   gateway?: string | null;
   payment_type?: string | null;
   payment_method?: string | null;
+  unified_billing_parent_id?: number | string | null;
 };
 
 type Invoice = {
@@ -399,6 +400,11 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
   };
 
   const resolveCarneContractId = () => {
+    const openContracts = contracts.filter((c) => c.status !== 'cancelled');
+    const unifiedParent = openContracts.find((c) =>
+      openContracts.some((other) => Number(other.unified_billing_parent_id) === Number(c.id)),
+    );
+    if (unifiedParent) return String(unifiedParent.id);
     // Filtro de contrato selecionado na aba Titulos
     if (contractFilter) return String(contractFilter);
     // Titulo selecionado define o contrato

@@ -707,43 +707,51 @@ export class LytexService {
       ? toDateOnlyString(invoice.due_date)
       : new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
     const amount = parseFloat(invoice.total || invoice.amount);
-
-    let result = await this.generateInvoice(
-      slug,
-      {
-        client: {
-          type: isPj ? 'pj' : 'pf',
-          name: invoice.client_name,
-          cpfCnpj: docClean,
-          email: invoice.client_email || undefined,
-          cellphone: invoice.client_phone || undefined,
-          address: {
-            zip: invoice.client_zip || '',
-            city: invoice.client_city || 'Nao informado',
-            street: invoice.client_address || 'Nao informado',
-            state: invoice.client_state || 'RN',
-            zone: invoice.client_neighborhood || invoice.client_address_zone || 'Centro',
-            number: invoice.client_address_number || undefined,
-            complement: invoice.client_address_complement || undefined,
-          },
+    const invoiceBody = {
+      client: {
+        type: isPj ? 'pj' as const : 'pf' as const,
+        name: invoice.client_name,
+        cpfCnpj: docClean,
+        email: invoice.client_email || undefined,
+        cellphone: invoice.client_phone || undefined,
+        address: {
+          zip: invoice.client_zip || '',
+          city: invoice.client_city || 'Nao informado',
+          street: invoice.client_address || 'Nao informado',
+          state: invoice.client_state || 'RN',
+          zone: invoice.client_neighborhood || invoice.client_address_zone || 'Centro',
+          number: invoice.client_address_number || undefined,
+          complement: invoice.client_address_complement || undefined,
         },
-        items: [
-          {
-            name: `Fatura ${invoice.id} - ${invoice.plan_name || 'Servico'}`,
-            quantity: 1,
-            value: amount,
-          },
-        ],
-        dueDate,
-        paymentMethods: {
-          pix: { enable: methods.pix },
-          boleto: { enable: methods.boleto },
-          creditCard: { enable: false },
-        },
-        referenceId: `provix-${slug}-${invoice.id}`,
       },
-      config.id,
-    );
+      items: [
+        {
+          name: `Fatura ${invoice.id} - ${invoice.plan_name || 'Servico'}`,
+          quantity: 1,
+          value: amount,
+        },
+      ],
+      dueDate,
+      paymentMethods: {
+        pix: { enable: methods.pix },
+        boleto: { enable: methods.boleto },
+        creditCard: { enable: false },
+      },
+    };
+
+    const baseRef = `provix-${slug}-${invoice.id}`;
+    let result;
+    try {
+      result = await this.generateInvoice(slug, { ...invoiceBody, referenceId: baseRef }, config.id);
+    } catch (err) {
+      const msg = err instanceof BadRequestException ? JSON.stringify(err.getResponse()) : String(err);
+      if (!/reference/i.test(msg)) throw err;
+      result = await this.generateInvoice(
+        slug,
+        { ...invoiceBody, referenceId: `${baseRef}-r${Date.now()}` },
+        config.id,
+      );
+    }
 
     if (result._id && !this.extractPixEmv(result.raw) && !result.paymentMethods.pix.qrcode) {
       result = await this.waitForPixEmv(slug, result._id, config.id, result);
@@ -905,8 +913,12 @@ export class LytexService {
     }
   }
 
-  async cancelarFatura(slug: string, invoiceId: string): Promise<LytexInvoiceResult> {
-    const config = await this.getConfig(slug);
+  async cancelarFatura(
+    slug: string,
+    invoiceId: string,
+    accountId?: number,
+  ): Promise<LytexInvoiceResult> {
+    const config = await this.resolveConfig(slug, accountId);
     const token = await this.getAccessToken(slug, config);
     const baseUrl = this.getBaseUrl(this.isSandboxFlag(config.sandbox));
 
@@ -1180,7 +1192,7 @@ export class LytexService {
       if (byCharge) return byCharge;
     }
 
-    const refMatch = referenceId.match(/^provix-([a-z0-9_]+)-(\d+)$/i);
+    const refMatch = referenceId.match(/^provix-(.+)-(\d+)(?:-r\d+)?$/i);
     if (refMatch && refMatch[1] === slug) {
       const invoiceId = Number(refMatch[2]);
       if (Number.isInteger(invoiceId) && invoiceId > 0) {
