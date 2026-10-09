@@ -551,7 +551,7 @@ export class ClientBillingService {
   ): Promise<string | null> {
     if (!this.hasCobrancaGerada(invoice)) return null;
 
-    const gateway = invoice.gateway;
+    const gateway = String(invoice.gateway || '').toLowerCase();
     try {
       if (gateway === 'sicoob') {
         await this.sicoobService.cancelarTituloGateway(slug, invoice);
@@ -559,6 +559,24 @@ export class ClientBillingService {
       }
       if (gateway === 'efi') {
         await this.efiService.cancelarTituloGateway(slug, invoice);
+        return null;
+      }
+      if (gateway === 'lytex') {
+        const chargeId = String(invoice.gateway_charge_id || '').trim();
+        if (!chargeId) {
+          return 'Lytex: titulo sem identificador da cobranca. Cancele o boleto no painel da Lytex.';
+        }
+        const accountId =
+          invoice.payment_account_id != null && Number(invoice.payment_account_id) > 0
+            ? Number(invoice.payment_account_id)
+            : undefined;
+        try {
+          await this.lytexService.cancelarFatura(slug, chargeId, accountId);
+        } catch (err: any) {
+          const msg = String(err?.message || err || '');
+          if (/j[aá] cancel|already cancel|cancelad/i.test(msg)) return null;
+          throw err;
+        }
         return null;
       }
       return `Portador ${gateway || 'desconhecido'}: cancelamento no gateway ainda nao integrado`;
@@ -608,12 +626,36 @@ export class ClientBillingService {
     if (invoice.status === 'paid') {
       throw new BadRequestException('Titulos pagos nao podem ser cancelados');
     }
+    const userName = await this.resolveUserName(slug, userId);
+
     if (invoice.status === 'cancelled') {
+      const gateway = String(invoice.gateway || '').toLowerCase();
+      const chargeId = String(invoice.gateway_charge_id || '').trim();
+      if (gateway === 'lytex' && chargeId) {
+        const gatewayWarning = await this.cancelGatewayCharge(slug, invoice);
+        if (gatewayWarning) throw new BadRequestException(gatewayWarning);
+        await this.activityLogsService.log(slug, {
+          clientId: invoice.client_id,
+          contractId: invoice.contract_id,
+          application: 'provix',
+          userId,
+          userName,
+          relatedObject: `Titulo #${String(invoiceId).slice(0, 8)}`,
+          action: `Cobranca Lytex cancelada — ref. ${chargeId} — titulo ja estava cancelado no Provix`,
+          ipAddress,
+        });
+        return {
+          message: 'Cobranca cancelada na Lytex',
+          gateway_warning: null,
+        };
+      }
       throw new BadRequestException('Titulo ja esta cancelado');
     }
 
-    const userName = await this.resolveUserName(slug, userId);
     const gatewayWarning = await this.cancelGatewayCharge(slug, invoice);
+    if (String(invoice.gateway || '').toLowerCase() === 'lytex' && gatewayWarning) {
+      throw new BadRequestException(gatewayWarning);
+    }
 
     await this.dataSource.query(
       `

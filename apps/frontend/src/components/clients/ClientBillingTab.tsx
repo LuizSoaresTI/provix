@@ -760,6 +760,27 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
     }
   };
 
+  const handleCancelLytexCharge = async (inv: Invoice) => {
+    if (
+      !confirm(
+        `Cancelar o boleto Lytex do titulo #${inv.id}? O titulo ja esta cancelado no Provix.`,
+      )
+    ) {
+      return;
+    }
+    setBusy(true);
+    try {
+      await cancelTitulo(clientId, inv.id, 'Cancelamento da cobranca na Lytex');
+      toast.success(`Boleto Lytex do titulo #${inv.id} cancelado`);
+      refreshAll();
+    } catch (err: unknown) {
+      const error = err as { response?: { data?: { message?: string } } };
+      alert(error.response?.data?.message || 'Erro ao cancelar boleto na Lytex');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleUncancelTitulo = async (inv: Invoice) => {
     if (
       !confirm(
@@ -1468,6 +1489,18 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
                           {inv.cancelled_by && (
                             <span className="text-xs text-gray-400">por {inv.cancelled_by}</span>
                           )}
+                          {String(inv.gateway || '').toLowerCase() === 'lytex' &&
+                            String(inv.gateway_charge_id || '').trim() && (
+                              <button
+                                type="button"
+                                onClick={() => handleCancelLytexCharge(inv)}
+                                disabled={busy}
+                                className="rounded px-2 py-1 text-xs font-medium text-[#DC2626] hover:bg-red-50 disabled:opacity-50 dark:hover:bg-red-950/30"
+                                title="Cancelar o boleto na Lytex"
+                              >
+                                Cancelar na Lytex
+                              </button>
+                            )}
                           <button
                             type="button"
                             onClick={() => handleUncancelTitulo(inv)}
