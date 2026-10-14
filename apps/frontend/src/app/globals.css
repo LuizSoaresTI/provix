@@ -567,3 +567,18 @@ body {
 .provix-uppercase-form textarea:not([data-case='preserve']):not(.font-mono) {
   text-transform: uppercase;
 }
+
+/* O editor classico herda a cor do body. No tema escuro o texto fica branco
+   sobre o fundo branco do CKEditor. */
+.contract-template-editor .ck.ck-editor__editable,
+.contract-template-editor .ck.ck-editor__editable.ck-focused,
+.contract-template-editor .ck.ck-editor__editable.ck-blurred {
+  color-scheme: light;
+  background: #fff;
+  color: #111827;
+  caret-color: #111827;
+}
+
+.contract-template-editor .ck.ck-editor__editable :is(p, li, h1, h2, h3, h4, td, th, blockquote, span, a, strong, em) {
+  color: #111827;
+}

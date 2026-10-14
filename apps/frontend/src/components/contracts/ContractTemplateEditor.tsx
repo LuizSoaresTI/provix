@@ -83,7 +83,7 @@ const ContractTemplateEditor = forwardRef<
   }, [value]);
 
   return (
-    <div className="border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden min-h-[420px] [&_.ck-editor__editable]:min-h-[360px]">
+    <div className="contract-template-editor border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden min-h-[420px] [&_.ck-editor__editable]:min-h-[360px]">
       <div ref={hostRef} />
     </div>
   );
