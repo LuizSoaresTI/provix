@@ -575,10 +575,10 @@ body {
 .contract-template-editor .ck.ck-editor__editable.ck-blurred {
   color-scheme: light;
   background: #fff;
-  color: #111827;
-  caret-color: #111827;
+  color: #000;
+  caret-color: #000;
 }
 
 .contract-template-editor .ck.ck-editor__editable :is(p, li, h1, h2, h3, h4, td, th, blockquote, span, a, strong, em) {
-  color: #111827;
+  color: #000;
 }
