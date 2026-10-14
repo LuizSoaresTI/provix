@@ -14,7 +14,7 @@ import {
   ResolvedPaymentAccount,
 } from '../gateways/gateway-billing.util';
 import { getUnifiedBillingGroup, resolveUnifiedPlanLabel } from '../contracts/unified-billing.util';
-import { toDateOnlyString } from '../invoices/invoice-late-charges.util';
+import { billingTodayString, toDateOnlyString } from '../invoices/invoice-late-charges.util';
 
 export type CarneParcela = {
   numero: number;
@@ -90,6 +90,7 @@ export class CarneService {
     activationDate: Date,
     dueDay: number,
     monthlyAmount: number,
+    prorateAfterDueDay = false,
   ): { firstDueDate: Date; firstAmount: number; isProportional: boolean } {
     const activationDay = activationDate.getDate();
     const activationMonth = activationDate.getMonth();
@@ -103,10 +104,24 @@ export class CarneService {
     let isProportional = false;
 
     const daysUntilDue = effectiveDueDay - activationDay;
+    const activatedAfterDue = activationDay > effectiveDueDay;
+
+    if (activatedAfterDue && prorateAfterDueDay) {
+      const daysUntilNextDue = daysInMonth - activationDay + effectiveDueDay;
+      const proportional = (monthlyAmount / daysInMonth) * daysUntilNextDue;
+      firstDueDate = this.buildDueDate(activationYear, activationMonth + 1, dueDay);
+      if (proportional < 5) {
+        firstAmount = monthlyAmount;
+      } else {
+        firstAmount = Math.round(proportional * 100) / 100;
+        isProportional = true;
+      }
+      return { firstDueDate, firstAmount, isProportional };
+    }
 
     const skipProportional =
       activationDay === effectiveDueDay ||
-      activationDay > effectiveDueDay ||
+      activatedAfterDue ||
       daysUntilDue <= 5;
 
     if (skipProportional) {
@@ -128,11 +143,29 @@ export class CarneService {
     return { firstDueDate, firstAmount, isProportional };
   }
 
+  private dateAtNoon(ymd: string): Date {
+    const [year, month, day] = ymd.split('-').map(Number);
+    return new Date(year, month - 1, day, 12, 0, 0);
+  }
+
+  /** Ultimo vencimento ja ocorrido antes de hoje. Ativacao depois dele ainda nao fechou um ciclo. */
+  private lastDueYmd(todayYmd: string, dueDay: number): string {
+    const [year, month, day] = todayYmd.split('-').map(Number);
+    const thisMonthDue = this.buildDueDate(year, month - 1, dueDay);
+    if (day > thisMonthDue.getDate()) return this.formatDateISO(thisMonthDue);
+    return this.formatDateISO(this.buildDueDate(year, month - 2, dueDay));
+  }
+
+  private startedAfterLastDue(startYmd: string, todayYmd: string, dueDay: number): boolean {
+    if (!startYmd || !todayYmd || startYmd > todayYmd) return false;
+    return startYmd > this.lastDueYmd(todayYmd, dueDay);
+  }
+
   private async getContractData(slug: string, contractId: number) {
     const [contract] = await this.dataSource.query(
       `
       SELECT
-        ct.id, ct.client_id, ct.due_day, ct.gateway, ct.payment_account_id, ct.pppoe_username,
+        ct.id, ct.client_id, ct.due_day, ct.start_date, ct.gateway, ct.payment_account_id, ct.pppoe_username,
         sp.price AS monthly_amount, sp.name AS plan_name,
         cl.name AS client_name, cl.cpf_cnpj AS client_document,
         cl.email AS client_email, cl.phone AS client_phone, cl.whatsapp AS client_whatsapp,
@@ -316,7 +349,8 @@ export class CarneService {
       }
     }
 
-    const today = activationDate || new Date();
+    const todayYmd = activationDate ? this.formatDateISO(activationDate) : billingTodayString();
+    const today = activationDate || this.dateAtNoon(todayYmd);
     const dueDay = contract.due_day || 10;
     const monthlyAmount = parseFloat(contract.monthly_amount);
 
@@ -325,9 +359,17 @@ export class CarneService {
     }
 
     const safeMonths = Math.min(Math.max(months || 6, 1), 24);
+    const startYmd = toDateOnlyString(contract.start_date || '');
+    const prorateAfterDueDay =
+      !activationDate && this.startedAfterLastDue(startYmd, todayYmd, dueDay);
+    const activationBasis = prorateAfterDueDay ? this.dateAtNoon(startYmd) : today;
 
-    const { firstDueDate, firstAmount, isProportional } =
-      this.calculateProportional(today, dueDay, monthlyAmount);
+    const { firstDueDate, firstAmount, isProportional } = this.calculateProportional(
+      activationBasis,
+      dueDay,
+      monthlyAmount,
+      prorateAfterDueDay,
+    );
 
     const parcelas = this.buildParcelas(
       firstDueDate,
@@ -362,7 +404,7 @@ export class CarneService {
       is_proportional: isProportional,
       first_due_date: this.formatDateISO(firstDueDate),
       last_due_date: lastDueDate,
-      activation_date: this.formatDateISO(today),
+      activation_date: this.formatDateISO(activationBasis),
     };
   }
 
@@ -568,7 +610,13 @@ export class CarneService {
       });
       const amounts = sorted.map((row) => parseFloat(String(row.total ?? row.amount)) || 0);
       const allEqual = amounts.every((value) => Math.abs(value - amounts[0]) < 0.01);
-      const carneAmount = allEqual ? amounts[0] : parseFloat(String(contract.monthly_amount));
+      if (!allEqual) {
+        for (const row of sorted) {
+          await this.efiService.generateBoleto(slug, String(row.id), account.accountId);
+        }
+        continue;
+      }
+      const carneAmount = amounts[0];
 
       const carnet = await this.efiService.generateCarnet(slug, {
         accountId: account.accountId,
@@ -640,7 +688,10 @@ export class CarneService {
 
     const amounts = rows.map((row) => Math.round(row.amount * 100) / 100);
     const allEqual = amounts.every((value) => Math.abs(value - amounts[0]) < 0.01);
-    const carneAmount = allEqual ? amounts[0] : parseFloat(String(contract.monthly_amount));
+    if (!allEqual) {
+      return this.generateEfiMixedCarne(slug, contractId, preview, contract, account, rows);
+    }
+    const carneAmount = amounts[0];
     const expireAt = rows[0].due_date;
     const repeats = rows.length;
 
@@ -735,6 +786,213 @@ export class CarneService {
       message: `Carne Efi gerado — ${repeats} parcelas (carnê ${carnet.carnet_id})`,
       invoice_ids: invoiceIds,
       carnet_id: carnet.carnet_id,
+      total_value: preview.total_value,
+      is_proportional: preview.is_proportional,
+      cover: {
+        ...cover,
+        fine_percent: fineConfig.fine_percent,
+        daily_interest_percent: fineConfig.daily_interest_percent,
+      },
+      parcelas: parcelasComPix,
+    };
+  }
+
+  private async ensureEfiInvoice(
+    slug: string,
+    contractId: number,
+    clientId: number,
+    accountId: number,
+    row: { id: number; due_date: string; amount: number },
+  ): Promise<number> {
+    const amount = Math.round(row.amount * 100) / 100;
+    if (row.id) {
+      await this.dataSource.query(
+        `
+        UPDATE \`provix_isp_${slug}\`.invoices SET
+          amount = ?,
+          total = ?,
+          due_date = ?,
+          gateway = 'efi',
+          payment_account_id = ?,
+          payment_method = 'boleto',
+          updated_at = NOW()
+        WHERE id = ?
+          AND status IN ('pending', 'overdue')
+          AND (gateway_charge_id IS NULL OR gateway_charge_id = '')
+      `,
+        [amount, amount, row.due_date, accountId, row.id],
+      );
+      return row.id;
+    }
+
+    const result = await this.dataSource.query(
+      `
+      INSERT INTO \`provix_isp_${slug}\`.invoices
+        (contract_id, client_id, reference_month, amount, discount, fine, interest,
+         total, status, due_date, gateway, payment_account_id, payment_method)
+      VALUES (?, ?, ?, ?, 0, 0, 0, ?, 'pending', ?, 'efi', ?, 'boleto')
+    `,
+      [
+        contractId,
+        clientId,
+        this.referenceMonth(new Date(row.due_date + 'T12:00:00')),
+        amount,
+        amount,
+        row.due_date,
+        accountId,
+      ],
+    );
+    return result.insertId;
+  }
+
+  /**
+   * Carnê nativo da Efí aceita um único valor. A primeira parcela proporcional
+   * sai como boleto avulso; as demais, iguais, seguem no carnê.
+   */
+  private async generateEfiMixedCarne(
+    slug: string,
+    contractId: number,
+    preview: Awaited<ReturnType<CarneService['previewCarne']>>,
+    contract: Awaited<ReturnType<CarneService['getContractData']>>,
+    account: ResolvedPaymentAccount,
+    rows: Array<{
+      id: number;
+      due_date: string;
+      amount: number;
+      reference_month: string;
+      preview: CarneParcela;
+    }>,
+  ) {
+    const normalized = rows.map((row) => ({
+      ...row,
+      amount: Math.round(Number(row.amount) * 100) / 100,
+    }));
+    const tailAmount = normalized[normalized.length - 1].amount;
+    const splitAt = normalized.findIndex((row) => Math.abs(row.amount - tailAmount) < 0.01);
+    const head = splitAt > 0 ? normalized.slice(0, splitAt) : normalized;
+    const tail = splitAt > 0 ? normalized.slice(splitAt) : [];
+    const tailUniform =
+      tail.length >= 2 && tail.every((row) => Math.abs(row.amount - tailAmount) < 0.01);
+    const singleRows = tailUniform ? head : normalized;
+    const carnetRows = tailUniform ? tail : [];
+
+    const invoiceIds: number[] = [];
+    const issued: Array<{ row: (typeof normalized)[number]; invoiceId: number; dueDate: string }> = [];
+
+    for (const row of singleRows) {
+      const open = row.id
+        ? null
+        : await this.findOpenInvoiceByDueDate(slug, contractId, row.due_date);
+      if (open?.gateway_charge_id) {
+        invoiceIds.push(open.id);
+        issued.push({ row, invoiceId: open.id, dueDate: row.due_date });
+        continue;
+      }
+      const invoiceId = await this.ensureEfiInvoice(
+        slug,
+        contractId,
+        contract.client_id,
+        account.accountId,
+        open ? { ...row, id: open.id } : row,
+      );
+      await this.efiService.generateBoleto(slug, String(invoiceId), account.accountId);
+      invoiceIds.push(invoiceId);
+      issued.push({ row, invoiceId, dueDate: row.due_date });
+    }
+
+    let carnetId: number | null = null;
+    if (carnetRows.length) {
+      const carnet = await this.efiService.generateCarnet(slug, {
+        accountId: account.accountId,
+        expireAt: carnetRows[0].due_date,
+        repeats: carnetRows.length,
+        amount: tailAmount,
+        planName: contract.plan_name,
+        contractId,
+        client: {
+          name: contract.client_name,
+          document: contract.client_document,
+          email: contract.client_email,
+          phone: contract.client_phone,
+          whatsapp: contract.client_whatsapp,
+          address: contract.client_address,
+          number: contract.client_number,
+          complement: contract.client_complement,
+          neighborhood: contract.client_neighborhood,
+          city: contract.client_city,
+          state: contract.client_state,
+          zip: contract.client_zip,
+        },
+      });
+      if (carnet.charges.length !== carnetRows.length) {
+        throw new BadRequestException(
+          `Carne Efi gerado com ${carnet.charges.length} parcelas, esperado ${carnetRows.length}`,
+        );
+      }
+      carnetId = carnet.carnet_id;
+      for (let i = 0; i < carnet.charges.length; i++) {
+        const charge = carnet.charges[i];
+        const row = carnetRows[i];
+        const dueDate = charge.expire_at || row.due_date;
+        const amount = Math.round((charge.value / 100) * 100) / 100;
+        let invoiceId = row.id;
+        if (!invoiceId) {
+          const result = await this.dataSource.query(
+            `
+            INSERT INTO \`provix_isp_${slug}\`.invoices
+              (contract_id, client_id, reference_month, amount, discount, fine, interest,
+               total, status, due_date, gateway, payment_account_id, payment_method)
+            VALUES (?, ?, ?, ?, 0, 0, 0, ?, 'pending', ?, 'efi', ?, 'boleto')
+          `,
+            [
+              contractId,
+              contract.client_id,
+              this.referenceMonth(new Date(dueDate + 'T12:00:00')),
+              amount,
+              amount,
+              dueDate,
+              account.accountId,
+            ],
+          );
+          invoiceId = result.insertId;
+        }
+        await this.applyEfiCarnetCharge(slug, invoiceId, account.accountId, charge);
+        invoiceIds.push(invoiceId);
+        issued.push({ row, invoiceId, dueDate });
+      }
+    }
+
+    const cover = await this.buildCoverData(slug, preview);
+    const parcelasComPix = [];
+    for (let i = 0; i < issued.length; i++) {
+      const item = issued[i];
+      const dueDate = new Date(item.dueDate + 'T12:00:00');
+      const [inv] = await this.dataSource.query(
+        `SELECT pix_qrcode, pix_qrcode_image, boleto_pdf, boleto_barcode
+         FROM \`provix_isp_${slug}\`.invoices WHERE id = ?`,
+        [item.invoiceId],
+      );
+      parcelasComPix.push({
+        ...item.row.preview,
+        numero: i + 1,
+        invoice_id: item.invoiceId,
+        pix_qrcode: inv?.pix_qrcode,
+        pix_qrcode_image: inv?.pix_qrcode_image,
+        boleto_pdf: inv?.boleto_pdf,
+        boleto_barcode: inv?.boleto_barcode,
+        description: `Mensalidade referente a ${this.formatReferenceMonthLabel(this.referenceMonth(dueDate))}`,
+      });
+    }
+
+    const fineConfig = await this.resolveCarneFineConfig(slug, account.accountId);
+    const message = carnetId
+      ? `Carne Efi gerado — ${singleRows.length} parcela proporcional e carnê ${carnetId} com ${carnetRows.length} parcelas`
+      : `Carne Efi gerado — ${invoiceIds.length} boletos`;
+
+    return {
+      message,
+      invoice_ids: invoiceIds,
+      carnet_id: carnetId,
       total_value: preview.total_value,
       is_proportional: preview.is_proportional,
       cover: {
