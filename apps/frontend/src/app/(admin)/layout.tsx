@@ -10,6 +10,7 @@ import { Footer } from '@/components/layout/Footer';
 import { ToastProvider } from '@/components/ui/Toast';
 import NocProviderSupportBanner from '@/components/layout/NocProviderSupportBanner';
 import { canAccessPath, firstAllowedPath } from '@/lib/module-access';
+import ProductTour from '@/components/tour/ProductTour';
 
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
   const { user, permissions, loading, isSuperAdmin } = useAuth();
@@ -78,6 +79,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
 
       <div className="flex min-h-screen min-w-0 flex-1 flex-col">
         <TopBar onMenuClick={() => setMobileOpen(true)} />
+        {!isSuperAdmin && <ProductTour openSidebar={() => setMobileOpen(true)} />}
         <NocProviderSupportBanner />
         <main className="provix-uppercase-form flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto p-4 sm:p-6">
           <div className="flex-1">{children}</div>

@@ -171,7 +171,7 @@ export default function ProviderSidebar({ onNavigate }: Props) {
 
       <nav className="min-w-0 flex-1 space-y-0.5 overflow-x-hidden overflow-y-auto">
         {canDashboard && (
-        <Link href="/dashboard" onClick={onNavigate}>
+        <Link href="/dashboard" onClick={onNavigate} data-tour="dashboard">
           <div className={itemClass('/dashboard')}>
             <LayoutDashboard size={18} className="flex-shrink-0" />
             <span>Dashboard</span>
@@ -180,7 +180,7 @@ export default function ProviderSidebar({ onNavigate }: Props) {
         )}
 
         {canClients && (
-        <Link href="/clientes" onClick={onNavigate}>
+        <Link href="/clientes" onClick={onNavigate} data-tour="clientes">
           <div className={itemClass('/clientes')}>
             <Users size={18} className="flex-shrink-0" />
             <span>Clientes</span>
@@ -189,7 +189,7 @@ export default function ProviderSidebar({ onNavigate }: Props) {
         )}
 
         {canOs && (
-        <Link href="/os" onClick={onNavigate}>
+        <Link href="/os" onClick={onNavigate} data-tour="os">
           <div className={itemClass('/os')}>
             <ClipboardList size={18} className="flex-shrink-0" />
             <span>Ordens de Servico</span>
@@ -199,7 +199,7 @@ export default function ProviderSidebar({ onNavigate }: Props) {
 
         {canFinancial && (
         <div className="min-w-0">
-          <button type="button" onClick={() => toggleSection('financeiro')} className="sidebar-item w-full text-left">
+          <button type="button" onClick={() => toggleSection('financeiro')} className="sidebar-item w-full text-left" data-tour="financeiro">
             <Receipt size={18} className="flex-shrink-0" />
             <span>Financeiro</span>
             <ChevronDown size={14} className={`ml-auto flex-shrink-0 transition-transform ${finOpen ? 'rotate-180' : ''}`} />
@@ -242,7 +242,7 @@ export default function ProviderSidebar({ onNavigate }: Props) {
 
         {canReports && (
         <div className="min-w-0">
-          <button type="button" onClick={() => toggleSection('relatorios')} className="sidebar-item w-full text-left">
+          <button type="button" onClick={() => toggleSection('relatorios')} className="sidebar-item w-full text-left" data-tour="relatorios">
             <BarChart3 size={18} className="flex-shrink-0" />
             <span>Relatorios</span>
             <ChevronDown size={14} className={`ml-auto flex-shrink-0 transition-transform ${relOpen ? 'rotate-180' : ''}`} />
@@ -336,7 +336,7 @@ export default function ProviderSidebar({ onNavigate }: Props) {
         )}
 
         {canNetwork && (
-        <Link href="/rede" onClick={onNavigate}>
+        <Link href="/rede" onClick={onNavigate} data-tour="rede">
           <div className={itemClass('/rede')}>
             <Network size={18} className="flex-shrink-0" />
             <span>Rede</span>
@@ -346,7 +346,7 @@ export default function ProviderSidebar({ onNavigate }: Props) {
 
         {canSettings && (
         <div className="min-w-0">
-          <button type="button" onClick={() => toggleSection('configuracoes')} className="sidebar-item w-full text-left">
+          <button type="button" onClick={() => toggleSection('configuracoes')} className="sidebar-item w-full text-left" data-tour="configuracoes">
             <Settings size={18} className="flex-shrink-0" />
             <span>Configuracoes</span>
             <ChevronDown size={14} className={`ml-auto flex-shrink-0 transition-transform ${configOpen ? 'rotate-180' : ''}`} />

@@ -120,7 +120,7 @@ export function GlobalSearch() {
   };
 
   return (
-    <div ref={containerRef} style={{ position: 'relative', margin: '8px 10px', zIndex: 100 }}>
+    <div ref={containerRef} data-tour="busca" style={{ position: 'relative', margin: '8px 10px', zIndex: 100 }}>
       <div
         style={{
           display: 'flex',

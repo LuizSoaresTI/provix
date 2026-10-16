@@ -3,7 +3,8 @@
 import { useAuth } from '@/hooks/useAuth';
 import { useTheme } from 'next-themes';
 import Link from 'next/link';
-import { Sun, Moon, LogOut, Menu } from 'lucide-react';
+import { Sun, Moon, LogOut, Menu, Compass } from 'lucide-react';
+import { requestProductTour } from '@/lib/product-tour';
 import { ChangelogButton } from './ChangelogModal';
 import OnlineUsersPopover from './OnlineUsersPopover';
 import { initials } from '@/lib/dashboard-utils';
@@ -13,7 +14,7 @@ interface TopBarProps {
 }
 
 export default function TopBar({ onMenuClick }: TopBarProps) {
-  const { user, logout } = useAuth();
+  const { user, logout, isProvider } = useAuth();
   const { theme, setTheme } = useTheme();
   const isAdmin = user?.role === 'admin';
 
@@ -33,6 +34,17 @@ export default function TopBar({ onMenuClick }: TopBarProps) {
       </div>
 
       <div className="flex flex-shrink-0 items-center gap-2 sm:gap-3">
+        {isProvider && (
+          <button
+            type="button"
+            onClick={requestProductTour}
+            className="btn-neutral flex h-8 w-8 items-center justify-center p-0"
+            aria-label="Tour do sistema"
+            title="Tour do sistema"
+          >
+            <Compass size={16} />
+          </button>
+        )}
         <ChangelogButton />
         <button
           type="button"
@@ -63,6 +75,7 @@ export default function TopBar({ onMenuClick }: TopBarProps) {
           ) : (
             <Link
               href="/minha-conta"
+              data-tour="minha-conta"
               className="text-sm text-white/60 hover:text-white"
             >
               Minha Conta
