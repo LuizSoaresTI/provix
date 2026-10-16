@@ -71,7 +71,7 @@ export class PortalService {
         if (!username) return null;
         const [acct] = await this.dataSource.query(
           `
-          SELECT framedipaddress
+          SELECT framedipaddress, framedipv6prefix, delegatedipv6prefix
           FROM \`provix_radius\`.\`radacct\`
           WHERE provider_slug = ?
             AND username = ?
@@ -82,7 +82,12 @@ export class PortalService {
         `,
           [slug, username],
         );
-        return acct?.framedipaddress || null;
+        const ipv4 = String(acct?.framedipaddress || '').trim();
+        if (ipv4 && ipv4 !== '0.0.0.0') return ipv4;
+        const prefix = String(acct?.framedipv6prefix || '').trim();
+        if (prefix) return prefix;
+        const pd = String(acct?.delegatedipv6prefix || '').trim();
+        return pd || null;
       }
     } catch (err: any) {
       this.logger.warn(

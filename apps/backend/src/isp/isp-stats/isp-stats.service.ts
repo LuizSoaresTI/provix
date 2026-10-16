@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
+import { RADIUS_ACCT_NOT_STALE_SQL } from '../radius/huawei-vsa.util';
 
 @Injectable()
 export class IspStatsService {
@@ -119,7 +120,10 @@ export class IspStatsService {
           WHEN ct.status = 'active'
             AND ct.pppoe_username IS NOT NULL
             AND TRIM(ct.pppoe_username) != ''
-            AND ps_open.id IS NOT NULL
+            AND (
+              (n.type = 'radius_nas' AND ra.username IS NOT NULL)
+              OR (IFNULL(n.type, '') <> 'radius_nas' AND ps_open.id IS NOT NULL)
+            )
           THEN ct.id
         END) AS online,
         COUNT(DISTINCT CASE WHEN ct.status = 'suspended' THEN ct.id END) AS suspended,
@@ -131,10 +135,21 @@ export class IspStatsService {
       LEFT JOIN \`${schema}\`.\`pppoe_sessions\` ps_open
         ON ps_open.contract_id = ct.id
         AND ps_open.disconnected_at IS NULL
+      LEFT JOIN (
+        SELECT username
+        FROM \`provix_radius\`.\`radacct\`
+        WHERE provider_slug = ?
+          AND acctstoptime IS NULL
+          AND ${RADIUS_ACCT_NOT_STALE_SQL}
+        GROUP BY username
+      ) ra
+        ON n.type = 'radius_nas'
+        AND ra.username COLLATE utf8mb4_unicode_ci = TRIM(ct.pppoe_username) COLLATE utf8mb4_unicode_ci
       WHERE n.is_active = 1
       GROUP BY n.id, n.name
       ORDER BY n.name ASC
     `,
+      [providerSlug],
     );
 
     const nas = rows.map((row: Record<string, unknown>) => {

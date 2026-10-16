@@ -3,6 +3,7 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { contractNasNameExpr } from '../common/contract-nas-name.sql';
 import { nasLinkedToPopExpr } from '../nas/nas-pop.util';
+import { RADIUS_ACCT_NOT_STALE_SQL } from '../radius/huawei-vsa.util';
 
 @Injectable()
 export class ReportsService {
@@ -854,6 +855,50 @@ export class ReportsService {
     };
   }
 
+  /**
+   * Sessao RADIUS ainda aberta (radacct). O ? e o slug do provedor.
+   * IP: Framed-IP-Address; se a NE20 nao mandou IPv4, cai no prefixo/PD IPv6.
+   */
+  private radiusLiveSessionJoin(contractAlias = 'ct'): string {
+    return `
+      LEFT JOIN (
+        SELECT r.username,
+          COALESCE(
+            NULLIF(NULLIF(TRIM(r.framedipaddress), ''), '0.0.0.0'),
+            NULLIF(TRIM(r.framedipv6prefix), ''),
+            NULLIF(TRIM(r.delegatedipv6prefix), '')
+          ) AS ip_address,
+          r.acctstarttime AS connected_at,
+          r.nasportid AS interface_name
+        FROM \`provix_radius\`.\`radacct\` r
+        INNER JOIN (
+          SELECT username, MAX(radacctid) AS radacctid
+          FROM \`provix_radius\`.\`radacct\`
+          WHERE provider_slug = ?
+            AND acctstoptime IS NULL
+            AND ${RADIUS_ACCT_NOT_STALE_SQL}
+          GROUP BY username
+        ) live ON live.radacctid = r.radacctid
+      ) ra ON ${this.usernameEq('ra.username', `TRIM(${contractAlias}.pppoe_username)`)}
+    `;
+  }
+
+  private sessionAddressSql(): string {
+    return `
+      CASE WHEN n.type = 'radius_nas' THEN ra.ip_address ELSE ps.ip_address END AS ip_address,
+      CASE WHEN n.type = 'radius_nas' THEN ra.connected_at ELSE ps.connected_at END AS connected_at,
+      CASE WHEN n.type = 'radius_nas' THEN ra.interface_name ELSE ps.interface_name END AS interface_name
+    `;
+  }
+
+  /** radius_nas lê radacct; mikrotik_api continua em pppoe_sessions. */
+  private liveSessionPredicate(): string {
+    return `(
+      (n.type = 'radius_nas' AND ra.username IS NOT NULL)
+      OR (IFNULL(n.type, '') <> 'radius_nas' AND ps.id IS NOT NULL)
+    )`;
+  }
+
   async clientesConectadosPorNas(
     slug: string,
     nasId?: number,
@@ -866,33 +911,40 @@ export class ReportsService {
   ) {
     const s = this.schema(slug);
     const whereNas = nasId ? 'AND n.id = ?' : '';
-    const params: (number | string)[] = [];
-    if (nasId) params.push(nasId);
+    const nasParams: number[] = nasId ? [nasId] : [];
+    const radiusJoin = this.radiusLiveSessionJoin('ct');
+    const addressSql = this.sessionAddressSql();
+    const live = this.liveSessionPredicate();
+    const fromSql = `
+      FROM \`${s}\`.\`contracts\` ct
+      JOIN \`${s}\`.\`clients\` cl ON cl.id = ct.client_id
+      JOIN \`${s}\`.\`service_plans\` sp ON sp.id = ct.service_plan_id
+      JOIN \`${s}\`.\`nas\` n ON n.id = ct.nas_id
+      LEFT JOIN \`${s}\`.\`pppoe_sessions\` ps
+        ON ps.contract_id = ct.id AND ps.disconnected_at IS NULL
+      ${radiusJoin}
+    `;
 
     if (connectionStatus === 'online') {
       const rows = await this.dataSource.query(
         `
         SELECT
-          ps.pppoe_username,
-          ps.ip_address,
-          ps.connected_at,
-          ps.interface_name,
+          ct.pppoe_username,
+          ${addressSql},
           n.name AS nas_name,
           cl.id AS client_id, cl.name AS client_name,
           cl.phone,
           sp.name AS plan_name,
           'Online' AS connection_status
-        FROM \`${s}\`.\`pppoe_sessions\` ps
-        JOIN \`${s}\`.\`contracts\` ct ON ct.id = ps.contract_id
-        JOIN \`${s}\`.\`clients\` cl ON cl.id = ct.client_id
-        JOIN \`${s}\`.\`service_plans\` sp ON sp.id = ct.service_plan_id
-        LEFT JOIN \`${s}\`.\`nas\` n ON n.id = ps.nas_id
-        WHERE ps.disconnected_at IS NULL
-          AND ct.status = 'active'
+        ${fromSql}
+        WHERE ct.status = 'active'
+          AND ct.pppoe_username IS NOT NULL
+          AND TRIM(ct.pppoe_username) != ''
+          AND ${live}
           ${whereNas}
-        ORDER BY n.name, ps.connected_at DESC
+        ORDER BY n.name, cl.name ASC
       `,
-        params,
+        [slug, ...nasParams],
       );
       return { rows, total: rows.length, filter: connectionStatus };
     }
@@ -910,20 +962,15 @@ export class ReportsService {
           cl.phone,
           sp.name AS plan_name,
           'Offline' AS connection_status
-        FROM \`${s}\`.\`contracts\` ct
-        JOIN \`${s}\`.\`clients\` cl ON cl.id = ct.client_id
-        JOIN \`${s}\`.\`service_plans\` sp ON sp.id = ct.service_plan_id
-        JOIN \`${s}\`.\`nas\` n ON n.id = ct.nas_id
-        LEFT JOIN \`${s}\`.\`pppoe_sessions\` ps
-          ON ps.contract_id = ct.id AND ps.disconnected_at IS NULL
+        ${fromSql}
         WHERE ct.status = 'active'
           AND ct.pppoe_username IS NOT NULL
           AND TRIM(ct.pppoe_username) != ''
-          AND ps.id IS NULL
+          AND NOT ${live}
           ${whereNas}
         ORDER BY n.name, cl.name ASC
       `,
-        params,
+        [slug, ...nasParams],
       );
       return { rows, total: rows.length, filter: connectionStatus };
     }
@@ -934,52 +981,41 @@ export class ReportsService {
         `
         SELECT
           ct.pppoe_username,
-          ps.ip_address,
-          ps.connected_at,
-          ps.interface_name,
+          ${addressSql},
           n.name AS nas_name,
           cl.id AS client_id, cl.name AS client_name,
           cl.phone,
           sp.name AS plan_name,
           ? AS connection_status
-        FROM \`${s}\`.\`contracts\` ct
-        JOIN \`${s}\`.\`clients\` cl ON cl.id = ct.client_id
-        JOIN \`${s}\`.\`service_plans\` sp ON sp.id = ct.service_plan_id
-        JOIN \`${s}\`.\`nas\` n ON n.id = ct.nas_id
-        LEFT JOIN \`${s}\`.\`pppoe_sessions\` ps
-          ON ps.contract_id = ct.id AND ps.disconnected_at IS NULL
+        ${fromSql}
         WHERE ct.status = ?
           ${whereNas}
         ORDER BY n.name, cl.name ASC
       `,
-        nasId ? [label, connectionStatus, nasId] : [label, connectionStatus],
+        [label, slug, connectionStatus, ...nasParams],
       );
       return { rows, total: rows.length, filter: connectionStatus };
     }
 
+    const statusCase = `
+      CASE
+        WHEN ct.status = 'suspended' THEN 'Suspenso'
+        WHEN ct.status = 'cancelled' THEN 'Cancelado'
+        WHEN ${live} THEN 'Online'
+        ELSE 'Offline'
+      END
+    `;
     const rows = await this.dataSource.query(
       `
       SELECT
         ct.pppoe_username,
-        ps.ip_address,
-        ps.connected_at,
-        ps.interface_name,
+        ${addressSql},
         n.name AS nas_name,
         cl.id AS client_id, cl.name AS client_name,
         cl.phone,
         sp.name AS plan_name,
-        CASE
-          WHEN ct.status = 'suspended' THEN 'Suspenso'
-          WHEN ct.status = 'cancelled' THEN 'Cancelado'
-          WHEN ps.id IS NOT NULL THEN 'Online'
-          ELSE 'Offline'
-        END AS connection_status
-      FROM \`${s}\`.\`contracts\` ct
-      JOIN \`${s}\`.\`clients\` cl ON cl.id = ct.client_id
-      JOIN \`${s}\`.\`service_plans\` sp ON sp.id = ct.service_plan_id
-      JOIN \`${s}\`.\`nas\` n ON n.id = ct.nas_id
-      LEFT JOIN \`${s}\`.\`pppoe_sessions\` ps
-        ON ps.contract_id = ct.id AND ps.disconnected_at IS NULL
+        ${statusCase} AS connection_status
+      ${fromSql}
       WHERE (
           (
             ct.status = 'active'
@@ -990,19 +1026,11 @@ export class ReportsService {
         )
         ${whereNas}
       ORDER BY
-        FIELD(
-          CASE
-            WHEN ct.status = 'suspended' THEN 'Suspenso'
-            WHEN ct.status = 'cancelled' THEN 'Cancelado'
-            WHEN ps.id IS NOT NULL THEN 'Online'
-            ELSE 'Offline'
-          END,
-          'Online', 'Offline', 'Suspenso', 'Cancelado'
-        ),
+        FIELD(${statusCase}, 'Online', 'Offline', 'Suspenso', 'Cancelado'),
         n.name,
         cl.name ASC
     `,
-      params,
+      [slug, ...nasParams],
     );
     return { rows, total: rows.length, filter: connectionStatus };
   }
