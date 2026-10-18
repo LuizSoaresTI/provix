@@ -3,10 +3,11 @@ import { ModuleRef } from '@nestjs/core';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { GenerateInvoiceDto } from './dto/generate-invoice.dto';
+import { CreateAgreementDto } from './dto/create-agreement.dto';
 import { GenerateBatchDto } from './dto/generate-batch.dto';
 import { PayInvoiceDto } from './dto/pay-invoice.dto';
 import { SaveBillingSettingsDto } from './dto/save-billing-settings.dto';
-import { calculateLateCharges } from './invoice-late-charges.util';
+import { billingTodayString, calculateLateCharges } from './invoice-late-charges.util';
 import { InvoiceChargesService } from './invoice-charges.service';
 import { ServicePlansService } from '../service-plans/service-plans.service';
 import { ActivityLogsService } from '../clients/activity-logs/activity-logs.service';
@@ -18,6 +19,7 @@ import { getUnifiedBillingGroup } from '../contracts/unified-billing.util';
 interface LogContext {
   userId?: string;
   userName?: string;
+  userRole?: string;
   ipAddress?: string;
 }
 
@@ -282,6 +284,111 @@ export class InvoicesService {
     return this.findOne(providerSlug, id);
   }
 
+  async createAgreement(providerSlug: string, dto: CreateAgreementDto, logContext?: LogContext) {
+    const schema = `provix_isp_${providerSlug}`;
+    const ids = [...new Set(dto.invoiceIds.map((value) => Number(value)))].filter(
+      (value) => Number.isInteger(value) && value > 0,
+    );
+    if (!ids.length) {
+      throw new BadRequestException('Selecione ao menos um titulo atrasado');
+    }
+
+    const [contract] = await this.dataSource.query(
+      `SELECT id, client_id, status FROM \`${schema}\`.\`contracts\` WHERE id = ? LIMIT 1`,
+      [dto.contractId],
+    );
+    if (!contract) throw new NotFoundException('Contrato nao encontrado');
+
+    const placeholders = ids.map(() => '?').join(', ');
+    const rows = await this.dataSource.query(
+      `
+      SELECT id, contract_id, client_id, status, DATE_FORMAT(due_date, '%Y-%m-%d') AS due_date
+      FROM \`${schema}\`.\`invoices\`
+      WHERE id IN (${placeholders})
+    `,
+      ids,
+    );
+    if (rows.length !== ids.length) {
+      throw new BadRequestException('Um ou mais titulos nao foram encontrados');
+    }
+
+    const today = billingTodayString();
+    for (const row of rows) {
+      if (Number(row.contract_id) !== Number(dto.contractId)) {
+        throw new BadRequestException('Os titulos do acordo precisam ser do mesmo contrato');
+      }
+      if (Number(row.client_id) !== Number(contract.client_id)) {
+        throw new BadRequestException('Titulo nao pertence ao cliente do contrato');
+      }
+      if (row.status !== 'pending' && row.status !== 'overdue') {
+        throw new BadRequestException(`Titulo #${row.id} nao esta em aberto`);
+      }
+      const late = row.status === 'overdue' || (row.due_date && row.due_date < today);
+      if (!late) {
+        throw new BadRequestException(`Titulo #${row.id} nao esta atrasado`);
+      }
+    }
+
+    const dueDate = dto.dueDate.slice(0, 10);
+    const amount = Number(dto.amount.toFixed(2));
+    const referenceMonth = dueDate.slice(0, 7);
+    const status = dueDate < today ? 'overdue' : 'pending';
+    const autoNote = `[Acordo — substitui os titulos #${ids.join(', #')}]`;
+    const notes = dto.notes?.trim() ? `${dto.notes.trim()}\n${autoNote}` : autoNote;
+
+    const result = await this.dataSource.query(
+      `
+      INSERT INTO \`${schema}\`.\`invoices\`
+        (contract_id, client_id, reference_month, amount, discount, fine, interest, total, status, due_date, notes, agreement_at)
+      VALUES (?, ?, ?, ?, 0, 0, 0, ?, ?, ?, ?, NOW())
+    `,
+      [dto.contractId, contract.client_id, referenceMonth, amount, amount, status, dueDate, notes],
+    );
+    const newId = result.insertId;
+    const reason = `Acordo — substituido pelo titulo #${newId}`.slice(0, 500);
+
+    let cancelled = 0;
+    try {
+      for (const invoiceId of ids) {
+        await this.clientBillingService.cancelTitulo(
+          providerSlug,
+          invoiceId,
+          reason,
+          logContext?.userRole,
+          logContext?.userId,
+          logContext?.ipAddress,
+        );
+        await this.dataSource.query(
+          `UPDATE \`${schema}\`.\`invoices\` SET agreement_invoice_id = ? WHERE id = ?`,
+          [newId, invoiceId],
+        );
+        cancelled += 1;
+      }
+    } catch (error) {
+      if (cancelled === 0) {
+        await this.dataSource.query(`DELETE FROM \`${schema}\`.\`invoices\` WHERE id = ?`, [newId]);
+      }
+      throw error;
+    }
+
+    try {
+      await this.activityLogsService.log(providerSlug, {
+        clientId: contract.client_id,
+        contractId: dto.contractId,
+        application: 'provix',
+        userId: logContext?.userId,
+        userName: logContext?.userName,
+        relatedObject: `Fatura #${String(newId).slice(0, 8)}`,
+        action: `Acordo gerado — Valor: R$ ${amount.toFixed(2)} — Vencimento: ${dueDate} — Substitui os titulos #${ids.join(', #')}`,
+        ipAddress: logContext?.ipAddress,
+      });
+    } catch (logError: any) {
+      console.error('[ActivityLog] Falha ao registrar log de auditoria:', logError?.message);
+    }
+
+    return this.findOne(providerSlug, newId);
+  }
+
   async generateBatch(providerSlug: string, dto: GenerateBatchDto, logContext?: LogContext) {
     const schema = `provix_isp_${providerSlug}`;
     const contracts = await this.dataSource.query(
@@ -425,6 +532,123 @@ export class InvoicesService {
     );
 
     return data;
+  }
+
+  async findPublicReport(
+    providerSlug: string,
+    filters: {
+      id?: number;
+      clientId?: number;
+      contractId?: number;
+      cpfCnpj?: string;
+      status?: string;
+      gateway?: string;
+      dueFrom?: string;
+      dueTo?: string;
+      paidFrom?: string;
+      paidTo?: string;
+      cancelledFrom?: string;
+      cancelledTo?: string;
+      agreementFrom?: string;
+      agreementTo?: string;
+      page: number;
+      limit: number;
+      sort: 'due_date' | 'paid_at' | 'created_at' | 'cancelled_at' | 'agreement_at' | 'total' | 'id';
+      order: 'ASC' | 'DESC';
+    },
+  ) {
+    const schema = `provix_isp_${providerSlug}`;
+    const offset = (filters.page - 1) * filters.limit;
+    let where = 'WHERE 1=1';
+    const params: Array<string | number> = [];
+
+    if (filters.id) {
+      where += ' AND i.id = ?';
+      params.push(filters.id);
+    }
+    if (filters.clientId) {
+      where += ' AND i.client_id = ?';
+      params.push(filters.clientId);
+    }
+    if (filters.contractId) {
+      where += ' AND i.contract_id = ?';
+      params.push(filters.contractId);
+    }
+    if (filters.cpfCnpj) {
+      where += ` AND REPLACE(REPLACE(REPLACE(REPLACE(c.cpf_cnpj, '.', ''), '-', ''), '/', ''), ' ', '') = ?`;
+      params.push(filters.cpfCnpj);
+    }
+    if (filters.status) {
+      where += ' AND i.status = ?';
+      params.push(filters.status);
+    }
+    if (filters.gateway) {
+      where += ' AND i.gateway = ?';
+      params.push(filters.gateway);
+    }
+    if (filters.dueFrom && filters.dueTo) {
+      where += ' AND i.due_date BETWEEN ? AND ?';
+      params.push(filters.dueFrom, filters.dueTo);
+    }
+    if (filters.paidFrom && filters.paidTo) {
+      where += ' AND DATE(i.paid_at) BETWEEN ? AND ?';
+      params.push(filters.paidFrom, filters.paidTo);
+    }
+    if (filters.cancelledFrom && filters.cancelledTo) {
+      where += ` AND i.status = 'cancelled' AND DATE(COALESCE(i.cancelled_at, i.updated_at)) BETWEEN ? AND ?`;
+      params.push(filters.cancelledFrom, filters.cancelledTo);
+    }
+    if (filters.agreementFrom && filters.agreementTo) {
+      where += ' AND i.agreement_at IS NOT NULL AND DATE(i.agreement_at) BETWEEN ? AND ?';
+      params.push(filters.agreementFrom, filters.agreementTo);
+    }
+
+    const sortColumn: Record<typeof filters.sort, string> = {
+      due_date: 'i.due_date',
+      paid_at: 'i.paid_at',
+      created_at: 'i.created_at',
+      cancelled_at: 'i.cancelled_at',
+      agreement_at: 'i.agreement_at',
+      total: 'i.total',
+      id: 'i.id',
+    };
+    const orderBy = `${sortColumn[filters.sort]} ${filters.order}, i.id ${filters.order}`;
+
+    const [countRow] = await this.dataSource.query(
+      `
+      SELECT COUNT(*) AS total
+      FROM \`${schema}\`.\`invoices\` i
+      JOIN \`${schema}\`.\`clients\` c ON c.id = i.client_id
+      ${where}
+    `,
+      params,
+    );
+
+    const data = await this.dataSource.query(
+      `
+      SELECT
+        i.id, i.contract_id, i.client_id, i.reference_month, i.amount, i.discount,
+        i.fine, i.interest, i.total, i.status,
+        DATE_FORMAT(i.due_date, '%Y-%m-%d') AS due_date,
+        i.paid_at, i.payment_method, i.gateway, i.created_at, i.cancelled_at, i.agreement_at,
+        c.name AS client_name, c.cpf_cnpj
+      FROM \`${schema}\`.\`invoices\` i
+      JOIN \`${schema}\`.\`clients\` c ON c.id = i.client_id
+      ${where}
+      ORDER BY ${orderBy}
+      LIMIT ? OFFSET ?
+    `,
+      [...params, filters.limit, offset],
+    );
+
+    const total = Number(countRow?.total || 0);
+    return {
+      data,
+      total,
+      page: filters.page,
+      limit: filters.limit,
+      total_pages: Math.ceil(total / filters.limit) || 0,
+    };
   }
 
   async findOnePublic(providerSlug: string, id: number | string) {

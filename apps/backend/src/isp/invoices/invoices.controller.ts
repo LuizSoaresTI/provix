@@ -8,6 +8,7 @@ import { Roles, RolesGuard } from '../../auth/roles.guard';
 import { ProviderSlug } from '../../common/decorators/provider-slug.decorator';
 import { getClientIp } from '../../common/client-ip';
 import { GenerateInvoiceDto } from './dto/generate-invoice.dto';
+import { CreateAgreementDto } from './dto/create-agreement.dto';
 import { GenerateBatchDto } from './dto/generate-batch.dto';
 import { PayInvoiceDto } from './dto/pay-invoice.dto';
 import { CommitEfiImportDto } from './dto/commit-efi-import.dto';
@@ -74,6 +75,18 @@ export class InvoicesController {
 
   @Get(':id')
   findOne(@ProviderSlug() slug: string, @Param('id', ParseIntPipe) id: number) { return this.service.findOne(slug, id); }
+
+  @Post('agreement')
+  @UseGuards(RolesGuard)
+  @Roles('admin', 'financial')
+  createAgreement(@ProviderSlug() slug: string, @Body() dto: CreateAgreementDto, @Request() req: any) {
+    return this.service.createAgreement(slug, dto, {
+      userId: req.user?.id,
+      userName: req.user?.name,
+      userRole: req.user?.role,
+      ipAddress: getClientIp(req) || undefined,
+    });
+  }
 
   @Post('generate')
   @UseGuards(RolesGuard)

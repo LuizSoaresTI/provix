@@ -284,13 +284,16 @@ async function createSchema(conn, slug) {
       \`cancelled_by\` VARCHAR(150) NULL COMMENT 'Usuario que cancelou',
       \`cancelled_by_id\` INT UNSIGNED NULL COMMENT 'ID do usuario que cancelou',
       \`cancellation_reason\` VARCHAR(500) NULL COMMENT 'Motivo do cancelamento',
+      \`agreement_at\` DATETIME NULL COMMENT 'Data em que o titulo de acordo foi gerado',
+      \`agreement_invoice_id\` INT UNSIGNED NULL COMMENT 'Titulo de acordo que substituiu este titulo',
       \`notes\` TEXT NULL,
       \`created_at\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
       \`updated_at\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
       PRIMARY KEY (\`id\`),
       KEY \`idx_invoices_client\` (\`client_id\`),
       KEY \`idx_invoices_status\` (\`status\`),
-      KEY \`idx_invoices_due_date\` (\`due_date\`)
+      KEY \`idx_invoices_due_date\` (\`due_date\`),
+      KEY \`idx_invoices_agreement_at\` (\`agreement_at\`)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 
     `CREATE TABLE IF NOT EXISTS \`${schema}\`.\`pppoe_sessions\` (

@@ -30,6 +30,7 @@ import { ApiKeyGuard } from '../api-keys/api-key.guard';
 import { ApiProviderSlug } from '../api-keys/api-provider-slug.decorator';
 import {
   sanitizeInvoiceDetail,
+  sanitizeInvoiceReportItem,
   sanitizeInvoicesList,
 } from '../common/public-api.mapper';
 import { PublicPayInvoiceDto } from './dto/public-pay-invoice.dto';
@@ -66,6 +67,50 @@ export class PublicInvoicesController {
     }
 
     return { page: parsedPage, limit: parsedLimit };
+  }
+
+  private parseOptionalId(value: string | undefined, name: string) {
+    if (value === undefined || value === '') return undefined;
+    if (!/^\d+$/.test(value)) {
+      throw new BadRequestException(`Parametro ${name} invalido`);
+    }
+    const parsed = parseInt(value, 10);
+    if (!Number.isFinite(parsed) || parsed < 1) {
+      throw new BadRequestException(`Parametro ${name} invalido`);
+    }
+    return parsed;
+  }
+
+  private parseCpfCnpj(value: string | undefined) {
+    if (value === undefined || value.trim() === '') return undefined;
+    const digits = value.replace(/\D/g, '');
+    if (digits.length !== 11 && digits.length !== 14) {
+      throw new BadRequestException('Parametro cpf_cnpj invalido');
+    }
+    return digits;
+  }
+
+  private parseGateway(value: string | undefined) {
+    if (value === undefined || value.trim() === '') return undefined;
+    const gateway = value.trim();
+    if (gateway.length > 40 || !/^[a-z0-9_-]+$/i.test(gateway)) {
+      throw new BadRequestException('Parametro gateway invalido');
+    }
+    return gateway;
+  }
+
+  private parseDateBound(from: string | undefined, to: string | undefined, name: string) {
+    const start = from?.trim() || '';
+    const end = to?.trim() || '';
+    if (!start && !end) return { from: undefined, to: undefined };
+
+    const datePattern = /^\d{4}-\d{2}-\d{2}$/;
+    const chosenFrom = start || end;
+    const chosenTo = end || start;
+    if (!datePattern.test(chosenFrom) || !datePattern.test(chosenTo) || chosenFrom > chosenTo) {
+      throw new BadRequestException(`Parametro ${name} invalido`);
+    }
+    return { from: chosenFrom, to: chosenTo };
   }
 
   private toPayInvoiceDto(dto: PublicPayInvoiceDto): PayInvoiceDto {
@@ -131,6 +176,118 @@ export class PublicInvoicesController {
         throw error;
       }
       throw new InternalServerErrorException('Erro ao listar faturas do cliente');
+    }
+  }
+
+  @Get('invoices')
+  @ApiOperation({
+    summary: 'Consultar faturas',
+    description:
+      'Consulta financeira do provedor da chave. Filtros opcionais combinam com AND. Uma data sozinha vale o dia inteiro.',
+  })
+  @ApiQuery({ name: 'id', required: false, description: 'ID da fatura' })
+  @ApiQuery({ name: 'client_id', required: false, description: 'ID do cliente' })
+  @ApiQuery({ name: 'contract_id', required: false, description: 'ID do contrato' })
+  @ApiQuery({ name: 'cpf_cnpj', required: false, description: 'CPF ou CNPJ, com ou sem mascara' })
+  @ApiQuery({
+    name: 'status',
+    required: false,
+    enum: ['pending', 'paid', 'overdue', 'cancelled'],
+  })
+  @ApiQuery({ name: 'gateway', required: false, description: 'Gateway da fatura' })
+  @ApiQuery({ name: 'due_date_from', required: false, description: 'Vencimento inicial AAAA-MM-DD' })
+  @ApiQuery({ name: 'due_date_to', required: false, description: 'Vencimento final AAAA-MM-DD' })
+  @ApiQuery({ name: 'paid_from', required: false, description: 'Pagamento inicial AAAA-MM-DD' })
+  @ApiQuery({ name: 'paid_to', required: false, description: 'Pagamento final AAAA-MM-DD' })
+  @ApiQuery({ name: 'cancelled_from', required: false, description: 'Cancelamento inicial AAAA-MM-DD' })
+  @ApiQuery({ name: 'cancelled_to', required: false, description: 'Cancelamento final AAAA-MM-DD' })
+  @ApiQuery({ name: 'agreement_from', required: false, description: 'Acordo gerado a partir de AAAA-MM-DD' })
+  @ApiQuery({ name: 'agreement_to', required: false, description: 'Acordo gerado ate AAAA-MM-DD' })
+  @ApiQuery({
+    name: 'sort',
+    required: false,
+    enum: ['due_date', 'paid_at', 'created_at', 'cancelled_at', 'agreement_at', 'total', 'id'],
+    description: 'Default due_date',
+  })
+  @ApiQuery({ name: 'order', required: false, enum: ['asc', 'desc'], description: 'Default asc' })
+  @ApiQuery({ name: 'page', required: false, description: 'Default 1' })
+  @ApiQuery({ name: 'limit', required: false, description: 'Default 20, max 100' })
+  @ApiResponse({
+    status: 200,
+    description:
+      'Envelope data, total, page, limit, total_pages. Cada item traz os campos da fatura, client_name, cpf_cnpj, cancelled_at e agreement_at.',
+  })
+  async findReport(
+    @ApiProviderSlug() providerSlug: string,
+    @Query('id') id?: string,
+    @Query('client_id') clientId?: string,
+    @Query('contract_id') contractId?: string,
+    @Query('cpf_cnpj') cpfCnpj?: string,
+    @Query('status') status?: string,
+    @Query('gateway') gateway?: string,
+    @Query('due_date_from') dueFrom?: string,
+    @Query('due_date_to') dueTo?: string,
+    @Query('paid_from') paidFrom?: string,
+    @Query('paid_to') paidTo?: string,
+    @Query('cancelled_from') cancelledFrom?: string,
+    @Query('cancelled_to') cancelledTo?: string,
+    @Query('agreement_from') agreementFrom?: string,
+    @Query('agreement_to') agreementTo?: string,
+    @Query('sort') sort?: string,
+    @Query('order') order?: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+  ) {
+    try {
+      if (status && !['pending', 'paid', 'overdue', 'cancelled'].includes(status)) {
+        throw new BadRequestException('Parametro status invalido');
+      }
+
+      const sortFields = ['due_date', 'paid_at', 'created_at', 'cancelled_at', 'agreement_at', 'total', 'id'] as const;
+      const sortField = sort || 'due_date';
+      if (!sortFields.includes(sortField as (typeof sortFields)[number])) {
+        throw new BadRequestException('Parametro sort invalido');
+      }
+
+      const sortOrder = (order || 'asc').toLowerCase();
+      if (sortOrder !== 'asc' && sortOrder !== 'desc') {
+        throw new BadRequestException('Parametro order invalido');
+      }
+
+      const pagination = this.parsePagination(page, limit);
+      const report = await this.invoicesService.findPublicReport(providerSlug, {
+        id: this.parseOptionalId(id, 'id'),
+        clientId: this.parseOptionalId(clientId, 'client_id'),
+        contractId: this.parseOptionalId(contractId, 'contract_id'),
+        cpfCnpj: this.parseCpfCnpj(cpfCnpj),
+        status,
+        gateway: this.parseGateway(gateway),
+        dueFrom: this.parseDateBound(dueFrom, dueTo, 'due_date').from,
+        dueTo: this.parseDateBound(dueFrom, dueTo, 'due_date').to,
+        paidFrom: this.parseDateBound(paidFrom, paidTo, 'paid').from,
+        paidTo: this.parseDateBound(paidFrom, paidTo, 'paid').to,
+        cancelledFrom: this.parseDateBound(cancelledFrom, cancelledTo, 'cancelled').from,
+        cancelledTo: this.parseDateBound(cancelledFrom, cancelledTo, 'cancelled').to,
+        agreementFrom: this.parseDateBound(agreementFrom, agreementTo, 'agreement').from,
+        agreementTo: this.parseDateBound(agreementFrom, agreementTo, 'agreement').to,
+        page: pagination.page,
+        limit: pagination.limit,
+        sort: sortField as 'due_date' | 'paid_at' | 'created_at' | 'cancelled_at' | 'agreement_at' | 'total' | 'id',
+        order: sortOrder === 'desc' ? 'DESC' : 'ASC',
+      });
+
+      return {
+        data: report.data.map((invoice: Record<string, unknown>) => sanitizeInvoiceReportItem(invoice)),
+        total: report.total,
+        page: report.page,
+        limit: report.limit,
+        total_pages: report.total_pages,
+      };
+    } catch (error) {
+      if (error instanceof BadRequestException || error instanceof NotFoundException) {
+        throw error;
+      }
+      throw new InternalServerErrorException('Erro ao consultar faturas');
     }
   }
 

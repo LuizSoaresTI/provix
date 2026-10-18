@@ -40,7 +40,8 @@ import {
 import { parseConfiguredGateways, pickGatewayForContract } from '@/lib/gateway-utils';
 import { blobFromApiResponse, apiErrorMessage, createPdfObjectUrl, revokePdfObjectUrl } from '@/lib/pdf-blob-response';
 import { useToast } from '@/components/ui/Toast';
-import { generateInvoice } from '@/lib/invoices-api';
+import { createAgreement, generateInvoice } from '@/lib/invoices-api';
+import { ClientAgreementModal } from '@/components/clients/ClientAgreementModal';
 import { extractApiError, MESSAGING_CHANNEL_LABELS, sendInvoicePdf } from '@/lib/messaging';
 import { formatDateBr } from '@/lib/format-date';
 
@@ -141,6 +142,17 @@ function isOpenInvoice(status: string): boolean {
   return status === 'pending' || status === 'overdue' || status === 'open';
 }
 
+function todayBr() {
+  return new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+}
+
+function isLateInvoice(inv: Invoice): boolean {
+  if (!isOpenInvoice(inv.status)) return false;
+  if (inv.status === 'overdue') return true;
+  const due = (inv.due_date || '').slice(0, 10);
+  return Boolean(due) && due < todayBr();
+}
+
 export default function ClientBillingTab({ clientId, clientName, contracts }: Props) {
   const router = useRouter();
   const toast = useToast();
@@ -177,6 +189,8 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
   const [nfcomBusyId, setNfcomBusyId] = useState<number | null>(null);
   const [avulsoOpen, setAvulsoOpen] = useState(false);
   const [avulsoSaving, setAvulsoSaving] = useState(false);
+  const [acordoOpen, setAcordoOpen] = useState(false);
+  const [acordoSaving, setAcordoSaving] = useState(false);
   const [avulsoForm, setAvulsoForm] = useState({
     contractId: '',
     amount: '',
@@ -954,6 +968,33 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
     }
   };
 
+  const lateInvoices = invoices.filter(isLateInvoice);
+
+  const handleGenerateAcordo = async (payload: {
+    contractId: number;
+    invoiceIds: number[];
+    amount: number;
+    dueDate: string;
+    notes?: string;
+  }) => {
+    setAcordoSaving(true);
+    try {
+      const res = await createAgreement(payload);
+      const invoiceId = res.data?.id;
+      setAcordoOpen(false);
+      toast.success('Acordo gerado. Os titulos atrasados foram cancelados.');
+      refreshAll();
+      if (invoiceId) {
+        router.push(`/financeiro/${invoiceId}`);
+      }
+    } catch (err: unknown) {
+      const error = err as { response?: { data?: { message?: string } } };
+      alert(error.response?.data?.message || 'Erro ao gerar acordo');
+    } finally {
+      setAcordoSaving(false);
+    }
+  };
+
   return (
     <div className="space-y-4">
     <div className="provix-card">
@@ -994,6 +1035,13 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
             <span className="ml-2 opacity-80">({sectionCounts[tab.id]})</span>
           </button>
         ))}
+        <button
+          type="button"
+          onClick={() => setAcordoOpen(true)}
+          className="rounded-lg border border-[#DC2626] px-4 py-2 text-sm font-medium text-[#DC2626] hover:bg-red-50 dark:hover:bg-red-950/30"
+        >
+          Acordos
+        </button>
       </div>
 
       {section === 'aberto' && (
@@ -1603,6 +1651,15 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
           planName={contracts.find((c) => String(c.id) === carneContractId)?.plan_name}
           mode="manual"
           onSuccess={load}
+        />
+      )}
+
+      {acordoOpen && (
+        <ClientAgreementModal
+          invoices={lateInvoices}
+          saving={acordoSaving}
+          onClose={() => !acordoSaving && setAcordoOpen(false)}
+          onSubmit={handleGenerateAcordo}
         />
       )}
 

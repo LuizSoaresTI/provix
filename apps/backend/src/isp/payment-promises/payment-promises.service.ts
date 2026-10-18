@@ -573,6 +573,122 @@ export class PaymentPromisesService {
     }
   }
 
+  async findAllPublic(
+    providerSlug: string,
+    filters: {
+      clientId?: number;
+      contractId?: number;
+      invoiceId?: number;
+      status?: string;
+      page: number;
+      limit: number;
+    },
+  ) {
+    const schema = this.schema(providerSlug);
+    const where: string[] = [];
+    const params: Array<number | string> = [];
+
+    if (filters.clientId) {
+      where.push('pp.client_id = ?');
+      params.push(filters.clientId);
+    }
+    if (filters.contractId) {
+      where.push('pp.contract_id = ?');
+      params.push(filters.contractId);
+    }
+    if (filters.invoiceId) {
+      where.push('pp.invoice_id = ?');
+      params.push(filters.invoiceId);
+    }
+    if (filters.status) {
+      where.push('pp.status = ?');
+      params.push(filters.status);
+    }
+
+    const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+    const [countRow] = await this.dataSource.query(
+      `
+      SELECT COUNT(*) AS cnt
+      FROM \`${schema}\`.payment_promises pp
+      ${whereSql}
+    `,
+      params,
+    );
+    const total = Number(countRow?.cnt || 0);
+    const offset = (filters.page - 1) * filters.limit;
+    const data = await this.dataSource.query(
+      `
+      SELECT
+        pp.id,
+        pp.contract_id,
+        pp.invoice_id,
+        pp.client_id,
+        cl.name AS client_name,
+        cl.cpf_cnpj,
+        pp.promised_date,
+        pp.status,
+        COALESCE(i.total, i.amount) AS invoice_amount,
+        i.due_date AS invoice_due_date,
+        i.status AS invoice_status,
+        pp.created_by_name,
+        pp.created_at,
+        pp.fulfilled_at,
+        pp.expired_at,
+        pp.cancelled_at,
+        pp.cancelled_by_name
+      FROM \`${schema}\`.payment_promises pp
+      JOIN \`${schema}\`.clients cl ON cl.id = pp.client_id
+      JOIN \`${schema}\`.invoices i ON i.id = pp.invoice_id
+      ${whereSql}
+      ORDER BY pp.created_at DESC
+      LIMIT ? OFFSET ?
+    `,
+      [...params, filters.limit, offset],
+    );
+
+    return {
+      data,
+      total,
+      page: filters.page,
+      limit: filters.limit,
+      total_pages: total === 0 ? 0 : Math.ceil(total / filters.limit),
+    };
+  }
+
+  async findOnePublic(providerSlug: string, id: number) {
+    const schema = this.schema(providerSlug);
+    const [row] = await this.dataSource.query(
+      `
+      SELECT
+        pp.id,
+        pp.contract_id,
+        pp.invoice_id,
+        pp.client_id,
+        cl.name AS client_name,
+        cl.cpf_cnpj,
+        pp.promised_date,
+        pp.status,
+        COALESCE(i.total, i.amount) AS invoice_amount,
+        i.due_date AS invoice_due_date,
+        i.status AS invoice_status,
+        pp.created_by_name,
+        pp.created_at,
+        pp.fulfilled_at,
+        pp.expired_at,
+        pp.cancelled_at,
+        pp.cancelled_by_name
+      FROM \`${schema}\`.payment_promises pp
+      JOIN \`${schema}\`.clients cl ON cl.id = pp.client_id
+      JOIN \`${schema}\`.invoices i ON i.id = pp.invoice_id
+      WHERE pp.id = ?
+      LIMIT 1
+    `,
+      [id],
+    );
+    if (!row) throw new NotFoundException('Promessa de pagamento nao encontrada');
+    return row;
+  }
+
   async hasActivePromise(providerSlug: string, contractId: number | string): Promise<boolean> {
     try {
       const [row] = await this.dataSource.query(

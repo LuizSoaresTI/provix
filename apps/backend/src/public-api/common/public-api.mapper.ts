@@ -115,6 +115,24 @@ export function sanitizeInvoicesList(invoices: Record<string, unknown>[]) {
   return invoices.map((invoice) => sanitizeInvoiceListItem(invoice));
 }
 
+const INVOICE_REPORT_FIELDS = [
+  ...INVOICE_LIST_FIELDS,
+  'cancelled_at',
+  'agreement_at',
+  'client_name',
+  'cpf_cnpj',
+] as const;
+
+export function sanitizeInvoiceReportItem(invoice: Record<string, unknown>) {
+  const result: Record<string, unknown> = {};
+  for (const key of INVOICE_REPORT_FIELDS) {
+    if (key in invoice) {
+      result[key] = invoice[key];
+    }
+  }
+  return result;
+}
+
 export function sanitizeInvoiceDetail(invoice: Record<string, unknown>) {
   const result = sanitizeInvoiceListItem(invoice);
   if ('pix_qrcode' in invoice) {
@@ -138,4 +156,83 @@ export function sanitizeOccurrencePublic(occurrence: Record<string, unknown>) {
 
 export function sanitizeOccurrencesPublic(occurrences: Record<string, unknown>[]) {
   return occurrences.map((occurrence) => sanitizeOccurrencePublic(occurrence));
+}
+
+const SERVICE_ORDER_PUBLIC_FIELDS = [
+  'id',
+  'number',
+  'occurrence_id',
+  'occurrence_number',
+  'occurrence_title',
+  'occurrence_status',
+  'occurrence_type',
+  'contract_id',
+  'client_id',
+  'client_name',
+  'reason',
+  'complaint',
+  'status',
+  'technician_id',
+  'technician_name',
+  'scheduled_at',
+  'created_at',
+  'updated_at',
+] as const;
+
+export function sanitizeServiceOrderPublic(order: Record<string, unknown>) {
+  const result: Record<string, unknown> = {};
+  for (const key of SERVICE_ORDER_PUBLIC_FIELDS) {
+    if (key in order) {
+      result[key] = order[key];
+    }
+  }
+  return result;
+}
+
+const PAYMENT_PROMISE_PUBLIC_FIELDS = [
+  'id',
+  'contract_id',
+  'invoice_id',
+  'client_id',
+  'client_name',
+  'cpf_cnpj',
+  'promised_date',
+  'status',
+  'invoice_amount',
+  'invoice_due_date',
+  'invoice_status',
+  'created_by_name',
+  'created_at',
+  'fulfilled_at',
+  'expired_at',
+  'cancelled_at',
+  'cancelled_by_name',
+  'contract_released',
+  'contract_reblocked',
+  'mikrotik_warning',
+] as const;
+
+function dateOnly(value: unknown) {
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    const year = value.getFullYear();
+    const month = String(value.getMonth() + 1).padStart(2, '0');
+    const day = String(value.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
+  }
+  if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}/.test(value)) {
+    return value.slice(0, 10);
+  }
+  return value;
+}
+
+export function sanitizePaymentPromisePublic(promise: Record<string, unknown>) {
+  const result: Record<string, unknown> = {};
+  for (const key of PAYMENT_PROMISE_PUBLIC_FIELDS) {
+    if (key in promise && promise[key] !== undefined) {
+      result[key] = promise[key];
+    }
+  }
+  if ('promised_date' in result) result.promised_date = dateOnly(result.promised_date);
+  if ('invoice_due_date' in result) result.invoice_due_date = dateOnly(result.invoice_due_date);
+  return result;
 }

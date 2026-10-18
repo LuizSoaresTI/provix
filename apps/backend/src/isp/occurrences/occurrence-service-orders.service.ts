@@ -367,4 +367,91 @@ export class OccurrenceServiceOrdersService {
       params,
     );
   }
+
+  private publicSelect() {
+    return `
+      oso.id, oso.number, oso.occurrence_id, oso.contract_id, oso.reason, oso.complaint,
+      oso.status, oso.technician_id, t.name AS technician_name, oso.scheduled_at,
+      oso.created_at, oso.updated_at,
+      o.number AS occurrence_number, o.title AS occurrence_title,
+      o.status AS occurrence_status, o.type AS occurrence_type,
+      ct.client_id, c.name AS client_name
+    `;
+  }
+
+  async findAllPublic(
+    slug: string,
+    filters: {
+      clientId?: number;
+      contractId?: number;
+      occurrenceId?: number;
+      status?: string;
+      page: number;
+      limit: number;
+    },
+  ) {
+    const s = this.schema(slug);
+    const offset = (filters.page - 1) * filters.limit;
+    let where = 'WHERE 1=1';
+    const params: Array<string | number> = [];
+    if (filters.clientId) {
+      where += ' AND ct.client_id = ?';
+      params.push(filters.clientId);
+    }
+    if (filters.contractId) {
+      where += ' AND oso.contract_id = ?';
+      params.push(filters.contractId);
+    }
+    if (filters.occurrenceId) {
+      where += ' AND oso.occurrence_id = ?';
+      params.push(filters.occurrenceId);
+    }
+    if (filters.status) {
+      where += ' AND oso.status = ?';
+      params.push(filters.status);
+    }
+    const from = `
+      FROM \`${s}\`.\`occurrence_service_orders\` oso
+      JOIN \`${s}\`.\`occurrences\` o ON o.id = oso.occurrence_id
+      JOIN \`${s}\`.\`contracts\` ct ON ct.id = oso.contract_id
+      JOIN \`${s}\`.\`clients\` c ON c.id = ct.client_id
+      LEFT JOIN \`${s}\`.\`isp_users\` t ON t.id = oso.technician_id
+      ${where}
+    `;
+    const [countRow] = await this.dataSource.query(
+      `SELECT COUNT(*) AS total ${from}`,
+      params,
+    );
+    const data = await this.dataSource.query(
+      `SELECT ${this.publicSelect()} ${from} ORDER BY oso.created_at DESC, oso.id DESC LIMIT ? OFFSET ?`,
+      [...params, filters.limit, offset],
+    );
+    const total = Number(countRow?.total || 0);
+    return {
+      data,
+      total,
+      page: filters.page,
+      limit: filters.limit,
+      total_pages: Math.ceil(total / filters.limit) || 0,
+    };
+  }
+
+  async findOnePublic(slug: string, id: number) {
+    const s = this.schema(slug);
+    const [row] = await this.dataSource.query(
+      `
+      SELECT ${this.publicSelect()}
+      FROM \`${s}\`.\`occurrence_service_orders\` oso
+      JOIN \`${s}\`.\`occurrences\` o ON o.id = oso.occurrence_id
+      JOIN \`${s}\`.\`contracts\` ct ON ct.id = oso.contract_id
+      JOIN \`${s}\`.\`clients\` c ON c.id = ct.client_id
+      LEFT JOIN \`${s}\`.\`isp_users\` t ON t.id = oso.technician_id
+      WHERE oso.id = ?
+      LIMIT 1
+    `,
+      [id],
+    );
+    if (!row) throw new NotFoundException('OS nao encontrada');
+    return row;
+  }
 }

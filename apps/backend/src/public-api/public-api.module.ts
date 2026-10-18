@@ -6,10 +6,13 @@ import { ContractsModule } from '../isp/contracts/contracts.module';
 import { InvoicesModule } from '../isp/invoices/invoices.module';
 import { GatewaysModule } from '../isp/gateways/gateways.module';
 import { OccurrencesModule } from '../isp/occurrences/occurrences.module';
+import { PaymentPromisesModule } from '../isp/payment-promises/payment-promises.module';
 import { PublicClientsController } from './clients/public-clients.controller';
 import { PublicContractsController } from './contracts/public-contracts.controller';
 import { PublicInvoicesController } from './invoices/public-invoices.controller';
 import { PublicOccurrencesController } from './occurrences/public-occurrences.controller';
+import { PublicServiceOrdersController } from './service-orders/public-service-orders.controller';
+import { PublicPaymentPromisesController } from './payment-promises/public-payment-promises.controller';
 
 @Module({
   imports: [
@@ -32,12 +35,15 @@ import { PublicOccurrencesController } from './occurrences/public-occurrences.co
     InvoicesModule,
     GatewaysModule,
     OccurrencesModule,
+    PaymentPromisesModule,
   ],
   controllers: [
     PublicClientsController,
     PublicContractsController,
     PublicInvoicesController,
     PublicOccurrencesController,
+    PublicServiceOrdersController,
+    PublicPaymentPromisesController,
   ],
   exports: [ApiKeysModule],
 })

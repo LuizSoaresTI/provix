@@ -716,6 +716,7 @@ export class ClientBillingService {
         i.gateway,
         i.gateway_charge_id,
         i.cancellation_reason,
+        i.agreement_invoice_id,
         ct.client_id
       FROM \`provix_isp_${slug}\`.invoices i
       JOIN \`provix_isp_${slug}\`.contracts ct ON ct.id = i.contract_id
@@ -727,6 +728,18 @@ export class ClientBillingService {
     if (!invoice) throw new NotFoundException('Titulo nao encontrado');
     if (invoice.status !== 'cancelled') {
       throw new BadRequestException('Apenas titulos cancelados podem ter o cancelamento desfeito');
+    }
+
+    if (invoice.agreement_invoice_id) {
+      const [agreement] = await this.dataSource.query(
+        `SELECT id, status FROM \`provix_isp_${slug}\`.invoices WHERE id = ? LIMIT 1`,
+        [invoice.agreement_invoice_id],
+      );
+      if (agreement && agreement.status !== 'cancelled') {
+        throw new BadRequestException(
+          `Este titulo foi substituido pelo acordo #${agreement.id}. Cancele o acordo antes de desfazer.`,
+        );
+      }
     }
 
     if (invoice.reference_month) {
