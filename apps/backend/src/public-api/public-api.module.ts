@@ -7,12 +7,20 @@ import { InvoicesModule } from '../isp/invoices/invoices.module';
 import { GatewaysModule } from '../isp/gateways/gateways.module';
 import { OccurrencesModule } from '../isp/occurrences/occurrences.module';
 import { PaymentPromisesModule } from '../isp/payment-promises/payment-promises.module';
+import { OltModule } from '../isp/olt/olt.module';
+import { PppoeModule } from '../isp/pppoe/pppoe.module';
+import { PopsModule } from '../isp/pops/pops.module';
 import { PublicClientsController } from './clients/public-clients.controller';
 import { PublicContractsController } from './contracts/public-contracts.controller';
 import { PublicInvoicesController } from './invoices/public-invoices.controller';
 import { PublicOccurrencesController } from './occurrences/public-occurrences.controller';
 import { PublicServiceOrdersController } from './service-orders/public-service-orders.controller';
 import { PublicPaymentPromisesController } from './payment-promises/public-payment-promises.controller';
+import { PublicFttxController } from './fttx/public-fttx.controller';
+import { PublicConnectionController } from './connection/public-connection.controller';
+import { PublicLookupController } from './lookup/public-lookup.controller';
+import { PublicDocumentsController } from './documents/public-documents.controller';
+import { PublicPopsController } from './pops/public-pops.controller';
 
 @Module({
   imports: [
@@ -36,6 +44,9 @@ import { PublicPaymentPromisesController } from './payment-promises/public-payme
     GatewaysModule,
     OccurrencesModule,
     PaymentPromisesModule,
+    OltModule,
+    PppoeModule,
+    PopsModule,
   ],
   controllers: [
     PublicClientsController,
@@ -44,6 +55,11 @@ import { PublicPaymentPromisesController } from './payment-promises/public-payme
     PublicOccurrencesController,
     PublicServiceOrdersController,
     PublicPaymentPromisesController,
+    PublicFttxController,
+    PublicConnectionController,
+    PublicLookupController,
+    PublicDocumentsController,
+    PublicPopsController,
   ],
   exports: [ApiKeysModule],
 })

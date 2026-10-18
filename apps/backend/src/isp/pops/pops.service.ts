@@ -8,6 +8,13 @@ import { UpdatePopDto } from './dto/update-pop.dto';
 export class PopsService {
   constructor(@InjectDataSource() private dataSource: DataSource) {}
 
+  async findAllPublic(providerSlug: string) {
+    const schema = `provix_isp_${providerSlug}`;
+    return this.dataSource.query(
+      `SELECT id, name FROM \`${schema}\`.\`pops\` WHERE is_active = 1 ORDER BY name ASC`,
+    );
+  }
+
   async findAll(providerSlug: string) {
     const schema = `provix_isp_${providerSlug}`;
     return this.dataSource.query(`SELECT * FROM \`${schema}\`.\`pops\` ORDER BY name ASC`);

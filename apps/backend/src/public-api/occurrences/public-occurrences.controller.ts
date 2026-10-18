@@ -33,6 +33,7 @@ import {
   sanitizeOccurrencesPublic,
 } from '../common/public-api.mapper';
 import { PublicCreateOccurrenceDto } from './dto/public-create-occurrence.dto';
+import { PublicClosedOccurrenceDto } from './dto/public-closed-occurrence.dto';
 import { CreateOccurrenceDto } from '../../isp/occurrences/dto/create-occurrence.dto';
 
 @ApiTags('Ocorrencias')
@@ -119,6 +120,33 @@ export class PublicOccurrencesController {
         limit: pagination.limit,
       });
       return sanitizeOccurrencesPublic(occurrences);
+    } catch (error) {
+      this.handleOccurrencesError(error);
+    }
+  }
+
+  @Get('types')
+  @ApiOperation({ summary: 'Tipos de ocorrencia' })
+  types() {
+    return [
+      { id: 'remote', name: 'Remoto' },
+      { id: 'presential', name: 'Presencial' },
+    ];
+  }
+
+  @Post('encerrada')
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({ summary: 'Registrar ocorrencia ja encerrada' })
+  async registerClosed(
+    @ApiProviderSlug() providerSlug: string,
+    @Body() body: PublicClosedOccurrenceDto,
+  ) {
+    try {
+      return await this.occurrencesService.registerClosedPublic(
+        providerSlug,
+        body.contract_id,
+        body.description,
+      );
     } catch (error) {
       this.handleOccurrencesError(error);
     }

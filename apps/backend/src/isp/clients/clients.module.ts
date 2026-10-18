@@ -39,6 +39,6 @@ import { CompanyFinanceModule } from '../company-finance/company-finance.module'
     ClientBillingController,
     SearchController,
   ],
-  exports: [ClientsService, ActivityLogsService, ClientBillingService],
+  exports: [ClientsService, ActivityLogsService, ClientBillingService, DocumentsService],
 })
 export class ClientsModule {}

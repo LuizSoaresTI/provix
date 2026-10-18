@@ -715,6 +715,62 @@ export class ContractsService {
     return withFlag;
   }
 
+  async findPublicByDocument(providerSlug: string, cpfCnpj: string) {
+    const schema = `provix_isp_${providerSlug}`;
+    const digits = cpfCnpj.replace(/\D/g, '');
+    return this.dataSource.query(
+      `
+      SELECT
+        ct.id,
+        ct.status,
+        ct.due_day,
+        ct.price,
+        sp.name AS plan_name,
+        cl.id AS client_id,
+        cl.name AS client_name,
+        cl.cpf_cnpj,
+        cl.address_street,
+        cl.address_number,
+        cl.address_complement,
+        cl.address_neighborhood,
+        cl.address_city,
+        cl.address_state,
+        (
+          SELECT COUNT(*)
+          FROM \`${schema}\`.\`invoices\` i
+          WHERE i.contract_id = ct.id AND i.status IN ('pending', 'overdue')
+        ) AS open_invoices,
+        (
+          SELECT COALESCE(SUM(COALESCE(i.total, i.amount)), 0)
+          FROM \`${schema}\`.\`invoices\` i
+          WHERE i.contract_id = ct.id AND i.status IN ('pending', 'overdue')
+        ) AS open_amount
+      FROM \`${schema}\`.\`contracts\` ct
+      JOIN \`${schema}\`.\`clients\` cl ON cl.id = ct.client_id
+      LEFT JOIN \`${schema}\`.\`service_plans\` sp ON sp.id = ct.service_plan_id
+      WHERE REPLACE(REPLACE(REPLACE(REPLACE(cl.cpf_cnpj, '.', ''), '-', ''), '/', ''), ' ', '') = ?
+      ORDER BY ct.id ASC
+    `,
+      [digits],
+    );
+  }
+
+  async findTitularPublic(providerSlug: string, contractId: number) {
+    const schema = `provix_isp_${providerSlug}`;
+    const [row] = await this.dataSource.query(
+      `
+      SELECT ct.id AS contract_id, cl.id AS client_id, cl.name AS client_name, cl.cpf_cnpj
+      FROM \`${schema}\`.\`contracts\` ct
+      JOIN \`${schema}\`.\`clients\` cl ON cl.id = ct.client_id
+      WHERE ct.id = ?
+      LIMIT 1
+    `,
+      [contractId],
+    );
+    if (!row) throw new NotFoundException('Contrato não encontrado');
+    return row;
+  }
+
   /**
    * Falha em radacct/pppoe_sessions nao pode derrubar a API publica.
    * is_online=null sinaliza status indisponivel; o restante do contrato segue.

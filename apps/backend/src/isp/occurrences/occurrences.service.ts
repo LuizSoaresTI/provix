@@ -221,6 +221,23 @@ export class OccurrencesService {
     };
   }
 
+  async registerClosedPublic(slug: string, contractId: number, description: string) {
+    const created = await this.create(slug, contractId, {
+      title: 'Atendimento registrado',
+      description,
+      type: 'remote',
+    });
+    await this.dataSource.query(
+      `
+      UPDATE \`${this.schema(slug)}\`.occurrences
+      SET status = 'closed', closed_at = NOW(), resolution = ?
+      WHERE id = ?
+    `,
+      [description, created.id],
+    );
+    return { id: created.id, number: created.number, status: 'closed' };
+  }
+
   async update(slug: string, id: number, dto: UpdateOccurrenceDto, user?: RequestUserLike) {
     const s = this.schema(slug);
     const techId = technicianScopeUserId(user);
@@ -323,7 +340,12 @@ export class OccurrencesService {
     /** API Publica v1 — allow-list (lista). Revisao: 2026-07-05 */
     const columns = `
       o.id, o.number, o.contract_id, o.type, o.title, o.description,
-      o.status, o.opened_by, o.opened_at, o.closed_at, o.resolution
+      o.status, o.opened_by, o.opened_at, o.closed_at, o.resolution,
+      (
+        SELECT MIN(oso.scheduled_at)
+        FROM \`${s}\`.occurrence_service_orders oso
+        WHERE oso.occurrence_id = o.id AND oso.status <> 'closed'
+      ) AS scheduled_at
     `;
 
     let join = '';

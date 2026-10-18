@@ -517,10 +517,11 @@ export class PppoeService {
     if (!nas) {
       throw new BadRequestException('Contrato sem NAS associado');
     }
+    if (nas.type === 'mikrotik_api') {
+      return this.restartMikrotikSession(slug, contractId, contract, nas, logContext);
+    }
     if (nas.type !== 'radius_nas') {
-      throw new BadRequestException(
-        'Reiniciar sessao e especifico de NAS RADIUS. NAS Mikrotik API nao possui esta acao.',
-      );
+      throw new BadRequestException('NAS sem forma de derrubar a sessao PPPoE');
     }
 
     let radiusSecret = '';
@@ -562,6 +563,206 @@ export class PppoeService {
     }
 
     return result;
+  }
+
+  /**
+   * Mikrotik API nao usa RADIUS. Derruba /ppp/active e fecha a sessao local.
+   */
+  private async restartMikrotikSession(
+    slug: string,
+    contractId: number | string,
+    contract: { client_id?: number | string; pppoe_username: string },
+    nas: {
+      host: string;
+      port?: number;
+      username: string;
+      password_encrypted?: string;
+      connection_type?: string;
+      vpn_tunnel_ip?: string | null;
+    },
+    logContext?: { userId?: string; userName?: string; ipAddress?: string },
+  ): Promise<{ success: boolean; message: string }> {
+    if (!nas.password_encrypted) {
+      throw new BadRequestException('NAS Mikrotik nao configurado');
+    }
+
+    const creds = this.nasCredentials(nas);
+    const vpnOpts = mikrotikVpnOptionsFromNas(nas);
+    const before = await this.mikrotikService.getActiveSession(
+      creds.host,
+      creds.port,
+      creds.user,
+      creds.password,
+      contract.pppoe_username,
+      vpnOpts,
+    );
+    if (!before.online) {
+      return { success: false, message: 'Cliente nao possui sessao PPPoE ativa no momento' };
+    }
+
+    await this.mikrotikService.disconnectSession(
+      creds.host,
+      creds.port,
+      creds.user,
+      creds.password,
+      contract.pppoe_username,
+      vpnOpts,
+    );
+
+    const after = await this.mikrotikService.getActiveSession(
+      creds.host,
+      creds.port,
+      creds.user,
+      creds.password,
+      contract.pppoe_username,
+      vpnOpts,
+    );
+    if (after.online) {
+      return { success: false, message: 'Falha ao derrubar a sessao no Mikrotik' };
+    }
+
+    await this.dataSource.query(
+      `
+      UPDATE \`${this.schema(slug)}\`.\`pppoe_sessions\`
+      SET disconnected_at = NOW(), disconnect_reason = 'Reinicio de sessao'
+      WHERE contract_id = ? AND disconnected_at IS NULL
+    `,
+      [contractId],
+    );
+
+    try {
+      await this.activityLogsService.log(slug, {
+        clientId: contract.client_id,
+        contractId,
+        application: 'provix',
+        userId: logContext?.userId,
+        userName: logContext?.userName,
+        relatedObject: `Contrato #${String(contractId).slice(0, 8)}`,
+        action: `Sessao PPPoE derrubada no Mikrotik — login ${contract.pppoe_username}`,
+        ipAddress: logContext?.ipAddress,
+      });
+    } catch (e: any) {
+      this.logger.warn(
+        `activity_logs falhou ao registrar restart-session mikrotik contrato=${contractId}: ${e?.message || e}`,
+      );
+    }
+
+    return { success: true, message: 'Sessao PPPoE derrubada no Mikrotik' };
+  }
+
+  async getConnectionSnapshot(slug: string, contractId: number | string) {
+    const contract = await this.getContract(slug, contractId);
+    const schema = this.schema(slug);
+    const [meta] = await this.dataSource.query(
+      `
+      SELECT
+        ct.status,
+        ct.pop_id,
+        cl.id AS client_id,
+        cl.name AS client_name,
+        cl.cpf_cnpj,
+        cl.phone,
+        cl.whatsapp,
+        cl.email,
+        cl.address_street,
+        cl.address_number,
+        cl.address_complement,
+        cl.address_neighborhood,
+        cl.address_city,
+        cl.address_state,
+        cl.address_zip,
+        cl.address_lat,
+        cl.address_lng,
+        sp.name AS plan_name,
+        p.name AS pop_name,
+        n.type AS nas_type,
+        n.host AS nas_host,
+        n.port AS nas_port,
+        o.serial_number,
+        o.slot,
+        o.port AS pon,
+        o.ont_id,
+        o.last_signal,
+        o.last_check,
+        olt.name AS olt_name
+      FROM \`${schema}\`.\`contracts\` ct
+      JOIN \`${schema}\`.\`clients\` cl ON cl.id = ct.client_id
+      LEFT JOIN \`${schema}\`.\`service_plans\` sp ON sp.id = ct.service_plan_id
+      LEFT JOIN \`${schema}\`.\`pops\` p ON p.id = ct.pop_id
+      LEFT JOIN \`${schema}\`.\`nas\` n ON n.id = ct.nas_id
+      LEFT JOIN \`${schema}\`.\`contract_onus\` o ON o.contract_id = ct.id
+      LEFT JOIN \`${schema}\`.\`olts\` olt ON olt.id = o.olt_id
+      WHERE ct.id = ?
+      ORDER BY o.id DESC
+      LIMIT 1
+    `,
+      [contractId],
+    );
+
+    let session: Record<string, unknown> | null = null;
+    let online: boolean | null = null;
+    try {
+      session = await this.getActiveSession(slug, contractId);
+      online = session?.online === true;
+    } catch {
+      online = null;
+    }
+
+    const situacao = String(meta?.status || contract.status || '');
+    let diagnostico = 'Contrato ativo.';
+    if (situacao === 'suspended') diagnostico = 'Contrato suspenso.';
+    else if (situacao === 'cancelled') diagnostico = 'Contrato cancelado.';
+    else if (situacao === 'inactive') diagnostico = 'Contrato inativo.';
+    else if (online === true) diagnostico = 'Cliente online.';
+    else if (online === false) diagnostico = 'Cliente offline.';
+    else diagnostico = 'Nao foi possivel consultar a sessao.';
+
+    const signal = meta?.last_signal == null ? null : Number(meta.last_signal);
+
+    return {
+      contract_id: Number(contractId),
+      client_id: meta?.client_id ?? contract.client_id,
+      client_name: meta?.client_name ?? null,
+      cpf_cnpj: meta?.cpf_cnpj ?? null,
+      plan_name: meta?.plan_name ?? null,
+      situacao,
+      online,
+      pppoe_username: contract.pppoe_username,
+      ip_address: session?.ip_address ?? null,
+      ipv6_prefix: session?.ipv6_prefix ?? session?.ipv6_pd ?? null,
+      mac: session?.caller_id ?? null,
+      uptime: session?.uptime ?? null,
+      download_bytes: session?.bytes_in ?? null,
+      upload_bytes: session?.bytes_out ?? null,
+      nas_type: meta?.nas_type ?? null,
+      nas_host: meta?.nas_host ?? null,
+      nas_port: meta?.nas_port ?? null,
+      pop_id: meta?.pop_id ?? null,
+      pop_name: meta?.pop_name ?? null,
+      onu: {
+        serial_number: meta?.serial_number ?? null,
+        olt_name: meta?.olt_name ?? null,
+        slot: meta?.slot ?? null,
+        pon: meta?.pon ?? null,
+        ont_id: meta?.ont_id ?? null,
+        signal: Number.isFinite(signal) ? signal : null,
+        measured_at: meta?.last_check ?? null,
+      },
+      phones: [meta?.phone, meta?.whatsapp].filter(Boolean),
+      email: meta?.email ?? null,
+      address: {
+        street: meta?.address_street ?? null,
+        number: meta?.address_number ?? null,
+        complement: meta?.address_complement ?? null,
+        neighborhood: meta?.address_neighborhood ?? null,
+        city: meta?.address_city ?? null,
+        state: meta?.address_state ?? null,
+        zip: meta?.address_zip ?? null,
+        lat: meta?.address_lat ?? null,
+        lng: meta?.address_lng ?? null,
+      },
+      diagnostico,
+    };
   }
 
   /**

@@ -99,6 +99,7 @@ const OCCURRENCE_PUBLIC_FIELDS = [
   'opened_at',
   'closed_at',
   'resolution',
+  'scheduled_at',
 ] as const;
 
 export function sanitizeInvoiceListItem(invoice: Record<string, unknown>) {
@@ -121,7 +122,17 @@ const INVOICE_REPORT_FIELDS = [
   'agreement_at',
   'client_name',
   'cpf_cnpj',
+  'notes',
+  'pix_qrcode',
+  'boleto_barcode',
+  'boleto_link',
+  'vencido',
+  'dias_em_atraso',
 ] as const;
+
+function billingToday(): string {
+  return new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+}
 
 export function sanitizeInvoiceReportItem(invoice: Record<string, unknown>) {
   const result: Record<string, unknown> = {};
@@ -129,6 +140,18 @@ export function sanitizeInvoiceReportItem(invoice: Record<string, unknown>) {
     if (key in invoice) {
       result[key] = invoice[key];
     }
+  }
+  const due = typeof invoice.due_date === 'string' ? invoice.due_date.slice(0, 10) : '';
+  const open = invoice.status === 'pending' || invoice.status === 'overdue';
+  const today = billingToday();
+  const late = Boolean(open && due && due < today);
+  result.vencido = late;
+  if (late && due) {
+    const dueDate = new Date(`${due}T00:00:00`);
+    const now = new Date(`${today}T00:00:00`);
+    result.dias_em_atraso = Math.round((now.getTime() - dueDate.getTime()) / 86400000);
+  } else {
+    result.dias_em_atraso = 0;
   }
   return result;
 }
@@ -235,4 +258,47 @@ export function sanitizePaymentPromisePublic(promise: Record<string, unknown>) {
   if ('promised_date' in result) result.promised_date = dateOnly(result.promised_date);
   if ('invoice_due_date' in result) result.invoice_due_date = dateOnly(result.invoice_due_date);
   return result;
+}
+
+function opticalNumber(value: unknown): number | null {
+  if (value === null || value === undefined || value === '') return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function txFromRawOutput(raw: unknown): number | null {
+  if (typeof raw !== 'string') return null;
+  const match = raw.match(/Tx optical power\(dBm\)\s*:\s*(-?\d+\.?\d*)/i);
+  return match ? Number(match[1]) : null;
+}
+
+export function sanitizeOnuStatusPublic(
+  contractId: number,
+  status: Record<string, unknown>,
+) {
+  const onu =
+    status.onu && typeof status.onu === 'object'
+      ? (status.onu as Record<string, unknown>)
+      : {};
+  const tx = opticalNumber(status.onu_tx_dbm) ?? txFromRawOutput(status.raw_output);
+
+  return {
+    contract_id: contractId,
+    provisioned: status.provisioned === true,
+    online: typeof status.online === 'boolean' ? status.online : null,
+    signal: opticalNumber(status.signal),
+    olt_rx_signal: opticalNumber(status.olt_rx_signal),
+    onu_tx_dbm: tx,
+    phase_state: status.phase_state ?? null,
+    admin_state: status.admin_state ?? null,
+    serial_number: onu.serial_number ?? null,
+    olt_id: onu.olt_id ?? null,
+    olt_name: onu.olt_name ?? null,
+    slot: onu.slot ?? null,
+    port: onu.port ?? null,
+    ont_id: onu.ont_id ?? null,
+    last_signal: opticalNumber(onu.last_signal),
+    last_check: onu.last_check ?? null,
+    error: status.error ?? null,
+  };
 }

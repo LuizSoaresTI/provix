@@ -578,7 +578,9 @@ export class InvoicesService {
       where += ` AND REPLACE(REPLACE(REPLACE(REPLACE(c.cpf_cnpj, '.', ''), '-', ''), '/', ''), ' ', '') = ?`;
       params.push(filters.cpfCnpj);
     }
-    if (filters.status) {
+    if (filters.status === 'open') {
+      where += ` AND i.status IN ('pending', 'overdue')`;
+    } else if (filters.status) {
       where += ' AND i.status = ?';
       params.push(filters.status);
     }
@@ -631,6 +633,7 @@ export class InvoicesService {
         i.fine, i.interest, i.total, i.status,
         DATE_FORMAT(i.due_date, '%Y-%m-%d') AS due_date,
         i.paid_at, i.payment_method, i.gateway, i.created_at, i.cancelled_at, i.agreement_at,
+        i.notes, i.pix_qrcode, i.boleto_barcode, i.boleto_link,
         c.name AS client_name, c.cpf_cnpj
       FROM \`${schema}\`.\`invoices\` i
       JOIN \`${schema}\`.\`clients\` c ON c.id = i.client_id

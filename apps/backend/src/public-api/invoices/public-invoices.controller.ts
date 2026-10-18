@@ -6,6 +6,7 @@ import {
   Body,
   Param,
   Query,
+  Res,
   UseGuards,
   NotFoundException,
   InternalServerErrorException,
@@ -22,7 +23,9 @@ import {
   ApiUnauthorizedResponse,
   ApiTooManyRequestsResponse,
 } from '@nestjs/swagger';
+import { Response } from 'express';
 import { InvoicesService } from '../../isp/invoices/invoices.service';
+import { ClientBillingService } from '../../isp/clients/client-billing.service';
 import { InternalBillingService } from '../../isp/gateways/internal/internal-billing.service';
 import { ClientsService } from '../../isp/clients/clients.service';
 import { SkipThrottle, ThrottlerGuard } from '@nestjs/throttler';
@@ -50,6 +53,7 @@ export class PublicInvoicesController {
     private readonly invoicesService: InvoicesService,
     private readonly internalBillingService: InternalBillingService,
     private readonly clientsService: ClientsService,
+    private readonly clientBillingService: ClientBillingService,
   ) {}
 
   private parsePagination(page?: string, limit?: string) {
@@ -192,7 +196,8 @@ export class PublicInvoicesController {
   @ApiQuery({
     name: 'status',
     required: false,
-    enum: ['pending', 'paid', 'overdue', 'cancelled'],
+    enum: ['pending', 'paid', 'overdue', 'cancelled', 'open'],
+    description: 'open = pending e overdue',
   })
   @ApiQuery({ name: 'gateway', required: false, description: 'Gateway da fatura' })
   @ApiQuery({ name: 'due_date_from', required: false, description: 'Vencimento inicial AAAA-MM-DD' })
@@ -239,7 +244,7 @@ export class PublicInvoicesController {
     @Query('limit') limit?: string,
   ) {
     try {
-      if (status && !['pending', 'paid', 'overdue', 'cancelled'].includes(status)) {
+      if (status && !['pending', 'paid', 'overdue', 'cancelled', 'open'].includes(status)) {
         throw new BadRequestException('Parametro status invalido');
       }
 
@@ -310,6 +315,26 @@ export class PublicInvoicesController {
       if (error instanceof NotFoundException) throw error;
       throw new InternalServerErrorException('Erro ao buscar fatura');
     }
+  }
+
+  @Get('invoices/:id/pdf')
+  @ApiOperation({ summary: 'PDF do boleto' })
+  @ApiParam({ name: 'id' })
+  async pdf(
+    @ApiProviderSlug() providerSlug: string,
+    @Param('id') id: string,
+    @Res() res: Response,
+  ) {
+    const { buffer, filename } = await this.clientBillingService.generateHybridBoletoPdf(
+      providerSlug,
+      id,
+    );
+    res.set({
+      'Content-Type': 'application/pdf',
+      'Content-Disposition': `inline; filename="${filename}"`,
+      'Content-Length': buffer.length,
+    });
+    res.end(buffer);
   }
 
   @Post('invoices/:id/pay')
