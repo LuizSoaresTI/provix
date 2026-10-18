@@ -68,6 +68,7 @@ const configItems: Array<{
   { href: '/configuracoes/gateway', label: 'Gateway de Pagamento' },
   { href: '/configuracoes/portadores', label: 'Contas Portadoras' },
   { href: '/configuracoes/sms', label: 'SMS e WhatsApp' },
+  { href: '/configuracoes/tr069', label: 'TR-069' },
   { href: '/configuracoes/api-keys', label: 'Chaves de API' },
   {
     href: '/configuracoes/nfcom',

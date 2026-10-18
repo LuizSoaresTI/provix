@@ -706,6 +706,36 @@ async function createSchema(conn, slug) {
       CONSTRAINT \`fk_fin_user_cashbox_entries_cashbox\`
         FOREIGN KEY (\`cashbox_id\`) REFERENCES \`${schema}\`.\`fin_user_cashboxes\` (\`id\`)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+    `CREATE TABLE IF NOT EXISTS \`${schema}\`.\`cpe_managers\` (
+      \`id\` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+      \`vendor\` VARCHAR(32) NOT NULL DEFAULT 'genieacs',
+      \`description\` VARCHAR(200) NOT NULL,
+      \`url\` VARCHAR(500) NOT NULL,
+      \`token_encrypted\` TEXT NULL,
+      \`username_paths\` JSON NOT NULL,
+      \`debug\` TINYINT(1) NOT NULL DEFAULT 0,
+      \`show_wifi_password\` TINYINT(1) NOT NULL DEFAULT 0,
+      \`portal_enabled\` TINYINT(1) NOT NULL DEFAULT 0,
+      \`portal_wifi\` TINYINT(1) NOT NULL DEFAULT 0,
+      \`portal_dns\` TINYINT(1) NOT NULL DEFAULT 0,
+      \`portal_ping\` TINYINT(1) NOT NULL DEFAULT 0,
+      \`portal_speedtest\` TINYINT(1) NOT NULL DEFAULT 0,
+      \`filter_by_pop\` TINYINT(1) NOT NULL DEFAULT 0,
+      \`is_active\` TINYINT(1) NOT NULL DEFAULT 1,
+      \`created_at\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      \`updated_at\` DATETIME NULL DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP,
+      \`deleted_at\` DATETIME NULL,
+      PRIMARY KEY (\`id\`),
+      KEY \`idx_cpe_managers_active\` (\`is_active\`, \`deleted_at\`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+    `CREATE TABLE IF NOT EXISTS \`${schema}\`.\`cpe_manager_pops\` (
+      \`cpe_manager_id\` INT UNSIGNED NOT NULL,
+      \`pop_id\` INT UNSIGNED NOT NULL,
+      PRIMARY KEY (\`cpe_manager_id\`, \`pop_id\`),
+      KEY \`idx_cpe_manager_pops_pop\` (\`pop_id\`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
   ];
 
   for (const sql of tables) {

@@ -47,6 +47,7 @@ import { HealthModule } from './health/health.module';
 import { PublicApiModule } from './public-api/public-api.module';
 import { IspApiKeysModule } from './isp/api-keys/isp-api-keys.module';
 import { GeocodingModule } from './geocoding/geocoding.module';
+import { CpeManagersModule } from './isp/cpe-managers/cpe-managers.module';
 import { UppercaseTextInterceptor } from './common/uppercase-text.interceptor';
 
 @Module({
@@ -115,6 +116,7 @@ import { UppercaseTextInterceptor } from './common/uppercase-text.interceptor';
     PublicApiModule,
     IspApiKeysModule,
     GeocodingModule,
+    CpeManagersModule,
   ],
   providers: [{ provide: APP_INTERCEPTOR, useClass: UppercaseTextInterceptor }],
 })

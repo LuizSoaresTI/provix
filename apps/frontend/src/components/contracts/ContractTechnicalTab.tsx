@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Loader2, RefreshCw, RotateCcw, KeyRound, Activity, History, Wifi, ScrollText, X, Unlink, Info } from 'lucide-react';
+import { Loader2, RefreshCw, RotateCcw, KeyRound, Activity, History, Wifi, Radio, ScrollText, X, Unlink, Info } from 'lucide-react';
 import {
   getPppoeSession,
   getPppoeHistory,
@@ -12,12 +12,13 @@ import {
   resetRadiusCredential,
 } from '@/lib/isp-api';
 import ContractOnuTab from './ContractOnuTab';
+import ContractTr069Panel from './ContractTr069Panel';
 import ContractFixedIpSection from './ContractFixedIpSection';
 import RemoteAccessModal from './RemoteAccessModal';
 import { TabBar } from '@/components/ui/TabBar';
 import { useToast } from '@/components/ui/Toast';
 
-type SubTab = 'conexao' | 'logs' | 'fttx';
+type SubTab = 'conexao' | 'logs' | 'fttx' | 'wifi';
 
 type RadiusAuthLog = {
   authdate?: string;
@@ -364,6 +365,7 @@ export default function ContractTechnicalTab({
     { id: 'conexao', label: 'Conexao', icon: Activity },
     { id: 'logs', label: 'Logs de Conexao', icon: History },
     { id: 'fttx', label: 'FTTx / ONU', icon: Wifi },
+    { id: 'wifi', label: 'Wi-Fi', icon: Radio },
   ];
 
   const isSuspended = session?.contract_status === 'suspended';
@@ -678,6 +680,8 @@ export default function ContractTechnicalTab({
       )}
 
       {subTab === 'fttx' && <ContractOnuTab contractId={contractId} />}
+
+      {subTab === 'wifi' && <ContractTr069Panel contractId={contractId} />}
 
       {showRemoteAccessModal && session?.ip_address && (
         <RemoteAccessModal
