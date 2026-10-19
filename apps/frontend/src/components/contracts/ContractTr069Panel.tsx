@@ -204,19 +204,19 @@ export default function ContractTr069Panel({ contractId }: { contractId: string 
             {status.networks.length === 0 ? (
               <p className="text-sm text-gray-500">Nenhuma rede gravada no GenieACS.</p>
             ) : (
-              <table className="min-w-full text-sm">
+              <table className="provix-table w-full table-fixed text-left text-sm">
                 <thead>
                   <tr>
-                    <th>Faixa</th>
+                    <th className="w-32">Faixa</th>
                     <th>Nome</th>
-                    <th>Senha</th>
+                    <th className="w-48">Senha</th>
                   </tr>
                 </thead>
                 <tbody>
                   {status.networks.map((network) => (
                     <tr key={`${network.band}-${network.ssid}`}>
-                      <td>{bandLabel[network.band]}</td>
-                      <td>{network.ssid}</td>
+                      <td className="whitespace-nowrap">{bandLabel[network.band]}</td>
+                      <td className="break-all">{network.ssid}</td>
                       <td className="font-mono text-xs">
                         {status.show_password ? network.password || '—' : 'Oculta'}
                       </td>
