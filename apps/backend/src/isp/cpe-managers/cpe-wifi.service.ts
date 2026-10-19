@@ -300,6 +300,93 @@ export class CpeWifiService {
     return { success: true, message };
   }
 
+  async sync(
+    slug: string,
+    contractId: number,
+    actor: { userId?: string; userName?: string },
+  ) {
+    const current = await this.status(slug, contractId, true);
+    if (!current.found) {
+      throw new BadRequestException(current.message || 'Roteador nao encontrado no GenieACS');
+    }
+    const contract = await this.contractOf(slug, contractId);
+    await this.record(slug, contract.client_id, contractId, actor, 'Roteador sincronizado via TR-069');
+    return current;
+  }
+
+  async reboot(
+    slug: string,
+    contractId: number,
+    actor: { userId?: string; userName?: string },
+  ) {
+    const located = await this.locate(slug, contractId);
+    const deviceId = encodeURIComponent(String(located.device._id || ''));
+    const response = await genieacsRequest(
+      located.base,
+      located.token,
+      `/devices/${deviceId}/tasks?connection_request&timeout=15000`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ name: 'reboot' }),
+        timeoutMs: 20000,
+      },
+    );
+    const queued = response.status === 202;
+    const ok = response.status === 200 || queued;
+    const message = queued
+      ? 'O roteador nao respondeu agora. O reinicio ficou na fila do GenieACS.'
+      : ok
+        ? 'Reinicio enviado. O roteador volta a responder em alguns instantes.'
+        : response.status === 503
+          ? 'O roteador esta ocupado. Tente de novo em instantes.'
+          : 'O GenieACS nao confirmou o reinicio.';
+    await this.record(
+      slug,
+      located.contract.client_id,
+      contractId,
+      actor,
+      ok ? `Roteador reiniciado via TR-069${queued ? ' (na fila)' : ''}` : `Falha ao reiniciar roteador via TR-069: ${message}`,
+    );
+    if (!ok) throw new BadRequestException(message);
+    return { success: true, message };
+  }
+
+  private async locate(slug: string, contractId: number) {
+    const contract = await this.contractOf(slug, contractId);
+    const username = String(contract.pppoe_username || '').trim();
+    if (!username) throw new BadRequestException('Contrato sem login PPPoE');
+    const managers = await this.managersFor(slug, contract.pop_id);
+    if (!managers.length) {
+      throw new BadRequestException('Nenhuma integracao TR-069 ativa para este contrato');
+    }
+    for (const manager of managers) {
+      const found = await this.findDevice(manager, username);
+      if (found) return { contract, manager, ...found };
+    }
+    throw new BadRequestException('Roteador nao encontrado no GenieACS para este login PPPoE');
+  }
+
+  private async record(
+    slug: string,
+    clientId: number,
+    contractId: number,
+    actor: { userId?: string; userName?: string },
+    action: string,
+  ) {
+    try {
+      await this.activityLogsService.log(slug, {
+        clientId,
+        contractId,
+        userId: actor.userId,
+        userName: actor.userName || 'API publica',
+        relatedObject: `Contrato #${contractId}`,
+        action,
+      });
+    } catch {
+      // o historico nao impede a resposta da operacao
+    }
+  }
+
   private async refreshWifi(base: string, token: string | null, device: Record<string, unknown>) {
     const deviceId = encodeURIComponent(String(device._id || ''));
     if (!deviceId) return;

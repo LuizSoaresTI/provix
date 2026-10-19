@@ -28,6 +28,24 @@ export class CpeWifiController {
     return this.cpeWifiService.status(slug, contractId, true);
   }
 
+  @Post('sincronizar')
+  sync(
+    @ProviderSlug() slug: string,
+    @Param('contractId', ParseIntPipe) contractId: number,
+    @Request() req: { user?: { id?: number | string; name?: string; email?: string } },
+  ) {
+    return this.cpeWifiService.sync(slug, contractId, this.actor(req));
+  }
+
+  @Post('reiniciar')
+  reboot(
+    @ProviderSlug() slug: string,
+    @Param('contractId', ParseIntPipe) contractId: number,
+    @Request() req: { user?: { id?: number | string; name?: string; email?: string } },
+  ) {
+    return this.cpeWifiService.reboot(slug, contractId, this.actor(req));
+  }
+
   @Post('wifi')
   setWifi(
     @ProviderSlug() slug: string,
@@ -44,5 +62,12 @@ export class CpeWifiController {
         userName: req.user?.name || req.user?.email,
       },
     );
+  }
+
+  private actor(req: { user?: { id?: number | string; name?: string; email?: string } }) {
+    return {
+      userId: req.user?.id != null ? String(req.user.id) : undefined,
+      userName: req.user?.name || req.user?.email,
+    };
   }
 }

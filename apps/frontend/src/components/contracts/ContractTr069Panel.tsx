@@ -1,7 +1,7 @@
 'use client';
 
 import { FormEvent, useCallback, useEffect, useState } from 'react';
-import { Loader2, Radio, RefreshCw } from 'lucide-react';
+import { Loader2, Power, Radio, RefreshCw } from 'lucide-react';
 import { useToast } from '@/components/ui/Toast';
 import api from '@/lib/api';
 
@@ -85,6 +85,8 @@ export default function ContractTr069Panel({ contractId }: { contractId: string 
   const [status, setStatus] = useState<Tr069Status | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [rebooting, setRebooting] = useState(false);
+  const [confirmReboot, setConfirmReboot] = useState(false);
   const [saving, setSaving] = useState(false);
   const [ssid, setSsid] = useState('');
   const [password, setPassword] = useState('');
@@ -112,7 +114,7 @@ export default function ContractTr069Panel({ contractId }: { contractId: string 
   const refreshFromRouter = async () => {
     setRefreshing(true);
     try {
-      const { data } = await api.post<Tr069Status>(`/isp/contracts/${contractId}/tr069/atualizar`);
+      const { data } = await api.post<Tr069Status>(`/isp/contracts/${contractId}/tr069/sincronizar`);
       setStatus(data);
       setSsid(preferredNetwork(data.networks || [])?.ssid || '');
       toastSuccess(data.message || 'Consulta ao roteador concluida');
@@ -120,6 +122,19 @@ export default function ContractTr069Panel({ contractId }: { contractId: string 
       toastError(error.response?.data?.message || 'O roteador nao respondeu');
     } finally {
       setRefreshing(false);
+    }
+  };
+
+  const rebootRouter = async () => {
+    setRebooting(true);
+    try {
+      const { data } = await api.post<{ message?: string }>(`/isp/contracts/${contractId}/tr069/reiniciar`);
+      setConfirmReboot(false);
+      toastSuccess(data.message || 'Reinicio enviado');
+    } catch (error: any) {
+      toastError(error.response?.data?.message || 'Nao foi possivel reiniciar o roteador');
+    } finally {
+      setRebooting(false);
     }
   };
 
@@ -168,15 +183,48 @@ export default function ContractTr069Panel({ contractId }: { contractId: string 
             <span className={`h-2.5 w-2.5 rounded-full ${status.online ? 'bg-green-500' : 'bg-red-500'}`} />
             {status.found ? (status.online ? 'Contato recente' : 'Sem contato recente') : 'Nao localizado'}
           </div>
-          <button
-            type="button"
-            onClick={refreshFromRouter}
-            disabled={refreshing || !status.found}
-            className="inline-flex items-center gap-1 rounded-lg border border-gray-300 px-3 py-1.5 text-xs disabled:opacity-40 dark:border-gray-600"
-          >
-            {refreshing ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
-            Ler do roteador
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={refreshFromRouter}
+              disabled={refreshing || rebooting || !status.found}
+              className="inline-flex items-center gap-1 rounded-lg border border-gray-300 px-3 py-1.5 text-xs disabled:opacity-40 dark:border-gray-600"
+            >
+              {refreshing ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
+              Sincronizar
+            </button>
+            {confirmReboot ? (
+              <>
+                <button
+                  type="button"
+                  onClick={rebootRouter}
+                  disabled={rebooting}
+                  className="inline-flex items-center gap-1 rounded-lg border border-red-600 px-3 py-1.5 text-xs text-red-600 disabled:opacity-40"
+                >
+                  {rebooting ? <Loader2 size={14} className="animate-spin" /> : <Power size={14} />}
+                  Confirmar reinicio
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmReboot(false)}
+                  disabled={rebooting}
+                  className="inline-flex items-center gap-1 rounded-lg border border-gray-300 px-3 py-1.5 text-xs disabled:opacity-40 dark:border-gray-600"
+                >
+                  Cancelar
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmReboot(true)}
+                disabled={refreshing || rebooting || !status.found}
+                className="inline-flex items-center gap-1 rounded-lg border border-gray-300 px-3 py-1.5 text-xs disabled:opacity-40 dark:border-gray-600"
+              >
+                <Power size={14} />
+                Reiniciar
+              </button>
+            )}
+          </div>
         </div>
         <p className="text-gray-500">{status.message}</p>
         {status.found && (
