@@ -495,13 +495,9 @@ export class MikrotikService {
 
     if (!interfaceName) return result;
 
+    const loaded = await this.loadIpv6Rows(api, interfaceName, caches);
     try {
-      const addrRows =
-        caches?.addresses?.filter(
-          (row) => String(row.interface || row['actual-interface'] || '').trim() === interfaceName,
-        ) ||
-        (await this.tryWriteAll(api, '/ipv6/address/print', [`?interface=${interfaceName}`]));
-      for (const row of addrRows) {
+      for (const row of loaded.addresses) {
         if (row.disabled === 'true') continue;
         const addr = String(row.address || '').trim();
         if (addr && !addr.toLowerCase().startsWith('fe80:')) {
@@ -513,18 +509,7 @@ export class MikrotikService {
     }
 
     try {
-      let bindings = caches?.bindings;
-      if (!bindings) {
-        bindings = await this.tryWriteAll(api, '/ipv6/dhcp-server/binding/print', [
-          `?active-server=${interfaceName}`,
-        ]);
-        if (!bindings.length) {
-          bindings = await this.tryWriteAll(api, '/ipv6/dhcp-server/binding/print', [
-            `?server=${interfaceName}`,
-          ]);
-        }
-      }
-      for (const binding of bindings) {
+      for (const binding of loaded.bindings) {
         if (binding.disabled === 'true') continue;
         const server = String(binding['active-server'] || binding.server || '').trim();
         if (server !== interfaceName) continue;
@@ -542,22 +527,7 @@ export class MikrotikService {
     }
 
     try {
-      let routes = caches?.routes;
-      if (!routes) {
-        routes = await this.tryWriteAll(api, '/ipv6/route/print', [
-          `?gateway=${interfaceName}`,
-        ]);
-        const hasGlobal = routes.some((route) => {
-          const dst = String(route['dst-address'] || '').trim().toLowerCase();
-          return !!dst && !dst.startsWith('fe80:');
-        });
-        if (!hasGlobal) {
-          routes = await this.tryWriteAll(api, '/ipv6/route/print', [
-            `?vrf-interface=${interfaceName}`,
-          ]);
-        }
-      }
-      for (const route of routes) {
+      for (const route of loaded.routes) {
         if (route.active === 'false' || route.inactive === 'true') continue;
         const dst = String(route['dst-address'] || '').trim();
         if (!dst || dst.toLowerCase().startsWith('fe80:')) continue;
@@ -582,6 +552,56 @@ export class MikrotikService {
     }
 
     return result;
+  }
+
+  /**
+   * RouterOS 7 nao devolve perfil, interface nem bytes em /ppp/active.
+   * As tres leituras de IPv6 nao dependem uma da outra.
+   */
+  private async loadIpv6Rows(
+    api: RouterOSAPI,
+    interfaceName: string,
+    caches?: {
+      addresses?: MikrotikRow[];
+      bindings?: MikrotikRow[];
+      routes?: MikrotikRow[];
+    },
+  ): Promise<{ addresses: MikrotikRow[]; bindings: MikrotikRow[]; routes: MikrotikRow[] }> {
+    if (caches?.addresses || caches?.bindings || caches?.routes) {
+      return {
+        addresses: (caches.addresses || []).filter(
+          (row) => String(row.interface || row['actual-interface'] || '').trim() === interfaceName,
+        ),
+        bindings: caches.bindings || [],
+        routes: caches.routes || [],
+      };
+    }
+
+    const [addresses, bindingFirst, routeFirst] = await Promise.all([
+      this.tryWriteAll(api, '/ipv6/address/print', [`?interface=${interfaceName}`]),
+      this.tryWriteAll(api, '/ipv6/dhcp-server/binding/print', [`?active-server=${interfaceName}`]),
+      this.tryWriteAll(api, '/ipv6/route/print', [`?gateway=${interfaceName}`]),
+    ]);
+
+    let bindings = bindingFirst;
+    if (!bindings.length) {
+      bindings = await this.tryWriteAll(api, '/ipv6/dhcp-server/binding/print', [
+        `?server=${interfaceName}`,
+      ]);
+    }
+
+    let routes = routeFirst;
+    const hasGlobal = routes.some((route) => {
+      const dst = String(route['dst-address'] || '').trim().toLowerCase();
+      return !!dst && !dst.startsWith('fe80:');
+    });
+    if (!hasGlobal) {
+      routes = await this.tryWriteAll(api, '/ipv6/route/print', [
+        `?vrf-interface=${interfaceName}`,
+      ]);
+    }
+
+    return { addresses, bindings, routes };
   }
 
   private async readInterfaceTrafficBps(
@@ -638,54 +658,35 @@ export class MikrotikService {
   ): Promise<MikrotikActiveSessionOnline> {
     const result = this.buildBasicActiveSession(session);
     const iface = result.interfaceName || '';
+    const emptyIpv6: MikrotikIpv6Info = { ipv6Address: null, ipv6Prefix: null, ipv6Pd: null };
 
-    try {
-      const serverInterface = await this.resolvePppoeServerInterface(api, pppoeLogin);
-      if (serverInterface) result.serverInterface = serverInterface;
-    } catch {
-      /* opcional */
+    const [serverInterface, profile, ipv6, rates, bytes] = await Promise.all([
+      this.resolvePppoeServerInterface(api, pppoeLogin).catch(() => ''),
+      this.resolveSessionProfile(api, pppoeLogin, session).catch(() => undefined),
+      this.resolveIpv6Info(api, iface, session).catch(() => emptyIpv6),
+      iface
+        ? this.readInterfaceTrafficBps(api, iface)
+        : Promise.resolve({ downloadBps: 0, uploadBps: 0 }),
+      iface
+        ? this.readInterfaceTrafficBytes(api, iface)
+        : Promise.resolve({ downloadBytes: 0, uploadBytes: 0 }),
+    ]);
+
+    if (serverInterface) result.serverInterface = serverInterface;
+    if (profile) result.profile = profile;
+    result.ipv6Address = ipv6.ipv6Address;
+    result.ipv6Prefix = ipv6.ipv6Prefix;
+    result.ipv6Pd = ipv6.ipv6Pd;
+    result.downloadBps = rates.downloadBps;
+    result.uploadBps = rates.uploadBps;
+
+    const currentDownload = this.parseMikrotikNumber(result.download as string | number | undefined);
+    const currentUpload = this.parseMikrotikNumber(result.upload as string | number | undefined);
+    if (currentDownload <= 0 && bytes.downloadBytes > 0) {
+      result.download = bytes.downloadBytes;
     }
-
-    try {
-      const profile = await this.resolveSessionProfile(api, pppoeLogin, session);
-      if (profile) result.profile = profile;
-    } catch {
-      /* opcional */
-    }
-
-    try {
-      const ipv6 = await this.resolveIpv6Info(api, iface, session);
-      result.ipv6Address = ipv6.ipv6Address;
-      result.ipv6Prefix = ipv6.ipv6Prefix;
-      result.ipv6Pd = ipv6.ipv6Pd;
-    } catch {
-      /* opcional */
-    }
-
-    if (iface) {
-      try {
-        const rates = await this.readInterfaceTrafficBps(api, iface);
-        result.downloadBps = rates.downloadBps;
-        result.uploadBps = rates.uploadBps;
-      } catch {
-        /* opcional */
-      }
-
-      const currentDownload = this.parseMikrotikNumber(result.download as string | number | undefined);
-      const currentUpload = this.parseMikrotikNumber(result.upload as string | number | undefined);
-      if (currentDownload <= 0 || currentUpload <= 0) {
-        try {
-          const bytes = await this.readInterfaceTrafficBytes(api, iface);
-          if (currentDownload <= 0 && bytes.downloadBytes > 0) {
-            result.download = bytes.downloadBytes;
-          }
-          if (currentUpload <= 0 && bytes.uploadBytes > 0) {
-            result.upload = bytes.uploadBytes;
-          }
-        } catch {
-          /* opcional */
-        }
-      }
+    if (currentUpload <= 0 && bytes.uploadBytes > 0) {
+      result.upload = bytes.uploadBytes;
     }
 
     return result;
