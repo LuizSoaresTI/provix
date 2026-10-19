@@ -35,6 +35,13 @@ const WIFI_PROJECTION = [
   'Device.DeviceInfo.ModelName',
   'Device.DeviceInfo.SerialNumber',
   'Device.WiFi',
+  'Device.PPP',
+  'Device.DNS.Client',
+  'Device.NAT.InterfaceSetting',
+  'Device.Optical.Interface',
+  'Device.Ethernet.VLANTermination',
+  'Device.Ethernet.Link',
+  'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection',
 ].join(',');
 
 const ONLINE_WINDOW_MS = 15 * 60 * 1000;
@@ -121,14 +128,21 @@ export class CpeWifiService {
     const base = genieacsBase(manager.url);
     const token = this.tokenOf(manager);
     let refused = false;
+    let connectionFailed = false;
     for (const path of this.pathsOf(manager.username_paths)) {
       const query = encodeURIComponent(JSON.stringify({ [path]: username }));
-      const response = await genieacsRequest(
-        base,
-        token,
-        `/devices/?query=${query}&limit=1&projection=${WIFI_PROJECTION}`,
-        { timeoutMs: 8000 },
-      );
+      let response: { status: number; text: string };
+      try {
+        response = await genieacsRequest(
+          base,
+          token,
+          `/devices/?query=${query}&limit=1&projection=${WIFI_PROJECTION}`,
+          { timeoutMs: 8000 },
+        );
+      } catch {
+        connectionFailed = true;
+        continue;
+      }
       if (response.status === 401 || response.status === 403) {
         refused = true;
         continue;
@@ -145,6 +159,7 @@ export class CpeWifiService {
       }
     }
     if (refused) throw new BadRequestException('O GenieACS recusou o token');
+    if (connectionFailed) throw new BadRequestException('O GenieACS nao respondeu a tempo');
     return null;
   }
 
@@ -177,7 +192,7 @@ export class CpeWifiService {
         const again = await this.findDevice(manager, username);
         if (again) found.device = again.device;
       }
-      return this.present(manager, found.device, refresh);
+      return this.present(manager, found.device, refresh, username);
     }
 
     return {
@@ -288,21 +303,35 @@ export class CpeWifiService {
   private async refreshWifi(base: string, token: string | null, device: Record<string, unknown>) {
     const deviceId = encodeURIComponent(String(device._id || ''));
     if (!deviceId) return;
-    const objectName = device.Device ? 'Device.WiFi' : 'InternetGatewayDevice.LANDevice.1.WLANConfiguration';
+    const objectNames = device.Device
+      ? [
+          'Device.PPP',
+          'Device.DNS',
+          'Device.NAT',
+          'Device.Optical',
+          'Device.Ethernet.VLANTermination',
+          'Device.Ethernet.Link',
+          'Device.WiFi',
+        ]
+      : [
+          'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection',
+          'InternetGatewayDevice.LANDevice.1.WLANConfiguration',
+        ];
     await genieacsRequest(
       base,
       token,
-      `/devices/${deviceId}/tasks?connection_request&timeout=12000`,
+      `/devices/${deviceId}/tasks?connection_request&timeout=20000`,
       {
         method: 'POST',
-        body: JSON.stringify({ name: 'refreshObject', objectName }),
-        timeoutMs: 16000,
+        body: JSON.stringify(objectNames.map((objectName) => ({ name: 'refreshObject', objectName }))),
+        timeoutMs: 25000,
       },
     );
   }
 
-  private present(manager: ManagerRow, device: Record<string, unknown>, refreshed: boolean) {
+  private present(manager: ManagerRow, device: Record<string, unknown>, refreshed: boolean, username: string) {
     const networks = extractNetworks(device);
+    const link = extractLink(device, username);
     const showPassword = manager.show_wifi_password === 1;
     const lastInform = informDate(device._lastInform);
     const info = deviceInfo(device);
@@ -317,6 +346,7 @@ export class CpeWifiService {
       last_inform: lastInform ? lastInform.toISOString() : null,
       online: lastInform ? Date.now() - lastInform.getTime() <= ONLINE_WINDOW_MS : false,
       show_password: showPassword,
+      link,
       refreshed,
       message: networks.length
         ? 'Roteador encontrado no GenieACS.'
@@ -366,14 +396,15 @@ function extractNetworks(device: Record<string, unknown>): WifiNetwork[] {
     if (!ssid) return;
     const parent = path.slice(0, -'.SSID'.length);
     const passwordPath = passwordPathFor(device, path, parent);
-    const enabledRaw = valueAt(device, `${parent}.Enable`);
+    const accessEnabled = accessPointEnabled(device, parent);
+    const enabledRaw = accessEnabled === null ? valueAt(device, `${parent}.Enable`) : accessEnabled;
     found.push({
       band: bandOf(device, path, ssid),
       ssid,
       password: passwordPath ? stringOrNull(valueAt(device, passwordPath)) : null,
       ssid_path: path,
       password_path: passwordPath,
-      enabled: enabledRaw === undefined ? null : truthy(enabledRaw),
+      enabled: enabledRaw === undefined || enabledRaw === null ? null : truthy(enabledRaw),
     });
   });
   return found;
@@ -416,9 +447,21 @@ function bandOf(device: Record<string, unknown>, ssidPath: string, ssid: string)
   return 'unknown';
 }
 
+function isGenericSsid(ssid: string) {
+  return /^(2g|5g|2\.4g|5ghz|wlan|wifi|ssid)$/i.test(ssid.trim());
+}
+
+function isCustomerNetwork(network: WifiNetwork, band: WifiNetwork['band']) {
+  return network.band === band
+    && network.enabled !== false
+    && !/guest|visita/i.test(network.ssid)
+    && !isGenericSsid(network.ssid);
+}
+
 function pick24(networks: WifiNetwork[]) {
   return (
-    networks.find((network) => network.band === '2.4' && !/guest|visita/i.test(network.ssid))
+    networks.find((network) => isCustomerNetwork(network, '2.4'))
+    || networks.find((network) => network.band === '2.4' && network.enabled !== false && !/guest|visita/i.test(network.ssid))
     || networks.find((network) => network.band === '2.4')
     || networks.find((network) => network.band === 'unknown' && !/guest|visita/i.test(network.ssid))
     || networks[0]
@@ -437,12 +480,13 @@ function pick5(networks: WifiNetwork[], primary: WifiNetwork | null) {
 
 function deviceInfo(device: Record<string, unknown>) {
   const id = (device._deviceId || {}) as Record<string, unknown>;
+  const raw = stringOrNull(
+    valueAt(device, 'InternetGatewayDevice.DeviceInfo.Manufacturer')
+    ?? valueAt(device, 'Device.DeviceInfo.Manufacturer')
+    ?? id._Manufacturer,
+  );
   return {
-    manufacturer: stringOrNull(
-      valueAt(device, 'InternetGatewayDevice.DeviceInfo.Manufacturer')
-      ?? valueAt(device, 'Device.DeviceInfo.Manufacturer')
-      ?? id._Manufacturer,
-    ),
+    manufacturer: manufacturerLabel(raw),
     model: stringOrNull(
       valueAt(device, 'InternetGatewayDevice.DeviceInfo.ModelName')
       ?? valueAt(device, 'Device.DeviceInfo.ModelName')
@@ -471,4 +515,136 @@ function stringOrNull(value: unknown) {
 
 function truthy(value: unknown) {
   return value === true || value === 1 || value === '1' || value === 'true';
+}
+
+function manufacturerLabel(value: string | null) {
+  if (!value) return null;
+  const known: Record<string, string> = {
+    ALCL: 'Nokia',
+    HWTC: 'Huawei',
+    ZTEG: 'ZTE',
+    FHTT: 'FiberHome',
+    NBEL: 'Nokia',
+  };
+  return known[value.trim().toUpperCase()] || value;
+}
+
+function accessPointEnabled(device: Record<string, unknown>, ssidObject: string) {
+  let enabled: boolean | null = null;
+  walk(device, '', (path, value) => {
+    if (!path.endsWith('.SSIDReference') || String(value) !== ssidObject) return;
+    const accessPoint = path.slice(0, -'.SSIDReference'.length);
+    const raw = valueAt(device, `${accessPoint}.Enable`);
+    if (raw !== undefined) enabled = truthy(raw);
+  });
+  return enabled;
+}
+
+function extractLink(device: Record<string, unknown>, username: string) {
+  const values = new Map<string, unknown>();
+  walk(device, '', (path, value) => values.set(path, value));
+  const accounts: Array<{ parent: string; login: string }> = [];
+  for (const [path, value] of values) {
+    if (!path.endsWith('.Username')) continue;
+    if (/ManagementServer|ConnectionRequest|UserInterface|Users\./.test(path)) continue;
+    const login = String(value ?? '').trim();
+    if (!login) continue;
+    accounts.push({ parent: path.slice(0, -'.Username'.length), login });
+  }
+  const wanted = username.trim().toLowerCase();
+  const chosen = accounts.find((item) => item.login.toLowerCase() === wanted)
+    || accounts.find((item) => /PPP|WANPPPConnection/i.test(item.parent))
+    || accounts[0];
+  const parent = chosen?.parent || '';
+  const read = (suffix: string) => (parent ? stringOrNull(values.get(`${parent}.${suffix}`)) : null);
+  const dnsRaw = read('IPCP.DNSServers') || read('DNSServers') || dnsServers(values);
+  const chain = followLayers(parent, values);
+  const optical = opticalLevels(values);
+  return {
+    pppoe_ip: read('IPCP.LocalIPAddress') || read('ExternalIPAddress'),
+    pppoe_login: chosen?.login || null,
+    pppoe_password: read('Password'),
+    dns: dnsRaw ? dnsRaw.split(/[,\s]+/).filter(Boolean).join(', ') : null,
+    mac: chain.mac,
+    nat: natState(values),
+    optical_rx_dbm: optical.rx,
+    optical_tx_dbm: optical.tx,
+    vlan: chain.vlan,
+  };
+}
+
+function dnsServers(values: Map<string, unknown>) {
+  const servers: string[] = [];
+  for (const [path, value] of values) {
+    if (!path.endsWith('.DNSServer') || /Diagnostics/.test(path)) continue;
+    const server = stringOrNull(value);
+    if (server) servers.push(server);
+  }
+  return servers.length ? servers.join(', ') : null;
+}
+
+function followLayers(start: string, values: Map<string, unknown>) {
+  let mac: string | null = null;
+  let vlan: string | null = null;
+  const seen = new Set<string>();
+  let current = start;
+  while (current && !seen.has(current)) {
+    seen.add(current);
+    const vlanId = stringOrNull(values.get(`${current}.VLANID`));
+    if (vlanId) vlan = vlanId;
+    const name = String(values.get(`${current}.Name`) || '');
+    const macValue = stringOrNull(values.get(`${current}.MACAddress`));
+    if (macValue && !/lan/i.test(name)) mac = macValue;
+    else if (macValue && !mac) mac = macValue;
+    const lower = String(values.get(`${current}.LowerLayers`) || '').trim();
+    current = lower.split(/[,\s]+/).filter(Boolean)[0] || '';
+  }
+  if (!vlan) {
+    for (const [path, value] of values) {
+      if (!path.endsWith('.VLANID')) continue;
+      const vlanId = stringOrNull(value);
+      if (vlanId) {
+        vlan = vlanId;
+        break;
+      }
+    }
+  }
+  return { mac, vlan };
+}
+
+function natState(values: Map<string, unknown>) {
+  const flags: boolean[] = [];
+  for (const [path, value] of values) {
+    if (!path.includes('.NAT.') || !path.includes('InterfaceSetting.')) continue;
+    if (path.endsWith('.Enable')) flags.push(truthy(value));
+    if (path.endsWith('.Status')) {
+      const text = String(value || '').toLowerCase();
+      if (text === 'enabled' || text === 'up') flags.push(true);
+      if (text === 'disabled' || text === 'down') flags.push(false);
+    }
+  }
+  if (!flags.length) return null;
+  return flags.some(Boolean) ? 'ativo' : 'desativado';
+}
+
+function opticalDbm(value: unknown) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return null;
+  const scaled = Math.abs(number) >= 100 ? number / 1000 : number;
+  return Math.round(scaled * 100) / 100;
+}
+
+function opticalLevels(values: Map<string, unknown>) {
+  let rx: number | null = null;
+  let tx: number | null = null;
+  for (const [path, value] of values) {
+    const low = path.toLowerCase();
+    if (low.endsWith('.opticalsignallevel') || low.endsWith('rxpower') || low.includes('rxoptical')) {
+      rx = opticalDbm(value);
+    }
+    if (low.endsWith('.transmitopticallevel') || low.endsWith('txpower') || low.includes('txoptical')) {
+      tx = opticalDbm(value);
+    }
+  }
+  return { rx, tx };
 }

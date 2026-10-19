@@ -12,6 +12,18 @@ type WifiNetwork = {
   enabled: boolean | null;
 };
 
+type CpeLink = {
+  pppoe_ip?: string | null;
+  pppoe_login?: string | null;
+  pppoe_password?: string | null;
+  dns?: string | null;
+  mac?: string | null;
+  nat?: 'ativo' | 'desativado' | null;
+  optical_rx_dbm?: number | null;
+  optical_tx_dbm?: number | null;
+  vlan?: string | null;
+};
+
 type Tr069Status = {
   configured: boolean;
   found: boolean;
@@ -22,6 +34,7 @@ type Tr069Status = {
   last_inform?: string | null;
   online?: boolean;
   show_password?: boolean;
+  link?: CpeLink | null;
   networks: WifiNetwork[];
 };
 
@@ -30,6 +43,35 @@ const bandLabel: Record<WifiNetwork['band'], string> = {
   '5': '5 GHz',
   unknown: 'Wi-Fi',
 };
+
+function preferredNetwork(networks: WifiNetwork[]) {
+  const usable = (network: WifiNetwork) =>
+    network.enabled !== false
+    && !/guest|visita/i.test(network.ssid)
+    && !/^(2g|5g|2\.4g|5ghz)$/i.test(network.ssid.trim());
+  return networks.find((network) => network.band === '2.4' && usable(network))
+    || networks.find((network) => usable(network))
+    || networks.find((network) => network.band === '2.4')
+    || networks[0];
+}
+
+function formatDbm(value?: number | null) {
+  if (value == null || Number.isNaN(value)) return null;
+  return `${value.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} dBm`;
+}
+
+function formatOptical(link?: CpeLink | null) {
+  const rx = formatDbm(link?.optical_rx_dbm);
+  const tx = formatDbm(link?.optical_tx_dbm);
+  if (!rx && !tx) return '—';
+  return [rx ? `Recepção ${rx}` : '', tx ? `Transmissão ${tx}` : ''].filter(Boolean).join(' · ');
+}
+
+function formatNat(value?: CpeLink['nat']) {
+  if (value === 'ativo') return 'Ativo';
+  if (value === 'desativado') return 'Desativado';
+  return '—';
+}
 
 function formatInform(value?: string | null) {
   if (!value) return 'Sem contato registrado';
@@ -53,7 +95,7 @@ export default function ContractTr069Panel({ contractId }: { contractId: string 
     try {
       const { data } = await api.get<Tr069Status>(`/isp/contracts/${contractId}/tr069`);
       setStatus(data);
-      const primary = data.networks?.find((network) => network.band === '2.4') || data.networks?.[0];
+      const primary = preferredNetwork(data.networks || []);
       setSsid(primary?.ssid || '');
     } catch (error: any) {
       setStatus(null);
@@ -72,6 +114,7 @@ export default function ContractTr069Panel({ contractId }: { contractId: string 
     try {
       const { data } = await api.post<Tr069Status>(`/isp/contracts/${contractId}/tr069/atualizar`);
       setStatus(data);
+      setSsid(preferredNetwork(data.networks || [])?.ssid || '');
       toastSuccess(data.message || 'Consulta ao roteador concluida');
     } catch (error: any) {
       toastError(error.response?.data?.message || 'O roteador nao respondeu');
@@ -137,11 +180,19 @@ export default function ContractTr069Panel({ contractId }: { contractId: string 
         </div>
         <p className="text-gray-500">{status.message}</p>
         {status.found && (
-          <dl className="mt-3 grid gap-2 sm:grid-cols-2">
+          <dl className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
             <div><dt className="text-xs text-gray-500">Fabricante</dt><dd>{status.manufacturer || '—'}</dd></div>
             <div><dt className="text-xs text-gray-500">Modelo</dt><dd>{status.model || '—'}</dd></div>
             <div><dt className="text-xs text-gray-500">Serial</dt><dd className="font-mono text-xs">{status.serial_number || '—'}</dd></div>
             <div><dt className="text-xs text-gray-500">Ultimo contato</dt><dd>{formatInform(status.last_inform)}</dd></div>
+            <div><dt className="text-xs text-gray-500">IP PPPoE</dt><dd className="font-mono text-xs">{status.link?.pppoe_ip || '—'}</dd></div>
+            <div><dt className="text-xs text-gray-500">Login PPPoE</dt><dd className="font-mono text-xs">{status.link?.pppoe_login || '—'}</dd></div>
+            <div><dt className="text-xs text-gray-500">Senha PPPoE</dt><dd className="font-mono text-xs">{status.link?.pppoe_password || 'Não informada pelo roteador'}</dd></div>
+            <div><dt className="text-xs text-gray-500">DNS</dt><dd className="font-mono text-xs">{status.link?.dns || '—'}</dd></div>
+            <div><dt className="text-xs text-gray-500">MAC</dt><dd className="font-mono text-xs">{status.link?.mac || '—'}</dd></div>
+            <div><dt className="text-xs text-gray-500">NAT</dt><dd>{formatNat(status.link?.nat)}</dd></div>
+            <div><dt className="text-xs text-gray-500">Sinal óptico</dt><dd>{formatOptical(status.link)}</dd></div>
+            <div><dt className="text-xs text-gray-500">VLAN</dt><dd>{status.link?.vlan || '—'}</dd></div>
           </dl>
         )}
       </div>
