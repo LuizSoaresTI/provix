@@ -227,7 +227,71 @@ export class OccurrenceServiceOrdersService {
       params,
     );
 
-    return { message: 'OS atualizada' };
+    const occurrenceClosed = dto.status === 'closed'
+      ? await this.closeOccurrenceAlongWithServiceOrder(slug, id, user)
+      : false;
+
+    return {
+      message: occurrenceClosed
+        ? 'OS encerrada e a ocorrencia foi encerrada junto'
+        : 'OS atualizada',
+      occurrenceClosed,
+    };
+  }
+
+  /** Encerra a ocorrencia quando nao resta OS aberta nela. */
+  private async closeOccurrenceAlongWithServiceOrder(
+    slug: string,
+    serviceOrderId: number,
+    user?: RequestUserLike,
+  ): Promise<boolean> {
+    const s = this.schema(slug);
+    const [current] = await this.dataSource.query(
+      `SELECT occurrence_id FROM \`${s}\`.occurrence_service_orders WHERE id = ? LIMIT 1`,
+      [serviceOrderId],
+    );
+    const occurrenceId = current?.occurrence_id;
+    if (!occurrenceId) return false;
+
+    const [openRow] = await this.dataSource.query(
+      `SELECT COUNT(*) AS cnt
+       FROM \`${s}\`.occurrence_service_orders
+       WHERE occurrence_id = ? AND status <> 'closed'`,
+      [occurrenceId],
+    );
+    if (Number(openRow?.cnt || 0) > 0) return false;
+
+    const [occ] = await this.dataSource.query(
+      `SELECT o.id, o.number, o.status, o.contract_id, ct.client_id
+       FROM \`${s}\`.occurrences o
+       JOIN \`${s}\`.contracts ct ON ct.id = o.contract_id
+       WHERE o.id = ?
+       LIMIT 1`,
+      [occurrenceId],
+    );
+    if (!occ || occ.status === 'closed') return false;
+
+    await this.dataSource.query(
+      `UPDATE \`${s}\`.occurrences
+       SET status = 'closed', closed_at = NOW(), closed_by = ?, updated_at = NOW()
+       WHERE id = ? AND status <> 'closed'`,
+      [user?.id || null, occ.id],
+    );
+
+    try {
+      await this.activityLogsService.log(slug, {
+        clientId: occ.client_id,
+        contractId: occ.contract_id,
+        application: 'provix',
+        userId: user?.id != null ? String(user.id) : undefined,
+        relatedObject: `Ocorrencia #${occ.number}`,
+        action: `Ocorrencia #${occ.number} encerrada junto com a OS`,
+      });
+    } catch {
+      /* log nao desfaz o encerramento */
+    }
+
+    return true;
   }
 
   async getOsDataForPdf(slug: string, soId: number, user?: RequestUserLike) {

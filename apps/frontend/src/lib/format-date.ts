@@ -48,3 +48,37 @@ function civilDateParts(value?: string | Date | null): [string, string, string] 
 function formatCivilParts(year: string, month: string, day: string): string {
   return new Date(`${year}-${month}-${day}T12:00:00`).toLocaleDateString('pt-BR');
 }
+
+const PANEL_TIME_ZONE = 'America/Fortaleza';
+
+/**
+ * Valor para input datetime-local.
+ * A API devolve o agendamento como instante UTC (10:02 em Recife vira 13:02Z).
+ * Cortar os 16 primeiros caracteres mostra o relogio UTC, 3 horas a frente.
+ */
+export function toDatetimeLocalInput(value?: string | Date | null): string {
+  if (value == null || value === '') return '';
+  if (!(value instanceof Date)) {
+    const raw = String(value).trim();
+    if (!raw) return '';
+    const hasZone = /[zZ]$|[+-]\d{2}:\d{2}$/.test(raw);
+    const wall = raw.match(/^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})/);
+    if (wall && !hasZone) return `${wall[1]}T${wall[2]}`;
+  }
+  const parsed = value instanceof Date ? value : new Date(String(value).trim());
+  if (Number.isNaN(parsed.getTime())) return '';
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: PANEL_TIME_ZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(parsed);
+  const pick = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((part) => part.type === type)?.value || '';
+  let hour = pick('hour');
+  if (hour === '24') hour = '00';
+  return `${pick('year')}-${pick('month')}-${pick('day')}T${hour}:${pick('minute')}`;
+}

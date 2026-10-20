@@ -16,6 +16,7 @@ import {
   updateOccurrenceServiceOrder,
   getOccurrenceServiceOrderPdfData,
 } from '@/lib/occurrences-api';
+import { toDatetimeLocalInput } from '@/lib/format-date';
 import OccurrenceStatusBadge from './OccurrenceStatusBadge';
 import { openServiceOrderPrint, DEFAULT_SERVICES_DONE } from './ServiceOrderPrint';
 import { OS_REASONS, resolveOsReason } from '@/lib/os-reasons';
@@ -108,7 +109,7 @@ export default function ContractOccurrencesTab({
         reason: resolveOsReason(so.reason),
         complaint: so.complaint || '',
         technicianId: so.technician_id || '',
-        scheduledAt: so.scheduled_at ? so.scheduled_at.slice(0, 16) : '',
+        scheduledAt: toDatetimeLocalInput(so.scheduled_at),
         vehicle: so.vehicle || '',
         vehicleKm: so.vehicle_km || '',
         entryTime: so.entry_time || '',
@@ -218,9 +219,12 @@ export default function ContractOccurrencesTab({
         }
       }
 
-      await updateOccurrenceServiceOrder(selectedOcc.id, selectedSo.id, payload);
+      const saved = await updateOccurrenceServiceOrder(selectedOcc.id, selectedSo.id, payload);
+      if (saved.data?.occurrenceClosed) {
+        setSelectedOcc({ ...selectedOcc, status: 'closed' });
+      }
       await openServiceOrder(selectedSo.id);
-      alert('OS salva');
+      alert(saved.data?.message || 'OS salva');
     } catch (e: any) {
       alert(e.response?.data?.message || 'Erro ao salvar OS');
     }
