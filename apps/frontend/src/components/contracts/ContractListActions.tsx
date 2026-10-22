@@ -2,15 +2,26 @@
 
 import { useEffect, useState } from 'react';
 import { Loader2 } from 'lucide-react';
-import { deleteContract, reactivateContract, updateContractStatus } from '@/lib/isp-api';
+import {
+  deleteContract,
+  getContractOpenInvoices,
+  reactivateContract,
+  updateContractStatus,
+} from '@/lib/isp-api';
 import { CarneModal } from '@/components/clients/CarneModal';
 import { getInternalConfig } from '@/lib/api';
 
-const STATUS_LABELS: Record<string, string> = {
-  inactive: 'Inativo',
-  active: 'Ativo',
-  suspended: 'Suspenso',
-  cancelled: 'Cancelado',
+const STATUS_OPTIONS = [
+  { value: 'inactive', label: 'Inativo' },
+  { value: 'active', label: 'Ativo' },
+  { value: 'cancelled', label: 'Cancelado' },
+  { value: 'suspended', label: 'Suspenso' },
+] as const;
+
+const INVOICE_STATUS: Record<string, string> = {
+  pending: 'Pendente',
+  overdue: 'Vencida',
+  open: 'Aberta',
 };
 
 type ContractRow = {
@@ -21,20 +32,20 @@ type ContractRow = {
   plan_name?: string;
 };
 
+type OpenInvoice = {
+  id: number;
+  reference_month?: string | null;
+  due_date?: string | null;
+  total: number;
+  status: string;
+};
+
 type Props = {
   contract: ContractRow;
   clientId: string;
   clientName: string;
   onChanged: () => void;
 };
-
-function nextStatuses(status: string): string[] {
-  if (status === 'inactive') return ['active', 'cancelled'];
-  if (status === 'active') return ['suspended', 'cancelled'];
-  if (status === 'suspended') return ['active', 'cancelled'];
-  if (status === 'cancelled') return ['inactive'];
-  return [];
-}
 
 function apiMessage(error: unknown, fallback: string): string {
   const err = error as { response?: { data?: { message?: string | string[] } } };
@@ -43,17 +54,38 @@ function apiMessage(error: unknown, fallback: string): string {
   return message || fallback;
 }
 
+function formatDue(value: unknown): string {
+  if (!value) return '-';
+  const raw = String(value).slice(0, 10);
+  const [year, month, day] = raw.split('-');
+  if (!year || !month || !day) return raw;
+  return `${day}/${month}/${year}`;
+}
+
+function formatMoney(value: number): string {
+  return Number(value || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+}
+
 export default function ContractListActions({ contract, clientId, clientName, onChanged }: Props) {
   const [busy, setBusy] = useState(false);
   const [internalOk, setInternalOk] = useState(false);
   const [carneOpen, setCarneOpen] = useState(false);
-  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [statusOpen, setStatusOpen] = useState(false);
+  const [selectedStatus, setSelectedStatus] = useState(contract.status);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [reason, setReason] = useState('');
+  const [invoices, setInvoices] = useState<OpenInvoice[] | null>(null);
+  const [invoicesError, setInvoicesError] = useState('');
 
   useEffect(() => {
     getInternalConfig()
       .then((r) => setInternalOk(!!r.data))
       .catch(() => setInternalOk(false));
   }, []);
+
+  useEffect(() => {
+    setSelectedStatus(contract.status);
+  }, [contract.status]);
 
   const showMikrotikResult = (data: { mikrotikWarning?: string; mikrotik_sync_error?: string }) => {
     const warn = data?.mikrotikWarning || data?.mikrotik_sync_error;
@@ -68,16 +100,15 @@ export default function ContractListActions({ contract, clientId, clientName, on
     internalOk &&
     (contract.gateway === 'internal' || contract.payment_type === 'carne');
 
-  const handleStatus = async (status: string) => {
-    if (!status || status === contract.status || busy) return;
-    if (needsCarne(status)) {
-      setCarneOpen(true);
+  const applyStatus = async () => {
+    const status = selectedStatus;
+    if (!status || status === contract.status || busy) {
+      setStatusOpen(false);
       return;
     }
-    if (status === 'cancelled' && !confirm('Confirma cancelar este contrato?')) return;
-    if (status === 'suspended' && !confirm('Suspender este contrato? O PPPoE passa para o perfil bloqueado.')) return;
-    if (status === 'active' && contract.status === 'inactive' && !confirm('Confirma ativar este contrato?')) return;
-    if (status === 'inactive' && contract.status === 'cancelled' && !confirm('Reativar este contrato? Ele volta como inativo. O PPPoE so liga quando for ativado.')) {
+    if (needsCarne(status)) {
+      setStatusOpen(false);
+      setCarneOpen(true);
       return;
     }
 
@@ -91,6 +122,7 @@ export default function ContractListActions({ contract, clientId, clientName, on
           showMikrotikResult(response.data);
         }
       }
+      setStatusOpen(false);
       onChanged();
     } catch (error) {
       alert(apiMessage(error, 'Erro ao alterar o status do contrato'));
@@ -99,11 +131,28 @@ export default function ContractListActions({ contract, clientId, clientName, on
     }
   };
 
-  const handleDelete = async () => {
+  const openDelete = () => {
+    setReason('');
+    setInvoices(null);
+    setInvoicesError('');
+    setDeleteOpen(true);
+    getContractOpenInvoices(contract.id)
+      .then((r) => setInvoices(Array.isArray(r.data) ? r.data : []))
+      .catch((error) => {
+        setInvoices([]);
+        setInvoicesError(apiMessage(error, 'Nao foi possivel verificar as faturas'));
+      });
+  };
+
+  const blockedByStatus = contract.status === 'active' || contract.status === 'suspended';
+  const hasOpenInvoices = (invoices?.length || 0) > 0;
+
+  const confirmDelete = async () => {
+    if (!reason.trim() || hasOpenInvoices || blockedByStatus || busy) return;
     setBusy(true);
     try {
-      await deleteContract(contract.id);
-      setConfirmDelete(false);
+      await deleteContract(contract.id, reason.trim());
+      setDeleteOpen(false);
       onChanged();
     } catch (error) {
       alert(apiMessage(error, 'Erro ao excluir o contrato'));
@@ -112,41 +161,147 @@ export default function ContractListActions({ contract, clientId, clientName, on
     }
   };
 
-  const options = nextStatuses(contract.status);
-
   return (
     <>
-      <label className="block text-[11px] font-medium text-gray-600 dark:text-gray-300">
-        Alterar status
-        <select
-          value={contract.status}
+      <div className="flex flex-wrap gap-1">
+        <button
+          type="button"
           disabled={busy}
-          onChange={(e) => handleStatus(e.target.value)}
-          className="mt-1 w-full min-w-[8.5rem] rounded-md border border-gray-200 bg-white px-2 py-1 text-xs dark:border-gray-700 dark:bg-[#0a0a0a] disabled:opacity-50"
+          onClick={() => {
+            setSelectedStatus(contract.status);
+            setStatusOpen(true);
+          }}
+          className="rounded-md bg-green-600 px-2 py-1 text-xs font-medium text-white hover:bg-green-700 disabled:opacity-50"
         >
-          <option value={contract.status}>{STATUS_LABELS[contract.status] || contract.status}</option>
-          {options.map((status) => (
-            <option key={status} value={status}>
-              {STATUS_LABELS[status] || status}
-            </option>
-          ))}
-        </select>
-      </label>
-      <button
-        type="button"
-        disabled={busy}
-        onClick={() => {
-          if (contract.status === 'active' || contract.status === 'suspended') {
-            alert('Cancele o contrato antes de excluir.');
-            return;
-          }
-          setConfirmDelete(true);
-        }}
-        className="inline-flex items-center gap-1 rounded-md border border-red-200 px-2 py-1 text-xs text-red-600 hover:bg-red-50 disabled:opacity-50 dark:border-red-900 dark:hover:bg-red-950/40"
-      >
-        {busy && <Loader2 size={12} className="animate-spin" />}
-        Excluir
-      </button>
+          Alterar Status
+        </button>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={openDelete}
+          className="rounded-md bg-[#DC2626] px-2 py-1 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-50"
+        >
+          Excluir Contrato
+        </button>
+      </div>
+
+      {statusOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <div className="w-full max-w-sm rounded-xl border border-gray-200 bg-white p-5 dark:border-gray-800 dark:bg-[#111111]">
+            <p className="m-0 font-medium text-gray-900 dark:text-gray-100">Alterar Status</p>
+            <p className="mt-1 text-sm text-gray-500">
+              Contrato #{contract.id}
+              {contract.plan_name ? ` — ${contract.plan_name}` : ''}
+            </p>
+            <div className="mt-4 space-y-2">
+              {STATUS_OPTIONS.map((option) => (
+                <label key={option.value} className="flex items-center gap-2 text-sm">
+                  <input
+                    type="radio"
+                    name={`contract-status-${contract.id}`}
+                    value={option.value}
+                    checked={selectedStatus === option.value}
+                    onChange={() => setSelectedStatus(option.value)}
+                  />
+                  {option.label}
+                </label>
+              ))}
+            </div>
+            <div className="mt-5 flex justify-end gap-2">
+              <button type="button" onClick={() => setStatusOpen(false)} className="btn-neutral" disabled={busy}>
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={applyStatus}
+                disabled={busy}
+                className="rounded-lg bg-green-600 px-4 py-2 text-sm font-medium text-white hover:bg-green-700 disabled:opacity-50"
+              >
+                {busy ? 'Salvando...' : 'Salvar'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {deleteOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <div className="w-full max-w-md rounded-xl border border-gray-200 bg-white p-5 dark:border-gray-800 dark:bg-[#111111]">
+            <p className="m-0 font-medium text-gray-900 dark:text-gray-100">Excluir Contrato</p>
+            <p className="mt-1 text-sm text-gray-500">
+              Contrato #{contract.id}
+              {contract.plan_name ? ` — ${contract.plan_name}` : ''}
+            </p>
+
+            {invoices === null && (
+              <p className="mt-4 flex items-center gap-2 text-sm text-gray-500">
+                <Loader2 size={14} className="animate-spin" />
+                Verificando faturas...
+              </p>
+            )}
+
+            {invoicesError && <p className="mt-4 text-sm text-red-600">{invoicesError}</p>}
+
+            {hasOpenInvoices && (
+              <div className="mt-4">
+                <p className="text-sm font-medium text-red-600">Este contrato tem fatura em aberto.</p>
+                <ul className="mt-2 max-h-48 space-y-1 overflow-auto text-sm">
+                  {invoices?.map((invoice) => (
+                    <li key={invoice.id} className="flex items-center justify-between gap-3 rounded-md border border-gray-200 px-2 py-1 dark:border-gray-700">
+                      <span>
+                        Fatura #{invoice.id}
+                        {invoice.due_date ? ` — venc. ${formatDue(invoice.due_date)}` : ''}
+                        {invoice.status ? ` — ${INVOICE_STATUS[invoice.status] || invoice.status}` : ''}
+                      </span>
+                      <span className="font-medium">{formatMoney(invoice.total)}</span>
+                    </li>
+                  ))}
+                </ul>
+                <p className="mt-2 text-xs text-gray-500">Quite ou cancele essas faturas antes de excluir o contrato.</p>
+              </div>
+            )}
+
+            {invoices !== null && !hasOpenInvoices && !invoicesError && blockedByStatus && (
+              <p className="mt-4 text-sm text-gray-600 dark:text-gray-300">
+                Cancele o contrato antes de excluir. O PPPoE precisa ser encerrado antes de apagar o cadastro.
+              </p>
+            )}
+
+            {invoices !== null && !hasOpenInvoices && !invoicesError && !blockedByStatus && (
+              <>
+                <p className="mt-4 text-sm text-gray-600 dark:text-gray-300">
+                  O contrato sera apagado do banco de dados. Esta acao nao pode ser desfeita.
+                </p>
+                <label className="mt-3 block text-sm font-medium">
+                  Motivo da exclusao *
+                  <textarea
+                    value={reason}
+                    onChange={(e) => setReason(e.target.value)}
+                    rows={3}
+                    className="mt-1 w-full rounded-md border border-gray-200 bg-white px-3 py-2 text-sm dark:border-gray-700 dark:bg-[#0a0a0a]"
+                  />
+                </label>
+              </>
+            )}
+
+            <div className="mt-5 flex justify-end gap-2">
+              <button type="button" onClick={() => setDeleteOpen(false)} className="btn-neutral" disabled={busy}>
+                Fechar
+              </button>
+              {invoices !== null && !hasOpenInvoices && !invoicesError && !blockedByStatus && (
+                <button
+                  type="button"
+                  onClick={confirmDelete}
+                  disabled={busy || !reason.trim()}
+                  className="rounded-lg bg-[#DC2626] px-4 py-2 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-50"
+                >
+                  {busy ? 'Excluindo...' : 'Excluir Contrato'}
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {carneOpen && (
         <CarneModal
@@ -162,32 +317,6 @@ export default function ContractListActions({ contract, clientId, clientName, on
             onChanged();
           }}
         />
-      )}
-
-      {confirmDelete && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-          <div className="w-full max-w-md rounded-xl border border-gray-200 bg-white p-5 dark:border-gray-800 dark:bg-[#111111]">
-            <p className="m-0 font-medium text-gray-900 dark:text-gray-100">Excluir contrato?</p>
-            <p className="mt-2 text-sm text-gray-500">
-              O contrato <strong>#{contract.id}</strong>
-              {contract.plan_name ? ` (${contract.plan_name})` : ''} sai da lista deste cliente.
-              O cadastro permanece no banco, apenas oculto.
-            </p>
-            <div className="mt-4 flex justify-end gap-2">
-              <button type="button" onClick={() => setConfirmDelete(false)} className="btn-neutral" disabled={busy}>
-                Cancelar
-              </button>
-              <button
-                type="button"
-                onClick={handleDelete}
-                disabled={busy}
-                className="rounded-lg bg-[#DC2626] px-4 py-2 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-50"
-              >
-                {busy ? 'Excluindo...' : 'Excluir'}
-              </button>
-            </div>
-          </div>
-        </div>
       )}
     </>
   );

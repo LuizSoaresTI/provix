@@ -193,9 +193,19 @@ export class ContractsController {
     return this.service.updateStatus(slug, id, status, { userId: req.user?.id, ipAddress: getClientIp(req) || undefined });
   }
 
+  @Get(':id/open-invoices')
+  openInvoices(@ProviderSlug() slug: string, @Param('id', ParseIntPipe) id: number) {
+    return this.service.listOpenInvoices(slug, id);
+  }
+
   @Delete(':id')
-  remove(@ProviderSlug() slug: string, @Param('id', ParseIntPipe) id: number, @Request() req: any) {
-    return this.service.remove(slug, id, {
+  remove(
+    @ProviderSlug() slug: string,
+    @Param('id', ParseIntPipe) id: number,
+    @Body('reason') reason: string,
+    @Request() req: any,
+  ) {
+    return this.service.remove(slug, id, reason, {
       userId: req.user?.id,
       userName: req.user?.name,
       ipAddress: getClientIp(req) || undefined,

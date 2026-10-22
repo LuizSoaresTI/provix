@@ -35,7 +35,10 @@ export const getClientContracts = (clientId: string) => api.get(`/isp/contracts/
 export const createContract = (data: object) => api.post('/isp/contracts', data);
 export const updateContract = (id: string, data: object) => api.patch(`/isp/contracts/${id}`, data);
 export const updateContractStatus = (id: string, status: string) => api.patch(`/isp/contracts/${id}/status`, { status });
-export const deleteContract = (id: string | number) => api.delete(`/isp/contracts/${id}`);
+export const getContractOpenInvoices = (id: string | number) =>
+  api.get(`/isp/contracts/${id}/open-invoices`);
+export const deleteContract = (id: string | number, reason: string) =>
+  api.delete(`/isp/contracts/${id}`, { data: { reason } });
 export const syncContractMikrotik = (id: string | number) => api.post(`/isp/contracts/${id}/sync-mikrotik`);
 export const reactivateContract = (contractId: string | number) => api.post(`/isp/contracts/${contractId}/reactivate`);
 export const updatePppoeCredentials = (

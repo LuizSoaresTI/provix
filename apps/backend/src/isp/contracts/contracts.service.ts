@@ -2470,25 +2470,69 @@ export class ContractsService {
     return this.findOne(providerSlug, id);
   }
 
-  async remove(providerSlug: string, id: number, logContext?: LogContext) {
+  async listOpenInvoices(providerSlug: string, id: number) {
+    await this.findOne(providerSlug, id);
+    const schema = `provix_isp_${providerSlug}`;
+    const rows = await this.dataSource.query(
+      `SELECT id, reference_month, due_date, total, status
+       FROM \`${schema}\`.\`invoices\`
+       WHERE contract_id = ? AND status IN ('pending', 'overdue', 'open')
+       ORDER BY due_date ASC, id ASC`,
+      [id],
+    );
+    return rows.map((row: any) => ({
+      id: row.id,
+      reference_month: row.reference_month,
+      due_date: row.due_date,
+      total: Number(row.total),
+      status: row.status,
+    }));
+  }
+
+  async remove(providerSlug: string, id: number, reason: string, logContext?: LogContext) {
+    const motive = String(reason || '').trim();
+    if (!motive) {
+      throw new BadRequestException('Informe o motivo da exclusao');
+    }
     const contract = await this.findOne(providerSlug, id);
     if (contract.status === 'active' || contract.status === 'suspended') {
       throw new BadRequestException('Cancele o contrato antes de excluir.');
     }
+    const openInvoices = await this.listOpenInvoices(providerSlug, id);
+    if (openInvoices.length) {
+      throw new BadRequestException('Este contrato tem fatura em aberto');
+    }
 
     const schema = `provix_isp_${providerSlug}`;
-    await this.dataSource.query(
-      `UPDATE \`${schema}\`.\`contracts\`
-       SET unified_billing_parent_id = NULL, updated_at = NOW()
-       WHERE id = ? OR unified_billing_parent_id = ?`,
-      [id, id],
-    );
-    await this.dataSource.query(
-      `UPDATE \`${schema}\`.\`contracts\`
-       SET deleted_at = NOW(), updated_at = NOW()
-       WHERE id = ? AND deleted_at IS NULL`,
-      [id],
-    );
+    const qr = this.dataSource.createQueryRunner();
+    await qr.connect();
+    await qr.startTransaction();
+    try {
+      await qr.query(
+        `UPDATE \`${schema}\`.\`contracts\`
+         SET unified_billing_parent_id = NULL, updated_at = NOW()
+         WHERE id = ? OR unified_billing_parent_id = ?`,
+        [id, id],
+      );
+      await qr.query(
+        `DELETE FROM \`${schema}\`.\`contract_stock_items\` WHERE contract_id = ?`,
+        [id],
+      );
+      const removed = await qr.query(
+        `DELETE FROM \`${schema}\`.\`contracts\` WHERE id = ?`,
+        [id],
+      );
+      const affected = Number(removed?.affectedRows ?? removed?.[0]?.affectedRows ?? 0);
+      if (!affected) {
+        throw new NotFoundException('Contrato nao encontrado');
+      }
+      await qr.commitTransaction();
+    } catch (error) {
+      await qr.rollbackTransaction();
+      throw error;
+    } finally {
+      await qr.release();
+    }
 
     try {
       await this.activityLogsService.log(providerSlug, {
@@ -2498,7 +2542,7 @@ export class ContractsService {
         userId: logContext?.userId,
         userName: logContext?.userName,
         relatedObject: `Contrato #${id}`,
-        action: 'Contrato excluido',
+        action: `Contrato excluido. Motivo: ${motive}`,
         ipAddress: logContext?.ipAddress,
       });
     } catch (logError: any) {

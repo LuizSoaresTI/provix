@@ -408,7 +408,7 @@ export default function ClienteDetailPage() {
                         </div>
                       </td>
                       <td onClick={(e) => e.stopPropagation()}>
-                        <div className="flex min-w-[9rem] flex-col items-stretch gap-2">
+                        <div className="flex flex-col items-start gap-2">
                           <button
                             type="button"
                             onClick={(e) => copyContractSummary(e, c)}
