@@ -4,6 +4,7 @@ import {
   Post,
   Patch,
   Put,
+  Delete,
   Param,
   Body,
   Query,
@@ -190,6 +191,15 @@ export class ContractsController {
   @Patch(':id/status')
   updateStatus(@ProviderSlug() slug: string, @Param('id', ParseIntPipe) id: number, @Body('status') status: string, @Request() req: any) {
     return this.service.updateStatus(slug, id, status, { userId: req.user?.id, ipAddress: getClientIp(req) || undefined });
+  }
+
+  @Delete(':id')
+  remove(@ProviderSlug() slug: string, @Param('id', ParseIntPipe) id: number, @Request() req: any) {
+    return this.service.remove(slug, id, {
+      userId: req.user?.id,
+      userName: req.user?.name,
+      ipAddress: getClientIp(req) || undefined,
+    });
   }
 
   @Post(':id/sync-mikrotik')

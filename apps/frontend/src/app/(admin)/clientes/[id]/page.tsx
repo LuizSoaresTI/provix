@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useState, type MouseEvent } from 'react';
+import { useCallback, useEffect, useState, type MouseEvent } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import {
   Pencil,
@@ -24,6 +24,7 @@ import ClientOccurrencesTab from '@/components/clients/ClientOccurrencesTab';
 import ClientStockTab from '@/components/clients/ClientStockTab';
 import ClientTrafficTab from '@/components/clients/ClientTrafficTab';
 import PaymentPromiseBadge from '@/components/clients/PaymentPromiseBadge';
+import ContractListActions from '@/components/contracts/ContractListActions';
 import { useAuth } from '@/hooks/useAuth';
 import { hasModulePermission } from '@/lib/permissions';
 import api, { getActivePaymentPromises } from '@/lib/api';
@@ -81,6 +82,11 @@ export default function ClienteDetailPage() {
         setLoadState(err?.response?.status === 404 ? 'not-found' : 'error');
       });
     api.get(`/isp/contracts/client/${id}`).then((r) => setContracts(r.data)).catch(() => {});
+  }, [id]);
+
+  const reloadContracts = useCallback(() => {
+    if (!id) return;
+    api.get(`/isp/contracts/client/${id}`).then((r) => setContracts(Array.isArray(r.data) ? r.data : [])).catch(() => {});
   }, [id]);
 
   useEffect(() => {
@@ -401,16 +407,24 @@ export default function ClienteDetailPage() {
                           )}
                         </div>
                       </td>
-                      <td>
-                        <button
-                          type="button"
-                          onClick={(e) => copyContractSummary(e, c)}
-                          className="inline-flex items-center gap-1 rounded-md border border-gray-200 px-2 py-1 text-xs hover:bg-gray-50 dark:border-gray-700 dark:hover:bg-gray-800"
-                          title="Copiar resumo para atendimento"
-                        >
-                          {copied ? <Check size={12} className="text-green-500" /> : <Copy size={12} />}
-                          {copied ? 'Copiado' : 'Copiar resumo'}
-                        </button>
+                      <td onClick={(e) => e.stopPropagation()}>
+                        <div className="flex min-w-[9rem] flex-col items-stretch gap-2">
+                          <button
+                            type="button"
+                            onClick={(e) => copyContractSummary(e, c)}
+                            className="inline-flex items-center gap-1 rounded-md border border-gray-200 px-2 py-1 text-xs hover:bg-gray-50 dark:border-gray-700 dark:hover:bg-gray-800"
+                            title="Copiar resumo para atendimento"
+                          >
+                            {copied ? <Check size={12} className="text-green-500" /> : <Copy size={12} />}
+                            {copied ? 'Copiado' : 'Copiar resumo'}
+                          </button>
+                          <ContractListActions
+                            contract={c}
+                            clientId={String(id)}
+                            clientName={client.name || ''}
+                            onChanged={reloadContracts}
+                          />
+                        </div>
                       </td>
                     </tr>
                     );

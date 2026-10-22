@@ -2,6 +2,7 @@ import { Injectable, NotFoundException, ConflictException, BadRequestException, 
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import * as crypto from 'crypto';
+import { normalizePppoeCredential } from '../../common/utils/normalize-pppoe.util';
 import { CreateContractDto } from './dto/create-contract.dto';
 import { UpdateContractDto } from './dto/update-contract.dto';
 import { ContractStatus } from './contract.entity';
@@ -95,7 +96,7 @@ export class ContractsService {
     username: string | undefined | null,
     excludeContractId?: number,
   ): Promise<void> {
-    const trimmed = String(username || '').trim();
+    const trimmed = normalizePppoeCredential(username);
     if (!trimmed) return;
     const schema = `provix_isp_${providerSlug}`;
     const params: Array<string | number> = [trimmed];
@@ -467,7 +468,7 @@ export class ContractsService {
     const page = filters?.page || 1;
     const limit = filters?.limit || 15;
     const offset = (page - 1) * limit;
-    let where = 'WHERE 1=1';
+    let where = 'WHERE co.deleted_at IS NULL';
     const params: any[] = [];
     if (filters?.clientId) { where += ' AND co.client_id = ?'; params.push(filters.clientId); }
     if (filters?.status) { where += ' AND co.status = ?'; params.push(filters.status); }
@@ -500,7 +501,7 @@ export class ContractsService {
         cl.address_street, cl.address_number, cl.address_complement, cl.address_neighborhood,
         cl.address_city, cl.address_state, cl.address_ibge_code, cl.address_zone, cl.address_zip,
         cl.address_lat, cl.address_lng
-       FROM \`${schema}\`.\`contracts\` co LEFT JOIN \`${schema}\`.\`clients\` cl ON co.client_id = cl.id LEFT JOIN \`${schema}\`.\`service_plans\` sp ON co.service_plan_id = sp.id LEFT JOIN \`${schema}\`.\`pops\` p ON co.pop_id = p.id LEFT JOIN \`${schema}\`.\`nas\` n ON co.nas_id = n.id WHERE co.id = ?`, [id]
+       FROM \`${schema}\`.\`contracts\` co LEFT JOIN \`${schema}\`.\`clients\` cl ON co.client_id = cl.id LEFT JOIN \`${schema}\`.\`service_plans\` sp ON co.service_plan_id = sp.id LEFT JOIN \`${schema}\`.\`pops\` p ON co.pop_id = p.id LEFT JOIN \`${schema}\`.\`nas\` n ON co.nas_id = n.id WHERE co.id = ? AND co.deleted_at IS NULL`, [id]
     );
     if (!contract) throw new NotFoundException('Contrato não encontrado');
     const enriched = await this.enrichGateway(providerSlug, contract);
@@ -552,7 +553,7 @@ export class ContractsService {
         cl.address_street, cl.address_number, cl.address_complement, cl.address_neighborhood,
         cl.address_city, cl.address_state, cl.address_ibge_code, cl.address_zone, cl.address_zip,
         cl.address_lat, cl.address_lng
-       FROM \`${schema}\`.\`contracts\` co LEFT JOIN \`${schema}\`.\`clients\` cl ON co.client_id = cl.id LEFT JOIN \`${schema}\`.\`service_plans\` sp ON co.service_plan_id = sp.id LEFT JOIN \`${schema}\`.\`pops\` p ON co.pop_id = p.id LEFT JOIN \`${schema}\`.\`nas\` n ON co.nas_id = n.id WHERE co.client_id = ? ORDER BY co.created_at DESC`,
+       FROM \`${schema}\`.\`contracts\` co LEFT JOIN \`${schema}\`.\`clients\` cl ON co.client_id = cl.id LEFT JOIN \`${schema}\`.\`service_plans\` sp ON co.service_plan_id = sp.id LEFT JOIN \`${schema}\`.\`pops\` p ON co.pop_id = p.id LEFT JOIN \`${schema}\`.\`nas\` n ON co.nas_id = n.id WHERE co.client_id = ? AND co.deleted_at IS NULL ORDER BY co.created_at DESC`,
       [clientId],
     );
     const withAddress = rows.map((row: any) => this.attachResolvedInstallation(row));
@@ -797,6 +798,9 @@ export class ContractsService {
     const schema = `provix_isp_${providerSlug}`;
     let id: number;
 
+    dto.pppoeUsername = normalizePppoeCredential(dto.pppoeUsername) || undefined;
+    dto.pppoePassword = normalizePppoeCredential(dto.pppoePassword) || undefined;
+
     this.validateDiciAccessFields(dto.accessMedium, dto.accessTechnology);
     await assertAllowedDueDay(this.dataSource, schema, dto.dueDay);
     await this.assertUniquePppoeUsername(providerSlug, dto.pppoeUsername);
@@ -828,8 +832,8 @@ export class ContractsService {
           dto.servicePlanId,
           dto.popId || null,
           dto.nasId || null,
-          dto.pppoeUsername || null,
-          dto.pppoePassword || null,
+          normalizePppoeCredential(dto.pppoeUsername),
+          normalizePppoeCredential(dto.pppoePassword),
           this.normalizeMacAddressOrThrow(dto.macAddress),
           dto.price,
           dto.portador || null,
@@ -949,6 +953,12 @@ export class ContractsService {
     if (dto.dueDay !== undefined && Number(dto.dueDay) !== Number(contract.due_day)) {
       await assertAllowedDueDay(this.dataSource, schema, dto.dueDay);
     }
+    if (dto.pppoeUsername !== undefined) {
+      dto.pppoeUsername = normalizePppoeCredential(dto.pppoeUsername) || undefined;
+    }
+    if (dto.pppoePassword !== undefined) {
+      dto.pppoePassword = normalizePppoeCredential(dto.pppoePassword) || undefined;
+    }
     if (
       dto.pppoeUsername !== undefined &&
       String(dto.pppoeUsername || '').trim() &&
@@ -975,8 +985,8 @@ export class ContractsService {
       values.push(this.normalizeMacAddressOrThrow(dto.macAddress));
     }
     if (dto.ipAddress !== undefined) { fields.push('ip_address = ?'); values.push(dto.ipAddress || null); }
-    if (dto.pppoeUsername !== undefined) { fields.push('pppoe_username = ?'); values.push(dto.pppoeUsername); }
-    if (dto.pppoePassword !== undefined) { fields.push('pppoe_password = ?'); values.push(dto.pppoePassword); }
+    if (dto.pppoeUsername !== undefined) { fields.push('pppoe_username = ?'); values.push(dto.pppoeUsername || null); }
+    if (dto.pppoePassword !== undefined) { fields.push('pppoe_password = ?'); values.push(dto.pppoePassword || null); }
     if (dto.notes !== undefined) { fields.push('notes = ?'); values.push(dto.notes); }
     if (dto.deviceType !== undefined) { fields.push('device_type = ?'); values.push(dto.deviceType || null); }
     if (dto.deviceAccessPort !== undefined) { fields.push('device_access_port = ?'); values.push(dto.deviceAccessPort); }
@@ -1828,8 +1838,8 @@ export class ContractsService {
     newPassword?: string,
     logContext?: LogContext,
   ) {
-    const trimmedUser = newUsername?.trim();
-    const trimmedPass = newPassword?.trim();
+    const trimmedUser = normalizePppoeCredential(newUsername);
+    const trimmedPass = normalizePppoeCredential(newPassword);
     if (!trimmedUser && !trimmedPass) {
       throw new BadRequestException('Informe login ou senha PPPoE');
     }
@@ -2458,6 +2468,44 @@ export class ContractsService {
     }
 
     return this.findOne(providerSlug, id);
+  }
+
+  async remove(providerSlug: string, id: number, logContext?: LogContext) {
+    const contract = await this.findOne(providerSlug, id);
+    if (contract.status === 'active' || contract.status === 'suspended') {
+      throw new BadRequestException('Cancele o contrato antes de excluir.');
+    }
+
+    const schema = `provix_isp_${providerSlug}`;
+    await this.dataSource.query(
+      `UPDATE \`${schema}\`.\`contracts\`
+       SET unified_billing_parent_id = NULL, updated_at = NOW()
+       WHERE id = ? OR unified_billing_parent_id = ?`,
+      [id, id],
+    );
+    await this.dataSource.query(
+      `UPDATE \`${schema}\`.\`contracts\`
+       SET deleted_at = NOW(), updated_at = NOW()
+       WHERE id = ? AND deleted_at IS NULL`,
+      [id],
+    );
+
+    try {
+      await this.activityLogsService.log(providerSlug, {
+        clientId: contract.client_id,
+        contractId: id,
+        application: 'provix',
+        userId: logContext?.userId,
+        userName: logContext?.userName,
+        relatedObject: `Contrato #${id}`,
+        action: 'Contrato excluido',
+        ipAddress: logContext?.ipAddress,
+      });
+    } catch (logError: any) {
+      console.error('[ActivityLog] Falha ao registrar exclusao de contrato:', logError?.message);
+    }
+
+    return { message: 'Contrato excluido com sucesso' };
   }
 
   async getChangePlanPreview(providerSlug: string, contractId: number, newPlanId: number) {

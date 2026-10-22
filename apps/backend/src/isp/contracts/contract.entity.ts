@@ -208,4 +208,7 @@ export class Contract {
 
   @Column({ name: 'status_changed_at', type: 'datetime', nullable: true })
   status_changed_at: Date | null;
+
+  @Column({ name: 'deleted_at', type: 'datetime', nullable: true })
+  deleted_at: Date | null;
 }
