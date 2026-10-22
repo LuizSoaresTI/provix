@@ -395,6 +395,7 @@ export class ClientsService {
       SELECT
         cl.id                    AS client_id,
         cl.name                  AS client_name,
+        cl.status                AS client_status,
         cl.phone,
         cl.email,
         cl.cpf_cnpj,
@@ -446,8 +447,7 @@ export class ClientsService {
       const byContract = await this.dataSource.query(
         `
         ${this.globalSearchSelectSql(schema, numericId)}
-        WHERE cl.status != 'cancelled'
-          AND EXISTS (
+        WHERE EXISTS (
             SELECT 1
             FROM \`${schema}\`.contracts cx
             WHERE cx.client_id = cl.id
@@ -463,8 +463,7 @@ export class ClientsService {
       const byClient = await this.dataSource.query(
         `
         ${this.globalSearchSelectSql(schema, null)}
-        WHERE cl.status != 'cancelled'
-          AND cl.id = ?
+        WHERE cl.id = ?
         LIMIT 1
         `,
         [like, numericId],
@@ -475,8 +474,7 @@ export class ClientsService {
       const byExactContact = await this.dataSource.query(
         `
         ${this.globalSearchSelectSql(schema, null)}
-        WHERE cl.status != 'cancelled'
-          AND (
+        WHERE (
             EXISTS (
               SELECT 1 FROM \`${schema}\`.contracts cx
               WHERE cx.client_id = cl.id
@@ -504,8 +502,7 @@ export class ClientsService {
     // Texto / CPF mascarado / login: busca ampla, um resultado por cliente
     const sql = `
       ${this.globalSearchSelectSql(schema, null)}
-      WHERE cl.status != 'cancelled'
-        AND (
+      WHERE (
           cl.name LIKE ?
           OR cl.email LIKE ?
           OR cl.phone LIKE ?

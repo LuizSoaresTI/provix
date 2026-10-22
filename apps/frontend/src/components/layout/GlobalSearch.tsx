@@ -21,6 +21,7 @@ type SearchResult = {
   contract_id?: number | null;
   pppoe_username?: string | null;
   contract_status?: string | null;
+  client_status?: string | null;
 };
 
 const loginColors: Record<string, string> = {
@@ -261,6 +262,7 @@ export function GlobalSearch() {
                     {result.client_name}
                     {doc ? ` - ${doc}` : ''}
                     {` - Cliente ID:${result.client_id}`}
+                    {result.client_status === 'cancelled' ? ' - Cancelado' : ''}
                     {login ? (
                       <>
                         {' - Login: '}
