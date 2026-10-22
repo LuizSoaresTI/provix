@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Loader2 } from 'lucide-react';
-import { createContract, getClients, getServicePlansByPop, getPops } from '@/lib/isp-api';
+import { createContract, getClient, getClients, getServicePlansByPop, getPops } from '@/lib/isp-api';
 import api from '@/lib/api';
 import ContractDiciFields from '@/components/contracts/ContractDiciFields';
 import ContractInstallAddressSection from '@/components/contracts/ContractInstallAddressSection';
@@ -17,8 +17,10 @@ import { pickDefaultDueDay, useAllowedDueDays } from '@/hooks/useAllowedDueDays'
 export default function NovoContratoPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const presetClientId = searchParams.get('clientId') || '';
   const [loading, setLoading] = useState(false);
   const [clients, setClients] = useState<any[]>([]);
+  const [clientName, setClientName] = useState('');
   const [plans, setPlans] = useState<any[]>([]);
   const [pops, setPops] = useState<any[]>([]);
   const [nasList, setNasList] = useState<any[]>([]);
@@ -49,9 +51,15 @@ export default function NovoContratoPage() {
   }, [dueDayOptions]);
 
   useEffect(() => {
-    getClients({ limit: 200 }).then(r => setClients(r.data.data)).catch(() => {});
     getPops().then(r => setPops(r.data)).catch(() => {});
-  }, []);
+    if (presetClientId) {
+      getClient(presetClientId)
+        .then(r => setClientName(r.data?.name || ''))
+        .catch(() => setClientName(''));
+      return;
+    }
+    getClients({ limit: 200 }).then(r => setClients(r.data.data)).catch(() => {});
+  }, [presetClientId]);
 
   const findPlan = (planId: string) => plans.find(p => String(p.id) === String(planId));
 
@@ -134,7 +142,23 @@ export default function NovoContratoPage() {
       <h1 className="text-2xl font-bold mb-6">Novo Contrato</h1>
       <form onSubmit={handleSubmit} className="max-w-4xl space-y-4">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div><label className="block text-sm font-medium mb-1">Cliente *</label><select required value={form.clientId} onChange={e => set('clientId', e.target.value)} className="w-full px-3 py-2 rounded-md border border-border bg-background text-sm"><option value="">Selecione...</option>{clients.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></div>
+          <div>
+            <label className="block text-sm font-medium mb-1">Cliente *</label>
+            {presetClientId ? (
+              <input
+                type="text"
+                readOnly
+                value={clientName}
+                placeholder="Carregando cliente..."
+                className={`${inputClass} bg-gray-50 dark:bg-gray-900 cursor-not-allowed`}
+              />
+            ) : (
+              <select required value={form.clientId} onChange={e => set('clientId', e.target.value)} className={selectClass}>
+                <option value="">Selecione...</option>
+                {clients.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+            )}
+          </div>
           <div><label className="block text-sm font-medium mb-1">POP *</label><select required value={form.popId} onChange={e => handlePopChange(e.target.value)} className={selectClass}><option value="">Selecione...</option>{pops.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></div>
           <div><label className="block text-sm font-medium mb-1">NAS *</label><select required value={form.nasId} onChange={e => set('nasId', e.target.value)} disabled={!form.popId} className={selectClass}><option value="">{form.popId ? 'Selecione...' : 'Selecione um POP primeiro'}</option>{nasList.map(n => <option key={n.id} value={n.id}>{n.name}</option>)}</select></div>
           <div>
