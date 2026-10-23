@@ -45,6 +45,8 @@ import {
 } from '../common/public-api.mapper';
 import { PublicPayInvoiceDto } from './dto/public-pay-invoice.dto';
 import { PayInvoiceDto } from '../../isp/invoices/dto/pay-invoice.dto';
+import { presentTitulo, TituloRow } from './public-titulos.presenter';
+import { TITULOS_PAGE } from '../common/public-api.examples';
 
 @ApiTags('Faturas')
 @ApiBearerAuth('api_key')
@@ -305,6 +307,106 @@ export class PublicInvoicesController {
     }
   }
 
+  @Get('titulos')
+  @ApiOperation({
+    summary: 'Listar titulos com cobranca',
+    description:
+      'Uma consulta devolve codigo de barras, linha digitavel, Pix copia e cola, vencimento e valor corrigido. O Pix e o codigo sao os ja gravados no titulo; a rota nao emite cobranca nova. Autenticacao por Bearer, sem app nem token.',
+  })
+  @ApiQuery({ name: 'offset', required: false, description: 'Default 0' })
+  @ApiQuery({ name: 'limit', required: false, description: 'Default 250, max 250' })
+  @ApiQuery({ name: 'titulo_id', required: false })
+  @ApiQuery({ name: 'cliente_id', required: false })
+  @ApiQuery({ name: 'cpfcnpj', required: false, description: 'Um ou varios, separados por virgula' })
+  @ApiQuery({ name: 'contrato', required: false })
+  @ApiQuery({ name: 'empresa_cnpj', required: false, description: 'CNPJ do provedor. Varios separados por virgula' })
+  @ApiQuery({ name: 'tipo_pessoa', required: false, enum: ['F', 'J', 'E', 'EJ'] })
+  @ApiQuery({ name: 'data_vencimento_inicio', required: false, description: 'AAAA-MM-DD' })
+  @ApiQuery({ name: 'data_vencimento_fim', required: false, description: 'AAAA-MM-DD' })
+  @ApiQuery({ name: 'data_pagamento_inicio', required: false, description: 'AAAA-MM-DD' })
+  @ApiQuery({ name: 'data_pagamento_fim', required: false, description: 'AAAA-MM-DD' })
+  @ApiQuery({ name: 'data_cancelamento_inicio', required: false, description: 'AAAA-MM-DD' })
+  @ApiQuery({ name: 'data_cancelamento_fim', required: false, description: 'AAAA-MM-DD' })
+  @ApiQuery({ name: 'data_acordo_inicio', required: false, description: 'AAAA-MM-DD' })
+  @ApiQuery({ name: 'data_acordo_fim', required: false, description: 'AAAA-MM-DD' })
+  @ApiQuery({ name: 'status', required: false, enum: ['abertos', 'pagos', 'cancelados'] })
+  @ApiQuery({ name: 'portador', required: false, description: 'ID da conta portadora' })
+  @ApiQuery({ name: 'ordenar', required: false, enum: ['data_documento', 'data_vencimento', 'data_pagamento'] })
+  @ApiQuery({ name: 'ordenar_ordem', required: false, enum: ['asc', 'desc'] })
+  @ApiResponse({ status: 200, content: jsonExample(TITULOS_PAGE) })
+  async findTitulos(
+    @ApiProviderSlug() providerSlug: string,
+    @Query('offset') offset?: string,
+    @Query('limit') limit?: string,
+    @Query('titulo_id') tituloId?: string,
+    @Query('cliente_id') clienteId?: string,
+    @Query('cpfcnpj') cpfCnpj?: string,
+    @Query('contrato') contrato?: string,
+    @Query('empresa_cnpj') empresaCnpj?: string,
+    @Query('tipo_pessoa') tipoPessoa?: string,
+    @Query('data_vencimento_inicio') dueFrom?: string,
+    @Query('data_vencimento_fim') dueTo?: string,
+    @Query('data_pagamento_inicio') paidFrom?: string,
+    @Query('data_pagamento_fim') paidTo?: string,
+    @Query('data_cancelamento_inicio') cancelledFrom?: string,
+    @Query('data_cancelamento_fim') cancelledTo?: string,
+    @Query('data_acordo_inicio') agreementFrom?: string,
+    @Query('data_acordo_fim') agreementTo?: string,
+    @Query('status') status?: string,
+    @Query('portador') portador?: string,
+    @Query('ordenar') sort?: string,
+    @Query('ordenar_ordem') order?: string,
+  ) {
+    try {
+      const page = this.parseTituloPage(offset, limit);
+      const person = this.parseTipoPessoa(tipoPessoa);
+      if (person === 'empty') {
+        return { paginacao: { offset: page.offset, limit: page.limit, parcial: 0, total: 0 }, titulos: [] };
+      }
+      const due = this.parseDateBound(dueFrom, dueTo, 'data_vencimento');
+      const paid = this.parseDateBound(paidFrom, paidTo, 'data_pagamento');
+      const cancelled = this.parseDateBound(cancelledFrom, cancelledTo, 'data_cancelamento');
+      const agreement = this.parseDateBound(agreementFrom, agreementTo, 'data_acordo');
+      const report = await this.invoicesService.findPublicTitulos(providerSlug, {
+        offset: page.offset,
+        limit: page.limit,
+        id: this.parseOptionalId(tituloId, 'titulo_id'),
+        clientId: this.parseOptionalId(clienteId, 'cliente_id'),
+        contractId: this.parseOptionalId(contrato, 'contrato'),
+        cpfCnpj: this.parseDocumentList(cpfCnpj, 'cpfcnpj', [11, 14]),
+        companyCnpj: this.parseDocumentList(empresaCnpj, 'empresa_cnpj', [14]),
+        personType: person,
+        status: this.parseTituloStatus(status),
+        portadorId: this.parseOptionalId(portador, 'portador'),
+        dueFrom: due.from,
+        dueTo: due.to,
+        paidFrom: paid.from,
+        paidTo: paid.to,
+        cancelledFrom: cancelled.from,
+        cancelledTo: cancelled.to,
+        agreementFrom: agreement.from,
+        agreementTo: agreement.to,
+        sort: this.parseTituloSort(sort),
+        order: this.parseTituloOrder(order),
+      });
+      const titulos = report.rows.map((row: TituloRow) =>
+        presentTitulo(row, report.settings, report.acordados.get(Number(row.id)) || []),
+      );
+      return {
+        paginacao: {
+          offset: report.offset,
+          limit: report.limit,
+          parcial: report.offset + titulos.length < report.total ? 1 : 0,
+          total: report.total,
+        },
+        titulos,
+      };
+    } catch (error) {
+      if (error instanceof BadRequestException || error instanceof NotFoundException) throw error;
+      throw new InternalServerErrorException('Erro ao listar titulos');
+    }
+  }
+
   @Get('invoices/:id')
   @ApiOperation({ summary: 'Buscar fatura por ID' })
   @ApiParam({ name: 'id', description: 'ID da fatura' })
@@ -475,5 +577,59 @@ export class PublicInvoicesController {
       }
       throw new InternalServerErrorException('Erro ao recuperar PIX da fatura');
     }
+  }
+
+  private parseTituloPage(offset?: string, limit?: string) {
+    const parsedOffset = offset ? parseInt(offset, 10) : 0;
+    const parsedLimit = limit ? parseInt(limit, 10) : 250;
+    if (!Number.isFinite(parsedOffset) || parsedOffset < 0 || String(parsedOffset) !== String(offset ?? parsedOffset)) {
+      throw new BadRequestException('Parametro offset invalido');
+    }
+    if (offset && !/^\d+$/.test(offset)) throw new BadRequestException('Parametro offset invalido');
+    if (limit && !/^\d+$/.test(limit)) throw new BadRequestException('Parametro limit invalido');
+    if (!Number.isFinite(parsedLimit) || parsedLimit < 1 || parsedLimit > 250) {
+      throw new BadRequestException('Parametro limit nao pode ser maior que 250');
+    }
+    return { offset: parsedOffset, limit: parsedLimit };
+  }
+
+  private parseDocumentList(value: string | undefined, name: string, sizes: number[]) {
+    if (value === undefined || value.trim() === '') return undefined;
+    const docs = value.split(',').map((part) => part.replace(/\D/g, '')).filter((part) => part.length > 0);
+    if (!docs.length || docs.length > 50 || docs.some((part) => !sizes.includes(part.length))) {
+      throw new BadRequestException(`Parametro ${name} invalido`);
+    }
+    return [...new Set(docs)];
+  }
+
+  private parseTipoPessoa(value: string | undefined): 'pf' | 'pj' | 'empty' | undefined {
+    if (value === undefined || value.trim() === '') return undefined;
+    const person = value.trim().toUpperCase();
+    if (person === 'F') return 'pf';
+    if (person === 'J') return 'pj';
+    if (person === 'E' || person === 'EJ') return 'empty';
+    throw new BadRequestException('Parametro tipo_pessoa invalido');
+  }
+
+  private parseTituloStatus(value: string | undefined): 'open' | 'paid' | 'cancelled' | undefined {
+    if (value === undefined || value.trim() === '') return undefined;
+    const status = value.trim().toLowerCase();
+    if (status === 'abertos' || status === 'open') return 'open';
+    if (status === 'pagos' || status === 'paid') return 'paid';
+    if (status === 'cancelados' || status === 'cancelled') return 'cancelled';
+    throw new BadRequestException('Parametro status invalido');
+  }
+
+  private parseTituloSort(value: string | undefined): 'created_at' | 'due_date' | 'paid_at' {
+    if (value === undefined || value.trim() === '' || value === 'data_vencimento') return 'due_date';
+    if (value === 'data_documento') return 'created_at';
+    if (value === 'data_pagamento') return 'paid_at';
+    throw new BadRequestException('Parametro ordenar invalido');
+  }
+
+  private parseTituloOrder(value: string | undefined): 'ASC' | 'DESC' {
+    if (value === undefined || value.trim() === '' || value.toLowerCase() === 'asc') return 'ASC';
+    if (value.toLowerCase() === 'desc') return 'DESC';
+    throw new BadRequestException('Parametro ordenar_ordem invalido');
   }
 }

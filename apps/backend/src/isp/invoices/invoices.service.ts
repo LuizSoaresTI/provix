@@ -686,4 +686,174 @@ export class InvoicesService {
     if (!inv) throw new NotFoundException('Fatura não encontrada');
     return inv;
   }
+
+  async findPublicTitulos(
+    providerSlug: string,
+    filters: {
+      offset: number;
+      limit: number;
+      id?: number;
+      clientId?: number;
+      contractId?: number;
+      cpfCnpj?: string[];
+      personType?: 'pf' | 'pj';
+      status?: 'open' | 'paid' | 'cancelled';
+      portadorId?: number;
+      dueFrom?: string;
+      dueTo?: string;
+      paidFrom?: string;
+      paidTo?: string;
+      cancelledFrom?: string;
+      cancelledTo?: string;
+      agreementFrom?: string;
+      agreementTo?: string;
+      sort: 'created_at' | 'due_date' | 'paid_at';
+      order: 'ASC' | 'DESC';
+      companyCnpj?: string[];
+    },
+  ) {
+    const schema = `provix_isp_${providerSlug}`;
+    if (filters.companyCnpj?.length) {
+      const [provider] = await this.dataSource.query(
+        `SELECT cnpj FROM \`provix_core\`.\`providers\` WHERE slug = ? LIMIT 1`,
+        [providerSlug],
+      );
+      const providerCnpj = String(provider?.cnpj || '').replace(/\D/g, '');
+      if (!providerCnpj || !filters.companyCnpj.includes(providerCnpj)) {
+        return {
+          total: 0,
+          offset: filters.offset,
+          limit: filters.limit,
+          rows: [],
+          acordados: new Map<number, number[]>(),
+          settings: { fine_percentage: '2', interest_daily: '0.033' },
+        };
+      }
+    }
+    let where = 'WHERE 1=1';
+    const params: Array<string | number> = [];
+
+    if (filters.id) {
+      where += ' AND i.id = ?';
+      params.push(filters.id);
+    }
+    if (filters.clientId) {
+      where += ' AND i.client_id = ?';
+      params.push(filters.clientId);
+    }
+    if (filters.contractId) {
+      where += ' AND i.contract_id = ?';
+      params.push(filters.contractId);
+    }
+    if (filters.cpfCnpj?.length) {
+      const marks = filters.cpfCnpj.map(() => '?').join(',');
+      where += ` AND REPLACE(REPLACE(REPLACE(REPLACE(c.cpf_cnpj, '.', ''), '-', ''), '/', ''), ' ', '') IN (${marks})`;
+      params.push(...filters.cpfCnpj);
+    }
+    if (filters.personType) {
+      where += ' AND c.person_type = ?';
+      params.push(filters.personType);
+    }
+    if (filters.status === 'open') {
+      where += ` AND i.status IN ('pending', 'overdue')`;
+    } else if (filters.status === 'paid') {
+      where += ` AND i.status = 'paid'`;
+    } else if (filters.status === 'cancelled') {
+      where += ` AND i.status = 'cancelled'`;
+    }
+    if (filters.portadorId) {
+      where += ' AND i.payment_account_id = ?';
+      params.push(filters.portadorId);
+    }
+    if (filters.dueFrom && filters.dueTo) {
+      where += ' AND i.due_date BETWEEN ? AND ?';
+      params.push(filters.dueFrom, filters.dueTo);
+    }
+    if (filters.paidFrom && filters.paidTo) {
+      where += ' AND DATE(i.paid_at) BETWEEN ? AND ?';
+      params.push(filters.paidFrom, filters.paidTo);
+    }
+    if (filters.cancelledFrom && filters.cancelledTo) {
+      where += ` AND i.status = 'cancelled' AND DATE(i.cancelled_at) BETWEEN ? AND ?`;
+      params.push(filters.cancelledFrom, filters.cancelledTo);
+    }
+    if (filters.agreementFrom && filters.agreementTo) {
+      where += ' AND i.agreement_at IS NOT NULL AND DATE(i.agreement_at) BETWEEN ? AND ?';
+      params.push(filters.agreementFrom, filters.agreementTo);
+    }
+
+    const sortColumn = {
+      created_at: 'i.created_at',
+      due_date: 'i.due_date',
+      paid_at: 'i.paid_at',
+    }[filters.sort];
+    const orderBy = `${sortColumn} ${filters.order}, i.id ${filters.order}`;
+    const from = `
+      FROM \`${schema}\`.\`invoices\` i
+      JOIN \`${schema}\`.\`clients\` c ON c.id = i.client_id
+      LEFT JOIN \`${schema}\`.\`gateway_configs\` gc ON gc.id = i.payment_account_id
+      ${where}
+    `;
+
+    const [countRow] = await this.dataSource.query(
+      `SELECT COUNT(*) AS total ${from}`,
+      params,
+    );
+    const rows = await this.dataSource.query(
+      `
+      SELECT
+        i.id, i.contract_id, i.amount, i.discount, i.total, i.status,
+        DATE_FORMAT(i.due_date, '%Y-%m-%d') AS due_date,
+        DATE_FORMAT(i.paid_at, '%Y-%m-%d') AS paid_on,
+        DATE_FORMAT(i.cancelled_at, '%Y-%m-%d') AS cancelled_on,
+        DATE_FORMAT(i.created_at, '%Y-%m-%d') AS issued_on,
+        i.paid_by, i.pix_qrcode, i.boleto_barcode, i.boleto_link, i.notes,
+        i.agreement_invoice_id,
+        c.name AS client_name, c.cpf_cnpj,
+        COALESCE(gc.apelido, i.gateway, '') AS portador
+      ${from}
+      ORDER BY ${orderBy}
+      LIMIT ? OFFSET ?
+      `,
+      [...params, filters.limit, filters.offset],
+    );
+
+    const ids = rows.map((row: { id: number }) => Number(row.id)).filter((id: number) => id > 0);
+    const acordados = new Map<number, number[]>();
+    if (ids.length) {
+      const marks = ids.map(() => '?').join(',');
+      const related = await this.dataSource.query(
+        `SELECT id, agreement_invoice_id
+         FROM \`${schema}\`.\`invoices\`
+         WHERE agreement_invoice_id IN (${marks})`,
+        ids,
+      );
+      for (const relatedRow of related) {
+        const agreementId = Number(relatedRow.agreement_invoice_id);
+        const list = acordados.get(agreementId) || [];
+        list.push(Number(relatedRow.id));
+        acordados.set(agreementId, list);
+      }
+    }
+
+    let settings = { fine_percentage: '2', interest_daily: '0.033' };
+    try {
+      const stored = await this.getBillingSettings(providerSlug);
+      settings = {
+        fine_percentage: String(stored.fine_percentage),
+        interest_daily: String(stored.interest_daily),
+      };
+    } catch {
+      settings = { fine_percentage: '2', interest_daily: '0.033' };
+    }
+
+    return {
+      total: Number(countRow?.total || 0),
+      offset: filters.offset,
+      limit: filters.limit,
+      rows,
+      acordados,
+      settings,
+    };
+  }
 }

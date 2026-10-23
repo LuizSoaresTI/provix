@@ -155,6 +155,41 @@ export const INVOICE_REPORT = {
   total_pages: 1,
 };
 
+export const TITULOS_PAGE = {
+  paginacao: { offset: 0, limit: 250, parcial: 0, total: 1 },
+  titulos: [
+    {
+      id: 880,
+      clienteNome: 'MARIA SILVA',
+      clienteCpfcnpj: '12345678901',
+      clienteContrato: 40,
+      portador: 'Banco local',
+      numeroDocumento: 880,
+      nossoNumero: '',
+      link: 'https://app.provixisp.com.br/boleto/880',
+      link_cobranca: 'https://app.provixisp.com.br/boleto/880',
+      status: 'aberto',
+      valor: 99.9,
+      valorDesconto: 0,
+      valorCorrigido: 99.9,
+      valorPago: 0,
+      valorPagoParcial: 0,
+      codigoBarras: '34191790010104351004791020150008184210026000',
+      linhaDigitavel: '34191.79001 01043.510047 91020.150008 1 84210026000',
+      codigoPix: '00020126...',
+      dataEmissao: '2026-10-01',
+      dataVencimento: '2026-10-10',
+      dataPagamento: '',
+      dataCancelamento: '',
+      demonstrativo: '',
+      acordoPagamento: { acordados: [], cobrados: [] },
+      usuario_baixa: '',
+      vencido: false,
+      dias_em_atraso: 0,
+    },
+  ],
+};
+
 export const PIX = {
   qrcode: '00020126...',
   qrcode_image: 'data:image/png;base64,...',
