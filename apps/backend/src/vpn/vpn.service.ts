@@ -337,16 +337,13 @@ export class VpnService {
 
   private montarScriptRouterOSv6(peer: VpnPeer, ovpnPassword: string): string {
     const identidade = this.ovpnPeerIdentity(peer);
-    const base =
-      `name=provix-vpn connect-to=${HUB_ENDPOINT} port=${OVPN_PORT} mode=ip user=${identidade} password="${ovpnPassword}" auth=sha1 add-default-route=no disabled=no`;
+    // Uma linha só. O RouterOS valida o arquivo inteiro: cipher=aes256
+    // (nome do RouterOS 6) quebra o import no RouterOS 7 mesmo dentro de else.
+    // O hub OpenVPN é UDP e negocia AES-256-GCM.
     return [
       '# Provix VPN — OpenVPN',
       '/interface ovpn-client remove [find name="provix-vpn"]',
-      ':if ([:pick [/system resource get version] 0 1] = "7") do={',
-      `  /interface ovpn-client add ${base} protocol=udp cipher=aes256-gcm`,
-      '} else={',
-      `  /interface ovpn-client add ${base} cipher=aes256`,
-      '}',
+      `/interface ovpn-client add name=provix-vpn connect-to=${HUB_ENDPOINT} port=${OVPN_PORT} mode=ip protocol=udp user=${identidade} password="${ovpnPassword}" auth=sha1 add-default-route=no disabled=no cipher=aes256-gcm`,
       '',
       '/ip route',
       'remove [find comment="provix-vpn"]',
