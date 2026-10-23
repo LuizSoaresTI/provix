@@ -311,7 +311,7 @@ export class PublicInvoicesController {
   @ApiOperation({
     summary: 'Listar titulos com cobranca',
     description:
-      'Uma consulta devolve codigo de barras, linha digitavel, Pix copia e cola, vencimento e valor corrigido. O Pix e o codigo sao os ja gravados no titulo; a rota nao emite cobranca nova. Autenticacao por Bearer, sem app nem token.',
+      'Uma consulta devolve codigo de barras, linha digitavel, Pix copia e cola, vencimento, valor corrigido e link_pdf. O PDF baixa em GET /api/v1/invoices/{id}/pdf com a mesma chave. O Pix e o codigo sao os ja gravados no titulo; a rota nao emite cobranca nova.',
   })
   @ApiQuery({ name: 'offset', required: false, description: 'Default 0' })
   @ApiQuery({ name: 'limit', required: false, description: 'Default 250, max 250' })

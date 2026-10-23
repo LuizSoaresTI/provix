@@ -168,6 +168,7 @@ export const TITULOS_PAGE = {
       nossoNumero: '',
       link: 'https://app.provixisp.com.br/boleto/880',
       link_cobranca: 'https://app.provixisp.com.br/boleto/880',
+      link_pdf: 'https://app.provixisp.com.br/api/v1/invoices/880/pdf',
       status: 'aberto',
       valor: 99.9,
       valorDesconto: 0,

@@ -1,3 +1,4 @@
+import { getApiBaseUrl } from '../../isp/gateways/gateway-webhook.util';
 import { calculateLateCharges } from '../../isp/invoices/invoice-late-charges.util';
 import { splitBoletoCode } from './boleto-code.util';
 
@@ -55,6 +56,7 @@ export function presentTitulo(
   const valorCorrigido = late ? late.total : row.status === 'paid' ? money(row.total) : money(amount - discount);
   const codes = splitBoletoCode(row.boleto_barcode);
   const link = text(row.boleto_link);
+  const linkPdf = `${getApiBaseUrl()}/v1/invoices/${Number(row.id)}/pdf`;
 
   return {
     id: Number(row.id),
@@ -66,6 +68,7 @@ export function presentTitulo(
     nossoNumero: '',
     link,
     link_cobranca: link,
+    link_pdf: linkPdf,
     status: statusLabel(row.status),
     valor: amount,
     valorDesconto: discount,
