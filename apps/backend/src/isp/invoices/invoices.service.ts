@@ -35,6 +35,15 @@ export class InvoicesService {
     private invoiceChargesService: InvoiceChargesService,
   ) {}
 
+  private async columnExists(schema: string, table: string, column: string) {
+    const rows = await this.dataSource.query(
+      `SELECT 1 AS ok FROM information_schema.COLUMNS
+       WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND COLUMN_NAME = ? LIMIT 1`,
+      [schema, table, column],
+    );
+    return rows.length > 0;
+  }
+
   private async getSettings(schema: string) {
     const rows = await this.dataSource.query(`SELECT \`key\`, value FROM \`${schema}\`.\`isp_settings\``);
     const settings: Record<string, string> = {};
@@ -600,7 +609,8 @@ export class InvoicesService {
       where += ` AND i.status = 'cancelled' AND DATE(COALESCE(i.cancelled_at, i.updated_at)) BETWEEN ? AND ?`;
       params.push(filters.cancelledFrom, filters.cancelledTo);
     }
-    if (filters.agreementFrom && filters.agreementTo) {
+    const hasAgreement = await this.columnExists(schema, 'invoices', 'agreement_at');
+    if (hasAgreement && filters.agreementFrom && filters.agreementTo) {
       where += ' AND i.agreement_at IS NOT NULL AND DATE(i.agreement_at) BETWEEN ? AND ?';
       params.push(filters.agreementFrom, filters.agreementTo);
     }
@@ -614,7 +624,8 @@ export class InvoicesService {
       total: 'i.total',
       id: 'i.id',
     };
-    const orderBy = `${sortColumn[filters.sort]} ${filters.order}, i.id ${filters.order}`;
+    const orderColumn = !hasAgreement && filters.sort === 'agreement_at' ? 'i.id' : sortColumn[filters.sort];
+    const orderBy = `${orderColumn} ${filters.order}, i.id ${filters.order}`;
 
     const [countRow] = await this.dataSource.query(
       `
@@ -632,7 +643,8 @@ export class InvoicesService {
         i.id, i.contract_id, i.client_id, i.reference_month, i.amount, i.discount,
         i.fine, i.interest, i.total, i.status,
         DATE_FORMAT(i.due_date, '%Y-%m-%d') AS due_date,
-        i.paid_at, i.payment_method, i.gateway, i.created_at, i.cancelled_at, i.agreement_at,
+        i.paid_at, i.payment_method, i.gateway, i.created_at, i.cancelled_at,
+        ${hasAgreement ? 'i.agreement_at' : 'NULL AS agreement_at'},
         i.notes, i.pix_qrcode, i.boleto_barcode, i.boleto_link,
         c.name AS client_name, c.cpf_cnpj
       FROM \`${schema}\`.\`invoices\` i
@@ -777,7 +789,12 @@ export class InvoicesService {
       where += ` AND i.status = 'cancelled' AND DATE(i.cancelled_at) BETWEEN ? AND ?`;
       params.push(filters.cancelledFrom, filters.cancelledTo);
     }
-    if (filters.agreementFrom && filters.agreementTo) {
+    const hasAgreement = await this.columnExists(schema, 'invoices', 'agreement_invoice_id');
+    if (
+      filters.agreementFrom &&
+      filters.agreementTo &&
+      await this.columnExists(schema, 'invoices', 'agreement_at')
+    ) {
       where += ' AND i.agreement_at IS NOT NULL AND DATE(i.agreement_at) BETWEEN ? AND ?';
       params.push(filters.agreementFrom, filters.agreementTo);
     }
@@ -808,7 +825,7 @@ export class InvoicesService {
         DATE_FORMAT(i.cancelled_at, '%Y-%m-%d') AS cancelled_on,
         DATE_FORMAT(i.created_at, '%Y-%m-%d') AS issued_on,
         i.paid_by, i.pix_qrcode, i.boleto_barcode, i.boleto_link, i.notes,
-        i.agreement_invoice_id,
+        ${hasAgreement ? 'i.agreement_invoice_id' : 'NULL AS agreement_invoice_id'},
         c.name AS client_name, c.cpf_cnpj,
         COALESCE(gc.apelido, i.gateway, '') AS portador
       ${from}
@@ -820,7 +837,7 @@ export class InvoicesService {
 
     const ids = rows.map((row: { id: number }) => Number(row.id)).filter((id: number) => id > 0);
     const acordados = new Map<number, number[]>();
-    if (ids.length) {
+    if (hasAgreement && ids.length) {
       const marks = ids.map(() => '?').join(',');
       const related = await this.dataSource.query(
         `SELECT id, agreement_invoice_id
