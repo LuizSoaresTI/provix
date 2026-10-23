@@ -40,7 +40,7 @@ import { CreateOccurrenceDto } from '../../isp/occurrences/dto/create-occurrence
 @ApiBearerAuth('api_key')
 @ApiUnauthorizedResponse({ description: 'Token de API invalido ou revogado' })
 @ApiTooManyRequestsResponse({
-  description: 'Limite de 60 req/min por IP excedido',
+  description: 'Limite excedido: 1000 req/min por IP, ou 300 req/min para o mesmo IP, a mesma chave e a mesma rota',
 })
 @Controller('v1/occurrences')
 @SkipThrottle({ auth: true })

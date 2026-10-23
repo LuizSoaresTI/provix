@@ -23,20 +23,47 @@ import { PublicLookupController } from './lookup/public-lookup.controller';
 import { PublicDocumentsController } from './documents/public-documents.controller';
 import { PublicPopsController } from './pops/public-pops.controller';
 import { PublicTr069Controller } from './tr069/public-tr069.controller';
+import {
+  PUBLIC_API_IP_LIMIT,
+  PUBLIC_API_KEY_ROUTE_LIMIT,
+  PUBLIC_API_TTL_MS,
+  apiKeyTracker,
+  clientIpTracker,
+  ipOnlyKey,
+} from './public-api-rate-limit';
 
 @Module({
   imports: [
     ThrottlerModule.forRoot({
       throttlers: [
-        { name: 'public-api', ttl: 60000, limit: 60 },
-        { name: 'auth', ttl: 60000, limit: 5 },
+        {
+          name: 'public-api',
+          ttl: PUBLIC_API_TTL_MS,
+          limit: PUBLIC_API_IP_LIMIT,
+          getTracker: (req) => clientIpTracker(req),
+          generateKey: ipOnlyKey,
+        },
+        {
+          name: 'public-api-route',
+          ttl: PUBLIC_API_TTL_MS,
+          limit: PUBLIC_API_KEY_ROUTE_LIMIT,
+          getTracker: (req) => `${clientIpTracker(req)}|${apiKeyTracker(req)}`,
+        },
+        {
+          name: 'auth',
+          ttl: PUBLIC_API_TTL_MS,
+          limit: 5,
+          getTracker: (req) => clientIpTracker(req),
+        },
       ],
-      errorMessage: (context) => {
-        const url = String(context.switchToHttp().getRequest()?.url || '');
-        if (url.includes('/auth/')) {
+      errorMessage: (_context, detail) => {
+        if (detail.limit <= 5) {
           return 'Muitas tentativas. Aguarde um minuto e tente novamente.';
         }
-        return 'Limite de requisicoes excedido. Tente novamente em instantes.';
+        if (detail.limit >= PUBLIC_API_IP_LIMIT) {
+          return 'Limite de requisicoes do IP excedido. Tente novamente em instantes.';
+        }
+        return 'Limite de requisicoes desta rota excedido. Tente novamente em instantes.';
       },
     }),
     ApiKeysModule,

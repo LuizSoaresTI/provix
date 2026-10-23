@@ -23,7 +23,7 @@ const SITUACAO_TEXTO: Record<string, string> = {
 @ApiTags('Clientes')
 @ApiBearerAuth('api_key')
 @ApiUnauthorizedResponse({ description: 'Token de API invalido ou revogado' })
-@ApiTooManyRequestsResponse({ description: 'Limite de 60 req/min por IP excedido' })
+@ApiTooManyRequestsResponse({ description: 'Limite excedido: 1000 req/min por IP, ou 300 req/min para o mesmo IP, a mesma chave e a mesma rota' })
 @Controller('v1/lookup')
 @SkipThrottle({ auth: true })
 @UseGuards(ThrottlerGuard, ApiKeyGuard)

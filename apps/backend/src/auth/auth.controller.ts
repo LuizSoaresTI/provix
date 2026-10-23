@@ -61,7 +61,7 @@ export class AuthController {
 
   @Post('super-admin/login')
   @HttpCode(200)
-  @SkipThrottle({ 'public-api': true })
+  @SkipThrottle({ 'public-api': true, 'public-api-route': true })
   @Throttle({ auth: { limit: 5, ttl: 60000 } })
   @UseGuards(ThrottlerGuard)
   loginSuperAdmin(@Body() dto: SuperAdminLoginDto) {
@@ -70,7 +70,7 @@ export class AuthController {
 
   @Post('provider/login')
   @HttpCode(200)
-  @SkipThrottle({ 'public-api': true })
+  @SkipThrottle({ 'public-api': true, 'public-api-route': true })
   @Throttle({ auth: { limit: 5, ttl: 60000 } })
   @UseGuards(ThrottlerGuard)
   loginProvider(@Body() dto: ProviderLoginDto, @Req() req: Request) {
@@ -129,7 +129,7 @@ export class AuthController {
 
   @Post('super-admin/2fa/activate')
   @HttpCode(200)
-  @SkipThrottle({ 'public-api': true })
+  @SkipThrottle({ 'public-api': true, 'public-api-route': true })
   @Throttle({ auth: { limit: 5, ttl: 60000 } })
   @UseGuards(ThrottlerGuard, JwtAuthGuard, RolesGuard)
   @Roles('super_admin')
@@ -139,7 +139,7 @@ export class AuthController {
 
   @Post('super-admin/2fa/disable')
   @HttpCode(200)
-  @SkipThrottle({ 'public-api': true })
+  @SkipThrottle({ 'public-api': true, 'public-api-route': true })
   @Throttle({ auth: { limit: 5, ttl: 60000 } })
   @UseGuards(ThrottlerGuard, JwtAuthGuard, RolesGuard)
   @Roles('super_admin')
@@ -157,7 +157,7 @@ export class AuthController {
 
   @Post('super-admin/2fa/verify')
   @HttpCode(200)
-  @SkipThrottle({ 'public-api': true })
+  @SkipThrottle({ 'public-api': true, 'public-api-route': true })
   @Throttle({ auth: { limit: 5, ttl: 60000 } })
   @UseGuards(ThrottlerGuard)
   totpVerify(@Body() dto: TotpVerifyDto) {
@@ -166,7 +166,7 @@ export class AuthController {
 
   @Post('provider/2fa/verify')
   @HttpCode(200)
-  @SkipThrottle({ 'public-api': true })
+  @SkipThrottle({ 'public-api': true, 'public-api-route': true })
   @Throttle({ auth: { limit: 5, ttl: 60000 } })
   @UseGuards(ThrottlerGuard)
   providerTotpVerify(@Body() dto: TotpVerifyDto, @Req() req: Request) {

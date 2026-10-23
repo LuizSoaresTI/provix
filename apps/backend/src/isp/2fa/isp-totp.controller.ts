@@ -36,7 +36,7 @@ export class IspTotpController {
 
   @Post('activate')
   @HttpCode(200)
-  @SkipThrottle({ 'public-api': true })
+  @SkipThrottle({ 'public-api': true, 'public-api-route': true })
   @Throttle({ auth: { limit: 5, ttl: 60000 } })
   @UseGuards(ThrottlerGuard)
   activate(
@@ -49,7 +49,7 @@ export class IspTotpController {
 
   @Post('disable')
   @HttpCode(200)
-  @SkipThrottle({ 'public-api': true })
+  @SkipThrottle({ 'public-api': true, 'public-api-route': true })
   @Throttle({ auth: { limit: 5, ttl: 60000 } })
   @UseGuards(ThrottlerGuard)
   disable(

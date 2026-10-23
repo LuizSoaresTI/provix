@@ -35,20 +35,35 @@ async function bootstrap() {
 
   app.setGlobalPrefix('api');
 
-  const swaggerEnabled =
-    app.get(ConfigService).get<string>('SWAGGER_ENABLED', 'false') === 'true';
+  const configService = app.get(ConfigService);
+  const swaggerEnabled = configService.get<string>('SWAGGER_ENABLED', 'false') === 'true';
 
   // Swagger somente da API publica, e somente se SWAGGER_ENABLED=true.
-  // Producao deve deixar a flag ausente ou false — a UI nao sobe.
+  // Sem SWAGGER_SERVER_URL, o seletor continua em producao.
   if (swaggerEnabled) {
+    const productionUrl = 'https://app.provixisp.com.br';
+    const swaggerServerUrl = configService.get<string>(
+      'SWAGGER_SERVER_URL',
+      'http://170.233.123.26',
+    );
+    const swaggerServerName = configService.get<string>(
+      'SWAGGER_SERVER_NAME',
+      'Desenvolvimento (srv-dev)',
+    );
+
     const swaggerConfig = new DocumentBuilder()
       .setTitle('Provix — API Publica')
       .setDescription(
-        'REST da API publica (`/api/v1`). Autentique com Bearer Token — gere a API Key no painel em Configuracoes > Chaves de API (`/configuracoes/api-keys`). Rate limit: 60 requisicoes por minuto por IP. Rotas internas do painel (`/api/isp/...`) nao entram neste documento. Use o seletor de servidor para mirar o Try it out em Desenvolvimento (srv-dev) ou Producao.',
+        'REST da API publica (`/api/v1`). Autentique com Bearer Token — gere a API Key no painel em Configuracoes > Chaves de API (`/configuracoes/api-keys`). Rate limit: 1000 requisicoes por minuto por IP e 300 por minuto para o mesmo IP, a mesma chave e a mesma rota. Rotas internas do painel (`/api/isp/...`) nao entram neste documento. O seletor Servers lista o ambiente desta pagina e a producao.',
       )
       .setVersion('1.0')
-      .addServer('http://170.233.123.26', 'Desenvolvimento (srv-dev)')
-      .addServer('https://app.provixisp.com.br', 'Producao')
+      .addServer(swaggerServerUrl, swaggerServerName);
+
+    if (swaggerServerUrl.replace(/\/+$/, '') !== productionUrl) {
+      swaggerConfig.addServer(productionUrl, 'Producao');
+    }
+
+    const swaggerDocument = SwaggerModule.createDocument(app, swaggerConfig
       .addBearerAuth(
         {
           type: 'http',
@@ -59,9 +74,7 @@ async function bootstrap() {
         },
         'api_key',
       )
-      .build();
-
-    const swaggerDocument = SwaggerModule.createDocument(app, swaggerConfig, {
+      .build(), {
       include: [PublicApiModule],
       deepScanRoutes: false,
     });
