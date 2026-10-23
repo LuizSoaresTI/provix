@@ -19,6 +19,18 @@ export class SchemaService {
 
   constructor(@InjectDataSource() private dataSource: DataSource) {}
 
+  /**
+   * O usuario da aplicacao nao tem DDL. A criacao de schema usa
+   * DB_PROVISION_USER / DB_PROVISION_PASS so neste processo filho.
+   * Sem essas variaveis, permanece o DB_USER atual (desenvolvimento).
+   */
+  private provisionDbEnv(): Record<string, string> {
+    const user = process.env.DB_PROVISION_USER?.trim();
+    const pass = process.env.DB_PROVISION_PASS;
+    if (!user || pass == null || pass === '') return {};
+    return { DB_USER: user, DB_PASS: pass };
+  }
+
   private async runMigrationScript(
     scriptRelativePath: string,
     slug: string,
@@ -30,6 +42,7 @@ export class SchemaService {
       timeout: 180000,
       env: {
         ...process.env,
+        ...this.provisionDbEnv(),
         ...extraEnv,
       },
     });
@@ -49,6 +62,11 @@ export class SchemaService {
     };
 
     try {
+      if (this.provisionDbEnv().DB_USER) {
+        this.logger.log(
+          `Criando schema provix_isp_${slug} com usuario de provisionamento`,
+        );
+      }
       await this.runMigrationScript('scripts/migrations/v001_schema_base.js', slug, {
         PROVIX_ADMIN_PASSWORD: adminPassword,
       });
