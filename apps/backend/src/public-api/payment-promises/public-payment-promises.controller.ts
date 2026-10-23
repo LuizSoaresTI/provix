@@ -22,6 +22,7 @@ import {
   ApiOperation,
   ApiParam,
   ApiQuery,
+  ApiResponse,
   ApiTags,
   ApiTooManyRequestsResponse,
   ApiUnauthorizedResponse,
@@ -31,6 +32,7 @@ import { PaymentPromisesService } from '../../isp/payment-promises/payment-promi
 import { ApiKeyGuard } from '../api-keys/api-key.guard';
 import { ApiProviderSlug } from '../api-keys/api-provider-slug.decorator';
 import { isTableNotFoundError } from '../common/mysql-errors.util';
+import { jsonExample, PAYMENT_PROMISE, PAYMENT_PROMISE_PAGE } from '../common/public-api.examples';
 import { sanitizePaymentPromisePublic } from '../common/public-api.mapper';
 import { PublicCreatePaymentPromiseDto } from './dto/public-create-payment-promise.dto';
 
@@ -107,6 +109,11 @@ export class PublicPaymentPromisesController {
   @ApiQuery({ name: 'status', required: false, enum: PROMISE_STATUS })
   @ApiQuery({ name: 'page', required: false })
   @ApiQuery({ name: 'limit', required: false })
+  @ApiResponse({
+    status: 200,
+    description: 'Envelope data, total, page, limit, total_pages.',
+    content: jsonExample(PAYMENT_PROMISE_PAGE),
+  })
   async findAll(
     @ApiProviderSlug() providerSlug: string,
     @Query('client_id') clientId?: string,
@@ -144,6 +151,8 @@ export class PublicPaymentPromisesController {
   @Get(':id')
   @ApiOperation({ summary: 'Consultar promessa de pagamento' })
   @ApiParam({ name: 'id' })
+  @ApiResponse({ status: 200, description: 'Promessa de pagamento.', content: jsonExample(PAYMENT_PROMISE) })
+  @ApiResponse({ status: 404, description: 'Promessa nao encontrada' })
   async findOne(@ApiProviderSlug() providerSlug: string, @Param('id', ParseIntPipe) id: number) {
     try {
       const row = await this.paymentPromisesService.findOnePublic(providerSlug, id);
@@ -160,6 +169,7 @@ export class PublicPaymentPromisesController {
     description:
       'Usa a mesma regra do painel: fatura em aberto, uma promessa ativa por fatura, limite de dias e de promessas no mes. Contrato suspenso e liberado.',
   })
+  @ApiResponse({ status: 201, description: 'Promessa criada. contract_released indica se o contrato foi liberado.', content: jsonExample(PAYMENT_PROMISE) })
   async create(
     @ApiProviderSlug() providerSlug: string,
     @Body() body: PublicCreatePaymentPromiseDto,
@@ -188,6 +198,11 @@ export class PublicPaymentPromisesController {
     description: 'So cancela promessa ativa. Se a fatura continuar em atraso, o contrato volta a ser bloqueado.',
   })
   @ApiParam({ name: 'id' })
+  @ApiResponse({
+    status: 200,
+    description: 'Promessa cancelada. contract_reblocked indica se o contrato voltou a ser bloqueado.',
+    content: jsonExample({ ...PAYMENT_PROMISE, status: 'cancelled', contract_released: false, contract_reblocked: true, cancelled_at: '2026-10-23T12:00:00.000Z' }),
+  })
   async cancel(@ApiProviderSlug() providerSlug: string, @Param('id', ParseIntPipe) id: number) {
     try {
       const cancelled = await this.paymentPromisesService.cancel(providerSlug, id, API_ACTOR);

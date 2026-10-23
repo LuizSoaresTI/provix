@@ -20,6 +20,32 @@ export function clientIpTracker(req: RequestLike): string {
   return getClientIp(req as never) || req.ip || 'unknown';
 }
 
+/**
+ * Login: 5 tentativas por usuario, nao por IP.
+ * Outra pessoa na mesma rede (CGNAT) continua conseguindo entrar.
+ */
+export function authUserTracker(req: RequestLike): string {
+  const body = (req as { body?: { email?: unknown; pre_auth_token?: unknown } }).body;
+  const email = typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
+  if (email) return `user:${email}`;
+
+  const preAuth = typeof body?.pre_auth_token === 'string' ? body.pre_auth_token.trim() : '';
+  if (preAuth) {
+    return `pre:${createHash('sha256').update(preAuth).digest('hex').slice(0, 16)}`;
+  }
+
+  const raw = req.headers?.authorization;
+  const authorization = Array.isArray(raw) ? raw[0] : raw || '';
+  if (authorization.toLowerCase().startsWith('bearer ')) {
+    const token = authorization.slice(7).trim();
+    if (token) {
+      return `sess:${createHash('sha256').update(token).digest('hex').slice(0, 16)}`;
+    }
+  }
+
+  return `ip:${clientIpTracker(req)}`;
+}
+
 /** Hash curto da chave. O token em claro nao entra na chave do contador. */
 export function apiKeyTracker(req: RequestLike): string {
   const raw = req.headers?.authorization;

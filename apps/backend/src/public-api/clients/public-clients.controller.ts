@@ -26,6 +26,7 @@ import { ApiKeyGuard } from '../api-keys/api-key.guard';
 import { ApiProviderSlug } from '../api-keys/api-provider-slug.decorator';
 import { ApiKeyContext } from '../common/api-key-context.decorator';
 import { ApiKeyContext as ApiKeyContextType } from '../api-keys/api-keys.service';
+import { CLIENT_DETAIL, CLIENT_LIST, jsonExample } from '../common/public-api.examples';
 import { sanitizeClientDetail } from '../common/public-api.mapper';
 import { PublicCreateClientDto } from './dto/public-create-client.dto';
 import { PublicUpdateClientDto } from './dto/public-update-client.dto';
@@ -87,6 +88,7 @@ export class PublicClientsController {
     status: 200,
     description:
       'Lista paginada. Cada item: id, name, cpf_cnpj, person_type?, email, phone, whatsapp, status, address_city, address_state, address_zip, created_at.',
+    content: jsonExample(CLIENT_LIST),
   })
   async findAll(
     @ApiProviderSlug() providerSlug: string,
@@ -130,6 +132,7 @@ export class PublicClientsController {
     status: 200,
     description:
       'Detalhe: id, name, cpf_cnpj, person_type?, email, phone, whatsapp, birth_date, status, endereco completo, address_zone?, notes, created_at. Omitidos: asaas_customer_id, created_by, ie_indicador, nfcom_automatica.',
+    content: jsonExample(CLIENT_DETAIL),
   })
   @ApiResponse({ status: 404, description: 'Cliente nao encontrado' })
   async findOne(
@@ -149,6 +152,7 @@ export class PublicClientsController {
   @ApiResponse({
     status: 201,
     description: 'Cliente criado. Mesma allow-list do GET por ID.',
+    content: jsonExample(CLIENT_DETAIL),
   })
   async create(
     @ApiProviderSlug() providerSlug: string,
@@ -175,6 +179,7 @@ export class PublicClientsController {
   @ApiResponse({
     status: 200,
     description: 'Cliente atualizado. Mesma allow-list do GET por ID.',
+    content: jsonExample(CLIENT_DETAIL),
   })
   @ApiResponse({ status: 404, description: 'Cliente nao encontrado' })
   async update(

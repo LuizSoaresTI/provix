@@ -28,6 +28,7 @@ import {
   PUBLIC_API_KEY_ROUTE_LIMIT,
   PUBLIC_API_TTL_MS,
   apiKeyTracker,
+  authUserTracker,
   clientIpTracker,
   ipOnlyKey,
 } from './public-api-rate-limit';
@@ -53,7 +54,7 @@ import {
           name: 'auth',
           ttl: PUBLIC_API_TTL_MS,
           limit: 5,
-          getTracker: (req) => clientIpTracker(req),
+          getTracker: (req) => authUserTracker(req),
         },
       ],
       errorMessage: (_context, detail) => {

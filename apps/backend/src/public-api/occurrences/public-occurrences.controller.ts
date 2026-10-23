@@ -27,6 +27,13 @@ import { OccurrencesService } from '../../isp/occurrences/occurrences.service';
 import { SkipThrottle, ThrottlerGuard } from '@nestjs/throttler';
 import { ApiKeyGuard } from '../api-keys/api-key.guard';
 import { ApiProviderSlug } from '../api-keys/api-provider-slug.decorator';
+import {
+  jsonExample,
+  OCCURRENCE,
+  OCCURRENCE_CLOSED,
+  OCCURRENCE_CREATED,
+  OCCURRENCE_TYPES,
+} from '../common/public-api.examples';
 import { isTableNotFoundError } from '../common/mysql-errors.util';
 import {
   sanitizeOccurrencePublic,
@@ -96,7 +103,8 @@ export class PublicOccurrencesController {
   @ApiResponse({
     status: 200,
     description:
-      'Array: id, number, contract_id, type, title, description, status, opened_by, opened_at, closed_at, resolution.',
+      'Array: id, number, contract_id, type, title, description, status, opened_by, opened_at, closed_at, resolution, scheduled_at.',
+    content: jsonExample([OCCURRENCE]),
   })
   async findAll(
     @ApiProviderSlug() providerSlug: string,
@@ -127,6 +135,7 @@ export class PublicOccurrencesController {
 
   @Get('types')
   @ApiOperation({ summary: 'Tipos de ocorrencia' })
+  @ApiResponse({ status: 200, description: 'Tipos aceitos ao abrir ocorrencia.', content: jsonExample(OCCURRENCE_TYPES) })
   types() {
     return [
       { id: 'remote', name: 'Remoto' },
@@ -137,6 +146,7 @@ export class PublicOccurrencesController {
   @Post('encerrada')
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({ summary: 'Registrar ocorrencia ja encerrada' })
+  @ApiResponse({ status: 201, description: 'Ocorrencia criada e ja encerrada.', content: jsonExample(OCCURRENCE_CLOSED) })
   async registerClosed(
     @ApiProviderSlug() providerSlug: string,
     @Body() body: PublicClosedOccurrenceDto,
@@ -157,7 +167,20 @@ export class PublicOccurrencesController {
   @ApiParam({ name: 'id', description: 'ID da ocorrencia' })
   @ApiResponse({
     status: 200,
-    description: 'Mesma allow-list da listagem.',
+    description: 'Mesma allow-list da listagem. O detalhe nao traz scheduled_at.',
+    content: jsonExample({
+      id: OCCURRENCE.id,
+      number: OCCURRENCE.number,
+      contract_id: OCCURRENCE.contract_id,
+      type: OCCURRENCE.type,
+      title: OCCURRENCE.title,
+      description: OCCURRENCE.description,
+      status: OCCURRENCE.status,
+      opened_by: OCCURRENCE.opened_by,
+      opened_at: OCCURRENCE.opened_at,
+      closed_at: OCCURRENCE.closed_at,
+      resolution: OCCURRENCE.resolution,
+    }),
   })
   @ApiResponse({ status: 404, description: 'Ocorrencia nao encontrada' })
   async findOne(
@@ -182,6 +205,7 @@ export class PublicOccurrencesController {
   @ApiResponse({
     status: 201,
     description: '{ id, number, message }',
+    content: jsonExample(OCCURRENCE_CREATED),
   })
   @ApiResponse({ status: 404, description: 'Contrato nao encontrado' })
   async create(

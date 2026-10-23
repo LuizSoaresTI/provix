@@ -31,6 +31,7 @@ import { UpdateOccurrenceServiceOrderDto } from '../../isp/occurrences/dto/updat
 import { ApiKeyGuard } from '../api-keys/api-key.guard';
 import { ApiProviderSlug } from '../api-keys/api-provider-slug.decorator';
 import { isTableNotFoundError } from '../common/mysql-errors.util';
+import { jsonExample, SERVICE_ORDER, SERVICE_ORDER_PAGE } from '../common/public-api.examples';
 import { sanitizeServiceOrderPublic } from '../common/public-api.mapper';
 import { PublicCreateServiceOrderDto } from './dto/public-create-service-order.dto';
 import { PublicUpdateServiceOrderDto } from './dto/public-update-service-order.dto';
@@ -91,6 +92,11 @@ export class PublicServiceOrdersController {
   @ApiQuery({ name: 'status', required: false, enum: OS_STATUS })
   @ApiQuery({ name: 'page', required: false })
   @ApiQuery({ name: 'limit', required: false })
+  @ApiResponse({
+    status: 200,
+    description: 'Envelope data, total, page, limit, total_pages.',
+    content: jsonExample(SERVICE_ORDER_PAGE),
+  })
   async findAll(
     @ApiProviderSlug() providerSlug: string,
     @Query('client_id') clientId?: string,
@@ -128,6 +134,8 @@ export class PublicServiceOrdersController {
   @Get(':id')
   @ApiOperation({ summary: 'Buscar ordem de servico por ID' })
   @ApiParam({ name: 'id' })
+  @ApiResponse({ status: 200, description: 'Ordem de servico.', content: jsonExample(SERVICE_ORDER) })
+  @ApiResponse({ status: 404, description: 'Ordem de servico nao encontrada' })
   async findOne(@ApiProviderSlug() providerSlug: string, @Param('id') id: string) {
     try {
       const parsedId = this.parseOptionalId(id, 'id');
@@ -145,6 +153,7 @@ export class PublicServiceOrdersController {
     summary: 'Abrir ocorrencia e ordem de servico',
     description: 'Cria a ocorrencia presencial e a OS ligada a ela, como na aba Ocorrencias.',
   })
+  @ApiResponse({ status: 201, description: 'OS criada junto com a ocorrencia.', content: jsonExample(SERVICE_ORDER) })
   @ApiResponse({ status: 404, description: 'Contrato nao encontrado' })
   async create(
     @ApiProviderSlug() providerSlug: string,
@@ -188,6 +197,8 @@ export class PublicServiceOrdersController {
   @Patch(':id')
   @ApiOperation({ summary: 'Atualizar ordem de servico' })
   @ApiParam({ name: 'id' })
+  @ApiResponse({ status: 200, description: 'OS atualizada.', content: jsonExample(SERVICE_ORDER) })
+  @ApiResponse({ status: 404, description: 'Ordem de servico nao encontrada' })
   async update(
     @ApiProviderSlug() providerSlug: string,
     @Param('id') id: string,

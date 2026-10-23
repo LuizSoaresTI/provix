@@ -24,6 +24,12 @@ import { ApiProviderSlug } from '../api-keys/api-provider-slug.decorator';
 import { ApiKeyContext } from '../common/api-key-context.decorator';
 import { ApiKeyContext as ApiKeyContextType } from '../api-keys/api-keys.service';
 import {
+  CONTRACT_ACTION,
+  CONTRACT_DETAIL,
+  CONTRACT_ITEM,
+  jsonExample,
+} from '../common/public-api.examples';
+import {
   sanitizeContractPublic,
   sanitizeContractsPublic,
 } from '../common/public-api.mapper';
@@ -62,6 +68,7 @@ export class PublicContractsController {
     status: 200,
     description:
       'Array: id, type, status, start_date, end_date, price, due_day, pppoe_username, ip_address, service_plan_id, pop_id, mikrotik_synced, created_at, is_online.',
+    content: jsonExample([CONTRACT_ITEM]),
   })
   @ApiResponse({ status: 404, description: 'Cliente nao encontrado' })
   async findByClient(
@@ -88,6 +95,7 @@ export class PublicContractsController {
     status: 200,
     description:
       'Detalhe com notes e is_online. Nao expoe pppoe_password, portal_password_hash, mikrotik_sync_error, nas_type.',
+    content: jsonExample(CONTRACT_DETAIL),
   })
   @ApiResponse({ status: 404, description: 'Contrato nao encontrado' })
   async findOne(
@@ -111,6 +119,7 @@ export class PublicContractsController {
   @ApiResponse({
     status: 201,
     description: '{ message, status, mikrotikWarning? }. status = suspended.',
+    content: jsonExample(CONTRACT_ACTION),
   })
   @ApiResponse({ status: 404, description: 'Contrato nao encontrado' })
   async suspend(
@@ -143,6 +152,7 @@ export class PublicContractsController {
   @ApiResponse({
     status: 201,
     description: '{ message, status, mikrotikWarning? }. status = active.',
+    content: jsonExample({ ...CONTRACT_ACTION, message: 'Contrato reativado com sucesso', status: 'active' }),
   })
   @ApiResponse({ status: 400, description: 'Contrato nao esta suspenso' })
   @ApiResponse({ status: 404, description: 'Contrato nao encontrado' })

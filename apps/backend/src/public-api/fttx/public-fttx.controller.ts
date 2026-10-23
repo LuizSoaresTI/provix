@@ -11,6 +11,7 @@ import {
   ApiBearerAuth,
   ApiOperation,
   ApiParam,
+  ApiResponse,
   ApiTags,
   ApiTooManyRequestsResponse,
   ApiUnauthorizedResponse,
@@ -20,6 +21,7 @@ import { ContractsService } from '../../isp/contracts/contracts.service';
 import { OnuService } from '../../isp/olt/onu.service';
 import { ApiKeyGuard } from '../api-keys/api-key.guard';
 import { ApiProviderSlug } from '../api-keys/api-provider-slug.decorator';
+import { ACTION_OK, jsonExample, ONU_STATUS } from '../common/public-api.examples';
 import { sanitizeOnuStatusPublic } from '../common/public-api.mapper';
 
 @ApiTags('FTTx')
@@ -42,6 +44,7 @@ export class PublicFttxController {
       'Consulta ao vivo na OLT, a mesma da aba FTTx do contrato. online true = ONU no ar, false = sem sinal, null = a consulta nao concluiu. signal e o RX da ONU em dBm. onu_tx_dbm e o TX quando a OLT informa. Pode levar ate dois minutos.',
   })
   @ApiParam({ name: 'contractId' })
+  @ApiResponse({ status: 200, description: 'Sinal e estado da ONU na OLT.', content: jsonExample(ONU_STATUS) })
   async onuStatus(
     @ApiProviderSlug() providerSlug: string,
     @Param('contractId', ParseIntPipe) contractId: number,
@@ -61,6 +64,7 @@ export class PublicFttxController {
     description: 'Reinicia a ONU na OLT Huawei do contrato. Nao altera o PPPoE.',
   })
   @ApiParam({ name: 'contractId' })
+  @ApiResponse({ status: 201, description: 'Reinicio enviado para a ONU.', content: jsonExample({ ...ACTION_OK, message: 'ONU reiniciada.' }) })
   async resetOnu(
     @ApiProviderSlug() providerSlug: string,
     @Param('contractId', ParseIntPipe) contractId: number,

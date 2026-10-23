@@ -32,6 +32,13 @@ import { SkipThrottle, ThrottlerGuard } from '@nestjs/throttler';
 import { ApiKeyGuard } from '../api-keys/api-key.guard';
 import { ApiProviderSlug } from '../api-keys/api-provider-slug.decorator';
 import {
+  INVOICE_DETAIL,
+  INVOICE_ITEM,
+  INVOICE_REPORT,
+  PIX,
+  jsonExample,
+} from '../common/public-api.examples';
+import {
   sanitizeInvoiceDetail,
   sanitizeInvoiceReportItem,
   sanitizeInvoicesList,
@@ -146,6 +153,7 @@ export class PublicInvoicesController {
     status: 200,
     description:
       'Array: id, contract_id, client_id, reference_month, amount, discount, fine, interest, total, status, due_date, paid_at, payment_method, gateway, created_at.',
+    content: jsonExample([INVOICE_ITEM]),
   })
   @ApiResponse({ status: 404, description: 'Cliente nao encontrado' })
   async findByClient(
@@ -221,6 +229,7 @@ export class PublicInvoicesController {
     status: 200,
     description:
       'Envelope data, total, page, limit, total_pages. Cada item traz os campos da fatura, client_name, cpf_cnpj, cancelled_at e agreement_at.',
+    content: jsonExample(INVOICE_REPORT),
   })
   async findReport(
     @ApiProviderSlug() providerSlug: string,
@@ -302,6 +311,7 @@ export class PublicInvoicesController {
   @ApiResponse({
     status: 200,
     description: 'Campos da lista + pix_qrcode. Omite pix_qrcode_image e gateway_charge_id.',
+    content: jsonExample(INVOICE_DETAIL),
   })
   @ApiResponse({ status: 404, description: 'Fatura nao encontrada' })
   async findOne(
@@ -320,6 +330,11 @@ export class PublicInvoicesController {
   @Get('invoices/:id/pdf')
   @ApiOperation({ summary: 'PDF do boleto' })
   @ApiParam({ name: 'id' })
+  @ApiResponse({
+    status: 200,
+    description: 'Arquivo PDF do boleto.',
+    content: { 'application/pdf': { schema: { type: 'string', format: 'binary' } } },
+  })
   async pdf(
     @ApiProviderSlug() providerSlug: string,
     @Param('id') id: string,
@@ -343,6 +358,7 @@ export class PublicInvoicesController {
   @ApiResponse({
     status: 201,
     description: 'Fatura baixada. Mesma allow-list do detalhe (status paid).',
+    content: jsonExample({ ...INVOICE_DETAIL, status: 'paid', paid_at: '2026-10-23T12:00:00.000Z', payment_method: 'pix' }),
   })
   @ApiResponse({ status: 404, description: 'Fatura nao encontrada' })
   async pay(
@@ -373,6 +389,7 @@ export class PublicInvoicesController {
     status: 200,
     description:
       '{ qrcode, qrcode_image, tx_id, merchant_name, valor, manual_settlement }',
+    content: jsonExample(PIX),
   })
   @ApiResponse({ status: 404, description: 'Fatura nao encontrada' })
   @ApiResponse({

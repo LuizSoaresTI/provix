@@ -3,6 +3,7 @@ import {
   ApiBearerAuth,
   ApiOperation,
   ApiParam,
+  ApiResponse,
   ApiTags,
   ApiTooManyRequestsResponse,
   ApiUnauthorizedResponse,
@@ -12,6 +13,7 @@ import { IsOptional, IsString, MaxLength } from 'class-validator';
 import { CpeWifiService } from '../../isp/cpe-managers/cpe-wifi.service';
 import { ApiKeyGuard } from '../api-keys/api-key.guard';
 import { ApiProviderSlug } from '../api-keys/api-provider-slug.decorator';
+import { ACTION_OK, jsonExample, TR069 } from '../common/public-api.examples';
 
 class PublicWifiDto {
   @IsOptional()
@@ -42,6 +44,7 @@ export class PublicTr069Controller {
       'Le o que o GenieACS ja tem do roteador do contrato: fabricante, IP, login PPPoE, DNS, MAC, NAT, sinal optico, VLAN e redes Wi-Fi. Nao devolve senha de PPPoE nem senha de Wi-Fi. Para buscar de novo no equipamento, use a sincronizacao.',
   })
   @ApiParam({ name: 'contractId' })
+  @ApiResponse({ status: 200, description: 'Dados do roteador. Nao devolve senha de PPPoE nem de Wi-Fi.', content: jsonExample(TR069) })
   async show(
     @ApiProviderSlug() slug: string,
     @Param('contractId', ParseIntPipe) contractId: number,
@@ -56,6 +59,7 @@ export class PublicTr069Controller {
       'Pede ao roteador a leitura atual de PPP, DNS, NAT, sinal, VLAN, MAC e Wi-Fi. Pode levar cerca de 20 segundos. A resposta tem o mesmo formato da consulta.',
   })
   @ApiParam({ name: 'contractId' })
+  @ApiResponse({ status: 201, description: 'Mesmo formato da consulta, apos pedir a leitura ao roteador.', content: jsonExample(TR069) })
   async sync(
     @ApiProviderSlug() slug: string,
     @Param('contractId', ParseIntPipe) contractId: number,
@@ -72,6 +76,7 @@ export class PublicTr069Controller {
       'Envia reboot pelo GenieACS. O cliente perde a conexao por alguns instantes. Nao reinicia a ONU na OLT.',
   })
   @ApiParam({ name: 'contractId' })
+  @ApiResponse({ status: 201, description: 'Reinicio enviado ao roteador.', content: jsonExample({ ...ACTION_OK, message: 'Reinicio enviado. O roteador volta a responder em alguns instantes.' }) })
   reboot(
     @ApiProviderSlug() slug: string,
     @Param('contractId', ParseIntPipe) contractId: number,
@@ -86,6 +91,7 @@ export class PublicTr069Controller {
       'Localiza o roteador no GenieACS pelo login PPPoE. A rede 5 GHz recebe o mesmo nome com sufixo -5G e a mesma senha.',
   })
   @ApiParam({ name: 'contractId' })
+  @ApiResponse({ status: 201, description: 'Wi-Fi atualizado. A senha nao volta na resposta.', content: jsonExample({ ...ACTION_OK, message: 'Wi-Fi atualizado no roteador.' }) })
   setWifi(
     @ApiProviderSlug() slug: string,
     @Param('contractId', ParseIntPipe) contractId: number,

@@ -11,6 +11,7 @@ import {
   ApiBearerAuth,
   ApiOperation,
   ApiParam,
+  ApiResponse,
   ApiTags,
   ApiTooManyRequestsResponse,
   ApiUnauthorizedResponse,
@@ -21,6 +22,7 @@ import { ContractsService } from '../../isp/contracts/contracts.service';
 import { PppoeService } from '../../isp/pppoe/pppoe.service';
 import { ApiKeyGuard } from '../api-keys/api-key.guard';
 import { ApiProviderSlug } from '../api-keys/api-provider-slug.decorator';
+import { ACTION_OK, CONNECTION, DIAGNOSIS, jsonExample, TRUST_RELEASE } from '../common/public-api.examples';
 
 class TrustReleaseBody {
   @IsOptional()
@@ -48,6 +50,7 @@ export class PublicConnectionController {
       'Online vem do RADIUS ou do Mikrotik, conforme a NAS. O sinal da ONU e o ultimo medido, para responder em segundos. A consulta ao vivo fica em onu-status.',
   })
   @ApiParam({ name: 'contractId' })
+  @ApiResponse({ status: 200, description: 'Servico, sessao, ONU e endereco do contrato.', content: jsonExample(CONNECTION) })
   connection(
     @ApiProviderSlug() providerSlug: string,
     @Param('contractId', ParseIntPipe) contractId: number,
@@ -58,6 +61,7 @@ export class PublicConnectionController {
   @Get('contracts/:contractId/diagnostico')
   @ApiOperation({ summary: 'Diagnostico curto do acesso' })
   @ApiParam({ name: 'contractId' })
+  @ApiResponse({ status: 200, description: 'Texto curto do diagnostico.', content: jsonExample(DIAGNOSIS) })
   async diagnosis(
     @ApiProviderSlug() providerSlug: string,
     @Param('contractId', ParseIntPipe) contractId: number,
@@ -72,6 +76,7 @@ export class PublicConnectionController {
     description: 'Libera o contrato suspenso. RADIUS volta a banda do plano. Mikrotik restaura o perfil PPPoE.',
   })
   @ApiParam({ name: 'contractId' })
+  @ApiResponse({ status: 201, description: 'Contrato reativado.', content: jsonExample(TRUST_RELEASE) })
   async trustRelease(
     @ApiProviderSlug() providerSlug: string,
     @Param('contractId', ParseIntPipe) contractId: number,
@@ -98,6 +103,7 @@ export class PublicConnectionController {
       'NAS radius_nas envia Disconnect RADIUS. NAS mikrotik_api remove a sessao ativa na API do roteador. Nao altera login nem senha.',
   })
   @ApiParam({ name: 'contractId' })
+  @ApiResponse({ status: 201, description: 'Sessao PPPoE derrubada.', content: jsonExample({ ...ACTION_OK, message: 'Sessao PPPoE encerrada.' }) })
   async restartSession(
     @ApiProviderSlug() providerSlug: string,
     @Param('contractId', ParseIntPipe) contractId: number,

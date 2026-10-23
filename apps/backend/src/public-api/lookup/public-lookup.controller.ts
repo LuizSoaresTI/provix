@@ -4,6 +4,7 @@ import {
   ApiOperation,
   ApiParam,
   ApiQuery,
+  ApiResponse,
   ApiTags,
   ApiTooManyRequestsResponse,
   ApiUnauthorizedResponse,
@@ -12,6 +13,7 @@ import { SkipThrottle, ThrottlerGuard } from '@nestjs/throttler';
 import { ContractsService } from '../../isp/contracts/contracts.service';
 import { ApiKeyGuard } from '../api-keys/api-key.guard';
 import { ApiProviderSlug } from '../api-keys/api-provider-slug.decorator';
+import { jsonExample, LOOKUP_CONTRACTS, TITULAR } from '../common/public-api.examples';
 
 const SITUACAO_TEXTO: Record<string, string> = {
   active: 'Ativo',
@@ -33,6 +35,8 @@ export class PublicLookupController {
   @Get('contracts')
   @ApiOperation({ summary: 'Contratos do cliente pelo CPF ou CNPJ' })
   @ApiQuery({ name: 'cpf_cnpj', required: true })
+  @ApiResponse({ status: 200, description: 'Contratos encontrados para o documento.', content: jsonExample(LOOKUP_CONTRACTS) })
+  @ApiResponse({ status: 400, description: 'cpf_cnpj precisa ter 11 ou 14 digitos' })
   async byDocument(@ApiProviderSlug() providerSlug: string, @Query('cpf_cnpj') cpfCnpj?: string) {
     const digits = String(cpfCnpj || '').replace(/\D/g, '');
     if (digits.length !== 11 && digits.length !== 14) {
@@ -65,6 +69,8 @@ export class PublicLookupController {
   @Get('contracts/:contractId')
   @ApiOperation({ summary: 'Titular do contrato' })
   @ApiParam({ name: 'contractId' })
+  @ApiResponse({ status: 200, description: 'Cliente dono do contrato.', content: jsonExample(TITULAR) })
+  @ApiResponse({ status: 404, description: 'Contrato nao encontrado' })
   titular(
     @ApiProviderSlug() providerSlug: string,
     @Param('contractId', ParseIntPipe) contractId: number,

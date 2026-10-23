@@ -17,6 +17,7 @@ import {
   ApiConsumes,
   ApiOperation,
   ApiParam,
+  ApiResponse,
   ApiTags,
   ApiTooManyRequestsResponse,
   ApiUnauthorizedResponse,
@@ -26,6 +27,7 @@ import { DocumentsService } from '../../isp/clients/documents/documents.service'
 import { ContractsService } from '../../isp/contracts/contracts.service';
 import { ApiKeyGuard } from '../api-keys/api-key.guard';
 import { ApiProviderSlug } from '../api-keys/api-provider-slug.decorator';
+import { DOCUMENT_SAVED, jsonExample } from '../common/public-api.examples';
 
 @ApiTags('Documentos')
 @ApiBearerAuth('api_key')
@@ -53,6 +55,7 @@ export class PublicDocumentsController {
     },
   })
   @ApiParam({ name: 'contractId' })
+  @ApiResponse({ status: 201, description: 'Documento salvo no cliente do contrato.', content: jsonExample(DOCUMENT_SAVED) })
   @UseInterceptors(
     FileInterceptor('file', {
       storage: memoryStorage(),

@@ -2,6 +2,7 @@ import { Controller, Get, UseGuards } from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiOperation,
+  ApiResponse,
   ApiTags,
   ApiTooManyRequestsResponse,
   ApiUnauthorizedResponse,
@@ -10,6 +11,7 @@ import { SkipThrottle, ThrottlerGuard } from '@nestjs/throttler';
 import { PopsService } from '../../isp/pops/pops.service';
 import { ApiKeyGuard } from '../api-keys/api-key.guard';
 import { ApiProviderSlug } from '../api-keys/api-provider-slug.decorator';
+import { jsonExample, POPS } from '../common/public-api.examples';
 
 @ApiTags('POPs')
 @ApiBearerAuth('api_key')
@@ -23,6 +25,7 @@ export class PublicPopsController {
 
   @Get()
   @ApiOperation({ summary: 'Listar POPs ativos' })
+  @ApiResponse({ status: 200, description: 'POPs ativos: id e name.', content: jsonExample(POPS) })
   findAll(@ApiProviderSlug() providerSlug: string) {
     return this.popsService.findAllPublic(providerSlug);
   }
