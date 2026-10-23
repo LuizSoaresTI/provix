@@ -7,7 +7,8 @@ import {
 } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
-import { execFile, spawn } from 'child_process';
+import { execFile } from 'child_process';
+import { existsSync } from 'fs';
 import { promisify } from 'util';
 import * as crypto from 'crypto';
 import { VpnPeer, RouterOsVersion } from './vpn-peer.entity';
@@ -15,8 +16,8 @@ import { encrypt, decrypt } from '../common/utils/crypto.util';
 
 const execFileAsync = promisify(execFile);
 
-const HUB_PUBLIC_KEY = 'QNl4FY+W4b+QvhAf6gbbwZcW2G7DHxeH6lDd4aPjFXc=';
-const HUB_ENDPOINT = '187.77.237.188';
+const HUB_PUBLIC_KEY = 'QfgA4fBYzq9/0G8Y7m+PPle7O7jOQwDpj8nfThezzTM=';
+const HUB_ENDPOINT = '2.25.197.150';
 const HUB_PORT = 51955;
 const TUNNEL_NETWORK = '10.50.0.0/16';
 const MIKROTIK_LISTEN_PORT = 13231;
@@ -69,43 +70,67 @@ export class VpnService {
     );
   }
 
-  private wgPubkey(privateKey: string): Promise<string> {
-    return new Promise((resolve, reject) => {
-      const proc = spawn('wg', ['pubkey']);
-      let stdout = '';
-      let stderr = '';
-      proc.stdout.on('data', (chunk: Buffer) => {
-        stdout += chunk.toString();
-      });
-      proc.stderr.on('data', (chunk: Buffer) => {
-        stderr += chunk.toString();
-      });
-      proc.on('error', (err) => reject(err));
-      proc.on('close', (code) => {
-        if (code !== 0) {
-          reject(new Error(stderr.trim() || `wg pubkey encerrou com codigo ${code}`));
-          return;
-        }
-        resolve(stdout.trim());
-      });
-      proc.stdin.write(`${privateKey}\n`);
-      proc.stdin.end();
-    });
-  }
-
-  private async generateWireGuardKeyPair(): Promise<{
+  /**
+   * Par WireGuard (Curve25519) sem o binario wg. O pod de producao nao tem
+   * wireguard-tools; o formato (32 bytes, base64) e o mesmo de `wg genkey`.
+   */
+  private generateWireGuardKeyPair(): {
     privateKey: string;
     publicKey: string;
-  }> {
+  } {
     try {
-      const { stdout: privateKeyRaw } = await execFileAsync('wg', ['genkey']);
-      const privateKey = privateKeyRaw.trim();
-      const publicKey = await this.wgPubkey(privateKey);
-      return { privateKey, publicKey };
+      const { publicKey, privateKey } = crypto.generateKeyPairSync('x25519');
+      const privDer = privateKey.export({ type: 'pkcs8', format: 'der' });
+      const pubDer = publicKey.export({ type: 'spki', format: 'der' });
+      const privRaw = privDer.subarray(privDer.length - 32);
+      const pubRaw = pubDer.subarray(pubDer.length - 32);
+      if (privRaw.length !== 32 || pubRaw.length !== 32) {
+        throw new Error('chave X25519 com tamanho inesperado');
+      }
+      return {
+        privateKey: privRaw.toString('base64'),
+        publicKey: pubRaw.toString('base64'),
+      };
     } catch (err) {
       this.logger.error(`Falha ao gerar chaves WireGuard: ${(err as Error).message}`);
       throw new InternalServerErrorException('Falha ao gerar chaves WireGuard');
     }
+  }
+
+  /**
+   * O hub das MikroTiks (wg-mikrotik) fica no host, nao dentro do pod.
+   * Com WG_HUB_SSH_HOST o backend chama o script por SSH; sem a variavel,
+   * mantem o sudo local de quando o processo rodava na mesma maquina.
+   */
+  private async execHostScript(script: string, args: string[]): Promise<string> {
+    const key = process.env.WG_HUB_SSH_KEY?.trim() || '/app/certs/provix-hub';
+    const sshHost = process.env.WG_HUB_SSH_HOST?.trim() || 'root@10.10.10.3';
+    if (existsSync(key)) {
+      const { stdout } = await execFileAsync(
+        'ssh',
+        [
+          '-o', 'BatchMode=yes',
+          '-o', 'StrictHostKeyChecking=accept-new',
+          '-o', 'UserKnownHostsFile=/dev/null',
+          '-o', 'ConnectTimeout=10',
+          '-i', key,
+          '-o', 'IdentitiesOnly=yes',
+          sshHost,
+          script,
+          ...args,
+        ],
+        { timeout: 30000 },
+      );
+      return stdout;
+    }
+    const { stdout } = await execFileAsync('sudo', [script, ...args], {
+      timeout: 30000,
+    });
+    return stdout;
+  }
+
+  private async execHub(args: string[]): Promise<string> {
+    return this.execHostScript(WG_PEER_SCRIPT, args);
   }
 
   private ipToInt(ip: string): number {
@@ -161,11 +186,7 @@ export class VpnService {
 
   private async registerHubPeer(publicKey: string, tunnelIp: string): Promise<void> {
     try {
-      await execFileAsync(
-        'sudo',
-        [WG_PEER_SCRIPT, 'add', publicKey, tunnelIp],
-        { timeout: 30000 },
-      );
+      await this.execHub(['add', publicKey, tunnelIp]);
     } catch (err) {
       this.logger.error(
         `Falha ao registrar peer no hub WireGuard: ${(err as Error).message}`,
@@ -196,11 +217,7 @@ export class VpnService {
     password: string,
   ): Promise<void> {
     try {
-      await execFileAsync(
-        'sudo',
-        [OVPN_PEER_SCRIPT, 'add', slug, tunnelIp, password],
-        { timeout: 30000 },
-      );
+      await this.execHostScript(OVPN_PEER_SCRIPT, ['add', slug, tunnelIp, password]);
     } catch (err) {
       this.logger.error(
         `Falha ao registrar peer OpenVPN: ${(err as Error).message}`,
@@ -211,9 +228,7 @@ export class VpnService {
 
   private async removeOvpnPeer(slug: string): Promise<void> {
     try {
-      await execFileAsync('sudo', [OVPN_PEER_SCRIPT, 'remove', slug], {
-        timeout: 30000,
-      });
+      await this.execHostScript(OVPN_PEER_SCRIPT, ['remove', slug]);
     } catch (err) {
       this.logger.warn(
         `Falha ao remover peer OpenVPN (${slug}): ${(err as Error).message}`,
@@ -265,6 +280,36 @@ export class VpnService {
     return !!peer.private_key_encrypted;
   }
 
+  private linhasServicoApi(origem: string): string[] {
+    return [
+      '/ip service',
+      `:do { set api disabled=no available-from=${origem}/32 } on-error={ set api disabled=no address=${origem}/32 }`,
+    ];
+  }
+
+  private linhasFirewall(iface: string): string[] {
+    const regras = [
+      `add chain=input action=accept in-interface=${iface} comment=provix-vpn-in`,
+      `add chain=output action=accept out-interface=${iface} comment=provix-vpn-out`,
+      `add chain=forward action=accept in-interface=${iface} comment=provix-vpn-fwd-in`,
+      `add chain=forward action=accept out-interface=${iface} comment=provix-vpn-fwd-out`,
+      `add chain=input action=accept protocol=tcp dst-port=8728 in-interface=${iface} comment=provix-api`,
+    ];
+    return [
+      '/ip firewall filter',
+      'remove [find comment="provix-vpn-in"]',
+      'remove [find comment="provix-vpn-out"]',
+      'remove [find comment="provix-vpn-fwd-in"]',
+      'remove [find comment="provix-vpn-fwd-out"]',
+      'remove [find comment="provix-api"]',
+      ':if ([:len [find]] > 0) do={',
+      ...regras.map((regra) => `${regra} place-before=0`),
+      '} else={',
+      ...regras,
+      '}',
+    ];
+  }
+
   private montarScriptRouterOSv7(peer: VpnPeer, privateKey: string): string {
     return [
       '# Provix VPN — RouterOS 7.1+ (WireGuard)',
@@ -284,21 +329,9 @@ export class VpnService {
       'remove [find comment="provix-vpn"]',
       `add dst-address=${TUNNEL_NETWORK} gateway=wg-provix comment=provix-vpn`,
       '',
-      '/ip service',
-      // address=0.0.0.0/0 garante que a API aceite conexoes pelo IP do tunel (10.50.x.x)
-      'set api disabled=no address=0.0.0.0/0',
+      ...this.linhasServicoApi('10.50.0.1'),
       '',
-      '/ip firewall filter',
-      'remove [find comment="provix-vpn-in"]',
-      'remove [find comment="provix-vpn-out"]',
-      'remove [find comment="provix-vpn-fwd-in"]',
-      'remove [find comment="provix-vpn-fwd-out"]',
-      'remove [find comment="provix-api"]',
-      'add chain=input action=accept in-interface=wg-provix comment=provix-vpn-in place-before=0',
-      'add chain=output action=accept out-interface=wg-provix comment=provix-vpn-out place-before=0',
-      'add chain=forward action=accept in-interface=wg-provix comment=provix-vpn-fwd-in place-before=0',
-      'add chain=forward action=accept out-interface=wg-provix comment=provix-vpn-fwd-out place-before=0',
-      'add chain=input action=accept protocol=tcp dst-port=8728 in-interface=wg-provix comment=provix-api place-before=0',
+      ...this.linhasFirewall('wg-provix'),
     ].join('\n');
   }
 
@@ -313,20 +346,9 @@ export class VpnService {
       'remove [find comment="provix-vpn"]',
       `add dst-address=10.51.0.0/16 gateway=provix-vpn comment=provix-vpn`,
       '',
-      '/ip service',
-      'set api disabled=no address=0.0.0.0/0',
+      ...this.linhasServicoApi('10.51.0.1'),
       '',
-      '/ip firewall filter',
-      'remove [find comment="provix-vpn-in"]',
-      'remove [find comment="provix-vpn-out"]',
-      'remove [find comment="provix-vpn-fwd-in"]',
-      'remove [find comment="provix-vpn-fwd-out"]',
-      'remove [find comment="provix-api"]',
-      'add chain=input action=accept in-interface=provix-vpn comment=provix-vpn-in place-before=0',
-      'add chain=output action=accept out-interface=provix-vpn comment=provix-vpn-out place-before=0',
-      'add chain=forward action=accept in-interface=provix-vpn comment=provix-vpn-fwd-in place-before=0',
-      'add chain=forward action=accept out-interface=provix-vpn comment=provix-vpn-fwd-out place-before=0',
-      'add chain=input action=accept protocol=tcp dst-port=8728 in-interface=provix-vpn comment=provix-api place-before=0',
+      ...this.linhasFirewall('provix-vpn'),
     ].join('\n');
   }
 
@@ -348,11 +370,7 @@ export class VpnService {
 
   private async removeHubPeer(publicKey: string, tunnelIp: string): Promise<void> {
     try {
-      await execFileAsync(
-        'sudo',
-        [WG_PEER_SCRIPT, 'remove', publicKey, tunnelIp],
-        { timeout: 30000 },
-      );
+      await this.execHub(['remove', publicKey, tunnelIp]);
     } catch (err) {
       this.logger.warn(
         `Falha ao remover peer do hub (${publicKey.slice(0, 8)}...): ${(err as Error).message}`,
@@ -622,16 +640,14 @@ export class VpnService {
   }
 
   /**
-   * Le o handshake real do hub WireGuard (`wg show wg0 dump`) e sincroniza no banco.
+   * Le o handshake real do hub WireGuard (script dump, interface wg-mikrotik) e sincroniza no banco.
    * Formato dump (peer): public-key, psk, endpoint, allowed-ips, latest-handshake, rx, tx, keepalive
    */
   private async syncWireGuardHandshake(peer: VpnPeer): Promise<Date | null> {
     if (this.isOpenVpnPeer(peer) || !peer.public_key) return peer.last_handshake_at;
 
     try {
-      const { stdout } = await execFileAsync('wg', ['show', 'wg0', 'dump'], {
-        timeout: 5000,
-      });
+      const stdout = await this.execHub(['dump']);
       const lines = stdout.trim().split('\n').slice(1);
       for (const line of lines) {
         const cols = line.split('\t');

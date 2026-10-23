@@ -12,7 +12,7 @@ RUN npm run build \
 
 FROM node:20-bookworm-slim AS runner
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends poppler-utils ca-certificates \
+    && apt-get install -y --no-install-recommends poppler-utils ca-certificates openssh-client \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --uid 1001 --home-dir /app --create-home --shell /usr/sbin/nologin provix
 WORKDIR /app

@@ -18,12 +18,15 @@ usage() {
 [ -n "${ACTION}" ] && [ -n "${SLUG}" ] || usage
 
 mkdir -p "${PEERS_DIR}" "${CCD_DIR}"
+chmod 750 "${PEERS_DIR}"
+chgrp nogroup "${PEERS_DIR}" 2>/dev/null || true
 
 case "${ACTION}" in
   add)
     [ -n "${TUNNEL_IP}" ] && [ -n "${PASSWORD}" ] || usage
     printf '%s' "${PASSWORD}" > "${PEERS_DIR}/${SLUG}.pass"
-    chmod 600 "${PEERS_DIR}/${SLUG}.pass"
+    chgrp nogroup "${PEERS_DIR}/${SLUG}.pass" 2>/dev/null || true
+    chmod 640 "${PEERS_DIR}/${SLUG}.pass"
     printf 'ifconfig-push %s 255.255.0.0\n' "${TUNNEL_IP}" > "${CCD_DIR}/${SLUG}"
     chmod 644 "${CCD_DIR}/${SLUG}"
     kill -HUP "$(pgrep -f 'openvpn.*server.conf' | head -1)" 2>/dev/null || true

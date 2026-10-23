@@ -44,27 +44,30 @@ async function applyToSchema(conn, slug) {
   `);
   console.log('  OK: gateway_configs — colunas sicoob_*');
 
+  // Inclui internal e lytex. Uma reexecucao desta v006 nao pode
+  // estreitar o ENUM depois que v037/v064/v066 ja ampliaram.
   await conn.query(`
     ALTER TABLE \`${schema}\`.\`gateway_configs\`
       MODIFY COLUMN \`gateway\`
-        ENUM('efi','asaas','sicoob') NOT NULL
+        ENUM('efi','asaas','sicoob','internal','lytex') NOT NULL
+        COLLATE utf8mb4_unicode_ci
   `);
-  console.log('  OK: gateway_configs — ENUM gateway + sicoob');
+  console.log('  OK: gateway_configs — ENUM gateway + sicoob, internal, lytex');
 
   await conn.query(`
     ALTER TABLE \`${schema}\`.\`contracts\`
       MODIFY COLUMN \`gateway\`
-        ENUM('efi','asaas','internal','sicoob') NULL
+        ENUM('efi','asaas','internal','sicoob','lytex') NULL
         COMMENT 'Gateway de pagamento do contrato'
   `);
-  console.log('  OK: contracts — ENUM gateway + sicoob');
+  console.log('  OK: contracts — ENUM gateway + sicoob, lytex');
 
   await conn.query(`
     ALTER TABLE \`${schema}\`.\`invoices\`
       MODIFY COLUMN \`gateway\`
-        ENUM('efi','asaas','internal','sicoob') NULL
+        ENUM('efi','asaas','internal','sicoob','lytex') NULL
   `);
-  console.log('  OK: invoices — ENUM gateway + sicoob');
+  console.log('  OK: invoices — ENUM gateway + sicoob, lytex');
 
   console.log(`\n  v006 aplicada com sucesso em: ${schema}`);
 }
