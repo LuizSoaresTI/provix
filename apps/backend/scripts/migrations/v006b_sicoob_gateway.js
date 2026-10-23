@@ -9,7 +9,7 @@
 const { getConnection } = require('./lib/connection');
 
 const VERSION = 'v006';
-const SCRIPT_PATH = 'scripts/migrations/v006_sicoob_gateway.js';
+const SCRIPT_PATH = 'scripts/migrations/v006b_sicoob_gateway.js';
 
 const args = process.argv.slice(2);
 const targetSlug = args.find((a) => a.startsWith('--slug='))?.split('=')[1];
@@ -116,6 +116,7 @@ async function run() {
 
   console.log(`Provedores: ${slugs.join(', ')}`);
 
+  let failed = false;
   for (const slug of slugs) {
     try {
       await applyToSchema(conn, slug);
@@ -129,6 +130,7 @@ async function run() {
       );
       console.log(`OK: ${slug}`);
     } catch (err) {
+      failed = true;
       await conn.query(
         `
         INSERT INTO provix_core.schema_migrations (slug, version, status, error_msg)
@@ -142,6 +144,7 @@ async function run() {
   }
 
   await conn.end();
+  if (failed) process.exit(1);
   console.log('\nMigration v006 concluida!');
 }
 

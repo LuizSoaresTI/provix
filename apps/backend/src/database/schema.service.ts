@@ -31,6 +31,17 @@ export class SchemaService {
     return { DB_USER: user, DB_PASS: pass };
   }
 
+  private async grantAppSchema(slug: string): Promise<void> {
+    if (!this.provisionDbEnv().DB_USER) return;
+    this.logger.log(
+      `Concedendo acesso da aplicacao ao schema provix_isp_${slug}`,
+    );
+    await this.runMigrationScript(
+      'scripts/migrations/lib/grant-app-access.js',
+      slug,
+    );
+  }
+
   private async runMigrationScript(
     scriptRelativePath: string,
     slug: string,
@@ -122,6 +133,7 @@ export class SchemaService {
         );
       }
 
+      await this.grantAppSchema(slug);
       return result;
     } catch (error: any) {
       if (error instanceof InternalServerErrorException) {
