@@ -1,7 +1,8 @@
-import { Controller, Get, Param, ParseIntPipe, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, HttpStatus, Param, ParseIntPipe, Post, UseGuards } from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiOperation,
+  ApiParam,
   ApiResponse,
   ApiTags,
   ApiTooManyRequestsResponse,
@@ -12,6 +13,7 @@ import { NetworkMaintenancesService } from '../../isp/network-maintenances/netwo
 import { ApiKeyGuard } from '../api-keys/api-key.guard';
 import { ApiProviderSlug } from '../api-keys/api-provider-slug.decorator';
 import { jsonExample } from '../common/public-api.examples';
+import { PublicCreateMaintenanceDto } from './dto/public-create-maintenance.dto';
 
 const ITEM = {
   id: 4,
@@ -61,5 +63,43 @@ export class PublicMaintenancesController {
     @Param('contractId', ParseIntPipe) contractId: number,
   ) {
     return this.service.forContract(slug, contractId);
+  }
+
+  @Post()
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({
+    summary: 'Criar manutencao ou falha',
+    description: 'Sem POP, NAS e OLT, o aviso vale para toda a rede. send_sms fica gravado e nao dispara mensagem. A resposta nao traz observacoes internas nem o flag de SMS.',
+  })
+  @ApiResponse({ status: 201, content: jsonExample(ITEM) })
+  @ApiResponse({ status: 400, description: 'Dados invalidos ou POP, NAS ou OLT inexistente' })
+  create(@ApiProviderSlug() slug: string, @Body() body: PublicCreateMaintenanceDto) {
+    return this.service.createPublic(slug, {
+      description: body.description,
+      startsAt: body.starts_at,
+      endsAt: body.ends_at,
+      centralText: body.central_text,
+      uraText: body.ura_text,
+      sendSms: body.send_sms,
+      isActive: body.is_active,
+      severity: body.severity,
+      status: body.status,
+      popIds: body.pop_ids,
+      nasIds: body.nas_ids,
+      oltIds: body.olt_ids,
+    });
+  }
+
+  @Post(':id/encerrar')
+  @ApiOperation({
+    summary: 'Encerrar manutencao',
+    description: 'Grava situacao 4 e desativa. Repetir a chamada devolve a mesma manutencao encerrada. Responde erro se o registro continuar ativo ou fora de resolvido.',
+  })
+  @ApiParam({ name: 'id' })
+  @ApiResponse({ status: 200, content: jsonExample({ ...ITEM, status: 4, is_active: false }) })
+  @ApiResponse({ status: 400, description: 'A manutencao nao foi encerrada' })
+  @ApiResponse({ status: 404, description: 'Manutencao nao encontrada' })
+  close(@ApiProviderSlug() slug: string, @Param('id', ParseIntPipe) id: number) {
+    return this.service.closePublic(slug, id);
   }
 }

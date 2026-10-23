@@ -51,6 +51,29 @@ export class NetworkMaintenancesService {
     return item;
   }
 
+  async createPublic(slug: string, dto: SaveNetworkMaintenanceDto) {
+    const created = await this.create(slug, dto);
+    return this.publicView(created);
+  }
+
+  async closePublic(slug: string, id: number) {
+    const current = await this.findOne(slug, id);
+    const alreadyClosed = Number(current.status) === 4 && current.is_active === false;
+    if (!alreadyClosed) {
+      await this.dataSource.query(
+        `UPDATE \`${this.schema(slug)}\`.\`network_maintenances\`
+         SET status = 4, is_active = 0
+         WHERE id = ? AND deleted_at IS NULL`,
+        [id],
+      );
+    }
+    const closed = await this.findOne(slug, id);
+    if (Number(closed.status) !== 4 || closed.is_active !== false) {
+      throw new BadRequestException('Manutencao nao foi encerrada');
+    }
+    return { ...this.publicView(closed), is_active: false };
+  }
+
   async create(slug: string, dto: SaveNetworkMaintenanceDto, userId?: number) {
     if (!dto.description || !dto.startsAt || !dto.endsAt) {
       throw new BadRequestException('Descricao, data inicial e data final sao obrigatorias');
@@ -65,10 +88,10 @@ export class NetworkMaintenancesService {
         (description, starts_at, ends_at, notes, central_message, ura_message, send_sms, is_active, severity, status, created_by)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
-        dto.description.trim(),
+        dto.description.trim().toLocaleUpperCase('pt-BR'),
         startsAt,
         endsAt,
-        this.emptyToNull(dto.notes),
+        this.humanText(dto.notes),
         this.emptyToNull(dto.centralText),
         this.emptyToNull(dto.uraText),
         dto.sendSms ? 1 : 0,
@@ -102,10 +125,10 @@ export class NetworkMaintenancesService {
         status = ?
        WHERE id = ? AND deleted_at IS NULL`,
       [
-        (dto.description ?? current.description).trim(),
+        (dto.description ?? current.description).trim().toLocaleUpperCase('pt-BR'),
         startsAt,
         endsAt,
-        dto.notes !== undefined ? this.emptyToNull(dto.notes) : current.notes,
+        dto.notes !== undefined ? this.humanText(dto.notes) : current.notes,
         dto.centralText !== undefined ? this.emptyToNull(dto.centralText) : current.central_message,
         dto.uraText !== undefined ? this.emptyToNull(dto.uraText) : current.ura_message,
         dto.sendSms !== undefined ? (dto.sendSms ? 1 : 0) : current.send_sms,
@@ -406,5 +429,10 @@ export class NetworkMaintenancesService {
   private emptyToNull(value?: string | null) {
     const text = String(value ?? '').trim();
     return text ? text : null;
+  }
+
+  private humanText(value?: string | null) {
+    const text = this.emptyToNull(value);
+    return text ? text.toLocaleUpperCase('pt-BR') : null;
   }
 }
