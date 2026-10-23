@@ -336,11 +336,17 @@ export class VpnService {
   }
 
   private montarScriptRouterOSv6(peer: VpnPeer, ovpnPassword: string): string {
+    const identidade = this.ovpnPeerIdentity(peer);
+    const base =
+      `name=provix-vpn connect-to=${HUB_ENDPOINT} port=${OVPN_PORT} mode=ip user=${identidade} password="${ovpnPassword}" auth=sha1 add-default-route=no disabled=no`;
     return [
-      '# Provix VPN — RouterOS 6.x (OpenVPN)',
-      '/interface ovpn-client',
-      'remove [find name="provix-vpn"]',
-      `add name=provix-vpn connect-to=${HUB_ENDPOINT} port=${OVPN_PORT} mode=ip protocol=udp user=${this.ovpnPeerIdentity(peer)} password="${ovpnPassword}" cipher=aes256 auth=sha1 add-default-route=no disabled=no`,
+      '# Provix VPN — OpenVPN',
+      '/interface ovpn-client remove [find name="provix-vpn"]',
+      ':if ([:pick [/system resource get version] 0 1] = "7") do={',
+      `  /interface ovpn-client add ${base} protocol=udp cipher=aes256-gcm`,
+      '} else={',
+      `  /interface ovpn-client add ${base} cipher=aes256`,
+      '}',
       '',
       '/ip route',
       'remove [find comment="provix-vpn"]',
