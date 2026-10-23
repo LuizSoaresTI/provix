@@ -22,7 +22,9 @@ COPY --from=build --chown=provix:provix /app/node_modules ./node_modules
 COPY --from=build --chown=provix:provix /app/dist ./dist
 COPY --from=build --chown=provix:provix /app/package.json ./
 COPY --chown=provix:provix scripts/mkauth-import ./scripts/mkauth-import
-COPY --chown=provix:provix scripts/migrations/lib ./scripts/migrations/lib
+# createProvider executa estes scripts via node (v001 e as versoes released).
+# Copiar so lib/ quebra o cadastro: Cannot find module v001_schema_base.js.
+COPY --chown=provix:provix scripts/migrations ./scripts/migrations
 RUN mkdir -p /app/uploads /app/certs && chown -R provix:provix /app/uploads /app/certs
 USER provix
 EXPOSE 3001

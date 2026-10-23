@@ -24,13 +24,21 @@ export default function NovoProvedorPage() {
   };
 
   const handleSubmit = async (data: any) => {
-    const res = await createProvider(data);
-    const applied = res.data.migrationsApplied?.join(', ') || 'v001';
-    toast.success(
-      res.data.migrationsMessage ||
-        `Provedor ${data.slug} criado! Schema inicializado (${applied}).`,
-    );
-    setCreated(res.data);
+    try {
+      const res = await createProvider(data);
+      const applied = res.data.migrationsApplied?.join(', ') || 'v001';
+      toast.success(
+        res.data.migrationsMessage ||
+          `Provedor ${data.slug} criado! Schema inicializado (${applied}).`,
+      );
+      setCreated(res.data);
+    } catch (err: any) {
+      const raw = err?.response?.data?.message;
+      const text = Array.isArray(raw) ? raw.join(' ') : raw;
+      const firstLine = String(text || 'Nao foi possivel cadastrar o provedor').split('\n')[0];
+      toast.error(firstLine.slice(0, 280));
+      throw err;
+    }
   };
 
   if (created) {
