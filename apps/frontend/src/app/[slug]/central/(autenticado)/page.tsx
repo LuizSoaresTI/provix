@@ -59,9 +59,33 @@ export default function PortalDashboardPage() {
     pending ||
     invoices.find((i: any) => isPayableInvoiceStatus(i.status));
   const isOnline = client.connection_status === 'online';
+  const maintenances = data.maintenances || [];
 
   return (
     <>
+      {maintenances.map((item) => (
+        <div
+          key={item.id}
+          style={{
+            background: '#fff7ed',
+            border: '0.5px solid #fed7aa',
+            borderLeft: '4px solid #F97316',
+            borderRadius: '12px',
+            padding: '16px 18px',
+            marginBottom: '16px',
+          }}
+        >
+          <div style={{ color: '#9a3412', fontSize: '13px', fontWeight: 600, marginBottom: '6px' }}>
+            {item.description}
+          </div>
+          <div style={{ color: '#431407', fontSize: '13px', whiteSpace: 'pre-wrap' }}>
+            {item.central_message}
+          </div>
+          <div style={{ color: '#9a3412', fontSize: '11px', marginTop: '8px' }}>
+            {item.starts_at} ate {item.ends_at}
+          </div>
+        </div>
+      ))}
       {/* Card status conexao */}
       <div
         className="portal-connection-card"

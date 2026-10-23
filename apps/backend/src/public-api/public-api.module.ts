@@ -11,6 +11,7 @@ import { OltModule } from '../isp/olt/olt.module';
 import { PppoeModule } from '../isp/pppoe/pppoe.module';
 import { PopsModule } from '../isp/pops/pops.module';
 import { CpeManagersModule } from '../isp/cpe-managers/cpe-managers.module';
+import { NetworkMaintenancesModule } from '../isp/network-maintenances/network-maintenances.module';
 import { PublicClientsController } from './clients/public-clients.controller';
 import { PublicContractsController } from './contracts/public-contracts.controller';
 import { PublicInvoicesController } from './invoices/public-invoices.controller';
@@ -23,6 +24,7 @@ import { PublicLookupController } from './lookup/public-lookup.controller';
 import { PublicDocumentsController } from './documents/public-documents.controller';
 import { PublicPopsController } from './pops/public-pops.controller';
 import { PublicTr069Controller } from './tr069/public-tr069.controller';
+import { PublicMaintenancesController } from './maintenances/public-maintenances.controller';
 import {
   PUBLIC_API_IP_LIMIT,
   PUBLIC_API_KEY_ROUTE_LIMIT,
@@ -78,6 +80,7 @@ import {
     PppoeModule,
     PopsModule,
     CpeManagersModule,
+    NetworkMaintenancesModule,
   ],
   controllers: [
     PublicClientsController,
@@ -92,6 +95,7 @@ import {
     PublicDocumentsController,
     PublicPopsController,
     PublicTr069Controller,
+    PublicMaintenancesController,
   ],
   exports: [ApiKeysModule],
 })

@@ -20,6 +20,15 @@ export type PortalDashboardData = {
   invoices: Record<string, any>[];
   contracts?: PortalContractBilling[];
   all_invoices?: Record<string, any>[];
+  maintenances?: Array<{
+    id: number;
+    description: string;
+    central_message: string;
+    starts_at: string;
+    ends_at: string;
+    severity: number;
+    status: number;
+  }>;
 };
 
 type PortalContextValue = {

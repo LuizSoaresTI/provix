@@ -15,6 +15,7 @@ import {
 import { SicoobService } from '../isp/gateways/sicoob/sicoob.service';
 import { EfiService } from '../isp/gateways/efi/efi.service';
 import { LytexService } from '../isp/gateways/lytex/lytex.service';
+import { NetworkMaintenancesService } from '../isp/network-maintenances/network-maintenances.service';
 
 @Injectable()
 export class PortalService {
@@ -25,6 +26,7 @@ export class PortalService {
     private sicoobService: SicoobService,
     private efiService: EfiService,
     private lytexService: LytexService,
+    private networkMaintenancesService: NetworkMaintenancesService,
   ) {}
 
   private schema(slug: string) {
@@ -312,6 +314,7 @@ export class PortalService {
     data.connection_ip = primary?.connection_ip ?? null;
 
     const lastPaid = primary?.last_paid ?? null;
+    const maintenances = await this.networkMaintenancesService.forClient(slug, clientId);
 
     return {
       client: data,
@@ -320,6 +323,7 @@ export class PortalService {
       invoices: invoices.map((row: Record<string, any>) => this.hydrateInvoicePayment(row)),
       contracts,
       all_invoices: allInvoices.map((row: Record<string, any>) => this.hydrateInvoicePayment(row)),
+      maintenances,
     };
   }
 
