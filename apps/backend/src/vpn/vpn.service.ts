@@ -281,9 +281,19 @@ export class VpnService {
   }
 
   private linhasServicoApi(origem: string): string[] {
+    // O nome do campo muda entre versoes (available-from ou address).
+    // Os dois ficam dentro de string para o /import nao recusar o arquivo
+    // ao validar um parametro que esse RouterOS nao tem.
+    const novo = `/ip service set api disabled=no available-from=${origem}/32`;
+    const antigo = `/ip service set api disabled=no address=${origem}/32`;
     return [
-      '/ip service',
-      `:do { set api disabled=no available-from=${origem}/32 } on-error={ set api disabled=no address=${origem}/32 }`,
+      ':do {',
+      `  :local cmd [:parse "${novo}"]`,
+      '  $cmd',
+      '} on-error={',
+      `  :local cmd [:parse "${antigo}"]`,
+      '  $cmd',
+      '}',
     ];
   }
 
