@@ -68,7 +68,6 @@ const configItems: Array<{
   { href: '/configuracoes/gateway', label: 'Gateway de Pagamento' },
   { href: '/configuracoes/portadores', label: 'Contas Portadoras' },
   { href: '/configuracoes/sms', label: 'SMS e WhatsApp' },
-  { href: '/configuracoes/tr069', label: 'TR-069' },
   { href: '/configuracoes/api-keys', label: 'Chaves de API' },
   {
     href: '/configuracoes/nfcom',
@@ -77,9 +76,6 @@ const configItems: Array<{
   },
   { href: '/configuracoes/usuarios', label: 'Usuarios' },
   { href: '/configuracoes/logs-acesso', label: 'Logs de Acesso' },
-  { href: '/configuracoes/olts', label: 'OLTs Cadastradas' },
-  { href: '/configuracoes/olts?tab=onus', label: 'ONU Autorizadas' },
-  { href: '/configuracoes/olts/templates', label: 'Templates OLT' },
   { href: '/configuracoes/manual', label: 'Manual de Operacao' },
 ];
 
@@ -336,7 +332,7 @@ export default function ProviderSidebar({ onNavigate }: Props) {
         </div>
         )}
 
-        {canNetwork && (
+        {(canNetwork || canSettings) && (
         <Link href="/rede" onClick={onNavigate} data-tour="rede">
           <div className={itemClass('/rede')}>
             <Network size={18} className="flex-shrink-0" />

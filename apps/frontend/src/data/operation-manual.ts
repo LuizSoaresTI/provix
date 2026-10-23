@@ -292,6 +292,8 @@ O sistema recalcula multa e juros **automaticamente**, sem acao manual:
 
 ## 7. REDE — MIKROTIK E NAS
 
+O menu **Rede** reune POP, NAS, OLTs cadastradas, ONU autorizadas, templates de OLT, TR-069 e manutencoes.
+
 ### 7.1 Suspensao automatica
 
 O sistema pode verificar clientes inadimplentes conforme configuracao do gateway. Clientes com fatura vencida alem da tolerancia configurada podem ser suspensos automaticamente. O profile PPPoE e alterado para suspenso no Mikrotik (**nunca desabilitar o usuario**).
@@ -358,7 +360,7 @@ Alertas (todas as OLTs):
 
 ### 8.4 ONUs Autorizadas
 
-Acesse **Configuracoes → OLTs → ONU Autorizadas** para ver todas as ONUs provisionadas.
+Acesse **Rede → ONU Autorizadas** para ver todas as ONUs provisionadas.
 
 ---
 
@@ -421,7 +423,6 @@ O cliente acessa faturas, boleto e PIX. Faturas canceladas nao aparecem. Senha P
 | Contas Portadoras | Contas multiplas (Efi, Asaas, Sicoob, Interna), **multa e juros**, tolerancia de bloqueio, webhooks e certificados |
 | Usuarios | Cadastrar operadores, tecnicos, financeiro |
 | Empresa | Logo, dados e textos para documentos |
-| OLTs | Cadastrar OLTs (Huawei, Parks, ZTE, 2Flex) e templates |
 | Manual de Operacao | Este manual |
 | Changelog | Historico de versoes do Provix |
 

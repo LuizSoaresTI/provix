@@ -1,27 +1,11 @@
-'use client';
+import { redirect } from 'next/navigation';
 
-import { Suspense, useEffect } from 'react';
-import { useRouter, useSearchParams } from 'next/navigation';
+type SearchParams = { olt_id?: string | string[] };
 
-function RedirectContent() {
-  const router = useRouter();
-  const searchParams = useSearchParams();
-
-  useEffect(() => {
-    const params = new URLSearchParams();
-    params.set('tab', 'onus');
-    const oltId = searchParams.get('olt_id');
-    if (oltId) params.set('olt_id', oltId);
-    router.replace(`/configuracoes/olts?${params.toString()}`);
-  }, [router, searchParams]);
-
-  return null;
-}
-
-export default function AuthorizedOnusRedirectPage() {
-  return (
-    <Suspense fallback={null}>
-      <RedirectContent />
-    </Suspense>
-  );
+export default function AuthorizedOnusRedirectPage({ searchParams }: { searchParams: SearchParams }) {
+  const params = new URLSearchParams();
+  params.set('tab', 'onus');
+  const oltId = Array.isArray(searchParams.olt_id) ? searchParams.olt_id[0] : searchParams.olt_id;
+  if (oltId) params.set('olt_id', oltId);
+  redirect(`/rede/olts?${params.toString()}`);
 }

@@ -25,10 +25,24 @@ export function moduleForPath(pathname: string): string | null {
   return match?.module ?? null;
 }
 
+function canOpenNetworkEquipment(permissions: UserPermissions | undefined): boolean {
+  return canAccessModule(permissions, 'network') || canAccessModule(permissions, 'settings');
+}
+
 export function canAccessPath(
   permissions: UserPermissions | undefined,
   pathname: string,
 ): boolean {
+  if (
+    pathname === '/rede' ||
+    pathname === '/rede/' ||
+    pathname.startsWith('/rede/olts') ||
+    pathname.startsWith('/rede/tr069') ||
+    pathname.startsWith('/configuracoes/olts') ||
+    pathname.startsWith('/configuracoes/tr069')
+  ) {
+    return canOpenNetworkEquipment(permissions);
+  }
   if (pathname === '/clientes/novo' || pathname.startsWith('/clientes/novo/')) {
     return hasModulePermission(permissions, 'clients', 'create');
   }
