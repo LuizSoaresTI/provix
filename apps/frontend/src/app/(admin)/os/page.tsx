@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { CheckCircle2, CircleDot, ClipboardList, Loader2, PlayCircle, User } from 'lucide-react';
+import { CheckCircle2, CircleDot, ClipboardList, Loader2, MapPin, PlayCircle, User } from 'lucide-react';
 import api from '@/lib/api';
 import { clientFichaPath } from '@/lib/client-ficha-tabs';
 import { useAuth } from '@/hooks/useAuth';
@@ -61,9 +61,9 @@ const CARDS: {
 ];
 
 const STATUS_TITLE: Record<OsStatus, string> = {
-  open: 'OS abertas por POP',
-  in_progress: 'OS em execucao por POP',
-  closed: 'OS encerradas por POP',
+  open: 'Clientes com OS aberta',
+  in_progress: 'Clientes com OS em execucao',
+  closed: 'Clientes com OS encerrada',
 };
 
 function groupByPop(items: OsClient[]) {
@@ -126,6 +126,8 @@ export default function OsBoardPage() {
     loadClients(selected);
   }, [selected, loadClients]);
 
+  const popCards = groupByPop(clients);
+
   return (
     <div>
       <div className="mb-6">
@@ -134,8 +136,8 @@ export default function OsBoardPage() {
         </h1>
         <p className="mt-1 text-sm provix-label">
           {isTechnician
-            ? 'Somente as ordens de servico atribuidas a voce, agrupadas pelo POP do contrato.'
-            : 'As ordens de servico ficam agrupadas pelo POP do contrato.'}
+            ? 'Somente as ordens de servico atribuidas a voce.'
+            : 'Clique no card para ver os nomes dos clientes daquele status.'}
         </p>
       </div>
 
@@ -167,12 +169,30 @@ export default function OsBoardPage() {
                 {loadingCounts ? '—' : value}
               </div>
               <div className="provix-metric-sub">
-                {active ? 'exibindo por POP abaixo' : 'clique para ver por POP'}
+                {active ? 'exibindo nomes abaixo' : 'clique para ver os clientes'}
               </div>
             </button>
           );
         })}
       </div>
+
+      {!loadingList && popCards.length > 0 && (
+        <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {popCards.map((group) => (
+            <div key={group.key} className="provix-metric-card">
+              <div className="provix-metric-bar" style={{ background: '#DC2626' }} />
+              <div className="mb-3.5 flex items-start justify-between">
+                <span className="provix-metric-label">{group.name}</span>
+                <div className="rounded-lg p-[7px]" style={{ background: 'rgba(220, 38, 38, 0.12)' }}>
+                  <MapPin size={16} style={{ color: '#DC2626' }} />
+                </div>
+              </div>
+              <div className="provix-metric-value">{group.items.length}</div>
+              <div className="provix-metric-sub">OS neste POP</div>
+            </div>
+          ))}
+        </div>
+      )}
 
       <div className="provix-panel">
         <h2 className="provix-panel-title mb-4">
@@ -188,49 +208,28 @@ export default function OsBoardPage() {
             Nenhuma OS neste status.
           </p>
         ) : (
-          <div className="space-y-6">
-            {groupByPop(clients).map((group) => (
-              <section key={group.key}>
-                <h3
-                  className="mb-1 px-1 text-xs font-semibold uppercase tracking-wide"
-                  style={{ color: 'var(--muted-foreground)' }}
+          <ul className="divide-y" style={{ borderColor: 'var(--border)' }}>
+            {clients.map((item) => (
+              <li key={`${item.occurrence_id}-${item.os_id ?? 0}`}>
+                <button
+                  type="button"
+                  onClick={() =>
+                    router.push(clientFichaPath(item.client_id, 'ocorrencias'))
+                  }
+                  className="flex w-full items-center gap-3 px-1 py-3 text-left hover:opacity-80"
+                  style={{ color: 'var(--foreground)' }}
                 >
-                  {group.name}
-                  <span className="ml-2 font-normal">{group.items.length}</span>
-                </h3>
-                <ul className="divide-y" style={{ borderColor: 'var(--border)' }}>
-                  {group.items.map((item) => (
-                    <li key={`${group.key}-${item.occurrence_id}-${item.os_id ?? 0}`}>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          router.push(clientFichaPath(item.client_id, 'ocorrencias'))
-                        }
-                        className="flex w-full items-center gap-3 px-1 py-3 text-left hover:opacity-80"
-                        style={{ color: 'var(--foreground)' }}
-                      >
-                        <span
-                          className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full text-xs"
-                          style={{ background: 'var(--muted)', color: 'var(--muted-foreground)' }}
-                        >
-                          <User size={14} />
-                        </span>
-                        <span className="min-w-0">
-                          <span className="block font-medium">{item.client_name}</span>
-                          {item.os_number && (
-                            <span className="block truncate text-xs provix-label">
-                              OS #{item.os_number}
-                              {item.os_reason ? ` · ${item.os_reason}` : ''}
-                            </span>
-                          )}
-                        </span>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              </section>
+                  <span
+                    className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full text-xs"
+                    style={{ background: 'var(--muted)', color: 'var(--muted-foreground)' }}
+                  >
+                    <User size={14} />
+                  </span>
+                  <span className="font-medium">{item.client_name}</span>
+                </button>
+              </li>
             ))}
-          </div>
+          </ul>
         )}
       </div>
     </div>
