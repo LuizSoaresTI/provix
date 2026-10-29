@@ -1,0 +1,2200 @@
+{
+  "gerado_de": "scripts/migrations v001-v088",
+  "versions": {
+    "v001": {
+      "file": "v001_schema_base.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "table",
+          "scope": "isp",
+          "table": "isp_users"
+        },
+        {
+          "kind": "table",
+          "scope": "isp",
+          "table": "clients"
+        },
+        {
+          "kind": "table",
+          "scope": "isp",
+          "table": "service_plans"
+        },
+        {
+          "kind": "table",
+          "scope": "isp",
+          "table": "contract_models"
+        },
+        {
+          "kind": "table",
+          "scope": "isp",
+          "table": "pops"
+        },
+        {
+          "kind": "table",
+          "scope": "isp",
+          "table": "nas"
+        },
+        {
+          "kind": "table",
+          "scope": "isp",
+          "table": "contracts"
+        },
+        {
+          "kind": "table",
+          "scope": "isp",
+          "table": "comodatos"
+        },
+        {
+          "kind": "table",
+          "scope": "isp",
+          "table": "invoices"
+        },
+        {
+          "kind": "table",
+          "scope": "isp",
+          "table": "pppoe_sessions"
+        },
+        {
+          "kind": "table",
+          "scope": "isp",
+          "table": "service_orders"
+        },
+        {
+          "kind": "table",
+          "scope": "isp",
+          "table": "occurrences"
+        },
+        {
+          "kind": "table",
+          "scope": "isp",
+          "table": "occurrence_service_orders"
+        },
+        {
+          "kind": "table",
+          "scope": "isp",
+          "table": "gateway_configs"
+        },
+        {
+          "kind": "table",
+          "scope": "isp",
+          "table": "internal_billing_config"
+        },
+        {
+          "kind": "table",
+          "scope": "isp",
+          "table": "company_settings"
+        },
+        {
+          "kind": "table",
+          "scope": "isp",
+          "table": "client_documents"
+        },
+        {
+          "kind": "table",
+          "scope": "isp",
+          "table": "client_notes"
+        },
+        {
+          "kind": "table",
+          "scope": "isp",
+          "table": "activity_logs"
+        },
+        {
+          "kind": "table",
+          "scope": "isp",
+          "table": "isp_settings"
+        },
+        {
+          "kind": "table",
+          "scope": "isp",
+          "table": "support_tickets"
+        },
+        {
+          "kind": "table",
+          "scope": "isp",
+          "table": "ticket_messages"
+        }
+      ]
+    },
+    "v002": {
+      "file": "v002_modulo_olt.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "table",
+          "scope": "isp",
+          "table": "olts"
+        },
+        {
+          "kind": "table",
+          "scope": "isp",
+          "table": "contract_onus"
+        },
+        {
+          "kind": "table",
+          "scope": "isp",
+          "table": "olt_templates"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "contract_onus",
+          "column": "template_id"
+        },
+        {
+          "kind": "table",
+          "scope": "isp",
+          "table": "authorized_onus"
+        }
+      ]
+    },
+    "v003": {
+      "file": "v003_modulo_relatorios.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "table",
+          "scope": "isp",
+          "table": "pppoe_auth_logs"
+        },
+        {
+          "kind": "table",
+          "scope": "isp",
+          "table": "saved_reports"
+        }
+      ]
+    },
+    "v004": {
+      "file": "v004_junho_2026.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "contracts",
+          "column": "gateway"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "contracts",
+          "column": "payment_type"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "contracts",
+          "column": "portal_password_hash"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "contracts",
+          "column": "device_type"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "contracts",
+          "column": "device_access_port"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "invoices",
+          "column": "paid_by"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "invoices",
+          "column": "paid_by_id"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "clients",
+          "column": "asaas_customer_id"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "service_plans",
+          "column": "early_payment_discount"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "service_plans",
+          "column": "mikrotik_profile"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "gateway_configs",
+          "column": "auto_boleto"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "gateway_configs",
+          "column": "auto_boleto_months"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "gateway_configs",
+          "column": "block_days_after_due"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "gateway_configs",
+          "column": "fine_percent"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "gateway_configs",
+          "column": "daily_interest_percent"
+        },
+        {
+          "kind": "table",
+          "scope": "isp",
+          "table": "authorized_onus"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "internal_billing_config",
+          "column": "fine_percent"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "internal_billing_config",
+          "column": "daily_interest_percent"
+        }
+      ]
+    },
+    "v005": {
+      "file": "v005_olt_defaults.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "olts",
+          "column": "default_vlan"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "olts",
+          "column": "default_lineprofile"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "olts",
+          "column": "default_srvprofile"
+        }
+      ]
+    },
+    "v006": {
+      "file": "v006b_sicoob_gateway.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "gateway_configs",
+          "column": "sicoob_cert_path"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "gateway_configs",
+          "column": "sicoob_cert_password"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "gateway_configs",
+          "column": "sicoob_numero_cooperativa"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "gateway_configs",
+          "column": "sicoob_numero_conta"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "gateway_configs",
+          "column": "sicoob_pix_key"
+        },
+        {
+          "kind": "enum",
+          "scope": "isp",
+          "table": "gateway_configs",
+          "column": "gateway",
+          "tokens": [
+            "efi",
+            "asaas",
+            "sicoob",
+            "internal",
+            "lytex"
+          ]
+        },
+        {
+          "kind": "enum",
+          "scope": "isp",
+          "table": "contracts",
+          "column": "gateway",
+          "tokens": [
+            "efi",
+            "asaas",
+            "internal",
+            "sicoob",
+            "lytex"
+          ]
+        },
+        {
+          "kind": "enum",
+          "scope": "isp",
+          "table": "invoices",
+          "column": "gateway",
+          "tokens": [
+            "efi",
+            "asaas",
+            "internal",
+            "sicoob",
+            "lytex"
+          ]
+        }
+      ]
+    },
+    "v007": {
+      "file": "v007_sicoob_conta_cedente.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "gateway_configs",
+          "column": "sicoob_conta_cedente"
+        }
+      ]
+    },
+    "v008": {
+      "file": "v008_boleto_pdf_longtext.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "type",
+          "scope": "isp",
+          "table": "invoices",
+          "column": "boleto_pdf",
+          "type": "longtext"
+        }
+      ]
+    },
+    "v009": {
+      "file": "v009_financeiro_empresa.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "table",
+          "scope": "isp",
+          "table": "fin_categories"
+        },
+        {
+          "kind": "table",
+          "scope": "isp",
+          "table": "fin_expense_subtypes"
+        },
+        {
+          "kind": "table",
+          "scope": "isp",
+          "table": "fin_accounts_payable"
+        },
+        {
+          "kind": "table",
+          "scope": "isp",
+          "table": "fin_accounts_receivable"
+        },
+        {
+          "kind": "table",
+          "scope": "isp",
+          "table": "fin_transactions"
+        },
+        {
+          "kind": "table",
+          "scope": "isp",
+          "table": "fin_financing"
+        },
+        {
+          "kind": "table",
+          "scope": "isp",
+          "table": "fin_financing_installments"
+        }
+      ]
+    },
+    "v010": {
+      "file": "v010_sicoob_contrato_cobranca.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "gateway_configs",
+          "column": "sicoob_numero_contrato_cobranca"
+        }
+      ]
+    },
+    "v011": {
+      "file": "v011_titulos_cancelamento.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "invoices",
+          "column": "cancelled_at"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "invoices",
+          "column": "cancelled_by"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "invoices",
+          "column": "cancelled_by_id"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "invoices",
+          "column": "cancellation_reason"
+        }
+      ]
+    },
+    "v012": {
+      "file": "v012_promessas_pagamento.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "table",
+          "scope": "isp",
+          "table": "payment_promises"
+        },
+        {
+          "kind": "table",
+          "scope": "isp",
+          "table": "provider_settings"
+        }
+      ]
+    },
+    "v013": {
+      "file": "v013_nfcom.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "provider_settings",
+          "column": "nfcom_ativo"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "provider_settings",
+          "column": "nfcom_ambiente"
+        },
+        {
+          "kind": "enum",
+          "scope": "isp",
+          "table": "provider_settings",
+          "column": "nfcom_ambiente",
+          "tokens": [
+            "homologacao",
+            "producao"
+          ]
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "provider_settings",
+          "column": "nfcom_serie"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "provider_settings",
+          "column": "nfcom_regime"
+        },
+        {
+          "kind": "enum",
+          "scope": "isp",
+          "table": "provider_settings",
+          "column": "nfcom_regime",
+          "tokens": [
+            "simples",
+            "presumido",
+            "real"
+          ]
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "provider_settings",
+          "column": "nfcom_aliquota_icms"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "provider_settings",
+          "column": "nfcom_aliquota_pis"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "provider_settings",
+          "column": "nfcom_aliquota_cofins"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "provider_settings",
+          "column": "nfcom_cclass"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "provider_settings",
+          "column": "nfcom_cfop"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "provider_settings",
+          "column": "nfcom_inscricao_estadual"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "provider_settings",
+          "column": "nfcom_cert_senha"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "clients",
+          "column": "ie_indicador"
+        },
+        {
+          "kind": "enum",
+          "scope": "isp",
+          "table": "clients",
+          "column": "ie_indicador",
+          "tokens": [
+            "contribuinte",
+            "nao_contribuinte",
+            "isento"
+          ]
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "clients",
+          "column": "nfcom_automatica"
+        },
+        {
+          "kind": "table",
+          "scope": "isp",
+          "table": "nfcoms"
+        }
+      ]
+    },
+    "v014": {
+      "file": "v014_nfcom_grupos_fiscais.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "table",
+          "scope": "isp",
+          "table": "nfcom_grupos_fiscais"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "service_plans",
+          "column": "nfcom_grupo_fiscal_id"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "contracts",
+          "column": "nfcom_grupo_fiscal_id"
+        }
+      ]
+    },
+    "v015": {
+      "file": "v015_nfcom_cclass_correcao.js",
+      "scope": "dml",
+      "dml": true,
+      "objects": []
+    },
+    "v016": {
+      "file": "v016_nfcom_mensagem_contribuinte.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "provider_settings",
+          "column": "nfcom_mensagem_contribuinte"
+        }
+      ]
+    },
+    "v017": {
+      "file": "v017_nfcom_pendente_aprovacao.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "enum",
+          "scope": "isp",
+          "table": "nfcoms",
+          "column": "status",
+          "tokens": [
+            "pendente",
+            "pendente_aprovacao",
+            "autorizada",
+            "rejeitada",
+            "cancelada",
+            "substituida"
+          ]
+        }
+      ]
+    },
+    "v018": {
+      "file": "v018_vpn_banco_dados.js",
+      "scope": "core+isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "table",
+          "scope": "core",
+          "table": "vpn_peers"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "nas",
+          "column": "connection_type"
+        },
+        {
+          "kind": "enum",
+          "scope": "isp",
+          "table": "nas",
+          "column": "connection_type",
+          "tokens": [
+            "direct",
+            "vpn"
+          ]
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "nas",
+          "column": "vpn_tunnel_ip"
+        }
+      ]
+    },
+    "v019": {
+      "file": "v019_vpn_peer_private_key.js",
+      "scope": "core",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "column",
+          "scope": "core",
+          "table": "vpn_peers",
+          "column": "private_key_encrypted"
+        }
+      ]
+    },
+    "v020": {
+      "file": "v020_vpn_routeros_version.js",
+      "scope": "core",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "column",
+          "scope": "core",
+          "table": "vpn_peers",
+          "column": "routeros_version"
+        },
+        {
+          "kind": "enum",
+          "scope": "core",
+          "table": "vpn_peers",
+          "column": "routeros_version",
+          "tokens": [
+            "6",
+            "7"
+          ]
+        },
+        {
+          "kind": "column",
+          "scope": "core",
+          "table": "vpn_peers",
+          "column": "ovpn_password_encrypted"
+        }
+      ]
+    },
+    "v021": {
+      "file": "v021_anatel_dici_banco_dados.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "clients",
+          "column": "person_type"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "clients",
+          "column": "address_ibge_code"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "clients",
+          "column": "address_zone"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "contracts",
+          "column": "access_medium"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "contracts",
+          "column": "access_technology"
+        }
+      ]
+    },
+    "v022": {
+      "file": "v022_estoque_banco_dados.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "table",
+          "scope": "isp",
+          "table": "stock_locations"
+        },
+        {
+          "kind": "table",
+          "scope": "isp",
+          "table": "stock_products"
+        },
+        {
+          "kind": "table",
+          "scope": "isp",
+          "table": "stock_items"
+        },
+        {
+          "kind": "table",
+          "scope": "isp",
+          "table": "stock_movements"
+        },
+        {
+          "kind": "table",
+          "scope": "isp",
+          "table": "contract_stock_items"
+        }
+      ]
+    },
+    "v023": {
+      "file": "v023_estoque_geolocalizacao_instalacao.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "contract_stock_items",
+          "column": "install_latitude"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "contract_stock_items",
+          "column": "install_longitude"
+        }
+      ]
+    },
+    "v024": {
+      "file": "v024_termo_comodato_schema.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "stock_products",
+          "column": "model"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "contract_stock_items",
+          "column": "replacement_value"
+        },
+        {
+          "kind": "table",
+          "scope": "isp",
+          "table": "comodato_templates"
+        }
+      ]
+    },
+    "v025": {
+      "file": "v025_contracts_status_changed_at.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "contracts",
+          "column": "status_changed_at"
+        }
+      ]
+    },
+    "v026": {
+      "file": "v026_os_conclusao_geolocalizacao.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "occurrence_service_orders",
+          "column": "completion_latitude"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "occurrence_service_orders",
+          "column": "completion_longitude"
+        }
+      ]
+    },
+    "v027": {
+      "file": "v027_saas_internal_billing_config.js",
+      "scope": "core",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "table",
+          "scope": "core",
+          "table": "saas_internal_billing_config"
+        }
+      ]
+    },
+    "v028": {
+      "file": "v028_pppoe_sessions_interface_name.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "pppoe_sessions",
+          "column": "interface_name"
+        }
+      ]
+    },
+    "v029": {
+      "file": "v029_nfcom_emite_nfcom_por_nas.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "nas",
+          "column": "emite_nfcom"
+        }
+      ]
+    },
+    "v030": {
+      "file": "v030_nfcom_emite_nfcom_por_pop.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "pops",
+          "column": "emite_nfcom"
+        }
+      ]
+    },
+    "v031": {
+      "file": "v031_nas_fixed_ip_pool.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "nas",
+          "column": "fixed_ip_range_start"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "nas",
+          "column": "fixed_ip_range_end"
+        }
+      ]
+    },
+    "v032": {
+      "file": "v032_mkauth_import_batches.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "table",
+          "scope": "isp",
+          "table": "mkauth_import_batches"
+        },
+        {
+          "kind": "table",
+          "scope": "isp",
+          "table": "mkauth_import_entities"
+        }
+      ]
+    },
+    "v033": {
+      "file": "v033_saas_pricing_tiers.js",
+      "scope": "core",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "table",
+          "scope": "core",
+          "table": "saas_pricing_tiers"
+        }
+      ]
+    },
+    "v034": {
+      "file": "v034_saas_billing_merchant_address.js",
+      "scope": "core",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "column",
+          "scope": "core",
+          "table": "saas_internal_billing_config",
+          "column": "merchant_address"
+        }
+      ]
+    },
+    "v035": {
+      "file": "v035_isp_api_keys.js",
+      "scope": "core",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "table",
+          "scope": "core",
+          "table": "isp_api_keys"
+        }
+      ]
+    },
+    "v036": {
+      "file": "v036_access_logs.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "table",
+          "scope": "isp",
+          "table": "access_logs"
+        },
+        {
+          "kind": "table",
+          "scope": "isp",
+          "table": "user_sessions"
+        }
+      ]
+    },
+    "v037": {
+      "file": "v037_payment_accounts_multi.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "enum",
+          "scope": "isp",
+          "table": "gateway_configs",
+          "column": "gateway",
+          "tokens": [
+            "efi",
+            "asaas",
+            "sicoob",
+            "internal"
+          ]
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "gateway_configs",
+          "column": "apelido"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "gateway_configs",
+          "column": "is_default"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "contracts",
+          "column": "payment_account_id"
+        },
+        {
+          "kind": "index",
+          "scope": "isp",
+          "table": "contracts",
+          "index": "fk_contracts_payment_account"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "invoices",
+          "column": "payment_account_id"
+        },
+        {
+          "kind": "index",
+          "scope": "isp",
+          "table": "invoices",
+          "index": "fk_invoices_payment_account"
+        }
+      ]
+    },
+    "v038": {
+      "file": "v038_providers_saas_plan_id_nullable.js",
+      "scope": "core",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "type",
+          "scope": "core",
+          "table": "providers",
+          "column": "saas_plan_id",
+          "type": "char(36)"
+        }
+      ]
+    },
+    "v039": {
+      "file": "v039_noc_support_sessions.js",
+      "scope": "core",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "table",
+          "scope": "core",
+          "table": "noc_support_sessions"
+        }
+      ]
+    },
+    "v040": {
+      "file": "v040_noc_support_sessions_user_id_char36.js",
+      "scope": "core",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "type",
+          "scope": "core",
+          "table": "noc_support_sessions",
+          "column": "noc_user_id",
+          "type": "char(36)"
+        }
+      ]
+    },
+    "v041": {
+      "file": "v041_olt_multi_vendor_parks.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "olts",
+          "column": "vendor"
+        },
+        {
+          "kind": "enum",
+          "scope": "isp",
+          "table": "olts",
+          "column": "vendor",
+          "tokens": [
+            "huawei",
+            "parks"
+          ]
+        },
+        {
+          "kind": "table",
+          "scope": "isp",
+          "table": "olt_parks_port_profiles"
+        },
+        {
+          "kind": "index",
+          "scope": "isp",
+          "table": "olt_parks_port_profiles",
+          "index": "fk_parks_port_profiles_olt"
+        }
+      ]
+    },
+    "v042": {
+      "file": "v042_pix_holder_name.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "gateway_configs",
+          "column": "pix_holder_name"
+        }
+      ]
+    },
+    "v043": {
+      "file": "v043_olt_zte_support.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "olts",
+          "column": "vendor"
+        },
+        {
+          "kind": "enum",
+          "scope": "isp",
+          "table": "olts",
+          "column": "vendor",
+          "tokens": [
+            "huawei",
+            "parks",
+            "zte"
+          ]
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "contract_onus",
+          "column": "onu_type"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "authorized_onus",
+          "column": "onu_type"
+        }
+      ]
+    },
+    "v044": {
+      "file": "v044_vpn_peers_por_nas.js",
+      "scope": "core",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "column",
+          "scope": "core",
+          "table": "vpn_peers",
+          "column": "nas_id"
+        },
+        {
+          "kind": "index",
+          "scope": "core",
+          "table": "vpn_peers",
+          "index": "uq_vpn_peers_provider_nas"
+        }
+      ]
+    },
+    "v045": {
+      "file": "v045_pppoe_sessions_ipv6.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "pppoe_sessions",
+          "column": "ipv6_prefix"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "pppoe_sessions",
+          "column": "ipv6_pd"
+        }
+      ]
+    },
+    "v046": {
+      "file": "v046_pppoe_auth_logs_ipv6.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "pppoe_auth_logs",
+          "column": "ipv6_prefix"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "pppoe_auth_logs",
+          "column": "ipv6_pd"
+        }
+      ]
+    },
+    "v047": {
+      "file": "v047_olt_2flex_support.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "olts",
+          "column": "vendor"
+        },
+        {
+          "kind": "enum",
+          "scope": "isp",
+          "table": "olts",
+          "column": "vendor",
+          "tokens": [
+            "huawei",
+            "parks",
+            "zte",
+            "2flex"
+          ]
+        }
+      ]
+    },
+    "v048": {
+      "file": "v048_radius_support.js",
+      "scope": "radius+isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "table",
+          "scope": "radius",
+          "table": "nas"
+        },
+        {
+          "kind": "table",
+          "scope": "radius",
+          "table": "radcheck"
+        },
+        {
+          "kind": "table",
+          "scope": "radius",
+          "table": "radreply"
+        },
+        {
+          "kind": "table",
+          "scope": "radius",
+          "table": "radacct"
+        },
+        {
+          "kind": "table",
+          "scope": "radius",
+          "table": "radpostauth"
+        },
+        {
+          "kind": "enum",
+          "scope": "isp",
+          "table": "nas",
+          "column": "type",
+          "tokens": [
+            "mikrotik_api",
+            "mikrotik_radius",
+            "huawei",
+            "cisco",
+            "juniper",
+            "radius_nas"
+          ]
+        }
+      ]
+    },
+    "v049": {
+      "file": "v049_radius_unique_username_attribute.js",
+      "scope": "radius",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "index",
+          "scope": "radius",
+          "table": "radcheck",
+          "index": "uq_username_attribute"
+        },
+        {
+          "kind": "index",
+          "scope": "radius",
+          "table": "radreply",
+          "index": "uq_username_attribute"
+        }
+      ]
+    },
+    "v050": {
+      "file": "v050_radius_radacct_freeradius_columns.js",
+      "scope": "radius",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "column",
+          "scope": "radius",
+          "table": "radacct",
+          "column": "realm"
+        },
+        {
+          "kind": "column",
+          "scope": "radius",
+          "table": "radacct",
+          "column": "acctupdatetime"
+        },
+        {
+          "kind": "column",
+          "scope": "radius",
+          "table": "radacct",
+          "column": "acctinterval"
+        },
+        {
+          "kind": "column",
+          "scope": "radius",
+          "table": "radacct",
+          "column": "acctauthentic"
+        },
+        {
+          "kind": "column",
+          "scope": "radius",
+          "table": "radacct",
+          "column": "connectinfo_start"
+        },
+        {
+          "kind": "column",
+          "scope": "radius",
+          "table": "radacct",
+          "column": "connectinfo_stop"
+        },
+        {
+          "kind": "column",
+          "scope": "radius",
+          "table": "radacct",
+          "column": "servicetype"
+        },
+        {
+          "kind": "column",
+          "scope": "radius",
+          "table": "radacct",
+          "column": "framedprotocol"
+        },
+        {
+          "kind": "column",
+          "scope": "radius",
+          "table": "radacct",
+          "column": "framedipv6address"
+        },
+        {
+          "kind": "column",
+          "scope": "radius",
+          "table": "radacct",
+          "column": "framedipv6prefix"
+        },
+        {
+          "kind": "column",
+          "scope": "radius",
+          "table": "radacct",
+          "column": "framedinterfaceid"
+        },
+        {
+          "kind": "column",
+          "scope": "radius",
+          "table": "radacct",
+          "column": "delegatedipv6prefix"
+        }
+      ]
+    },
+    "v051": {
+      "file": "v051_radius_radacct_provider_slug_nullable.js",
+      "scope": "radius",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "nullable",
+          "scope": "radius",
+          "table": "radacct",
+          "column": "provider_slug"
+        }
+      ]
+    },
+    "v052": {
+      "file": "v052_radius_radacct_nasportid_varchar255.js",
+      "scope": "radius",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "type",
+          "scope": "radius",
+          "table": "radacct",
+          "column": "nasportid",
+          "type": "varchar(255)"
+        }
+      ]
+    },
+    "v053": {
+      "file": "v053_radpostauth_callingstationid.js",
+      "scope": "radius",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "column",
+          "scope": "radius",
+          "table": "radpostauth",
+          "column": "callingstationid"
+        }
+      ]
+    },
+    "v054": {
+      "file": "v054_radius_nas_server_column.js",
+      "scope": "radius",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "column",
+          "scope": "radius",
+          "table": "nas",
+          "column": "server"
+        }
+      ]
+    },
+    "v055": {
+      "file": "v055_nas_radius_incoming_host_mac_check.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "nas",
+          "column": "radius_incoming_host"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "nas",
+          "column": "radius_mac_check"
+        }
+      ]
+    },
+    "v056": {
+      "file": "v056_providers_radius_ports.js",
+      "scope": "core",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "column",
+          "scope": "core",
+          "table": "providers",
+          "column": "radius_auth_port"
+        },
+        {
+          "kind": "column",
+          "scope": "core",
+          "table": "providers",
+          "column": "radius_acct_port"
+        },
+        {
+          "kind": "column",
+          "scope": "core",
+          "table": "providers",
+          "column": "radius_coa_port"
+        }
+      ]
+    },
+    "v057": {
+      "file": "v057_radius_nas_provider_slug.js",
+      "scope": "radius",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "column",
+          "scope": "radius",
+          "table": "nas",
+          "column": "provider_slug"
+        }
+      ]
+    },
+    "v058": {
+      "file": "v058_nas_radius_bloqueio_cidr.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "nas",
+          "column": "radius_bloqueio_cidr"
+        }
+      ]
+    },
+    "v059": {
+      "file": "v059_nas_mikrotik_last_log_id.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "nas",
+          "column": "mikrotik_last_log_id"
+        }
+      ]
+    },
+    "v060": {
+      "file": "v060_contracts_install_address.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "contracts",
+          "column": "install_address_street"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "contracts",
+          "column": "install_address_number"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "contracts",
+          "column": "install_address_complement"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "contracts",
+          "column": "install_address_neighborhood"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "contracts",
+          "column": "install_address_city"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "contracts",
+          "column": "install_address_state"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "contracts",
+          "column": "install_address_ibge_code"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "contracts",
+          "column": "install_address_zone"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "contracts",
+          "column": "install_address_zip"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "contracts",
+          "column": "install_address_lat"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "contracts",
+          "column": "install_address_lng"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "contracts",
+          "column": "install_address_same_as_client"
+        }
+      ]
+    },
+    "v061": {
+      "file": "v061_skip_weekend_blocking.js",
+      "scope": "dml",
+      "dml": true,
+      "objects": []
+    },
+    "v062": {
+      "file": "v062_skip_auto_billing.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "contracts",
+          "column": "skip_auto_billing"
+        }
+      ]
+    },
+    "v063": {
+      "file": "v063_service_plan_pops.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "table",
+          "scope": "isp",
+          "table": "service_plan_pops"
+        }
+      ]
+    },
+    "v064": {
+      "file": "v064_lytex_gateway.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "enum",
+          "scope": "isp",
+          "table": "gateway_configs",
+          "column": "gateway",
+          "tokens": [
+            "efi",
+            "asaas",
+            "sicoob",
+            "internal",
+            "lytex"
+          ]
+        },
+        {
+          "kind": "table",
+          "scope": "isp",
+          "table": "gateway_webhook_logs"
+        }
+      ]
+    },
+    "v065": {
+      "file": "v065_lytex_client_secret_text.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "type",
+          "scope": "isp",
+          "table": "gateway_configs",
+          "column": "client_id",
+          "type": "text"
+        },
+        {
+          "kind": "type",
+          "scope": "isp",
+          "table": "gateway_configs",
+          "column": "client_secret",
+          "type": "text"
+        }
+      ]
+    },
+    "v066": {
+      "file": "v066_lytex_contract_gateway_enum.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "enum",
+          "scope": "isp",
+          "table": "contracts",
+          "column": "gateway",
+          "tokens": [
+            "efi",
+            "asaas",
+            "internal",
+            "sicoob",
+            "lytex"
+          ]
+        },
+        {
+          "kind": "enum",
+          "scope": "isp",
+          "table": "invoices",
+          "column": "gateway",
+          "tokens": [
+            "efi",
+            "asaas",
+            "internal",
+            "sicoob",
+            "lytex"
+          ]
+        }
+      ]
+    },
+    "v067": {
+      "file": "v067_gateway_accounts_deleted_at.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "gateway_configs",
+          "column": "deleted_at"
+        }
+      ]
+    },
+    "v068": {
+      "file": "v068_cobranca_unificada.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "index",
+          "scope": "isp",
+          "table": "contracts",
+          "index": "idx_contracts_unified_parent"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "contracts",
+          "column": "unified_billing_parent_id"
+        }
+      ]
+    },
+    "v069": {
+      "file": "v069_users_token_version.js",
+      "scope": "core",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "column",
+          "scope": "core",
+          "table": "users",
+          "column": "token_version"
+        }
+      ]
+    },
+    "v070": {
+      "file": "v070_users_totp_2fa.js",
+      "scope": "core",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "column",
+          "scope": "core",
+          "table": "users",
+          "column": "totp_secret_encrypted"
+        },
+        {
+          "kind": "column",
+          "scope": "core",
+          "table": "users",
+          "column": "totp_pending_secret_encrypted"
+        },
+        {
+          "kind": "column",
+          "scope": "core",
+          "table": "users",
+          "column": "totp_pending_expires_at"
+        },
+        {
+          "kind": "column",
+          "scope": "core",
+          "table": "users",
+          "column": "totp_enabled"
+        },
+        {
+          "kind": "column",
+          "scope": "core",
+          "table": "users",
+          "column": "totp_backup_codes_hashed"
+        }
+      ]
+    },
+    "v071": {
+      "file": "v071_isp_users_totp_2fa.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "isp_users",
+          "column": "token_version"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "isp_users",
+          "column": "totp_secret_encrypted"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "isp_users",
+          "column": "totp_pending_secret_encrypted"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "isp_users",
+          "column": "totp_pending_expires_at"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "isp_users",
+          "column": "totp_enabled"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "isp_users",
+          "column": "totp_backup_codes_hashed"
+        }
+      ]
+    },
+    "v072": {
+      "file": "v072_mac_oui_vendors.js",
+      "scope": "core",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "table",
+          "scope": "core",
+          "table": "mac_oui_vendors"
+        }
+      ]
+    },
+    "v073": {
+      "file": "v073_messaging_gateway.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "table",
+          "scope": "isp",
+          "table": "messaging_configs"
+        },
+        {
+          "kind": "table",
+          "scope": "isp",
+          "table": "messaging_alert_rules"
+        },
+        {
+          "kind": "table",
+          "scope": "isp",
+          "table": "messaging_logs"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "contracts",
+          "column": "messaging_disabled"
+        }
+      ]
+    },
+    "v074": {
+      "file": "v074_messaging_alert_rule_id.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "messaging_logs",
+          "column": "alert_rule_id"
+        },
+        {
+          "kind": "index",
+          "scope": "isp",
+          "table": "messaging_logs",
+          "index": "idx_mlog_alert_rule"
+        }
+      ]
+    },
+    "v075": {
+      "file": "v075_messaging_whatsapp_channel.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "enum",
+          "scope": "isp",
+          "table": "messaging_configs",
+          "column": "channel",
+          "tokens": [
+            "sms",
+            "whatsapp"
+          ]
+        }
+      ]
+    },
+    "v076": {
+      "file": "v076_messaging_alert_attach_boleto.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "messaging_alert_rules",
+          "column": "attach_boleto"
+        }
+      ]
+    },
+    "v077": {
+      "file": "v077_messaging_bulk_campaigns.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "table",
+          "scope": "isp",
+          "table": "messaging_bulk_campaigns"
+        },
+        {
+          "kind": "table",
+          "scope": "isp",
+          "table": "messaging_bulk_recipients"
+        }
+      ]
+    },
+    "v078": {
+      "file": "v078_nas_pops.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "table",
+          "scope": "isp",
+          "table": "nas_pops"
+        }
+      ]
+    },
+    "v079": {
+      "file": "v079_invoice_pix_txid.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "invoices",
+          "column": "pix_txid"
+        }
+      ]
+    },
+    "v080": {
+      "file": "v080_invoice_contract_status_due.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "index",
+          "scope": "isp",
+          "table": "invoices",
+          "index": "idx_invoices_contract_status_due"
+        }
+      ]
+    },
+    "v081": {
+      "file": "v081_clients_uppercase.js",
+      "scope": "dml",
+      "dml": true,
+      "objects": []
+    },
+    "v082": {
+      "file": "v082_company_allowed_due_days.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "company_settings",
+          "column": "allowed_due_days"
+        }
+      ]
+    },
+    "v083": {
+      "file": "v083_user_cashboxes.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "table",
+          "scope": "isp",
+          "table": "fin_user_cashboxes"
+        },
+        {
+          "kind": "table",
+          "scope": "isp",
+          "table": "fin_user_cashbox_entries"
+        }
+      ]
+    },
+    "v084": {
+      "file": "v084_system_uppercase.js",
+      "scope": "dml",
+      "dml": true,
+      "objects": []
+    },
+    "v085": {
+      "file": "v085_invoice_agreement.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "invoices",
+          "column": "agreement_at"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "invoices",
+          "column": "agreement_invoice_id"
+        },
+        {
+          "kind": "index",
+          "scope": "isp",
+          "table": "invoices",
+          "index": "idx_invoices_agreement_at"
+        }
+      ]
+    },
+    "v086": {
+      "file": "v086_cpe_managers.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "table",
+          "scope": "isp",
+          "table": "cpe_managers"
+        },
+        {
+          "kind": "table",
+          "scope": "isp",
+          "table": "cpe_manager_pops"
+        }
+      ]
+    },
+    "v087": {
+      "file": "v087_contracts_deleted_at.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "contracts",
+          "column": "deleted_at"
+        }
+      ]
+    },
+    "v088": {
+      "file": "v088_network_maintenances.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "table",
+          "scope": "isp",
+          "table": "network_maintenances"
+        },
+        {
+          "kind": "table",
+          "scope": "isp",
+          "table": "network_maintenance_pops"
+        },
+        {
+          "kind": "table",
+          "scope": "isp",
+          "table": "network_maintenance_nas"
+        },
+        {
+          "kind": "table",
+          "scope": "isp",
+          "table": "network_maintenance_olts"
+        }
+      ]
+    },
+    "vNNN": {
+      "example": true,
+      "file": "TEMPLATE-vNNN.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "exemplo",
+          "column": "exemplo_col"
+        }
+      ]
+    }
+  }
+}
