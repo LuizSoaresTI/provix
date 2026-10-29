@@ -16,8 +16,14 @@ type BoardCounts = {
 };
 
 type OsClient = {
+  occurrence_id: number;
   client_id: number;
   client_name: string;
+  pop_id: number | null;
+  pop_name: string | null;
+  os_id: number | null;
+  os_number: string | null;
+  os_reason: string | null;
 };
 
 const CARDS: {
@@ -55,10 +61,26 @@ const CARDS: {
 ];
 
 const STATUS_TITLE: Record<OsStatus, string> = {
-  open: 'Clientes com OS aberta',
-  in_progress: 'Clientes com OS em execucao',
-  closed: 'Clientes com OS encerrada',
+  open: 'OS abertas por POP',
+  in_progress: 'OS em execucao por POP',
+  closed: 'OS encerradas por POP',
 };
+
+function groupByPop(items: OsClient[]) {
+  const groups: { key: string; name: string; items: OsClient[] }[] = [];
+  const index = new Map<string, number>();
+  for (const item of items) {
+    const key = item.pop_id == null ? 'none' : String(item.pop_id);
+    const existing = index.get(key);
+    if (existing == null) {
+      index.set(key, groups.length);
+      groups.push({ key, name: item.pop_name || 'Sem POP', items: [item] });
+    } else {
+      groups[existing].items.push(item);
+    }
+  }
+  return groups;
+}
 
 export default function OsBoardPage() {
   const router = useRouter();
@@ -112,8 +134,8 @@ export default function OsBoardPage() {
         </h1>
         <p className="mt-1 text-sm provix-label">
           {isTechnician
-            ? 'Somente as ordens de servico atribuidas a voce.'
-            : 'Clique no card para ver os nomes dos clientes daquele status.'}
+            ? 'Somente as ordens de servico atribuidas a voce, agrupadas pelo POP do contrato.'
+            : 'As ordens de servico ficam agrupadas pelo POP do contrato.'}
         </p>
       </div>
 
@@ -145,7 +167,7 @@ export default function OsBoardPage() {
                 {loadingCounts ? '—' : value}
               </div>
               <div className="provix-metric-sub">
-                {active ? 'exibindo nomes abaixo' : 'clique para ver os clientes'}
+                {active ? 'exibindo por POP abaixo' : 'clique para ver por POP'}
               </div>
             </button>
           );
@@ -163,31 +185,52 @@ export default function OsBoardPage() {
           </div>
         ) : clients.length === 0 ? (
           <p className="py-8 text-center text-sm provix-label">
-            Nenhum cliente neste status.
+            Nenhuma OS neste status.
           </p>
         ) : (
-          <ul className="divide-y" style={{ borderColor: 'var(--border)' }}>
-            {clients.map((item) => (
-              <li key={item.client_id}>
-                <button
-                  type="button"
-                  onClick={() =>
-                    router.push(clientFichaPath(item.client_id, 'ocorrencias'))
-                  }
-                  className="flex w-full items-center gap-3 px-1 py-3 text-left hover:opacity-80"
-                  style={{ color: 'var(--foreground)' }}
+          <div className="space-y-6">
+            {groupByPop(clients).map((group) => (
+              <section key={group.key}>
+                <h3
+                  className="mb-1 px-1 text-xs font-semibold uppercase tracking-wide"
+                  style={{ color: 'var(--muted-foreground)' }}
                 >
-                  <span
-                    className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full text-xs"
-                    style={{ background: 'var(--muted)', color: 'var(--muted-foreground)' }}
-                  >
-                    <User size={14} />
-                  </span>
-                  <span className="font-medium">{item.client_name}</span>
-                </button>
-              </li>
+                  {group.name}
+                  <span className="ml-2 font-normal">{group.items.length}</span>
+                </h3>
+                <ul className="divide-y" style={{ borderColor: 'var(--border)' }}>
+                  {group.items.map((item) => (
+                    <li key={`${group.key}-${item.occurrence_id}-${item.os_id ?? 0}`}>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          router.push(clientFichaPath(item.client_id, 'ocorrencias'))
+                        }
+                        className="flex w-full items-center gap-3 px-1 py-3 text-left hover:opacity-80"
+                        style={{ color: 'var(--foreground)' }}
+                      >
+                        <span
+                          className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full text-xs"
+                          style={{ background: 'var(--muted)', color: 'var(--muted-foreground)' }}
+                        >
+                          <User size={14} />
+                        </span>
+                        <span className="min-w-0">
+                          <span className="block font-medium">{item.client_name}</span>
+                          {item.os_number && (
+                            <span className="block truncate text-xs provix-label">
+                              OS #{item.os_number}
+                              {item.os_reason ? ` · ${item.os_reason}` : ''}
+                            </span>
+                          )}
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </section>
             ))}
-          </ul>
+          </div>
         )}
       </div>
     </div>

@@ -408,25 +408,29 @@ export class OccurrenceServiceOrdersService {
     const s = this.schema(slug);
     const techId = technicianScopeUserId(user);
     const params: Array<string | number> = [status];
-    let assignedJoin = '';
     let assignedWhere = '';
     if (techId != null) {
-      assignedJoin = `JOIN \`${s}\`.\`occurrence_service_orders\` oso ON oso.occurrence_id = o.id`;
       assignedWhere = ' AND oso.technician_id = ?';
       params.push(techId);
     }
     return this.dataSource.query(
       `
       SELECT
+        o.id AS occurrence_id,
         cl.id AS client_id,
-        cl.name AS client_name
+        cl.name AS client_name,
+        p.id AS pop_id,
+        p.name AS pop_name,
+        oso.id AS os_id,
+        oso.number AS os_number,
+        oso.reason AS os_reason
       FROM \`${s}\`.\`occurrences\` o
-      ${assignedJoin}
+      LEFT JOIN \`${s}\`.\`occurrence_service_orders\` oso ON oso.occurrence_id = o.id
       JOIN \`${s}\`.\`contracts\` ct ON ct.id = o.contract_id
       JOIN \`${s}\`.\`clients\` cl ON cl.id = ct.client_id
+      LEFT JOIN \`${s}\`.\`pops\` p ON p.id = ct.pop_id
       WHERE o.status = ?${assignedWhere}
-      GROUP BY cl.id, cl.name
-      ORDER BY cl.name ASC
+      ORDER BY p.name IS NULL, p.name ASC, cl.name ASC, oso.number ASC
       `,
       params,
     );
