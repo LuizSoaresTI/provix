@@ -196,9 +196,22 @@ export class TemplatesService {
     return filled;
   }
 
+  private layoutSignatureColumns(html: string): string {
+    const signature =
+      /<p>(?:\s|&nbsp;)*_{10,}(?:\s|&nbsp;)+_{10,}<\/p>\s*<p>(?:\s|&nbsp;)*\{\{cliente_nome\}\}(?:\s|&nbsp;)+\{\{provedor_nome_fantasia\}\}<\/p>\s*<p><i>(?:\s|&nbsp;)*Contratante(?:\s|&nbsp;)+Contratada<\/i><\/p>/i;
+
+    return html.replace(
+      signature,
+      `<table class="assinaturas"><tr>` +
+        `<td><div class="linha"></div><div class="nome">{{cliente_nome}}</div><div class="papel">Contratante</div></td>` +
+        `<td><div class="linha"></div><div class="nome">{{provedor_nome_fantasia}}</div><div class="papel">Contratada</div></td>` +
+        `</tr></table>`,
+    );
+  }
+
   async generateHtml(slug: string, contractId: string): Promise<string> {
     const data = await this.getContractData(slug, contractId);
-    const body = this.fillTemplate(data.template, data);
+    const body = this.fillTemplate(this.layoutSignatureColumns(data.template), data);
     const shortId = String(contractId).slice(0, 8).toUpperCase();
 
     return `<!DOCTYPE html>
@@ -222,6 +235,31 @@ export class TemplatesService {
       min-height: 297mm;
       padding: 20mm 15mm;
       margin: 0 auto;
+    }
+    table.assinaturas {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 28px;
+      page-break-inside: avoid;
+    }
+    table.assinaturas td {
+      width: 50%;
+      vertical-align: top;
+      text-align: center;
+      padding: 0 14px;
+    }
+    table.assinaturas .linha {
+      border-top: 1px solid #000;
+      margin: 0 8px 10px;
+    }
+    table.assinaturas .nome {
+      font-size: 11pt;
+      line-height: 1.35;
+      overflow-wrap: break-word;
+    }
+    table.assinaturas .papel {
+      font-style: italic;
+      margin-top: 2px;
     }
     @media print {
       body { display: block; }
