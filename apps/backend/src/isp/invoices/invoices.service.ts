@@ -23,9 +23,132 @@ interface LogContext {
   ipAddress?: string;
 }
 
+/** Colunas que findAll/findOne podem devolver. Nunca inclui boleto_pdf. */
+export const INVOICE_DESIRED_COLUMNS = [
+  'id',
+  'contract_id',
+  'client_id',
+  'reference_month',
+  'amount',
+  'discount',
+  'fine',
+  'interest',
+  'total',
+  'status',
+  'due_date',
+  'paid_at',
+  'paid_by',
+  'paid_by_id',
+  'payment_method',
+  'gateway',
+  'payment_account_id',
+  'gateway_charge_id',
+  'pix_qrcode',
+  'pix_qrcode_image',
+  'pix_txid',
+  'boleto_barcode',
+  'boleto_link',
+  'gateway_paid_at',
+  'cancelled_at',
+  'cancelled_by',
+  'cancelled_by_id',
+  'cancellation_reason',
+  'agreement_at',
+  'agreement_invoice_id',
+  'notes',
+  'created_at',
+  'updated_at',
+] as const;
+
+/**
+ * Intersecao presente nos 8 schemas de producao em 2026-10-29.
+ * Fora dela: pix_txid (ausente em derynet), agreement_at e
+ * agreement_invoice_id (so bflink e derynet). boleto_pdf existe
+ * em todos, mas nao entra na lista.
+ */
+export const INVOICE_SAFE_COLUMNS = [
+  'id',
+  'contract_id',
+  'client_id',
+  'reference_month',
+  'amount',
+  'discount',
+  'fine',
+  'interest',
+  'total',
+  'status',
+  'due_date',
+  'paid_at',
+  'paid_by',
+  'paid_by_id',
+  'payment_method',
+  'gateway',
+  'payment_account_id',
+  'gateway_charge_id',
+  'pix_qrcode',
+  'pix_qrcode_image',
+  'boleto_barcode',
+  'boleto_link',
+  'gateway_paid_at',
+  'cancelled_at',
+  'cancelled_by',
+  'cancelled_by_id',
+  'cancellation_reason',
+  'notes',
+  'created_at',
+  'updated_at',
+] as const;
+
+export const INVOICE_COLUMN_CACHE_TTL_MS = 10 * 60 * 1000;
+
+export function resolveInvoiceColumns(existing: ReadonlySet<string> | null): {
+  columns: string[];
+  hasBoletoPdf: boolean;
+} {
+  if (!existing) {
+    return {
+      columns: [...INVOICE_SAFE_COLUMNS],
+      hasBoletoPdf: true,
+    };
+  }
+  return {
+    columns: INVOICE_DESIRED_COLUMNS.filter((column) => existing.has(column)),
+    hasBoletoPdf: existing.has('boleto_pdf'),
+  };
+}
+
+export function invoiceColumnSql(columns: readonly string[], alias = 'i'): string {
+  return columns.map((column) => `${alias}.\`${column}\``).join(', ');
+}
+
+export function hasBoletoPdfSql(hasBoletoPdf: boolean, alias = 'i'): string {
+  return hasBoletoPdf
+    ? `(${alias}.\`boleto_pdf\` IS NOT NULL) AS has_boleto_pdf`
+    : '0 AS has_boleto_pdf';
+}
+
+function invoiceFromSql(schema: string): string {
+  return `FROM \`${schema}\`.\`invoices\` i JOIN \`${schema}\`.\`clients\` c ON c.id = i.client_id JOIN \`${schema}\`.\`contracts\` ct ON ct.id = i.contract_id JOIN \`${schema}\`.\`service_plans\` sp ON sp.id = ct.service_plan_id`;
+}
+
+export function buildFindAllInvoiceSql(
+  schema: string,
+  existing: ReadonlySet<string> | null,
+  where = 'WHERE 1=1',
+): string {
+  const resolved = resolveInvoiceColumns(existing);
+  return `SELECT ${invoiceColumnSql(resolved.columns)}, ${hasBoletoPdfSql(resolved.hasBoletoPdf)}, c.name as client_name, c.cpf_cnpj as client_cpf_cnpj, ct.pppoe_username, sp.name as service_plan_name ${invoiceFromSql(schema)} ${where} ORDER BY i.due_date ASC, i.id ASC`;
+}
+
+export function buildFindOneInvoiceSql(schema: string, existing: ReadonlySet<string> | null): string {
+  const resolved = resolveInvoiceColumns(existing);
+  return `SELECT ${invoiceColumnSql(resolved.columns)}, ${hasBoletoPdfSql(resolved.hasBoletoPdf)}, c.name as client_name, c.cpf_cnpj as client_cpf_cnpj, ct.pppoe_username, ct.gateway AS contract_gateway, sp.name as service_plan_name ${invoiceFromSql(schema)} WHERE i.id = ?`;
+}
+
 @Injectable()
 export class InvoicesService {
   private readonly logger = new Logger(InvoicesService.name);
+  private readonly invoiceColumnsCache = new Map<string, { names: Set<string>; expiresAt: number }>();
 
   constructor(
     @InjectDataSource() private dataSource: DataSource,
@@ -149,42 +272,55 @@ export class InvoicesService {
     return rows.length > 0;
   }
 
-  private invoiceColumnList(alias = 'i'): string {
-    const columns = [
-      'id',
-      'contract_id',
-      'client_id',
-      'reference_month',
-      'amount',
-      'discount',
-      'fine',
-      'interest',
-      'total',
-      'status',
-      'due_date',
-      'paid_at',
-      'paid_by',
-      'paid_by_id',
-      'payment_method',
-      'gateway',
-      'payment_account_id',
-      'gateway_charge_id',
-      'pix_qrcode',
-      'pix_qrcode_image',
-      'boleto_barcode',
-      'boleto_link',
-      'gateway_paid_at',
-      'cancelled_at',
-      'cancelled_by',
-      'cancelled_by_id',
-      'cancellation_reason',
-      'agreement_at',
-      'agreement_invoice_id',
-      'notes',
-      'created_at',
-      'updated_at',
-    ];
-    return columns.map((column) => `${alias}.\`${column}\``).join(', ');
+  private async loadInvoiceColumns(schema: string): Promise<Set<string> | null> {
+    const cached = this.invoiceColumnsCache.get(schema);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.names;
+    }
+    try {
+      const rows: Array<{ column_name?: string }> = await this.dataSource.query(
+        `SELECT \`COLUMN_NAME\` AS column_name
+         FROM \`information_schema\`.\`COLUMNS\`
+         WHERE \`TABLE_SCHEMA\` = ? AND \`TABLE_NAME\` = ?`,
+        [schema, 'invoices'],
+      );
+      const names = new Set(
+        rows
+          .map((row) => String(row.column_name || (row as { COLUMN_NAME?: string }).COLUMN_NAME || ''))
+          .filter((name) => name.length > 0),
+      );
+      if (names.size === 0) {
+        this.logger.error(
+          `information_schema nao retornou colunas de invoices no schema ${schema}; usando a lista minima segura`,
+        );
+        return null;
+      }
+      this.invoiceColumnsCache.set(schema, {
+        names,
+        expiresAt: Date.now() + INVOICE_COLUMN_CACHE_TTL_MS,
+      });
+      return names;
+    } catch (err) {
+      this.logger.error(
+        `Falha ao consultar colunas de invoices no schema ${schema}; usando a lista minima segura`,
+        err instanceof Error ? err.stack : undefined,
+      );
+      return null;
+    }
+  }
+
+  private async invoiceColumnList(schema: string, alias = 'i'): Promise<{
+    columnList: string;
+    hasBoletoPdfSql: string;
+    existing: Set<string> | null;
+  }> {
+    const existing = await this.loadInvoiceColumns(schema);
+    const resolved = resolveInvoiceColumns(existing);
+    return {
+      columnList: invoiceColumnSql(resolved.columns, alias),
+      hasBoletoPdfSql: hasBoletoPdfSql(resolved.hasBoletoPdf, alias),
+      existing,
+    };
   }
 
   private withHasBoletoPdf<T extends { has_boleto_pdf?: unknown }>(row: T): T {
@@ -205,8 +341,9 @@ export class InvoicesService {
     if (filters?.clientId) { where += ' AND i.client_id = ?'; params.push(filters.clientId); }
     if (filters?.referenceMonth) { where += ' AND i.reference_month = ?'; params.push(filters.referenceMonth); }
     const [cnt] = await this.dataSource.query(`SELECT COUNT(*) as total FROM \`${schema}\`.\`invoices\` i ${where}`, params);
+    const projection = await this.invoiceColumnList(schema, 'i');
     const data = await this.dataSource.query(
-      `SELECT ${this.invoiceColumnList('i')}, (i.\`boleto_pdf\` IS NOT NULL) AS has_boleto_pdf, c.name as client_name, c.cpf_cnpj as client_cpf_cnpj, ct.pppoe_username, sp.name as service_plan_name FROM \`${schema}\`.\`invoices\` i JOIN \`${schema}\`.\`clients\` c ON c.id = i.client_id JOIN \`${schema}\`.\`contracts\` ct ON ct.id = i.contract_id JOIN \`${schema}\`.\`service_plans\` sp ON sp.id = ct.service_plan_id ${where} ORDER BY i.due_date ASC, i.id ASC LIMIT ? OFFSET ?`,
+      `${buildFindAllInvoiceSql(schema, projection.existing, where)} LIMIT ? OFFSET ?`,
       [...params, limit, offset]
     );
     return {
@@ -220,8 +357,9 @@ export class InvoicesService {
 
   async findOne(providerSlug: string, id: number | string) {
     const schema = `provix_isp_${providerSlug}`;
+    const projection = await this.invoiceColumnList(schema, 'i');
     const [inv] = await this.dataSource.query(
-      `SELECT ${this.invoiceColumnList('i')}, (i.\`boleto_pdf\` IS NOT NULL) AS has_boleto_pdf, c.name as client_name, c.cpf_cnpj as client_cpf_cnpj, ct.pppoe_username, ct.gateway AS contract_gateway, sp.name as service_plan_name FROM \`${schema}\`.\`invoices\` i JOIN \`${schema}\`.\`clients\` c ON c.id = i.client_id JOIN \`${schema}\`.\`contracts\` ct ON ct.id = i.contract_id JOIN \`${schema}\`.\`service_plans\` sp ON sp.id = ct.service_plan_id WHERE i.id = ?`, [id]
+      buildFindOneInvoiceSql(schema, projection.existing), [id]
     );
     if (!inv) throw new NotFoundException('Fatura não encontrada');
     return this.withHasBoletoPdf(inv);
