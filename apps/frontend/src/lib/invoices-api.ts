@@ -2,6 +2,7 @@ import api from './api';
 
 export const getInvoices = (params?: object) => api.get('/isp/invoices', { params });
 export const getInvoice = (id: string) => api.get(`/isp/invoices/${id}`);
+export const getInvoiceBoletoPdf = (id: string) => api.get(`/isp/invoices/${id}/boleto-pdf`);
 export const getInvoiceStats = () => api.get('/isp/invoices/stats');
 export const generateInvoice = (data: object) => api.post('/isp/invoices/generate', data);
 export const createAgreement = (data: object) => api.post('/isp/invoices/agreement', data);

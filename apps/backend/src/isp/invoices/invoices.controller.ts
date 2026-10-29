@@ -73,6 +73,11 @@ export class InvoicesController {
     });
   }
 
+  @Get(':id/boleto-pdf')
+  findBoletoPdf(@ProviderSlug() slug: string, @Param('id', ParseIntPipe) id: number) {
+    return this.service.findBoletoPdf(slug, id);
+  }
+
   @Get(':id')
   findOne(@ProviderSlug() slug: string, @Param('id', ParseIntPipe) id: number) { return this.service.findOne(slug, id); }
 

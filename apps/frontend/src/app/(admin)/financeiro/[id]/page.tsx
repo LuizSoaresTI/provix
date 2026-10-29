@@ -2,12 +2,11 @@
 import { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { Copy, Loader2 } from 'lucide-react';
-import { getInvoice, payInvoice, cancelInvoice } from '@/lib/invoices-api';
+import { getInvoice, getInvoiceBoletoPdf, payInvoice, cancelInvoice } from '@/lib/invoices-api';
 import InvoiceStatusBadge from '@/components/invoices/InvoiceStatusBadge';
 import api, { getConfiguredGateways, getInternalConfig } from '@/lib/api';
 import { parseConfiguredGateways, pickGatewayForContract } from '@/lib/gateway-utils';
 import {
-  boletoPdfSourceFromInvoice,
   downloadPdfFromSource,
   isExternalBoletoPage,
   usePdfDisplayUrl,
@@ -34,11 +33,40 @@ export default function InvoiceDetailPage() {
   const [payForm, setPayForm] = useState({ paidAt: new Date().toISOString().split('T')[0], paymentMethod: 'pix', notes: '' });
   const [loading, setLoading] = useState(false);
   const [copied, setCopied] = useState('');
-  const boletoPdfSource = inv ? boletoPdfSourceFromInvoice(inv) : null;
+  const [boletoPdfSource, setBoletoPdfSource] = useState<string | null>(null);
+  const [boletoPdfLoading, setBoletoPdfLoading] = useState(false);
+  const [boletoPdfError, setBoletoPdfError] = useState('');
   const boletoPageUrl = isExternalBoletoPage(inv?.boleto_link) ? inv.boleto_link : null;
   const boletoPdfUrl = usePdfDisplayUrl(boletoPdfSource);
+  const hasBoletoPdf = Boolean(inv?.has_boleto_pdf);
 
-  const load = () => { if (id) getInvoice(id as string).then(r => setInv(r.data)).catch(() => {}); };
+  const load = () => {
+    if (!id) return;
+    setBoletoPdfSource(null);
+    setBoletoPdfError('');
+    getInvoice(id as string).then(r => setInv(r.data)).catch(() => {});
+  };
+
+  const fetchBoletoPdf = async (): Promise<string | null> => {
+    if (boletoPdfSource) return boletoPdfSource;
+    setBoletoPdfLoading(true);
+    setBoletoPdfError('');
+    try {
+      const { data } = await getInvoiceBoletoPdf(String(id));
+      const source = String(data?.boleto_pdf || '').trim();
+      if (!source) {
+        setBoletoPdfError('PDF do boleto nao encontrado.');
+        return null;
+      }
+      setBoletoPdfSource(source);
+      return source;
+    } catch {
+      setBoletoPdfError('Nao foi possivel carregar o PDF do boleto.');
+      return null;
+    } finally {
+      setBoletoPdfLoading(false);
+    }
+  };
   useEffect(load, [id]);
 
   const handlePay = async () => {
@@ -197,7 +225,7 @@ export default function InvoiceDetailPage() {
               </div>
             )}
 
-            {inv.payment_method === 'boleto' && (inv.boleto_barcode || boletoPageUrl || boletoPdfUrl) && (
+            {inv.payment_method === 'boleto' && (inv.boleto_barcode || boletoPageUrl || hasBoletoPdf) && (
               <div className="space-y-3">
                 {inv.boleto_barcode && (
                 <div>
@@ -205,7 +233,7 @@ export default function InvoiceDetailPage() {
                   <div className="flex gap-2">
                     <input readOnly value={inv.boleto_barcode} className="flex-1 px-3 py-2 rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 text-xs font-mono" />
                     <button onClick={() => copyToClipboard(inv.boleto_barcode, 'barcode')} className="px-3 py-2 border border-gray-200 dark:border-gray-700 rounded-lg text-xs hover:bg-gray-50 dark:hover:bg-gray-800">
-                      {copied === 'barcode' ? '✓' : <Copy size={14} />}
+                      {copied === 'barcode' ? 'Copiado' : <Copy size={14} />}
                     </button>
                   </div>
                 </div>
@@ -216,25 +244,47 @@ export default function InvoiceDetailPage() {
                       Abrir boleto
                     </a>
                   )}
+                  {hasBoletoPdf && !boletoPdfUrl && (
+                    <button
+                      type="button"
+                      onClick={() => { void fetchBoletoPdf(); }}
+                      disabled={boletoPdfLoading}
+                      className="px-3 py-2 bg-[#DC2626] hover:bg-[#B91C1C] text-white rounded-lg text-xs font-medium disabled:opacity-50 inline-flex items-center gap-2"
+                    >
+                      {boletoPdfLoading && <Loader2 size={14} className="animate-spin" aria-hidden="true" />}
+                      Abrir Boleto PDF
+                    </button>
+                  )}
                   {boletoPdfUrl && (
                     <a href={boletoPdfUrl} target="_blank" rel="noreferrer" className="px-3 py-2 bg-[#DC2626] hover:bg-[#B91C1C] text-white rounded-lg text-xs font-medium">
                       Abrir Boleto PDF
                     </a>
                   )}
-                  {boletoPdfSource && (
+                  {hasBoletoPdf && (
                     <button
                       type="button"
+                      disabled={boletoPdfLoading}
                       onClick={() => {
-                        const ok = downloadPdfFromSource(boletoPdfSource, `boleto-fatura-${inv.id}.pdf`);
-                        if (!ok) alert('Nao foi possivel baixar o PDF do boleto');
+                        void (async () => {
+                          const source = await fetchBoletoPdf();
+                          if (!source) return;
+                          const ok = downloadPdfFromSource(source, `boleto-fatura-${inv.id}.pdf`);
+                          if (!ok) setBoletoPdfError('Nao foi possivel baixar o PDF do boleto.');
+                        })();
                       }}
-                      className="px-3 py-2 border border-[#DC2626] text-[#DC2626] rounded-lg text-xs font-medium hover:bg-red-50 dark:hover:bg-red-950"
+                      className="px-3 py-2 border border-[#DC2626] text-[#DC2626] rounded-lg text-xs font-medium hover:bg-red-50 dark:hover:bg-red-950 disabled:opacity-50"
                     >
                       Baixar PDF
                     </button>
                   )}
                 </div>
-                {boletoPageUrl && !boletoPdfUrl && (
+                {boletoPdfLoading && (
+                  <p className="text-xs text-gray-500">Carregando o PDF do boleto.</p>
+                )}
+                {boletoPdfError && (
+                  <p className="text-xs text-red-500">{boletoPdfError}</p>
+                )}
+                {boletoPageUrl && !boletoPdfUrl && !hasBoletoPdf && (
                   <p className="text-xs text-gray-500">
                     O boleto da Lytex abre em nova aba. O painel do gateway nao permite exibir a pagina dentro do Provix.
                   </p>

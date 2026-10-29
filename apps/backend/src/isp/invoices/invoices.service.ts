@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, ConflictException, BadRequestException } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException, ConflictException, BadRequestException } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
@@ -25,6 +25,8 @@ interface LogContext {
 
 @Injectable()
 export class InvoicesService {
+  private readonly logger = new Logger(InvoicesService.name);
+
   constructor(
     @InjectDataSource() private dataSource: DataSource,
     private servicePlansService: ServicePlansService,
@@ -147,6 +149,51 @@ export class InvoicesService {
     return rows.length > 0;
   }
 
+  private invoiceColumnList(alias = 'i'): string {
+    const columns = [
+      'id',
+      'contract_id',
+      'client_id',
+      'reference_month',
+      'amount',
+      'discount',
+      'fine',
+      'interest',
+      'total',
+      'status',
+      'due_date',
+      'paid_at',
+      'paid_by',
+      'paid_by_id',
+      'payment_method',
+      'gateway',
+      'payment_account_id',
+      'gateway_charge_id',
+      'pix_qrcode',
+      'pix_qrcode_image',
+      'boleto_barcode',
+      'boleto_link',
+      'gateway_paid_at',
+      'cancelled_at',
+      'cancelled_by',
+      'cancelled_by_id',
+      'cancellation_reason',
+      'agreement_at',
+      'agreement_invoice_id',
+      'notes',
+      'created_at',
+      'updated_at',
+    ];
+    return columns.map((column) => `${alias}.\`${column}\``).join(', ');
+  }
+
+  private withHasBoletoPdf<T extends { has_boleto_pdf?: unknown }>(row: T): T {
+    return {
+      ...row,
+      has_boleto_pdf: Boolean(Number(row.has_boleto_pdf)),
+    };
+  }
+
   async findAll(providerSlug: string, filters?: { status?: string; clientId?: string; referenceMonth?: string; page?: number; limit?: number }) {
     const schema = `provix_isp_${providerSlug}`;
     const page = filters?.page || 1;
@@ -159,19 +206,47 @@ export class InvoicesService {
     if (filters?.referenceMonth) { where += ' AND i.reference_month = ?'; params.push(filters.referenceMonth); }
     const [cnt] = await this.dataSource.query(`SELECT COUNT(*) as total FROM \`${schema}\`.\`invoices\` i ${where}`, params);
     const data = await this.dataSource.query(
-      `SELECT i.*, c.name as client_name, c.cpf_cnpj as client_cpf_cnpj, ct.pppoe_username, sp.name as service_plan_name FROM \`${schema}\`.\`invoices\` i JOIN \`${schema}\`.\`clients\` c ON c.id = i.client_id JOIN \`${schema}\`.\`contracts\` ct ON ct.id = i.contract_id JOIN \`${schema}\`.\`service_plans\` sp ON sp.id = ct.service_plan_id ${where} ORDER BY i.due_date ASC, i.id ASC LIMIT ? OFFSET ?`,
+      `SELECT ${this.invoiceColumnList('i')}, (i.\`boleto_pdf\` IS NOT NULL) AS has_boleto_pdf, c.name as client_name, c.cpf_cnpj as client_cpf_cnpj, ct.pppoe_username, sp.name as service_plan_name FROM \`${schema}\`.\`invoices\` i JOIN \`${schema}\`.\`clients\` c ON c.id = i.client_id JOIN \`${schema}\`.\`contracts\` ct ON ct.id = i.contract_id JOIN \`${schema}\`.\`service_plans\` sp ON sp.id = ct.service_plan_id ${where} ORDER BY i.due_date ASC, i.id ASC LIMIT ? OFFSET ?`,
       [...params, limit, offset]
     );
-    return { data, total: +cnt.total, page, limit, totalPages: Math.ceil(+cnt.total / limit) };
+    return {
+      data: data.map((row: { has_boleto_pdf?: unknown }) => this.withHasBoletoPdf(row)),
+      total: +cnt.total,
+      page,
+      limit,
+      totalPages: Math.ceil(+cnt.total / limit),
+    };
   }
 
   async findOne(providerSlug: string, id: number | string) {
     const schema = `provix_isp_${providerSlug}`;
     const [inv] = await this.dataSource.query(
-      `SELECT i.*, c.name as client_name, c.cpf_cnpj as client_cpf_cnpj, ct.pppoe_username, ct.gateway AS contract_gateway, sp.name as service_plan_name FROM \`${schema}\`.\`invoices\` i JOIN \`${schema}\`.\`clients\` c ON c.id = i.client_id JOIN \`${schema}\`.\`contracts\` ct ON ct.id = i.contract_id JOIN \`${schema}\`.\`service_plans\` sp ON sp.id = ct.service_plan_id WHERE i.id = ?`, [id]
+      `SELECT ${this.invoiceColumnList('i')}, (i.\`boleto_pdf\` IS NOT NULL) AS has_boleto_pdf, c.name as client_name, c.cpf_cnpj as client_cpf_cnpj, ct.pppoe_username, ct.gateway AS contract_gateway, sp.name as service_plan_name FROM \`${schema}\`.\`invoices\` i JOIN \`${schema}\`.\`clients\` c ON c.id = i.client_id JOIN \`${schema}\`.\`contracts\` ct ON ct.id = i.contract_id JOIN \`${schema}\`.\`service_plans\` sp ON sp.id = ct.service_plan_id WHERE i.id = ?`, [id]
     );
     if (!inv) throw new NotFoundException('Fatura não encontrada');
-    return inv;
+    return this.withHasBoletoPdf(inv);
+  }
+
+  async findBoletoPdf(providerSlug: string, id: number) {
+    const schema = `provix_isp_${providerSlug}`;
+    try {
+      const [row] = await this.dataSource.query(
+        `SELECT i.\`id\`, i.\`boleto_pdf\` FROM \`${schema}\`.\`invoices\` i WHERE i.\`id\` = ? LIMIT 1`,
+        [id],
+      );
+      if (!row) throw new NotFoundException('Fatura não encontrada');
+      const raw = row.boleto_pdf;
+      const pdf = Buffer.isBuffer(raw) ? raw.toString('utf8') : raw == null ? '' : String(raw);
+      if (!pdf.trim()) throw new NotFoundException('PDF do boleto não encontrado');
+      return { boleto_pdf: pdf };
+    } catch (err) {
+      if (err instanceof NotFoundException) throw err;
+      this.logger.error(
+        `Falha ao buscar PDF do boleto id=${id} provider=${providerSlug}`,
+        err instanceof Error ? err.stack : undefined,
+      );
+      throw err;
+    }
   }
 
   async getMonthlyStats(providerSlug: string) {
