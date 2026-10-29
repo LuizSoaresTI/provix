@@ -61,6 +61,7 @@ export default function ClientOccurrencesTab({
   const [showNewOcc, setShowNewOcc] = useState(false);
   const [showNewOs, setShowNewOs] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [printingId, setPrintingId] = useState<number | null>(null);
 
   const [newOcc, setNewOcc] = useState({
     contractId: '',
@@ -279,6 +280,26 @@ export default function ClientOccurrencesTab({
       openServiceOrderPrint(r.data);
     } catch (e: any) {
       alert(e.response?.data?.message || 'Erro ao gerar impressão');
+    }
+  };
+
+  const handlePrintOccurrenceOs = async (occ: { id: number; service_orders_count?: number }) => {
+    if (!(occ.service_orders_count ?? 0)) return;
+    setPrintingId(occ.id);
+    try {
+      const sos = await getOccurrenceServiceOrders(occ.id);
+      const list = Array.isArray(sos.data) ? sos.data : [];
+      const latest = list[0];
+      if (!latest?.id) {
+        alert('Esta ocorrência não tem ordem de serviço.');
+        return;
+      }
+      const r = await getOccurrenceServiceOrderPdfData(occ.id, latest.id);
+      openServiceOrderPrint(r.data);
+    } catch (e: any) {
+      alert(e.response?.data?.message || 'Erro ao gerar impressão');
+    } finally {
+      setPrintingId(null);
     }
   };
 
@@ -608,13 +629,27 @@ export default function ClientOccurrencesTab({
                     {o.opened_at ? new Date(o.opened_at).toLocaleString('pt-BR') : '—'}
                   </td>
                   <td className="p-3">
-                    <button
-                      type="button"
-                      onClick={() => openOccurrence(o)}
-                      className="text-sm text-[#DC2626] hover:underline"
-                    >
-                      Ver
-                    </button>
+                    <div className="flex items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() => openOccurrence(o)}
+                        className="text-sm text-[#DC2626] hover:underline"
+                      >
+                        Ver
+                      </button>
+                      {(o.service_orders_count ?? 0) > 0 && (
+                        <button
+                          type="button"
+                          title="Imprimir ordem de serviço"
+                          aria-label="Imprimir ordem de serviço"
+                          disabled={printingId === o.id}
+                          onClick={() => handlePrintOccurrenceOs(o)}
+                          className="text-gray-500 hover:text-[#DC2626] disabled:opacity-50"
+                        >
+                          {printingId === o.id ? <Loader2 size={16} className="animate-spin" /> : <Printer size={16} />}
+                        </button>
+                      )}
+                    </div>
                   </td>
                 </tr>
               ))}
