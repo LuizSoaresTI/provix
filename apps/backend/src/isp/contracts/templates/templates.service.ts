@@ -261,6 +261,17 @@ export class TemplatesService {
       font-style: italic;
       margin-top: 2px;
     }
+    ol, ul {
+      list-style: none;
+      margin: 0 0 8px;
+      padding: 0;
+    }
+    li {
+      list-style: none;
+      display: block;
+      margin: 0 0 6px;
+      padding: 0;
+    }
     @media print {
       body { display: block; }
       .page { width: 100%; padding: 15mm; margin: 0; }
