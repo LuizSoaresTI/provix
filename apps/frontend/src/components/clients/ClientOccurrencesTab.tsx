@@ -579,6 +579,7 @@ export default function ClientOccurrencesTab({
               <tr className="border-b border-gray-200 dark:border-gray-800 text-left text-gray-500">
                 <th className="p-3">Numero</th>
                 <th className="p-3">Contrato</th>
+                <th className="p-3">Relato</th>
                 <th className="p-3">Tipo</th>
                 <th className="p-3">Status</th>
                 <th className="p-3">OS</th>
@@ -591,6 +592,15 @@ export default function ClientOccurrencesTab({
                 <tr key={o.id} className="border-b border-gray-100 dark:border-gray-800 last:border-0">
                   <td className="p-3 font-mono text-xs">#{o.number}</td>
                   <td className="p-3">{o.plan_name || '—'}</td>
+                  <td className="p-3 max-w-sm">
+                    {o.title ? <p className="font-medium leading-snug">{o.title}</p> : null}
+                    <p
+                      className="text-gray-500 text-xs line-clamp-2 whitespace-pre-wrap"
+                      title={o.description || undefined}
+                    >
+                      {o.description || '—'}
+                    </p>
+                  </td>
                   <td className="p-3 capitalize">{o.type === 'remote' ? 'Remota' : 'Presencial'}</td>
                   <td className="p-3"><OccurrenceStatusBadge status={o.status} /></td>
                   <td className="p-3">{o.service_orders_count ?? 0}</td>
