@@ -70,7 +70,7 @@ export class ContractModelsService {
 
     // Fetch contract with joins
     const [contract] = await this.dataSource.query(
-      `SELECT co.*, cl.name as client_name, cl.cpf_cnpj, cl.rg, cl.phone, cl.whatsapp, cl.email as client_email,
+      `SELECT co.*, cl.name as client_name, cl.cpf_cnpj, cl.phone, cl.whatsapp, cl.email as client_email,
        cl.address_street, cl.address_number, cl.address_complement, cl.address_neighborhood,
        cl.address_city, cl.address_state, cl.address_zip, cl.address_ibge_code, cl.address_zone,
        cl.address_lat, cl.address_lng,

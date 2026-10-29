@@ -70,7 +70,7 @@ export class TemplatesService {
 
         cl.name                   AS cliente_nome,
         cl.cpf_cnpj               AS cliente_cpf_cnpj,
-        cl.rg                     AS cliente_rg,
+        ''                        AS cliente_rg,
         cl.email                  AS cliente_email,
         cl.phone                  AS cliente_telefone,
         cl.address_street         AS cliente_endereco,
