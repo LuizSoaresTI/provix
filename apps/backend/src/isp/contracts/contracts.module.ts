@@ -20,9 +20,10 @@ import { RemoteAccessService } from '../network/remote-access/remote-access.serv
 import { RemoteAccessController } from '../network/remote-access/remote-access.controller';
 import { FinancialModule } from '../financial/financial.module';
 import { StockModule } from '../stock/stock.module';
+import { NfcomModule } from '../nfcom/nfcom.module';
 
 @Module({
-  imports: [AuthModule, TypeOrmModule.forFeature([Contract]), ServiceOrdersModule, NasModule, PppoeModule, RadiusModule, ClientsModule, ContractModelsModule, GatewaysModule, OltModule, OccurrencesModule, PortalModule, FinancialModule, StockModule],
+  imports: [AuthModule, TypeOrmModule.forFeature([Contract]), ServiceOrdersModule, NasModule, PppoeModule, RadiusModule, ClientsModule, ContractModelsModule, GatewaysModule, OltModule, OccurrencesModule, PortalModule, FinancialModule, StockModule, NfcomModule],
   providers: [ContractsService, TemplatesService, RemoteAccessService],
   controllers: [ContractsController, TemplatesController, RemoteAccessController],
   exports: [ContractsService],

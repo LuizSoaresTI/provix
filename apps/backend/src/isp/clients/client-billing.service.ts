@@ -29,6 +29,7 @@ import { billingTodayString, toDateOnlyString } from '../invoices/invoice-late-c
 import { CarneService } from '../financial/carne.service';
 import { BoletoPdfResolver } from '../../common/storage/boleto-pdf-resolver';
 import { UserCashboxService } from '../company-finance/user-cashbox.service';
+import { NfcomService } from '../nfcom/nfcom.service';
 
 @Injectable()
 export class ClientBillingService {
@@ -44,6 +45,7 @@ export class ClientBillingService {
     private ispCompanyService: IspCompanyService,
     private activityLogsService: ActivityLogsService,
     private moduleRef: ModuleRef,
+    private nfcomService: NfcomService,
     private invoiceChargesService: InvoiceChargesService,
     private carneService: CarneService,
     private userCashboxService: UserCashboxService,
@@ -655,6 +657,8 @@ export class ClientBillingService {
       throw new BadRequestException('Titulo ja esta cancelado');
     }
 
+    await this.nfcomService.cancelarNotasAutorizadasDaFatura(slug, Number(invoiceId), trimmedReason);
+
     const gatewayWarning = await this.cancelGatewayCharge(slug, invoice);
     if (String(invoice.gateway || '').toLowerCase() === 'lytex' && gatewayWarning) {
       throw new BadRequestException(gatewayWarning);
@@ -673,6 +677,8 @@ export class ClientBillingService {
     `,
       [userName, userId || null, trimmedReason.slice(0, 500), invoiceId],
     );
+
+    await this.nfcomService.excluirNotasNaoAutorizadasDaFatura(slug, Number(invoiceId));
 
     const portador = invoice.gateway ? String(invoice.gateway).toUpperCase() : 'LOCAL';
     const ref = invoice.gateway_charge_id ? ` — ref. ${invoice.gateway_charge_id}` : '';

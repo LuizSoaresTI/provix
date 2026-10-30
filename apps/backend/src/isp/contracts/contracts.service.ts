@@ -38,6 +38,7 @@ import { OnuService } from '../olt/onu.service';
 import { OccurrencesService } from '../occurrences/occurrences.service';
 import { OccurrenceServiceOrdersService } from '../occurrences/occurrence-service-orders.service';
 import { CarneService } from '../financial/carne.service';
+import { NfcomService } from '../nfcom/nfcom.service';
 import { assertAllowedDueDay } from '../company/due-days.util';
 import { InternalBillingService } from '../gateways/internal/internal-billing.service';
 import {
@@ -84,6 +85,7 @@ export class ContractsService {
     private occurrenceServiceOrdersService: OccurrenceServiceOrdersService,
     private carneService: CarneService,
     private internalBillingService: InternalBillingService,
+    private nfcomService: NfcomService,
   ) {}
 
   private allowsPlanChange(status?: string): boolean {
@@ -2700,6 +2702,13 @@ export class ContractsService {
     const newInvoiceIds: number[] = [];
 
     if (cancelPendingInvoices && pendingInvoices.length > 0) {
+      for (const inv of pendingInvoices) {
+        await this.nfcomService.cancelarNotasAutorizadasDaFatura(
+          providerSlug,
+          Number(inv.id),
+          'Cancelamento do boleto na troca de plano',
+        );
+      }
       await this.dataSource.query(
         `
         UPDATE \`${schema}\`.invoices SET
@@ -2708,6 +2717,9 @@ export class ContractsService {
       `,
         [contractId],
       );
+      for (const inv of pendingInvoices) {
+        await this.nfcomService.excluirNotasNaoAutorizadasDaFatura(providerSlug, Number(inv.id));
+      }
 
       const today = new Date();
       const dueDay = contract.due_day || 10;

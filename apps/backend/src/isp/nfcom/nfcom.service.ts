@@ -256,13 +256,8 @@ export class NfcomService {
     );
   }
 
-  private async coletarDadosEmissao(
-    slug: string,
-    invoiceId: number,
-    opcoes?: { permitirCancelada?: boolean },
-  ) {
+  private async coletarDadosEmissao(slug: string, invoiceId: number) {
     const schema = this.schema(slug);
-    const filtroStatus = opcoes?.permitirCancelada ? '' : ` AND i.status != 'cancelled'`;
 
     const invoices = await this.dataSource.query(
       `SELECT i.id, i.client_id, i.contract_id, i.reference_month, i.due_date, i.boleto_barcode,
@@ -277,14 +272,10 @@ export class NfcomService {
        LEFT JOIN \`${schema}\`.clients c ON c.id = i.client_id
        LEFT JOIN \`${schema}\`.contracts ct ON ct.id = i.contract_id
        LEFT JOIN \`${schema}\`.service_plans sp ON sp.id = ct.service_plan_id
-       WHERE i.id = ?${filtroStatus}`,
+       WHERE i.id = ? AND i.status != 'cancelled'`,
       [invoiceId],
     );
-    if (!invoices[0]) {
-      throw new NotFoundException(
-        opcoes?.permitirCancelada ? 'Fatura nao encontrada' : 'Fatura nao encontrada ou cancelada',
-      );
-    }
+    if (!invoices[0]) throw new NotFoundException('Fatura nao encontrada ou cancelada');
     const invoice = invoices[0];
 
     await this.assertPopPermiteNfcom(slug, invoice.contract_id);
@@ -489,9 +480,7 @@ export class NfcomService {
     dataEmissao: string,
   ) {
     const schema = this.schema(slug);
-    const { payload } = await this.coletarDadosEmissao(slug, nfcom.invoice_id, {
-      permitirCancelada: true,
-    });
+    const { payload } = await this.coletarDadosEmissao(slug, nfcom.invoice_id);
     const response = await firstValueFrom(
       this.httpService.post(
         `${NFCOM_SERVICE_URL}/nfcom/preparar`,
@@ -709,13 +698,7 @@ export class NfcomService {
       throw new BadRequestException('Ja existe NFCom autorizada para esta fatura');
     }
 
-    const previa = await this.dataSource.query(
-      `SELECT id FROM \`${schema}\`.nfcoms WHERE invoice_id = ? LIMIT 1`,
-      [invoiceId],
-    );
-    const { invoice, cfg, payload } = await this.coletarDadosEmissao(slug, invoiceId, {
-      permitirCancelada: previa.length > 0,
-    });
+    const { invoice, cfg, payload } = await this.coletarDadosEmissao(slug, invoiceId);
 
     const insert = await this.dataSource.query(
       `INSERT INTO \`${schema}\`.nfcoms
@@ -801,6 +784,32 @@ export class NfcomService {
       }
     }
     return resultados;
+  }
+
+  private justificativaCancelamento(motivo: string) {
+    const texto = `Cancelamento do boleto. ${String(motivo || '').trim()}`.replace(/\s+/g, ' ').trim();
+    return (texto.length >= 15 ? texto : 'Cancelamento do boleto').slice(0, 255);
+  }
+
+  async cancelarNotasAutorizadasDaFatura(slug: string, invoiceId: number, motivo: string) {
+    const schema = this.schema(slug);
+    const notas = await this.dataSource.query(
+      `SELECT id FROM \`${schema}\`.nfcoms WHERE invoice_id = ? AND status = 'autorizada'`,
+      [invoiceId],
+    );
+    const justificativa = this.justificativaCancelamento(motivo);
+    for (const nota of notas) {
+      await this.cancelar(slug, nota.id, justificativa);
+    }
+  }
+
+  async excluirNotasNaoAutorizadasDaFatura(slug: string, invoiceId: number) {
+    const schema = this.schema(slug);
+    await this.dataSource.query(
+      `DELETE FROM \`${schema}\`.nfcoms
+       WHERE invoice_id = ? AND status NOT IN ('autorizada', 'cancelada')`,
+      [invoiceId],
+    );
   }
 
   async cancelar(slug: string, nfcomId: number, motivo: string) {
