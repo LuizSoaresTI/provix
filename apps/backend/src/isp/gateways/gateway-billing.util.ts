@@ -4,7 +4,7 @@ import { DataSource } from 'typeorm';
 export const MULTI_ACTIVE_ACCOUNT_BLOCK_MESSAGE =
   'Existem multiplas contas ativas do tipo {tipo} sem conta padrao definida. Defina uma conta padrao em Portadores ou vincule uma conta portadora ao contrato antes de gerar a cobranca.';
 
-export type GatewayChargeType = 'efi' | 'asaas' | 'sicoob' | 'internal' | 'lytex';
+export type GatewayChargeType = 'efi' | 'asaas' | 'sicoob' | 'internal' | 'lytex' | 'sicredi';
 export type ContractPaymentGateway = GatewayChargeType;
 
 export interface ResolvedPaymentAccount {
