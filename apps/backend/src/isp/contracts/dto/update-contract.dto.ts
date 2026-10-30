@@ -19,7 +19,7 @@ export class UpdateContractDto {
   @IsOptional() @IsInt() @Type(() => Number) servicePlanId?: number;
   @IsOptional() @IsInt() @Type(() => Number) popId?: number;
   @IsOptional() @IsInt() @Type(() => Number) nasId?: number;
-  @IsOptional() @IsEnum(['efi', 'asaas', 'internal', 'sicoob', 'lytex']) gateway?: string;
+  @IsOptional() @IsEnum(['efi', 'asaas', 'internal', 'sicoob', 'lytex', 'sicredi']) gateway?: string;
   @IsOptional() @IsInt() @Type(() => Number) paymentAccountId?: number;
   @IsOptional() @IsEnum(['boleto', 'carne']) paymentType?: string;
   @IsOptional() @IsNumber() @Min(0) @Type(() => Number) price?: number;

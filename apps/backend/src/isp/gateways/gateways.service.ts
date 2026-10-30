@@ -8,6 +8,8 @@ import { EfiService } from './efi/efi.service';
 import { AsaasService } from './asaas/asaas.service';
 import { SicoobService } from './sicoob/sicoob.service';
 import { LytexService } from './lytex/lytex.service';
+import { SicrediService } from './sicredi/sicredi.service';
+import { ActivityLogsService } from '../clients/activity-logs/activity-logs.service';
 import { InternalBillingService } from './internal/internal-billing.service';
 import { encrypt } from '../../common/utils/crypto.util';
 import { verifyPfxPassword } from '../../common/utils/verify-pfx.util';
@@ -26,6 +28,8 @@ export class GatewaysService {
     private asaasService: AsaasService,
     private sicoobService: SicoobService,
     private lytexService: LytexService,
+    private sicrediService: SicrediService,
+    private activityLogsService: ActivityLogsService,
     private internalBillingService: InternalBillingService,
   ) {}
 
@@ -353,6 +357,14 @@ export class GatewaysService {
       gateways.push({ value: 'lytex', label: 'Lytex', sandbox: lytex.sandbox });
     }
 
+    const [sicredi] = await this.dataSource.query(
+      `SELECT id, gateway, sandbox FROM \`${schema}\`.gateway_configs
+       WHERE gateway = 'sicredi' AND active = 1 LIMIT 1`,
+    );
+    if (sicredi) {
+      gateways.push({ value: 'sicredi', label: 'Sicredi', sandbox: sicredi.sandbox });
+    }
+
     const [internalGateway] = await this.dataSource.query(
       `SELECT id FROM \`${schema}\`.gateway_configs
        WHERE gateway = 'internal' AND active = 1 LIMIT 1`,
@@ -402,7 +414,7 @@ export class GatewaysService {
     slug: string,
     invoiceId: string,
     method: 'pix' | 'boleto',
-    gateway: 'efi' | 'asaas' | 'internal' | 'sicoob' | 'lytex',
+    gateway: 'efi' | 'asaas' | 'internal' | 'sicoob' | 'lytex' | 'sicredi',
   ) {
     const [row] = await this.dataSource.query(
       `
@@ -463,6 +475,34 @@ export class GatewaysService {
     if (gateway === 'lytex') {
       if (method === 'pix') return this.lytexService.generatePix(slug, invoiceId, accountId);
       if (method === 'boleto') return this.lytexService.generateBoleto(slug, invoiceId, accountId);
+    }
+    if (gateway === 'sicredi') {
+      if (method === 'pix') {
+        const [fatura] = await this.dataSource.query(
+          `
+          SELECT i.id, i.contract_id, ct.client_id
+          FROM \`provix_isp_${slug}\`.invoices i
+          JOIN \`provix_isp_${slug}\`.contracts ct ON ct.id = i.contract_id
+          WHERE i.id = ?
+          LIMIT 1
+        `,
+          [invoiceId],
+        );
+        if (fatura) {
+          try {
+            await this.activityLogsService.log(slug, {
+              clientId: fatura.client_id,
+              contractId: fatura.contract_id,
+              userName: 'Sicredi',
+              relatedObject: `Fatura #${fatura.id}`,
+              action: 'Pedido de PIX em conta Sicredi: a API de Cobranca nao emite Pix avulso. Foi gerado o boleto, que no modo HIBRIDO ja inclui o QR Pix.',
+            });
+          } catch {
+            /* a emissao do boleto segue */
+          }
+        }
+      }
+      return this.sicrediService.emitirBoleto(slug, invoiceId, accountId);
     }
     throw new BadRequestException('Gateway ou metodo invalido');
   }

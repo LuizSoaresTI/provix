@@ -15,6 +15,7 @@ import {
 import { SicoobService } from '../isp/gateways/sicoob/sicoob.service';
 import { EfiService } from '../isp/gateways/efi/efi.service';
 import { LytexService } from '../isp/gateways/lytex/lytex.service';
+import { SicrediService } from '../isp/gateways/sicredi/sicredi.service';
 import { NetworkMaintenancesService } from '../isp/network-maintenances/network-maintenances.service';
 import { BoletoPdfResolver } from '../common/storage/boleto-pdf-resolver';
 
@@ -27,6 +28,7 @@ export class PortalService {
     private sicoobService: SicoobService,
     private efiService: EfiService,
     private lytexService: LytexService,
+    private sicrediService: SicrediService,
     private networkMaintenancesService: NetworkMaintenancesService,
     private boletoPdfResolver: BoletoPdfResolver,
   ) {}
@@ -472,6 +474,22 @@ export class PortalService {
         this.logger.warn(
           `Portal PIX ${gateway || 'gateway'} nao recuperado slug=${slug} invoice=${invoiceId}: ${err?.message || err}`,
         );
+      }
+    }
+
+    if (String(data.gateway || '').toLowerCase() === 'sicredi' && !data.boleto_pdf && data.boleto_barcode) {
+      try {
+        const [conta] = await this.dataSource.query(
+          `SELECT payment_account_id FROM \`${s}\`.invoices WHERE id = ? LIMIT 1`,
+          [invoiceId],
+        );
+        if (conta?.payment_account_id) {
+          const gerado = await this.sicrediService.obterPdf(slug, String(invoiceId), Number(conta.payment_account_id));
+          data.boleto_pdf = gerado;
+          data.has_boleto_pdf = true;
+        }
+      } catch (err) {
+        this.logger.warn(`Portal PDF Sicredi fatura=${invoiceId} ${err instanceof Error ? err.name : 'erro'}`);
       }
     }
 

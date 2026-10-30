@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Put, Delete, Body, UseGuards, UseInterceptors, UploadedFile, Param, Query, ParseIntPipe } from '@nestjs/common';
+import { Controller, Get, Post, Put, Delete, Body, UseGuards, UseInterceptors, UploadedFile, Param, Query, ParseIntPipe, HttpCode, HttpStatus } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { memoryStorage } from 'multer';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
@@ -175,6 +175,12 @@ export class GatewaysController {
   @Post('accounts/:id/toggle-active')
   toggleActiveAccount(@ProviderSlug() slug: string, @Param('id', ParseIntPipe) id: number) {
     return this.gatewayAccountsService.toggleActive(slug, id);
+  }
+
+  @Post('accounts/:id/sicredi/test-connection')
+  @HttpCode(HttpStatus.OK)
+  testSicrediConnection(@ProviderSlug() slug: string, @Param('id', ParseIntPipe) id: number) {
+    return this.gatewayAccountsService.testarConexaoSicredi(slug, id);
   }
 
   @Delete('accounts/:id')

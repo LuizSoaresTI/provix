@@ -1,4 +1,4 @@
-import { IsBoolean, IsNotEmpty, IsNumber, IsOptional, IsString, MaxLength } from 'class-validator';
+import { IsBoolean, IsIn, IsInt, IsNotEmpty, IsNumber, IsOptional, IsString, Matches, Max, MaxLength, Min } from 'class-validator';
 import { Transform, Type } from 'class-transformer';
 import { GatewayBillingOptionsDto } from './gateway-billing-options.dto';
 import { parseFormBoolean } from '../../../common/utils/parse-form-boolean';
@@ -70,4 +70,55 @@ export class UpdateGatewayAccountDto extends GatewayBillingOptionsDto {
   @IsNumber()
   @Type(() => Number)
   daily_interest_percent?: number;
+
+  @IsOptional()
+  @Transform(({ value }) => (value === undefined || value === null || value === '' ? undefined : value))
+  @IsString()
+  @IsNotEmpty()
+  x_api_key?: string;
+
+  @IsOptional()
+  @Transform(({ value }) => (value === undefined || value === null || value === '' ? undefined : value))
+  @IsString()
+  @IsNotEmpty()
+  codigo_acesso?: string;
+
+  @IsOptional()
+  @Transform(({ value }) => (value === undefined || value === null || value === '' ? undefined : value))
+  @IsString()
+  @Matches(/^\d{4}$/)
+  sicredi_cooperativa?: string;
+
+  @IsOptional()
+  @Transform(({ value }) => (value === undefined || value === null || value === '' ? undefined : value))
+  @IsString()
+  @Matches(/^\d{2}$/)
+  sicredi_posto?: string;
+
+  @IsOptional()
+  @Transform(({ value }) => (value === undefined || value === null || value === '' ? undefined : value))
+  @IsString()
+  @Matches(/^\d{5}$/)
+  sicredi_codigo_beneficiario?: string;
+
+  @IsOptional()
+  @IsIn(['HIBRIDO', 'NORMAL'])
+  sicredi_tipo_cobranca?: 'HIBRIDO' | 'NORMAL';
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(365)
+  qr_validade_apos_vencimento_dias?: number;
+
+  @IsOptional()
+  @IsBoolean()
+  @Transform(({ value }) => (value === undefined || value === null || value === '' ? undefined : parseFormBoolean(value)))
+  reabrir_fatura_estorno?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  @Transform(({ value }) => (value === undefined || value === null || value === '' ? undefined : parseFormBoolean(value)))
+  migracao_boletos_habilitada?: boolean;
 }

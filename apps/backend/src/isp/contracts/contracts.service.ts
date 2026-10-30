@@ -27,6 +27,7 @@ import { ActivityLogsService } from '../clients/activity-logs/activity-logs.serv
 import { EfiService } from '../gateways/efi/efi.service';
 import { AsaasService } from '../gateways/asaas/asaas.service';
 import { LytexService } from '../gateways/lytex/lytex.service';
+import { SicrediService } from '../gateways/sicredi/sicredi.service';
 import { GatewaysService } from '../gateways/gateways.service';
 import {
   assertActivePaymentAccountForContract,
@@ -79,6 +80,7 @@ export class ContractsService {
     private efiService: EfiService,
     private asaasService: AsaasService,
     private lytexService: LytexService,
+    private sicrediService: SicrediService,
     private gatewaysService: GatewaysService,
     private onuService: OnuService,
     private occurrencesService: OccurrencesService,
@@ -1586,6 +1588,8 @@ export class ContractsService {
           await this.efiService.generateBoleto(providerSlug, invoiceId, resolved.accountId);
         } else if (resolved.gateway === 'lytex') {
           await this.lytexService.generateBoleto(providerSlug, invoiceId, resolved.accountId);
+        } else if (resolved.gateway === 'sicredi') {
+          await this.sicrediService.emitirBoleto(providerSlug, String(invoiceId), resolved.accountId);
         }
       } catch {
         // Erro em uma fatura nao interrompe as demais

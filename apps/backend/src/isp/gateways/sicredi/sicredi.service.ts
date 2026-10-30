@@ -129,6 +129,24 @@ export class SicrediService {
     });
   }
 
+  async testarConexao(
+    slug: string,
+    accountId: number,
+  ): Promise<{ ok: boolean; ambiente: 'sandbox' | 'producao'; mensagem: string }> {
+    const safe = await this.safeSlug(slug);
+    const conta = await this.carregarConta(safe, accountId);
+    const chave = this.chave(safe, conta.id);
+    this.tokens.delete(chave);
+    this.tokenInflight.delete(chave);
+    const ambiente = conta.sandbox === 1 ? 'sandbox' : 'producao';
+    try {
+      await this.tokenValido(safe, conta);
+      return { ok: true, ambiente, mensagem: 'Conexao com o Sicredi estabelecida' };
+    } catch (err) {
+      return { ok: false, ambiente, mensagem: this.mensagemConexao(err) };
+    }
+  }
+
   async obterPdf(slug: string, invoiceId: string, accountId: number): Promise<string> {
     const safe = await this.safeSlug(slug);
     const conta = await this.carregarConta(safe, accountId);
@@ -386,14 +404,17 @@ export class SicrediService {
       pagador: this.pagador(invoice),
     };
     if (conta.finePercent > 0) {
+      // multa tambem e number/double sem casas. fine_percent ja tem 2 casas; dinheiro() preserva essas 2.
       body.tipoMulta = TIPO_MULTA_PERCENTUAL;
       body.multa = this.dinheiro(conta.finePercent);
       if (conta.tipoCobranca === 'NORMAL') body.dataInicioMulta = this.somarDias(vencimento, 1);
     }
     if (conta.dailyInterestPercent > 0) {
+      // OpenAPI cadastrarBoleto: juros e number/double, sem casas decimais.
+      // Sem precisao documentada, o percentual diario vira mensal com 2 casas (0.033 -> 0.99).
       body.tipoJuros = TIPO_JUROS_PERCENTUAL;
-      body.juros = this.dinheiro(conta.dailyInterestPercent);
-      body.tipoJurosPercentual = 'DIARIO';
+      body.juros = this.dinheiro(conta.dailyInterestPercent * 30);
+      body.tipoJurosPercentual = 'MENSAL';
       if (conta.tipoCobranca === 'NORMAL') body.dataInicioJuros = this.somarDias(vencimento, 1);
     }
     if (conta.tipoCobranca === 'HIBRIDO') {
@@ -678,6 +699,21 @@ export class SicrediService {
       token: `${base}/auth/openapi/token`,
       cobranca: `${base}/cobranca/boleto/v1`,
     };
+  }
+
+  private mensagemConexao(err: unknown): string {
+    if (err instanceof SicrediApiError && err.bankStatus === 401) return 'Credenciais Sicredi invalidas';
+    if (err instanceof SicrediNetworkError) return 'Nao foi possivel contactar o Sicredi';
+    if (err instanceof SicrediApiError) return `Sicredi recusou a autenticacao (${err.bankStatus})`;
+    if (err instanceof BadRequestException) {
+      const resposta = err.getResponse();
+      if (typeof resposta === 'string') return resposta;
+      if (resposta && typeof resposta === 'object' && 'message' in resposta) {
+        const texto = (resposta as { message: string | string[] }).message;
+        return Array.isArray(texto) ? texto.join(' ') : String(texto);
+      }
+    }
+    return 'Falha ao autenticar no Sicredi';
   }
 
   private falhaRecuperavel(err: unknown): boolean {

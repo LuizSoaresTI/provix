@@ -21,7 +21,7 @@ export class CreateContractDto {
   @IsOptional() @IsString() pppoePassword?: string;
   @IsOptional() @IsString() macAddress?: string;
   @IsNumber() @Min(0) @Transform(emptyToNumber) price: number;
-  @IsOptional() @Transform(emptyToUndefined) @IsEnum(['efi', 'asaas', 'internal', 'sicoob', 'lytex']) gateway?: string;
+  @IsOptional() @Transform(emptyToUndefined) @IsEnum(['efi', 'asaas', 'internal', 'sicoob', 'lytex', 'sicredi']) gateway?: string;
   @IsOptional() @Transform(emptyToNumber) @IsInt() paymentAccountId?: number;
   @IsOptional() @IsString() portador?: string;
   @IsEnum(['boleto', 'carne']) paymentMethod: string;

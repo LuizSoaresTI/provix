@@ -49,7 +49,7 @@ export class ClientBillingController {
   generatePix(
     @ProviderSlug() slug: string,
     @Body('invoice_id') invoiceId: string | number,
-    @Body('gateway') gateway: 'efi' | 'asaas' | 'internal' | 'sicoob' | 'lytex',
+    @Body('gateway') gateway: 'efi' | 'asaas' | 'internal' | 'sicoob' | 'lytex' | 'sicredi',
   ) {
     return this.clientBillingService.generatePix(slug, String(invoiceId), gateway);
   }
@@ -78,7 +78,7 @@ export class ClientBillingController {
   generateBoleto(
     @ProviderSlug() slug: string,
     @Body('invoice_id') invoiceId: string,
-    @Body('gateway') gateway: 'efi' | 'asaas' | 'internal' | 'sicoob' | 'lytex',
+    @Body('gateway') gateway: 'efi' | 'asaas' | 'internal' | 'sicoob' | 'lytex' | 'sicredi',
     @Request() req: any,
   ) {
     return this.clientBillingService.generateBoleto(slug, invoiceId, gateway, req.user?.role);

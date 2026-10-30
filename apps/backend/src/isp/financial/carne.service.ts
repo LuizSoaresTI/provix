@@ -6,6 +6,7 @@ import { SicoobService } from '../gateways/sicoob/sicoob.service';
 import { EfiService } from '../gateways/efi/efi.service';
 import { AsaasService } from '../gateways/asaas/asaas.service';
 import { LytexService } from '../gateways/lytex/lytex.service';
+import { SicrediService } from '../gateways/sicredi/sicredi.service';
 import { IspCompanyService } from '../company/isp-company.service';
 import {
   assertPaymentAccountActive,
@@ -35,6 +36,7 @@ export class CarneService {
     private efiService: EfiService,
     private asaasService: AsaasService,
     private lytexService: LytexService,
+    private sicrediService: SicrediService,
     private ispCompanyService: IspCompanyService,
   ) {}
 
@@ -294,6 +296,10 @@ export class CarneService {
     }
     if (account.gateway === 'lytex') {
       await this.lytexService.generateBoleto(slug, id, accountId);
+      return;
+    }
+    if (account.gateway === 'sicredi') {
+      await this.sicrediService.emitirBoleto(slug, id, accountId);
       return;
     }
     await this.internalBillingService.generatePix(slug, id, amount, accountId);
@@ -568,6 +574,33 @@ export class CarneService {
         this.logger.warn(
           `Carne: midia Lytex nao hidratada fatura=#${inv.id}: ${err?.message || err}`,
         );
+      }
+    }
+  }
+
+  private async hydrateSicrediPrintPdfs(
+    slug: string,
+    invoices: Array<{ id: number; gateway?: string; boleto_pdf?: string | null }>,
+  ) {
+    for (const inv of invoices) {
+      if (String(inv.gateway || '').toLowerCase() !== 'sicredi') continue;
+      if (String(inv.boleto_pdf || '').trim()) continue;
+      try {
+        const [row] = await this.dataSource.query(
+          `
+          SELECT payment_account_id, boleto_barcode
+          FROM \`provix_isp_${slug}\`.invoices
+          WHERE id = ?
+          LIMIT 1
+        `,
+          [inv.id],
+        );
+        const linha = String(row?.boleto_barcode || '').replace(/\D/g, '');
+        if (!row?.payment_account_id || linha.length !== 47) continue;
+        const pdf = await this.sicrediService.obterPdf(slug, String(inv.id), Number(row.payment_account_id));
+        if (pdf) inv.boleto_pdf = pdf;
+      } catch (err) {
+        this.logger.warn(`Carne: PDF Sicredi nao hidratado fatura=#${inv.id} ${err instanceof Error ? err.name : 'erro'}`);
       }
     }
   }
@@ -1062,6 +1095,20 @@ export class CarneService {
       await this.lytexService.cancelarFatura(slug, chargeId, accountId);
       return;
     }
+    if (gateway === 'sicredi') {
+      const falha = 'Nao foi possivel baixar o boleto no Sicredi; a fatura continua ativa. Tente novamente.';
+      if (accountId == null || !Number.isInteger(accountId) || accountId <= 0) {
+        throw new BadRequestException(falha);
+      }
+      try {
+        const baixa = await this.sicrediService.baixarBoleto(slug, accountId, chargeId);
+        if (baixa.statusComando !== 'MOVIMENTO_ENVIADO') throw new BadRequestException(falha);
+      } catch (err) {
+        if (err instanceof BadRequestException) throw err;
+        throw new BadRequestException(falha);
+      }
+      return;
+    }
     if (gateway === 'efi') {
       await this.efiService.cancelarTituloGateway(slug, invoice);
       return;
@@ -1416,6 +1463,7 @@ export class CarneService {
     }
 
     await this.hydrateLytexPrintPdfs(slug, invoices);
+    await this.hydrateSicrediPrintPdfs(slug, invoices);
 
     const missing = invoices.filter(
       (inv: { boleto_pdf?: string; pix_qrcode?: string; gateway_charge_id?: string; boleto_link?: string }) =>
@@ -1442,6 +1490,7 @@ export class CarneService {
       [contractId],
     );
     await this.hydrateLytexPrintPdfs(slug, charged);
+    await this.hydrateSicrediPrintPdfs(slug, charged);
     const withCharge = charged.filter((inv: { pix_qrcode?: string; boleto_pdf?: string }) =>
       this.invoiceHasPrintableMedia(inv),
     );
@@ -1551,6 +1600,7 @@ export class CarneService {
     }
 
     await this.hydrateLytexPrintPdfs(slug, invoices);
+    await this.hydrateSicrediPrintPdfs(slug, invoices);
 
     const withoutCharge = invoices.filter(
       (inv: { boleto_pdf?: string; pix_qrcode?: string; gateway?: string }) =>
@@ -1586,6 +1636,7 @@ export class CarneService {
         );
         invoices = refreshed;
         await this.hydrateLytexPrintPdfs(slug, invoices);
+    await this.hydrateSicrediPrintPdfs(slug, invoices);
       }
     }
 

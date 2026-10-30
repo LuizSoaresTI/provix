@@ -11,6 +11,7 @@ import { EfiService } from '../gateways/efi/efi.service';
 import { AsaasService } from '../gateways/asaas/asaas.service';
 import { SicoobService } from '../gateways/sicoob/sicoob.service';
 import { LytexService } from '../gateways/lytex/lytex.service';
+import { SicrediService } from '../gateways/sicredi/sicredi.service';
 import { InternalBillingService } from '../gateways/internal/internal-billing.service';
 import { HybridBoletoService } from '../gateways/internal/hybrid-boleto.service';
 import { HybridBoletoPdfService } from '../gateways/internal/hybrid-boleto-pdf.service';
@@ -39,6 +40,7 @@ export class ClientBillingService {
     private asaasService: AsaasService,
     private sicoobService: SicoobService,
     private lytexService: LytexService,
+    private sicrediService: SicrediService,
     private internalBillingService: InternalBillingService,
     private hybridBoletoService: HybridBoletoService,
     private hybridBoletoPdfService: HybridBoletoPdfService,
@@ -128,6 +130,7 @@ export class ClientBillingService {
         i.boleto_barcode,
         i.boleto_link,
         i.boleto_pdf,
+        i.payment_account_id,
         sp.name AS plan_name,
         ct.gateway AS contract_gateway
       FROM \`provix_isp_${slug}\`.invoices i
@@ -146,6 +149,18 @@ export class ClientBillingService {
         if (pdf) invoice.boleto_pdf = pdf;
       } catch {
         /* PDF opcional: o link da Lytex continua disponivel */
+      }
+    }
+    if (invoiceGateway === 'sicredi' && !String(invoice.boleto_pdf || '').trim() && invoice.payment_account_id) {
+      try {
+        const pdf = await this.sicrediService.obterPdf(
+          slug,
+          String(invoice.id),
+          Number(invoice.payment_account_id),
+        );
+        if (pdf) invoice.boleto_pdf = pdf;
+      } catch {
+        /* PDF Sicredi pode ser buscado de novo */
       }
     }
     if (invoiceGateway === 'lytex' || invoiceGateway === 'efi' || invoiceGateway === 'sicoob') {
@@ -186,7 +201,7 @@ export class ClientBillingService {
 
     let gatewayType = String(row.contract_gateway || '').trim() || undefined;
     const req = String(requested || '').trim();
-    const allowed = ['efi', 'asaas', 'internal', 'sicoob', 'lytex'];
+    const allowed = ['efi', 'asaas', 'internal', 'sicoob', 'lytex', 'sicredi'];
     if (!gatewayType && allowed.includes(req)) {
       gatewayType = req;
     }
@@ -244,10 +259,14 @@ export class ClientBillingService {
         ? this.lytexService.generatePix(slug, invoiceId, accountId)
         : this.lytexService.generateBoleto(slug, invoiceId, accountId);
     }
+    if (resolved.gateway === 'sicredi') {
+      if (method === 'pix') await this.registrarPixAvulsoSicredi(slug, invoiceId);
+      return this.sicrediService.emitirBoleto(slug, invoiceId, accountId);
+    }
     throw new BadRequestException('Gateway invalido');
   }
 
-  async generatePix(slug: string, invoiceId: string, gateway: 'efi' | 'asaas' | 'internal' | 'sicoob' | 'lytex') {
+  async generatePix(slug: string, invoiceId: string, gateway: 'efi' | 'asaas' | 'internal' | 'sicoob' | 'lytex' | 'sicredi') {
     const resolved = await this.resolveAccountForInvoice(slug, invoiceId, gateway);
     return this.dispatchChargeGeneration(slug, invoiceId, resolved, 'pix');
   }
@@ -255,7 +274,7 @@ export class ClientBillingService {
   async generateBoleto(
     slug: string,
     invoiceId: string,
-    gateway: 'efi' | 'asaas' | 'internal' | 'sicoob' | 'lytex',
+    gateway: 'efi' | 'asaas' | 'internal' | 'sicoob' | 'lytex' | 'sicredi',
     userRole?: string,
   ) {
     this.assertFinancialRole(userRole);
@@ -550,6 +569,76 @@ export class ClientBillingService {
     );
   }
 
+  private async registrarPixAvulsoSicredi(slug: string, invoiceId: string): Promise<void> {
+    const [invoice] = await this.dataSource.query(
+      `
+      SELECT i.id, i.contract_id, ct.client_id
+      FROM \`provix_isp_${slug}\`.invoices i
+      JOIN \`provix_isp_${slug}\`.contracts ct ON ct.id = i.contract_id
+      WHERE i.id = ?
+      LIMIT 1
+    `,
+      [invoiceId],
+    );
+    if (!invoice) return;
+    try {
+      await this.activityLogsService.log(slug, {
+        clientId: invoice.client_id,
+        contractId: invoice.contract_id,
+        userName: 'Sicredi',
+        relatedObject: `Fatura #${invoice.id}`,
+        action: 'Pedido de PIX em conta Sicredi: a API de Cobranca nao emite Pix avulso. Foi gerado o boleto, que no modo HIBRIDO ja inclui o QR Pix.',
+      });
+    } catch {
+      /* o boleto segue mesmo se o historico falhar */
+    }
+  }
+
+  private async cancelarBoletoSicredi(slug: string, invoice: Record<string, any>): Promise<string | null> {
+    const chargeId = String(invoice.gateway_charge_id || '').trim();
+    if (!chargeId) return null;
+    const accountId = Number(invoice.payment_account_id);
+    const falha = 'Nao foi possivel baixar o boleto no Sicredi; a fatura continua ativa. Tente novamente.';
+    if (!Number.isInteger(accountId) || accountId <= 0) {
+      await this.logTentativaSicredi(slug, invoice, 'Tentativa de baixa Sicredi sem conta portadora');
+      return falha;
+    }
+    try {
+      const baixa = await this.sicrediService.baixarBoleto(slug, accountId, chargeId);
+      if (baixa.statusComando !== 'MOVIMENTO_ENVIADO') {
+        await this.logTentativaSicredi(slug, invoice, 'Tentativa de baixa Sicredi sem confirmacao de envio');
+        return falha;
+      }
+      await this.logTentativaSicredi(
+        slug,
+        invoice,
+        `Baixa enviada ao Sicredi (processamento assincrono) — transactionId ${baixa.transactionId || '-'}`,
+      );
+      return null;
+    } catch (err) {
+      await this.logTentativaSicredi(
+        slug,
+        invoice,
+        `Tentativa de baixa Sicredi falhou (${err instanceof Error ? err.name : 'erro'})`,
+      );
+      return falha;
+    }
+  }
+
+  private async logTentativaSicredi(slug: string, invoice: Record<string, any>, action: string): Promise<void> {
+    try {
+      await this.activityLogsService.log(slug, {
+        clientId: invoice.client_id,
+        contractId: invoice.contract_id,
+        userName: 'Sicredi',
+        relatedObject: `Titulo #${invoice.id}`,
+        action,
+      });
+    } catch {
+      /* a resposta ao operador nao depende do historico */
+    }
+  }
+
   private async cancelGatewayCharge(
     slug: string,
     invoice: Record<string, any>,
@@ -561,6 +650,9 @@ export class ClientBillingService {
       if (gateway === 'sicoob') {
         await this.sicoobService.cancelarTituloGateway(slug, invoice);
         return null;
+      }
+      if (gateway === 'sicredi') {
+        return this.cancelarBoletoSicredi(slug, invoice);
       }
       if (gateway === 'efi') {
         await this.efiService.cancelarTituloGateway(slug, invoice);
@@ -661,6 +753,9 @@ export class ClientBillingService {
 
     const gatewayWarning = await this.cancelGatewayCharge(slug, invoice);
     if (String(invoice.gateway || '').toLowerCase() === 'lytex' && gatewayWarning) {
+      throw new BadRequestException(gatewayWarning);
+    }
+    if (String(invoice.gateway || '').toLowerCase() === 'sicredi' && gatewayWarning) {
       throw new BadRequestException(gatewayWarning);
     }
 

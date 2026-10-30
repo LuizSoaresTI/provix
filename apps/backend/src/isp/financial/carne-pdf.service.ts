@@ -373,6 +373,7 @@ export class CarnePdfService {
   private partLayout(source: string, gateway?: string | null): CarnePartLayout {
     const g = String(gateway || '').toLowerCase();
     if (g === 'sicoob') return 'sicoob-slip';
+    if (g === 'sicredi') return 'asaas-slip';
     if (this.isEfiSource(source, gateway)) return 'efi-slip';
     if (g === 'lytex' || this.isAsaasSource(source, gateway)) return 'asaas-slip';
     return 'internal-slip';

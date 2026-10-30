@@ -1653,6 +1653,7 @@ export class ReportsService {
           WHEN 'sicoob' THEN 'Sicoob'
           WHEN 'internal' THEN 'Cobranca Interna'
           WHEN 'lytex' THEN 'Lytex'
+          WHEN 'sicredi' THEN 'Sicredi'
           ELSE COALESCE(gc.gateway, ct.gateway, '—')
         END AS gateway_label,
         CASE

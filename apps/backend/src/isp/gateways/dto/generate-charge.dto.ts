@@ -8,6 +8,6 @@ export class GenerateChargeDto {
   @IsEnum(['pix', 'boleto'])
   payment_method: 'pix' | 'boleto';
 
-  @IsEnum(['efi', 'asaas', 'internal', 'sicoob', 'lytex'])
-  gateway: 'efi' | 'asaas' | 'internal' | 'sicoob' | 'lytex';
+  @IsEnum(['efi', 'asaas', 'internal', 'sicoob', 'lytex', 'sicredi'])
+  gateway: 'efi' | 'asaas' | 'internal' | 'sicoob' | 'lytex' | 'sicredi';
 }

@@ -101,7 +101,7 @@ export async function resolvePaymentAccount(
   paymentAccountId: number | null | undefined,
   gatewayType: string | null | undefined,
 ): Promise<ResolvedPaymentAccount> {
-  const allowed: GatewayChargeType[] = ['efi', 'asaas', 'sicoob', 'internal', 'lytex'];
+  const allowed: GatewayChargeType[] = ['efi', 'asaas', 'sicoob', 'internal', 'lytex', 'sicredi'];
   let account: { id: number; gateway: string; active: number } | null = null;
 
   if (paymentAccountId) {
@@ -151,7 +151,7 @@ export async function assertActivePaymentAccountForContract(
     );
   }
   const gateway = account.gateway as ContractPaymentGateway;
-  const allowed: ContractPaymentGateway[] = ['efi', 'asaas', 'sicoob', 'internal', 'lytex'];
+  const allowed: ContractPaymentGateway[] = ['efi', 'asaas', 'sicoob', 'internal', 'lytex', 'sicredi'];
   if (!allowed.includes(gateway)) {
     throw new BadRequestException('Tipo de gateway invalido na conta portadora');
   }

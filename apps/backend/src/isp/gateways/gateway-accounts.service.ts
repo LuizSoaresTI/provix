@@ -8,7 +8,9 @@ import { DataSource } from 'typeorm';
 import { saveGatewayCertFile } from '../../common/utils/cert-storage.util';
 import { encrypt } from '../../common/utils/crypto.util';
 import { verifyPfxPassword } from '../../common/utils/verify-pfx.util';
+import { randomBytes } from 'crypto';
 import { LytexService } from './lytex/lytex.service';
+import { SicrediService } from './sicredi/sicredi.service';
 import {
   CreateGatewayAccountDto,
   GatewayAccountType,
@@ -40,6 +42,14 @@ type GatewayAccountRow = {
   block_days_after_due: number;
   fine_percent?: number;
   daily_interest_percent?: number;
+  sicredi_cooperativa?: string | null;
+  sicredi_posto?: string | null;
+  sicredi_codigo_beneficiario?: string | null;
+  sicredi_tipo_cobranca?: string | null;
+  qr_validade_apos_vencimento_dias?: number | null;
+  reabrir_fatura_estorno?: number | null;
+  migracao_boletos_habilitada?: number | null;
+  sicredi_webhook_token?: string | null;
   created_at: Date;
   updated_at: Date;
 };
@@ -49,6 +59,7 @@ export class GatewayAccountsService {
   constructor(
     @InjectDataSource() private dataSource: DataSource,
     private lytexService: LytexService,
+    private sicrediService: SicrediService,
   ) {}
 
   private schema(slug: string): string {
@@ -90,6 +101,51 @@ export class GatewayAccountsService {
           ? dto.block_days_after_due
           : defaults?.block_days_after_due ?? 1,
     };
+  }
+
+  private assertSicrediCodigos(
+    dto: {
+      sicredi_cooperativa?: string;
+      sicredi_posto?: string;
+      sicredi_codigo_beneficiario?: string;
+    },
+    obrigatorio: boolean,
+  ): void {
+    this.assertCodigoSicredi(dto.sicredi_cooperativa, 4, 'Cooperativa', obrigatorio);
+    this.assertCodigoSicredi(dto.sicredi_posto, 2, 'Posto', obrigatorio);
+    this.assertCodigoSicredi(dto.sicredi_codigo_beneficiario, 5, 'Codigo do beneficiario', obrigatorio);
+  }
+
+  private assertCodigoSicredi(valor: string | undefined, tamanho: number, nome: string, obrigatorio: boolean): void {
+    if (valor === undefined || valor === '') {
+      if (obrigatorio) throw new BadRequestException(`${nome} Sicredi e obrigatorio`);
+      return;
+    }
+    if (!new RegExp(`^\\d{${tamanho}}$`).test(valor)) {
+      throw new BadRequestException(`${nome} Sicredi deve ter ${tamanho} digitos`);
+    }
+  }
+
+  private async assertSicrediColumns(slug: string): Promise<void> {
+    const colunas = [
+      'sicredi_cooperativa',
+      'sicredi_posto',
+      'sicredi_codigo_beneficiario',
+      'sicredi_tipo_cobranca',
+      'qr_validade_apos_vencimento_dias',
+      'reabrir_fatura_estorno',
+      'migracao_boletos_habilitada',
+      'sicredi_webhook_token',
+    ];
+    for (const coluna of colunas) {
+      if (!(await this.columnExists(slug, coluna))) {
+        throw new BadRequestException(`Coluna ${coluna} ausente. Aplique a migration v091 neste provedor.`);
+      }
+    }
+  }
+
+  async testarConexaoSicredi(slug: string, accountId: number) {
+    return this.sicrediService.testarConexao(slug, accountId);
   }
 
   private assertEfiCredentialFormat(clientId?: string, clientSecret?: string): void {
@@ -161,6 +217,15 @@ export class GatewayAccountsService {
         if (!dto.client_secret?.trim()) {
           throw new BadRequestException('client_secret e obrigatorio para conta Lytex');
         }
+        break;
+      case 'sicredi':
+        if (!dto.x_api_key?.trim()) {
+          throw new BadRequestException('x_api_key e obrigatoria para conta Sicredi');
+        }
+        if (!dto.codigo_acesso?.trim()) {
+          throw new BadRequestException('codigo_acesso e obrigatorio para conta Sicredi');
+        }
+        this.assertSicrediCodigos(dto, true);
         break;
       default:
         throw new BadRequestException('Tipo de gateway invalido');
@@ -259,6 +324,24 @@ export class GatewayAccountsService {
       };
     }
 
+    if (row.gateway === 'sicredi') {
+      return {
+        ...base,
+        x_api_key_configurada: !!row.client_id,
+        codigo_acesso_configurado: !!row.client_secret,
+        webhook_token_configurado: !!row.sicredi_webhook_token,
+        sicredi_cooperativa: row.sicredi_cooperativa ?? null,
+        sicredi_posto: row.sicredi_posto ?? null,
+        sicredi_codigo_beneficiario: row.sicredi_codigo_beneficiario ?? null,
+        sicredi_tipo_cobranca: row.sicredi_tipo_cobranca || 'HIBRIDO',
+        qr_validade_apos_vencimento_dias: row.qr_validade_apos_vencimento_dias ?? 30,
+        reabrir_fatura_estorno: !!row.reabrir_fatura_estorno,
+        migracao_boletos_habilitada: !!row.migracao_boletos_habilitada,
+        fine_percent: row.fine_percent ?? null,
+        daily_interest_percent: row.daily_interest_percent ?? null,
+      };
+    }
+
     return {
       ...base,
       pix_key: row.pix_key,
@@ -280,6 +363,12 @@ export class GatewayAccountsService {
 
     const hasDeletedAt = await this.columnExists(slug, 'deleted_at');
     const deletedCol = hasDeletedAt ? ', deleted_at' : '';
+    const hasSicredi = await this.columnExists(slug, 'sicredi_cooperativa');
+    const sicrediCols = hasSicredi
+      ? `, sicredi_cooperativa, sicredi_posto, sicredi_codigo_beneficiario, sicredi_tipo_cobranca,
+         qr_validade_apos_vencimento_dias, reabrir_fatura_estorno, migracao_boletos_habilitada,
+         sicredi_webhook_token`
+      : '';
 
     const [row] = await this.dataSource.query(
       `
@@ -290,7 +379,7 @@ export class GatewayAccountsService {
              sicoob_numero_contrato_cobranca, sicoob_pix_key,
              auto_boleto, auto_boleto_months, block_days_after_due,
              created_at, updated_at
-             ${fineCols}${dailyCols}${pixHolderCols}${deletedCol}
+             ${fineCols}${dailyCols}${pixHolderCols}${deletedCol}${sicrediCols}
       FROM \`${schema}\`.gateway_configs
       WHERE id = ?
       LIMIT 1
@@ -316,7 +405,7 @@ export class GatewayAccountsService {
     const pixHolderCol = hasPixHolderName ? ', pix_holder_name' : '';
 
     if (type) {
-      if (!['efi', 'asaas', 'sicoob', 'internal', 'lytex'].includes(type)) {
+      if (!['efi', 'asaas', 'sicoob', 'internal', 'lytex', 'sicredi'].includes(type)) {
         throw new BadRequestException('Filtro type invalido');
       }
       typeFilter = ' AND gateway = ?';
@@ -554,6 +643,64 @@ export class GatewayAccountsService {
       return this.getAccount(slug, result.insertId);
     }
 
+    if (dto.gateway === 'sicredi') {
+      await this.assertSicrediColumns(slug);
+      const cols = [
+        'gateway',
+        'apelido',
+        'sandbox',
+        'client_id',
+        'client_secret',
+        'sicredi_cooperativa',
+        'sicredi_posto',
+        'sicredi_codigo_beneficiario',
+        'sicredi_tipo_cobranca',
+        'qr_validade_apos_vencimento_dias',
+        'reabrir_fatura_estorno',
+        'migracao_boletos_habilitada',
+        'sicredi_webhook_token',
+        'auto_boleto',
+        'auto_boleto_months',
+        'block_days_after_due',
+        'active',
+        'is_default',
+      ];
+      const vals: unknown[] = [
+        'sicredi',
+        dto.apelido.trim(),
+        dto.sandbox ? 1 : 0,
+        encrypt(dto.x_api_key!.trim()),
+        encrypt(dto.codigo_acesso!.trim()),
+        dto.sicredi_cooperativa,
+        dto.sicredi_posto,
+        dto.sicredi_codigo_beneficiario,
+        dto.sicredi_tipo_cobranca || 'HIBRIDO',
+        dto.qr_validade_apos_vencimento_dias ?? 30,
+        dto.reabrir_fatura_estorno ? 1 : 0,
+        dto.migracao_boletos_habilitada ? 1 : 0,
+        encrypt(randomBytes(32).toString('hex')),
+        billing.auto_boleto,
+        billing.auto_boleto_months,
+        billing.block_days_after_due,
+        active,
+        isDefault,
+      ];
+      if (hasFine) {
+        cols.push('fine_percent');
+        vals.push(dto.fine_percent ?? 2.0);
+      }
+      if (hasDaily) {
+        cols.push('daily_interest_percent');
+        vals.push(dto.daily_interest_percent ?? 0.033);
+      }
+      const result = await this.dataSource.query(
+        `INSERT INTO \`${schema}\`.gateway_configs (${cols.map((c) => `\`${c}\``).join(', ')})
+         VALUES (${cols.map(() => '?').join(', ')})`,
+        vals,
+      );
+      return this.getAccount(slug, result.insertId);
+    }
+
     const cols = [
       'gateway',
       'apelido',
@@ -713,6 +860,55 @@ export class GatewayAccountsService {
         dto.client_secret?.trim() ? dto.client_secret.trim() : existing.client_secret,
         dto.sandbox !== undefined ? !!dto.sandbox : !!existing.sandbox,
       );
+      if (dto.fine_percent !== undefined && (await this.columnExists(slug, 'fine_percent'))) {
+        updates.push('fine_percent = ?');
+        params.push(dto.fine_percent);
+      }
+      if (
+        dto.daily_interest_percent !== undefined &&
+        (await this.columnExists(slug, 'daily_interest_percent'))
+      ) {
+        updates.push('daily_interest_percent = ?');
+        params.push(dto.daily_interest_percent);
+      }
+    } else if (existing.gateway === 'sicredi') {
+      this.assertSicrediCodigos(dto, false);
+      if (dto.x_api_key?.trim()) {
+        updates.push('client_id = ?');
+        params.push(encrypt(dto.x_api_key.trim()));
+      }
+      if (dto.codigo_acesso?.trim()) {
+        updates.push('client_secret = ?');
+        params.push(encrypt(dto.codigo_acesso.trim()));
+      }
+      if (dto.sicredi_cooperativa !== undefined) {
+        updates.push('sicredi_cooperativa = ?');
+        params.push(dto.sicredi_cooperativa);
+      }
+      if (dto.sicredi_posto !== undefined) {
+        updates.push('sicredi_posto = ?');
+        params.push(dto.sicredi_posto);
+      }
+      if (dto.sicredi_codigo_beneficiario !== undefined) {
+        updates.push('sicredi_codigo_beneficiario = ?');
+        params.push(dto.sicredi_codigo_beneficiario);
+      }
+      if (dto.sicredi_tipo_cobranca !== undefined) {
+        updates.push('sicredi_tipo_cobranca = ?');
+        params.push(dto.sicredi_tipo_cobranca);
+      }
+      if (dto.qr_validade_apos_vencimento_dias !== undefined) {
+        updates.push('qr_validade_apos_vencimento_dias = ?');
+        params.push(dto.qr_validade_apos_vencimento_dias);
+      }
+      if (dto.reabrir_fatura_estorno !== undefined) {
+        updates.push('reabrir_fatura_estorno = ?');
+        params.push(dto.reabrir_fatura_estorno ? 1 : 0);
+      }
+      if (dto.migracao_boletos_habilitada !== undefined) {
+        updates.push('migracao_boletos_habilitada = ?');
+        params.push(dto.migracao_boletos_habilitada ? 1 : 0);
+      }
       if (dto.fine_percent !== undefined && (await this.columnExists(slug, 'fine_percent'))) {
         updates.push('fine_percent = ?');
         params.push(dto.fine_percent);
