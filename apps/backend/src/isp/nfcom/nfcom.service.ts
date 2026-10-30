@@ -256,8 +256,13 @@ export class NfcomService {
     );
   }
 
-  private async coletarDadosEmissao(slug: string, invoiceId: number) {
+  private async coletarDadosEmissao(
+    slug: string,
+    invoiceId: number,
+    opcoes?: { permitirCancelada?: boolean },
+  ) {
     const schema = this.schema(slug);
+    const filtroStatus = opcoes?.permitirCancelada ? '' : ` AND i.status != 'cancelled'`;
 
     const invoices = await this.dataSource.query(
       `SELECT i.id, i.client_id, i.contract_id, i.reference_month, i.due_date, i.boleto_barcode,
@@ -272,10 +277,14 @@ export class NfcomService {
        LEFT JOIN \`${schema}\`.clients c ON c.id = i.client_id
        LEFT JOIN \`${schema}\`.contracts ct ON ct.id = i.contract_id
        LEFT JOIN \`${schema}\`.service_plans sp ON sp.id = ct.service_plan_id
-       WHERE i.id = ? AND i.status != 'cancelled'`,
+       WHERE i.id = ?${filtroStatus}`,
       [invoiceId],
     );
-    if (!invoices[0]) throw new NotFoundException('Fatura nao encontrada ou cancelada');
+    if (!invoices[0]) {
+      throw new NotFoundException(
+        opcoes?.permitirCancelada ? 'Fatura nao encontrada' : 'Fatura nao encontrada ou cancelada',
+      );
+    }
     const invoice = invoices[0];
 
     await this.assertPopPermiteNfcom(slug, invoice.contract_id);
@@ -480,7 +489,9 @@ export class NfcomService {
     dataEmissao: string,
   ) {
     const schema = this.schema(slug);
-    const { payload } = await this.coletarDadosEmissao(slug, nfcom.invoice_id);
+    const { payload } = await this.coletarDadosEmissao(slug, nfcom.invoice_id, {
+      permitirCancelada: true,
+    });
     const response = await firstValueFrom(
       this.httpService.post(
         `${NFCOM_SERVICE_URL}/nfcom/preparar`,
@@ -698,7 +709,13 @@ export class NfcomService {
       throw new BadRequestException('Ja existe NFCom autorizada para esta fatura');
     }
 
-    const { invoice, cfg, payload } = await this.coletarDadosEmissao(slug, invoiceId);
+    const previa = await this.dataSource.query(
+      `SELECT id FROM \`${schema}\`.nfcoms WHERE invoice_id = ? LIMIT 1`,
+      [invoiceId],
+    );
+    const { invoice, cfg, payload } = await this.coletarDadosEmissao(slug, invoiceId, {
+      permitirCancelada: previa.length > 0,
+    });
 
     const insert = await this.dataSource.query(
       `INSERT INTO \`${schema}\`.nfcoms
