@@ -50,10 +50,12 @@ import { GeocodingModule } from './geocoding/geocoding.module';
 import { CpeManagersModule } from './isp/cpe-managers/cpe-managers.module';
 import { NetworkMaintenancesModule } from './isp/network-maintenances/network-maintenances.module';
 import { UppercaseTextInterceptor } from './common/uppercase-text.interceptor';
+import { StorageModule } from './common/storage/storage.module';
 
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
+    StorageModule,
     ScheduleModule.forRoot(),
     ServeStaticModule.forRoot({
       rootPath: getUploadsDir(),

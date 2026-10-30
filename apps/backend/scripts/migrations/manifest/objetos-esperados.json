@@ -2182,6 +2182,43 @@
         }
       ]
     },
+    "v089": {
+      "file": "v089_invoice_storage.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "invoices",
+          "column": "storage_key"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "invoices",
+          "column": "storage_sha256"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "invoices",
+          "column": "storage_size_bytes"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "invoices",
+          "column": "storage_content_type"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "invoices",
+          "column": "storage_uploaded_at"
+        }
+      ]
+    },
     "vNNN": {
       "example": true,
       "file": "TEMPLATE-vNNN.js",
