@@ -1,4 +1,5 @@
-import { IsString, IsOptional, IsEnum, IsArray, IsInt, IsBoolean, Matches } from 'class-validator';
+import { Type } from 'class-transformer';
+import { IsString, IsOptional, IsEnum, IsArray, IsInt, IsBoolean, Matches, Min } from 'class-validator';
 
 export class EmitirNfcomDto {
   @IsString()
@@ -31,6 +32,18 @@ export class AprovarLoteDto {
 export class CancelarNfcomDto {
   @IsString()
   motivo: string;
+}
+
+export class ExcluirRejeitadasSemFaturaDto {
+  @IsString()
+  @Matches(/^\d{4}-\d{2}$/)
+  competencia: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  pop_id?: number;
 }
 
 export class SubstituirNfcomDto {

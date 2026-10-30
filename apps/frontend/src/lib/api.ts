@@ -349,15 +349,22 @@ export const getNfcomList = (params: {
   status?: string;
   tipo?: string;
   pop_id?: string;
+  sem_fatura?: boolean;
 }) => {
   const query = new URLSearchParams();
   if (params.competencia) query.append('competencia', params.competencia);
   if (params.status) query.append('status', params.status);
   if (params.tipo) query.append('tipo', params.tipo);
   if (params.pop_id) query.append('pop_id', params.pop_id);
+  if (params.sem_fatura) query.append('sem_fatura', '1');
   const qs = query.toString();
   return api.get(`/isp/nfcom${qs ? `?${qs}` : ''}`);
 };
+
+export const excluirNfcomRejeitadasSemFatura = (payload: {
+  competencia: string;
+  pop_id?: number;
+}) => api.post('/isp/nfcom/excluir-rejeitadas-sem-fatura', payload);
 
 export const getNfcomDetail = (id: number) => api.get(`/isp/nfcom/${id}`);
 

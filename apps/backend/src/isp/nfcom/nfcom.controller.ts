@@ -24,6 +24,7 @@ import {
   AprovarNfcomDto,
   EmitirLoteDto,
   CancelarNfcomDto,
+  ExcluirRejeitadasSemFaturaDto,
   UpdateNfcomSettingsDto,
 } from './dto/nfcom.dto';
 
@@ -78,12 +79,14 @@ export class NfcomController {
     @Query('status') status?: string,
     @Query('tipo') tipo?: string,
     @Query('pop_id') popId?: string,
+    @Query('sem_fatura') semFatura?: string,
   ) {
     return this.nfcomService.findAll(slug, {
       competencia,
       status,
       tipo,
       popId: this.parsePopId(popId),
+      semFatura: semFatura === '1' || semFatura === 'true',
     });
   }
 
@@ -176,6 +179,17 @@ export class NfcomController {
   @Post('aprovar-lote')
   aprovarLote(@ProviderSlug() slug: string, @Body() dto: AprovarLoteDto) {
     return this.nfcomService.aprovarLote(slug, dto.ids, dto.data_emissao);
+  }
+
+  @Post('excluir-rejeitadas-sem-fatura')
+  excluirRejeitadasSemFatura(
+    @ProviderSlug() slug: string,
+    @Body() dto: ExcluirRejeitadasSemFaturaDto,
+  ) {
+    return this.nfcomService.excluirRejeitadasSemFatura(slug, {
+      competencia: dto.competencia,
+      popId: dto.pop_id,
+    });
   }
 
   @Post(':id/aprovar')

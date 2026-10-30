@@ -189,7 +189,7 @@ export class NfcomService {
 
   async findAll(
     slug: string,
-    filters: { competencia?: string; status?: string; tipo?: string; popId?: number },
+    filters: { competencia?: string; status?: string; tipo?: string; popId?: number; semFatura?: boolean },
   ) {
     const schema = this.schema(slug);
     let where = '1=1';
@@ -198,7 +198,9 @@ export class NfcomService {
       where += ' AND n.competencia = ?';
       params.push(filters.competencia);
     }
-    if (filters.status) {
+    if (filters.semFatura) {
+      where += " AND n.status = 'rejeitada' AND i.id IS NULL";
+    } else if (filters.status) {
       where += ' AND n.status = ?';
       params.push(filters.status);
     }
@@ -210,6 +212,9 @@ export class NfcomService {
       where += ' AND COALESCE(ct.pop_id, nas.pop_id) = ?';
       params.push(filters.popId);
     }
+    const joinFatura = filters.semFatura
+      ? `LEFT JOIN \`${schema}\`.invoices i ON i.id = n.invoice_id`
+      : '';
     return this.dataSource.query(
       `SELECT n.id, n.invoice_id, n.contract_id, n.client_id, n.competencia, n.numero, n.serie,
               n.tipo, n.status, n.valor, n.ambiente, n.chave_acesso, n.protocolo,
@@ -221,11 +226,38 @@ export class NfcomService {
        LEFT JOIN \`${schema}\`.contracts ct ON ct.id = n.contract_id
        LEFT JOIN \`${schema}\`.nas nas ON nas.id = ct.nas_id
        LEFT JOIN \`${schema}\`.pops p ON p.id = COALESCE(ct.pop_id, nas.pop_id)
+       ${joinFatura}
        WHERE ${where}
        ORDER BY n.created_at DESC
        LIMIT 500`,
       params,
     );
+  }
+
+  async excluirRejeitadasSemFatura(
+    slug: string,
+    filters: { competencia: string; popId?: number },
+  ) {
+    const schema = this.schema(slug);
+    let where = "n.status = 'rejeitada' AND i.id IS NULL AND n.competencia = ?";
+    const params: unknown[] = [filters.competencia];
+    if (filters.popId) {
+      where += ' AND COALESCE(ct.pop_id, nas.pop_id) = ?';
+      params.push(filters.popId);
+    }
+    const result = await this.dataSource.query(
+      `DELETE n FROM \`${schema}\`.nfcoms n
+       LEFT JOIN \`${schema}\`.invoices i ON i.id = n.invoice_id
+       LEFT JOIN \`${schema}\`.contracts ct ON ct.id = n.contract_id
+       LEFT JOIN \`${schema}\`.nas nas ON nas.id = ct.nas_id
+       WHERE ${where}`,
+      params,
+    );
+    const excluidas = Number(result?.affectedRows ?? result?.[0]?.affectedRows ?? 0);
+    this.logger.log(
+      `NFCom rejeitadas sem fatura excluidas slug=${slug} competencia=${filters.competencia} pop=${filters.popId || '-'} qtd=${excluidas}`,
+    );
+    return { excluidas };
   }
 
   async findOne(slug: string, id: number) {

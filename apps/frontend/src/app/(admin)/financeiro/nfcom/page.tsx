@@ -12,6 +12,7 @@ import {
   downloadNfcomXml,
   downloadNfcomXmlsLote,
   emitirNfcom,
+  excluirNfcomRejeitadasSemFatura,
   getNfcomByInvoice,
   getNfcomDetail,
   getNfcomList,
@@ -127,6 +128,9 @@ function NfcomPageContent() {
   const [reemitindoId, setReemitindoId] = useState<number | null>(null);
   const [reemitindoMassa, setReemitindoMassa] = useState(false);
   const [reemitirProgresso, setReemitirProgresso] = useState(0);
+  const [semFatura, setSemFatura] = useState(false);
+  const [buscaSemFatura, setBuscaSemFatura] = useState(false);
+  const [excluindoSemFatura, setExcluindoSemFatura] = useState(false);
   const [xmlModal, setXmlModal] = useState({ open: false, xml: '' });
   const [xmlLoading, setXmlLoading] = useState(false);
   const [downloadingId, setDownloadingId] = useState<number | null>(null);
@@ -197,19 +201,23 @@ function NfcomPageContent() {
   const fetchList = useCallback(async () => {
     setLoading(true);
     try {
+      const filtrarSemFatura = filtroStatus === 'rejeitada' && semFatura;
       const { data } = await getNfcomList({
         competencia: filtroCompetencia,
         status: filtroStatus || undefined,
         pop_id: popLista || undefined,
+        sem_fatura: filtrarSemFatura || undefined,
       });
       setNfcoms(data || []);
+      setBuscaSemFatura(filtrarSemFatura);
     } catch (err: unknown) {
       const apiErr = err as { response?: { data?: { message?: string } } };
       alert(apiErr.response?.data?.message || 'Erro ao carregar NFComs');
       setNfcoms([]);
+      setBuscaSemFatura(false);
     }
     setLoading(false);
-  }, [filtroCompetencia, filtroStatus, popLista]);
+  }, [filtroCompetencia, filtroStatus, popLista, semFatura]);
 
   useEffect(() => {
     let cancelled = false;
@@ -249,12 +257,13 @@ function NfcomPageContent() {
   }, [highlightInvoiceId, loading, nfcoms]);
 
   const faturasReemitir = useMemo(() => {
+    if (buscaSemFatura) return [];
     const ids = new Set<number>();
     for (const row of nfcoms) {
       if (row.status === 'rejeitada' || row.status === 'pendente') ids.add(row.invoice_id);
     }
     return Array.from(ids);
-  }, [nfcoms]);
+  }, [nfcoms, buscaSemFatura]);
 
   const pendentesVisiveis = useMemo(() => {
     if (!popPendente) return pendentesAprovacao;
@@ -450,6 +459,32 @@ function NfcomPageContent() {
     setReemitirProgresso(0);
     await fetchList();
     await carregarPendentes();
+  };
+
+  const handleExcluirSemFatura = async () => {
+    if (!buscaSemFatura || filtroStatus !== 'rejeitada' || !filtroCompetencia) return;
+    const popNome = pops.find((pop) => String(pop.id) === popLista)?.name;
+    const escopoPop = popNome ? ` no POP ${popNome}` : ' em todos os POPs';
+    if (
+      !confirm(
+        `Excluir as notas rejeitadas sem fatura da competencia ${fmtCompetencia(filtroCompetencia)}${escopoPop}?\n\nEntram somente notas rejeitadas cuja fatura nao existe nesta busca.`,
+      )
+    ) {
+      return;
+    }
+    setExcluindoSemFatura(true);
+    try {
+      const { data } = await excluirNfcomRejeitadasSemFatura({
+        competencia: filtroCompetencia,
+        pop_id: popLista ? Number(popLista) : undefined,
+      });
+      toast.success(`${Number(data?.excluidas || 0)} nota(s) excluida(s).`);
+      await fetchList();
+    } catch (err: unknown) {
+      const apiErr = err as { response?: { data?: { message?: string } } };
+      toast.error(apiErr.response?.data?.message || 'Erro ao excluir notas sem fatura');
+    }
+    setExcluindoSemFatura(false);
   };
 
   const handleXml = async (row: NfcomRow | PendenteRow) => {
@@ -755,7 +790,14 @@ function NfcomPageContent() {
             <label className="mb-1 block text-sm font-medium text-gray-600 dark:text-gray-400">Status</label>
             <select
               value={filtroStatus}
-              onChange={(e) => setFiltroStatus(e.target.value)}
+              onChange={(e) => {
+                const value = e.target.value;
+                setFiltroStatus(value);
+                if (value !== 'rejeitada') {
+                  setSemFatura(false);
+                  setBuscaSemFatura(false);
+                }
+              }}
               className={inp}
             >
               <option value="">Todos</option>
@@ -800,6 +842,31 @@ function NfcomPageContent() {
               ? `Re-emitindo ${reemitirProgresso}/${faturasReemitir.length}`
               : `Re-emitir em massa${faturasReemitir.length ? ` (${faturasReemitir.length})` : ''}`}
           </button>
+          {filtroStatus === 'rejeitada' && (
+            <label className="flex items-center gap-2 pb-2 text-sm font-medium text-gray-600 dark:text-gray-400">
+              <input
+                type="checkbox"
+                checked={semFatura}
+                onChange={(e) => {
+                  const marcado = e.target.checked;
+                  setSemFatura(marcado);
+                  if (!marcado) setBuscaSemFatura(false);
+                }}
+                disabled={loading || excluindoSemFatura}
+              />
+              Sem Fatura
+            </label>
+          )}
+          {buscaSemFatura && (
+            <button
+              type="button"
+              onClick={handleExcluirSemFatura}
+              disabled={excluindoSemFatura || loading || reemitindoMassa || nfcoms.length === 0}
+              className="rounded-md border border-[#DC2626] px-4 py-2 text-sm font-medium text-[#DC2626] hover:bg-red-50 disabled:opacity-50 dark:hover:bg-red-950/30"
+            >
+              {excluindoSemFatura ? 'Excluindo...' : 'Excluir notas'}
+            </button>
+          )}
         </div>
         {highlightInvoiceId ? (
           <div className="flex items-center justify-between border-t border-gray-100 bg-green-50 px-4 py-2 text-sm text-green-800 dark:border-gray-800 dark:bg-green-950/30 dark:text-green-300">
@@ -912,7 +979,7 @@ function NfcomPageContent() {
                         <button
                           type="button"
                           onClick={() => handleReemitir(row)}
-                          disabled={reemitindoId === row.id || reemitindoMassa}
+                          disabled={reemitindoId === row.id || reemitindoMassa || buscaSemFatura}
                           className="text-xs text-[#DC2626] hover:underline disabled:opacity-50"
                         >
                           {reemitindoId === row.id ? 'Emitindo...' : 'Re-emitir'}
