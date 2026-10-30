@@ -2381,6 +2381,49 @@
         }
       ]
     },
+    "v092": {
+      "file": "v092_sicredi_webhook_logs.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "gateway_webhook_logs",
+          "column": "attempts"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "gateway_webhook_logs",
+          "column": "last_error"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "gateway_webhook_logs",
+          "column": "processed_at"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "gateway_webhook_logs",
+          "column": "event_ref"
+        },
+        {
+          "kind": "index",
+          "scope": "isp",
+          "table": "gateway_webhook_logs",
+          "index": "idx_gwl_gateway_processed_created"
+        },
+        {
+          "kind": "index",
+          "scope": "isp",
+          "table": "gateway_webhook_logs",
+          "index": "idx_gwl_event_ref"
+        }
+      ]
+    },
     "vNNN": {
       "example": true,
       "file": "TEMPLATE-vNNN.js",

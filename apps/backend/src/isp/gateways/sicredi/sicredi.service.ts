@@ -14,6 +14,7 @@ import {
   SicrediBaixaResultado,
   SicrediBoletoConsulta,
   SicrediBoletoEmitido,
+  SicrediContratoWebhook,
   SicrediHttpResult,
   SicrediNetworkError,
   SicrediTokenCache,
@@ -145,6 +146,49 @@ export class SicrediService {
     } catch (err) {
       return { ok: false, ambiente, mensagem: this.mensagemConexao(err) };
     }
+  }
+
+  async consultarContratosWebhook(slug: string, accountId: number): Promise<SicrediContratoWebhook[]> {
+    const safe = await this.safeSlug(slug);
+    const conta = await this.carregarConta(safe, accountId);
+    this.recusarWebhookSandbox(conta);
+    return this.comSemaforo(this.chave(safe, conta.id), async () => {
+      const query = new URLSearchParams({
+        cooperativa: conta.cooperativa,
+        posto: conta.posto,
+        beneficiario: conta.codigoBeneficiario,
+      });
+      const res = await this.cobranca(safe, conta, 'GET', `/webhook/contratos/?${query.toString()}`);
+      this.recusarSeErro(res, [200]);
+      return this.normalizarContratos(res.json);
+    });
+  }
+
+  async contratarWebhook(slug: string, accountId: number, url: string): Promise<void> {
+    const safe = await this.safeSlug(slug);
+    const conta = await this.carregarConta(safe, accountId);
+    this.recusarWebhookSandbox(conta);
+    await this.comSemaforo(this.chave(safe, conta.id), async () => {
+      const res = await this.cobranca(safe, conta, 'POST', '/webhook/contrato/', {
+        body: this.corpoContrato(conta, url),
+      });
+      this.recusarSeErro(res, [200, 201]);
+    });
+  }
+
+  async alterarContratoWebhook(slug: string, accountId: number, contratoId: string, url: string): Promise<void> {
+    const safe = await this.safeSlug(slug);
+    const conta = await this.carregarConta(safe, accountId);
+    this.recusarWebhookSandbox(conta);
+    if (!/^[A-Za-z0-9-]{1,40}$/.test(contratoId)) {
+      throw new BadRequestException('Contrato de webhook Sicredi invalido');
+    }
+    await this.comSemaforo(this.chave(safe, conta.id), async () => {
+      const res = await this.cobranca(safe, conta, 'PUT', `/webhook/contrato/${contratoId}`, {
+        body: this.corpoContrato(conta, url),
+      });
+      this.recusarSeErro(res, [200, 201]);
+    });
   }
 
   async obterPdf(slug: string, invoiceId: string, accountId: number): Promise<string> {
@@ -699,6 +743,41 @@ export class SicrediService {
       token: `${base}/auth/openapi/token`,
       cobranca: `${base}/cobranca/boleto/v1`,
     };
+  }
+
+  private recusarWebhookSandbox(conta: SicrediConta): void {
+    if (conta.sandbox === 1) {
+      throw new BadRequestException('Webhook do Sicredi so existe em producao');
+    }
+  }
+
+  private corpoContrato(conta: SicrediConta, url: string): Record<string, unknown> {
+    return {
+      cooperativa: conta.cooperativa,
+      posto: conta.posto,
+      codBeneficiario: conta.codigoBeneficiario,
+      eventos: ['LIQUIDACAO'],
+      url,
+      urlStatus: 'ATIVO',
+      contratoStatus: 'ATIVO',
+    };
+  }
+
+  private normalizarContratos(json: unknown): SicrediContratoWebhook[] {
+    const objeto = this.comoObjeto(json);
+    const lista = Array.isArray(json)
+      ? json
+      : [objeto.items, objeto.contratos, objeto.content, objeto.data].find(Array.isArray) ||
+        (objeto.idContrato || objeto.id ? [objeto] : []);
+    return (lista as unknown[]).map((item) => {
+      const row = this.comoObjeto(item);
+      return {
+        id: this.texto(row.idContrato) || this.texto(row.id) || '',
+        url: this.texto(row.url) || '',
+        urlStatus: this.texto(row.urlStatus),
+        contratoStatus: this.texto(row.contratoStatus),
+      };
+    }).filter((row) => row.id || row.url);
   }
 
   private mensagemConexao(err: unknown): string {

@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Put, Delete, Body, UseGuards, UseInterceptors, UploadedFile, Param, Query, ParseIntPipe, HttpCode, HttpStatus } from '@nestjs/common';
+import { Controller, Get, Post, Put, Delete, Body, UseGuards, UseInterceptors, UploadedFile, Param, Query, ParseIntPipe, HttpCode, HttpStatus, Req } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { memoryStorage } from 'multer';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
@@ -13,8 +13,11 @@ import { SaveInternalConfigDto } from './dto/save-internal-config.dto';
 import { GenerateInternalPixDto } from './dto/generate-internal-pix.dto';
 import { CreateGatewayAccountDto } from './dto/create-gateway-account.dto';
 import { UpdateGatewayAccountDto } from './dto/update-gateway-account.dto';
+import { Request } from 'express';
 import { InternalBillingService } from './internal/internal-billing.service';
 import { LytexService } from './lytex/lytex.service';
+import { SicrediSettlementService } from './sicredi/sicredi-settlement.service';
+import { SicrediWebhookRegisterDto } from './dto/sicredi-webhook-register.dto';
 
 @UseGuards(JwtAuthGuard)
 @Controller('isp/gateways')
@@ -24,6 +27,7 @@ export class GatewaysController {
     private gatewayAccountsService: GatewayAccountsService,
     private internalBillingService: InternalBillingService,
     private lytexService: LytexService,
+    private sicrediSettlement: SicrediSettlementService,
   ) {}
 
   @Get('efi/config')
@@ -181,6 +185,27 @@ export class GatewaysController {
   @HttpCode(HttpStatus.OK)
   testSicrediConnection(@ProviderSlug() slug: string, @Param('id', ParseIntPipe) id: number) {
     return this.gatewayAccountsService.testarConexaoSicredi(slug, id);
+  }
+
+  @Post('accounts/:id/sicredi/webhook/register')
+  @HttpCode(HttpStatus.OK)
+  registerSicrediWebhook(
+    @ProviderSlug() slug: string,
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: SicrediWebhookRegisterDto,
+    @Req() req: Request,
+  ) {
+    const user = (req as Request & { user?: { id?: string; name?: string; email?: string } }).user;
+    return this.sicrediSettlement.registrarContrato(slug, id, dto.substituir, {
+      id: user?.id,
+      name: user?.name,
+      email: user?.email,
+    });
+  }
+
+  @Get('accounts/:id/sicredi/webhook/status')
+  sicrediWebhookStatus(@ProviderSlug() slug: string, @Param('id', ParseIntPipe) id: number) {
+    return this.sicrediSettlement.statusContrato(slug, id);
   }
 
   @Delete('accounts/:id')

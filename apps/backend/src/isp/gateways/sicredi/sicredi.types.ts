@@ -56,6 +56,13 @@ export interface SicrediBaixaResultado {
   transactionId: string | null;
 }
 
+export interface SicrediContratoWebhook {
+  id: string;
+  url: string;
+  urlStatus: string | null;
+  contratoStatus: string | null;
+}
+
 export interface SicrediHttpResult {
   status: number;
   contentType: string;
