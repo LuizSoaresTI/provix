@@ -13,7 +13,14 @@ import { UpdateNfcomSettingsDto } from './dto/nfcom.dto';
 import { NfcomGruposFiscaisService } from './nfcom-grupos-fiscais.service';
 import { NfcomDanfeService } from './nfcom-danfe.service';
 
-const NFCOM_SERVICE_URL = 'http://localhost:5001';
+const NFCOM_SERVICE_URL = process.env.NFCOM_SERVICE_URL || 'http://127.0.0.1:5001';
+
+function detalheComunicacaoNfcom(err: any): string {
+  const data = err?.response?.data;
+  if (typeof data?.erro === 'string' && data.erro.trim()) return data.erro.trim().slice(0, 500);
+  if (typeof err?.message === 'string' && err.message.trim()) return err.message.trim().slice(0, 500);
+  return 'falha sem detalhe';
+}
 
 export const NFCOM_POP_BLOQUEADO_MSG =
   'Este POP nao esta habilitado a emitir nota fiscal NFCom';
@@ -417,9 +424,9 @@ export class NfcomService {
     } catch (err: any) {
       await this.dataSource.query(
         `UPDATE \`${schema}\`.nfcoms SET status = 'rejeitada', erro_mensagem = ?, updated_at = NOW() WHERE id = ?`,
-        [err.message, nfcomId],
+        [detalheComunicacaoNfcom(err), nfcomId],
       );
-      throw new BadRequestException(`Erro ao preparar NFCom: ${err.message}`);
+      throw new BadRequestException(`Erro ao preparar NFCom: ${detalheComunicacaoNfcom(err)}`);
     }
   }
 
@@ -644,9 +651,9 @@ export class NfcomService {
     } catch (err: any) {
       await this.dataSource.query(
         `UPDATE \`${schema}\`.nfcoms SET status = 'rejeitada', erro_mensagem = ?, updated_at = NOW() WHERE id = ?`,
-        [err.message, nfcomId],
+        [detalheComunicacaoNfcom(err), nfcomId],
       );
-      throw new BadRequestException(`Erro ao comunicar com microservico NFCom: ${err.message}`);
+      throw new BadRequestException(`Erro ao comunicar com microservico NFCom: ${detalheComunicacaoNfcom(err)}`);
     }
   }
 
