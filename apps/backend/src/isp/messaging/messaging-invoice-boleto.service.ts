@@ -6,6 +6,7 @@ import {
   resolvePublicAssetUrl,
   toEvolutionCompatibleMedia,
 } from './messaging-app-url.util';
+import { BoletoPdfResolver } from '../../common/storage/boleto-pdf-resolver';
 
 export type InvoiceBoletoMedia = {
   link: string;
@@ -19,7 +20,10 @@ export type InvoiceBoletoMedia = {
 export class MessagingInvoiceBoletoService {
   private readonly logger = new Logger(MessagingInvoiceBoletoService.name);
 
-  constructor(private readonly hybridBoletoPdfService: HybridBoletoPdfService) {}
+  constructor(
+    private readonly hybridBoletoPdfService: HybridBoletoPdfService,
+    private readonly boletoPdfResolver: BoletoPdfResolver,
+  ) {}
 
   async resolveForInvoice(
     slug: string,
@@ -32,7 +36,12 @@ export class MessagingInvoiceBoletoService {
     },
   ): Promise<InvoiceBoletoMedia> {
     let link = resolvePublicAssetUrl(invoice.boleto_link);
-    let pdf = resolvePublicAssetUrl(invoice.boleto_pdf);
+    const resolvido = await this.boletoPdfResolver.origem(
+      slug,
+      invoice.invoice_id,
+      invoice.boleto_pdf,
+    );
+    let pdf = resolvePublicAssetUrl(resolvido);
 
     const gateway = String(invoice.gateway ?? '').trim().toLowerCase();
 

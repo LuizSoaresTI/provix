@@ -1,5 +1,7 @@
 import { Injectable, BadRequestException, Logger } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
+import { BoletoStorageWriter } from '../../../common/storage/boleto-storage-writer';
+import { BoletoPdfResolver } from '../../../common/storage/boleto-pdf-resolver';
 import { DataSource } from 'typeorm';
 import { InjectDataSource } from '@nestjs/typeorm';
 import * as QRCode from 'qrcode';
@@ -99,6 +101,8 @@ export class LytexService {
     @InjectDataSource() private dataSource: DataSource,
     private activityLogsService: ActivityLogsService,
     private moduleRef: ModuleRef,
+    private boletoStorage: BoletoStorageWriter,
+    private boletoPdfResolver: BoletoPdfResolver,
   ) {}
 
   private getBaseUrl(sandbox: boolean): string {
@@ -658,7 +662,8 @@ export class LytexService {
         `SELECT boleto_pdf FROM \`provix_isp_${slug}\`.invoices WHERE id = ? LIMIT 1`,
         [invoiceId],
       );
-      emv = await extractPixEmvFromPdf(pdfRow?.boleto_pdf || '');
+      const pdf = await this.boletoPdfResolver.origem(slug, invoiceId, pdfRow?.boleto_pdf || '');
+      emv = await extractPixEmvFromPdf(pdf || '');
     }
 
     if (!emv) {
@@ -805,6 +810,7 @@ export class LytexService {
         invoiceId,
       ],
     );
+    await this.boletoStorage.gravarDataUri(slug, invoiceId, boletoPdf);
 
     return {
       charge_id: result._id,
@@ -866,7 +872,7 @@ export class LytexService {
 
     const existing = String(row.boleto_pdf || '').trim();
     if (existing && !this.isLytexPrintUrl(existing)) {
-      return existing;
+      return this.boletoPdfResolver.origem(slug, invoiceId, existing);
     }
 
     const pdf = await this.downloadPrintPdf(row.boleto_link || existing);
@@ -880,6 +886,7 @@ export class LytexService {
     `,
       [pdf, invoiceId],
     );
+    await this.boletoStorage.gravarDataUri(slug, invoiceId, pdf);
     return pdf;
   }
 

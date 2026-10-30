@@ -1,5 +1,6 @@
 import { Injectable, BadRequestException, Logger } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
+import { BoletoStorageWriter } from '../../../common/storage/boleto-storage-writer';
 import { DataSource } from 'typeorm';
 import { InjectDataSource } from '@nestjs/typeorm';
 import * as fs from 'fs';
@@ -71,6 +72,7 @@ export class SicoobService {
     @InjectDataSource() private dataSource: DataSource,
     private activityLogsService: ActivityLogsService,
     private moduleRef: ModuleRef,
+    private boletoStorage: BoletoStorageWriter,
   ) {}
 
   private getUrls(sandbox: boolean) {
@@ -1255,6 +1257,7 @@ export class SicoobService {
         invoiceId,
       ],
     );
+    await this.boletoStorage.gravarDataUri(slug, invoiceId, pdfStored);
 
     this.logger.log(
       `Sicoob boleto emitido slug=${slug} invoice=${invoiceId} nossoNumero=${nossoNumero || '-'} em ${Date.now() - started}ms`,

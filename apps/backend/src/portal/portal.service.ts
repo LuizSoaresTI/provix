@@ -16,6 +16,7 @@ import { SicoobService } from '../isp/gateways/sicoob/sicoob.service';
 import { EfiService } from '../isp/gateways/efi/efi.service';
 import { LytexService } from '../isp/gateways/lytex/lytex.service';
 import { NetworkMaintenancesService } from '../isp/network-maintenances/network-maintenances.service';
+import { BoletoPdfResolver } from '../common/storage/boleto-pdf-resolver';
 
 @Injectable()
 export class PortalService {
@@ -27,6 +28,7 @@ export class PortalService {
     private efiService: EfiService,
     private lytexService: LytexService,
     private networkMaintenancesService: NetworkMaintenancesService,
+    private boletoPdfResolver: BoletoPdfResolver,
   ) {}
 
   private schema(slug: string) {
@@ -447,7 +449,8 @@ export class PortalService {
       `SELECT boleto_pdf FROM \`${s}\`.invoices WHERE id = ? LIMIT 1`,
       [invoiceId],
     );
-    data.boleto_pdf = this.asText(pdfRow?.boleto_pdf);
+    const pdf = await this.boletoPdfResolver.origem(slug, invoiceId, this.asText(pdfRow?.boleto_pdf));
+    data.boleto_pdf = pdf;
     data.has_boleto_pdf = Boolean(data.has_boleto_pdf || data.boleto_pdf);
 
     if (!data.pix_qrcode) {

@@ -27,6 +27,7 @@ import {
 import { InvoiceChargesService } from '../invoices/invoice-charges.service';
 import { billingTodayString, toDateOnlyString } from '../invoices/invoice-late-charges.util';
 import { CarneService } from '../financial/carne.service';
+import { BoletoPdfResolver } from '../../common/storage/boleto-pdf-resolver';
 import { UserCashboxService } from '../company-finance/user-cashbox.service';
 
 @Injectable()
@@ -46,6 +47,7 @@ export class ClientBillingService {
     private invoiceChargesService: InvoiceChargesService,
     private carneService: CarneService,
     private userCashboxService: UserCashboxService,
+    private boletoPdfResolver: BoletoPdfResolver,
   ) {}
 
   private assertFinancialRole(role?: string) {
@@ -158,6 +160,7 @@ export class ClientBillingService {
         /* PIX opcional: boleto/PDF continua disponivel */
       }
     }
+    invoice.boleto_pdf = await this.boletoPdfResolver.origem(slug, invoice.id, invoice.boleto_pdf);
     return invoice;
   }
 

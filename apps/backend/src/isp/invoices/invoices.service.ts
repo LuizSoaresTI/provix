@@ -15,6 +15,7 @@ import { ClientBillingService } from '../clients/client-billing.service';
 import { PaymentPromisesService } from '../payment-promises/payment-promises.service';
 import { ContractsService } from '../contracts/contracts.service';
 import { getUnifiedBillingGroup } from '../contracts/unified-billing.util';
+import { BoletoPdfResolver } from '../../common/storage/boleto-pdf-resolver';
 
 interface LogContext {
   userId?: string;
@@ -158,6 +159,7 @@ export class InvoicesService {
     private paymentPromisesService: PaymentPromisesService,
     private moduleRef: ModuleRef,
     private invoiceChargesService: InvoiceChargesService,
+    private boletoPdfResolver: BoletoPdfResolver,
   ) {}
 
   private async columnExists(schema: string, table: string, column: string) {
@@ -374,8 +376,9 @@ export class InvoicesService {
       );
       if (!row) throw new NotFoundException('Fatura não encontrada');
       const raw = row.boleto_pdf;
-      const pdf = Buffer.isBuffer(raw) ? raw.toString('utf8') : raw == null ? '' : String(raw);
-      if (!pdf.trim()) throw new NotFoundException('PDF do boleto não encontrado');
+      const atual = Buffer.isBuffer(raw) ? raw.toString('utf8') : raw == null ? '' : String(raw);
+      const pdf = await this.boletoPdfResolver.origem(providerSlug, id, atual);
+      if (!String(pdf || '').trim()) throw new NotFoundException('PDF do boleto não encontrado');
       return { boleto_pdf: pdf };
     } catch (err) {
       if (err instanceof NotFoundException) throw err;

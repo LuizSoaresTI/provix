@@ -16,6 +16,7 @@ import {
   preparePrintLogoPng,
 } from '../gateways/internal/print-logo.util';
 import { extractPixEmvFromPdf } from '../gateways/lytex/lytex-pix-from-pdf.util';
+import { BoletoPdfResolver } from '../../common/storage/boleto-pdf-resolver';
 
 type CarnePrintData = Awaited<ReturnType<CarneService['getCarnePrintData']>>;
 type CarneCover = CarnePrintData['cover'];
@@ -42,6 +43,7 @@ export class CarnePdfService {
   constructor(
     private readonly carneService: CarneService,
     private readonly pdfService: PdfService,
+    private readonly boletoPdfResolver: BoletoPdfResolver,
   ) {}
 
   private formatMonthYear(d?: string): string {
@@ -326,8 +328,12 @@ export class CarnePdfService {
 </html>`;
   }
 
-  private officialPdfSource(parcela: CarneParcela): string {
-    const pdf = String(parcela.boleto_pdf || '').trim();
+  private async officialPdfSource(slug: string, parcela: CarneParcela): Promise<string> {
+    const atual = String(parcela.boleto_pdf || '').trim();
+    const resolvido = parcela.invoice_id
+      ? await this.boletoPdfResolver.origem(slug, parcela.invoice_id, atual)
+      : atual;
+    const pdf = String(resolvido || '').trim();
     if (pdf) return pdf;
     const link = String(parcela.boleto_link || '').trim();
     if (!link) return '';
@@ -1241,16 +1247,16 @@ export class CarnePdfService {
     return cleaned || fallback;
   }
 
-  private async renderPrintPdf(data: CarnePrintData): Promise<Buffer> {
+  private async renderPrintPdf(slug: string, data: CarnePrintData): Promise<Buffer> {
     const parcelas = data.parcelas as CarneParcela[];
     const includeCover = data.include_cover !== false;
 
     if (
       !includeCover &&
       parcelas.length === 1 &&
-      this.isOfficialPdfSource(this.officialPdfSource(parcelas[0]))
+      this.isOfficialPdfSource(await this.officialPdfSource(slug, parcelas[0]))
     ) {
-      const source = this.officialPdfSource(parcelas[0]);
+      const source = await this.officialPdfSource(slug, parcelas[0]);
       const label = `Fatura #${parcelas[0].invoice_id}`;
       try {
         let buffer = await this.loadBoletoPdfBuffer(source, label);
@@ -1288,7 +1294,7 @@ export class CarnePdfService {
     };
 
     for (const parcela of parcelas) {
-      const source = this.officialPdfSource(parcela);
+      const source = await this.officialPdfSource(slug, parcela);
       if (this.isOfficialPdfSource(source)) {
         await flushInternal();
         const label = `Parcela ${parcela.numero} (fatura #${parcela.invoice_id})`;
@@ -1363,7 +1369,7 @@ export class CarnePdfService {
         );
         return { buffer, filename: `capa-carne-contrato-${contractId}.pdf` };
       }
-      const buffer = await this.renderPrintPdf({ ...data, include_cover: false });
+      const buffer = await this.renderPrintPdf(slug, { ...data, include_cover: false });
       return { buffer, filename: `carne-contrato-${contractId}.pdf` };
     } catch (error) {
       if (error instanceof BadRequestException) {
@@ -1384,7 +1390,7 @@ export class CarnePdfService {
   ): Promise<{ buffer: Buffer; filename: string }> {
     try {
       const data = await this.carneService.getInvoicesPrintData(slug, clientId, invoiceIds);
-      const buffer = await this.renderPrintPdf({ ...data, include_cover: false });
+      const buffer = await this.renderPrintPdf(slug, { ...data, include_cover: false });
       const clientPart = this.safeFilename(data.cover.client_name, `cliente-${clientId}`);
       const filename = `Cobranca_${clientPart}.pdf`;
       return { buffer, filename };
