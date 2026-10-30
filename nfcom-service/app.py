@@ -536,10 +536,39 @@ def montar_xml_nfcom(dados):
     )
     etree.SubElement(gfat, 'dPerUsoIni').text = d_uso_ini
     etree.SubElement(gfat, 'dPerUsoFim').text = d_uso_fim
-    cod_barras = re.sub(r'\s+', '', str(fatura.get('boleto_barcode') or fatura.get('cod_barras') or '0'))
-    etree.SubElement(gfat, 'codBarras').text = cod_barras[:48]
+    etree.SubElement(gfat, 'codBarras').text = normalizar_cod_barras(
+        fatura.get('boleto_barcode') or fatura.get('cod_barras'),
+    )
 
     return nfcom
+
+
+def codigo_barras_da_linha(digitos):
+    """Linha digitavel de 47 digitos para o codigo de barras Febraban de 44."""
+    return (
+        digitos[0:4]
+        + digitos[32:33]
+        + digitos[33:47]
+        + digitos[4:9]
+        + digitos[10:20]
+        + digitos[21:31]
+    )
+
+
+def normalizar_cod_barras(valor):
+    """codBarras da NFCom aceita somente digitos, de 1 a 48.
+
+    O boleto fica salvo como linha digitavel, com pontos e espacos.
+    Remover so os espacos deixa os pontos. O corte em 48 caracteres
+    entao perde os dois ultimos digitos e a SEFAZ recusa o schema.
+    A tag recebe o codigo de barras (44 digitos).
+    """
+    digitos = re.sub(r'\D', '', str(valor or ''))
+    if len(digitos) == 47:
+        digitos = codigo_barras_da_linha(digitos)
+    if not digitos:
+        return '0'
+    return digitos[:48]
 
 
 def formatar_compet_fat(competencia):
