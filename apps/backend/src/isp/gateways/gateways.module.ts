@@ -10,6 +10,7 @@ import { SicoobService } from './sicoob/sicoob.service';
 import { SicoobWebhookController } from './sicoob/sicoob-webhook.controller';
 import { LytexService } from './lytex/lytex.service';
 import { LytexWebhookController } from './lytex/lytex-webhook.controller';
+import { SicrediService } from './sicredi/sicredi.service';
 import { InternalBillingService } from './internal/internal-billing.service';
 import { HybridBoletoService } from './internal/hybrid-boleto.service';
 import { HybridBoletoPdfService } from './internal/hybrid-boleto-pdf.service';
@@ -20,7 +21,7 @@ import { SharedPdfModule } from '../../shared/pdf/shared-pdf.module';
 @Module({
   imports: [forwardRef(() => ClientsModule), IspCompanyModule, SharedPdfModule],
   controllers: [GatewaysController, EfiWebhookController, AsaasWebhookController, SicoobWebhookController, LytexWebhookController],
-  providers: [GatewaysService, GatewayAccountsService, EfiService, AsaasService, SicoobService, LytexService, InternalBillingService, HybridBoletoService, HybridBoletoPdfService],
-  exports: [GatewaysService, GatewayAccountsService, EfiService, AsaasService, SicoobService, LytexService, InternalBillingService, HybridBoletoService, HybridBoletoPdfService],
+  providers: [GatewaysService, GatewayAccountsService, EfiService, AsaasService, SicoobService, LytexService, SicrediService, InternalBillingService, HybridBoletoService, HybridBoletoPdfService],
+  exports: [GatewaysService, GatewayAccountsService, EfiService, AsaasService, SicoobService, LytexService, SicrediService, InternalBillingService, HybridBoletoService, HybridBoletoPdfService],
 })
 export class GatewaysModule {}
