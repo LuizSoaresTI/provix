@@ -31,6 +31,15 @@ import {
 export class NfcomController {
   constructor(private readonly nfcomService: NfcomService) {}
 
+  private parsePopId(popId?: string): number | undefined {
+    if (popId == null || popId === '') return undefined;
+    const parsed = Number(popId);
+    if (!Number.isInteger(parsed) || parsed <= 0) {
+      throw new BadRequestException('POP invalido');
+    }
+    return parsed;
+  }
+
   @Get('settings')
   getSettings(@ProviderSlug() slug: string) {
     return this.nfcomService.getSettings(slug);
@@ -67,8 +76,14 @@ export class NfcomController {
     @Query('competencia') competencia?: string,
     @Query('status') status?: string,
     @Query('tipo') tipo?: string,
+    @Query('pop_id') popId?: string,
   ) {
-    return this.nfcomService.findAll(slug, { competencia, status, tipo });
+    return this.nfcomService.findAll(slug, {
+      competencia,
+      status,
+      tipo,
+      popId: this.parsePopId(popId),
+    });
   }
 
   @Get('invoice/:invoiceId')

@@ -344,11 +344,17 @@ export const uploadNfcomCertificado = (file: File, _senha: string) => {
 export const getNfcomStatusServico = (ambiente: string) =>
   api.get(`/isp/nfcom/status-servico?ambiente=${ambiente}`);
 
-export const getNfcomList = (params: { competencia?: string; status?: string; tipo?: string }) => {
+export const getNfcomList = (params: {
+  competencia?: string;
+  status?: string;
+  tipo?: string;
+  pop_id?: string;
+}) => {
   const query = new URLSearchParams();
   if (params.competencia) query.append('competencia', params.competencia);
   if (params.status) query.append('status', params.status);
   if (params.tipo) query.append('tipo', params.tipo);
+  if (params.pop_id) query.append('pop_id', params.pop_id);
   const qs = query.toString();
   return api.get(`/isp/nfcom${qs ? `?${qs}` : ''}`);
 };

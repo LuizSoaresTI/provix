@@ -139,7 +139,11 @@ export class NfcomService {
     return { sucesso: true, caminho: certPath };
   }
 
-  async findAll(slug: string, filters: { competencia?: string; status?: string; tipo?: string }) {
+  async findAll(
+    slug: string,
+    filters: { competencia?: string; status?: string; tipo?: string; popId?: number },
+  ) {
+    const schema = this.schema(slug);
     let where = '1=1';
     const params: unknown[] = [];
     if (filters.competencia) {
@@ -154,13 +158,21 @@ export class NfcomService {
       where += ' AND n.tipo = ?';
       params.push(filters.tipo);
     }
+    if (filters.popId) {
+      where += ' AND COALESCE(ct.pop_id, nas.pop_id) = ?';
+      params.push(filters.popId);
+    }
     return this.dataSource.query(
       `SELECT n.id, n.invoice_id, n.contract_id, n.client_id, n.competencia, n.numero, n.serie,
               n.tipo, n.status, n.valor, n.ambiente, n.chave_acesso, n.protocolo,
               n.erro_codigo, n.erro_mensagem, n.emitida_at, n.cancelada_at, n.created_at, n.updated_at,
-              c.name AS client_name, c.cpf_cnpj
-       FROM \`${this.schema(slug)}\`.nfcoms n
-       LEFT JOIN \`${this.schema(slug)}\`.clients c ON c.id = n.client_id
+              c.name AS client_name, c.cpf_cnpj,
+              COALESCE(ct.pop_id, nas.pop_id) AS pop_id, p.name AS pop_name
+       FROM \`${schema}\`.nfcoms n
+       LEFT JOIN \`${schema}\`.clients c ON c.id = n.client_id
+       LEFT JOIN \`${schema}\`.contracts ct ON ct.id = n.contract_id
+       LEFT JOIN \`${schema}\`.nas nas ON nas.id = ct.nas_id
+       LEFT JOIN \`${schema}\`.pops p ON p.id = COALESCE(ct.pop_id, nas.pop_id)
        WHERE ${where}
        ORDER BY n.created_at DESC
        LIMIT 500`,
@@ -499,9 +511,13 @@ export class NfcomService {
     return this.dataSource.query(
       `SELECT n.id, n.invoice_id, n.contract_id, n.client_id, n.competencia, n.numero, n.serie,
               n.tipo, n.status, n.valor, n.ambiente, n.chave_acesso, n.created_at, n.updated_at,
-              c.name AS client_name, c.cpf_cnpj
+              c.name AS client_name, c.cpf_cnpj,
+              COALESCE(ct.pop_id, nas.pop_id) AS pop_id, p.name AS pop_name
        FROM \`${schema}\`.nfcoms n
        LEFT JOIN \`${schema}\`.clients c ON c.id = n.client_id
+       LEFT JOIN \`${schema}\`.contracts ct ON ct.id = n.contract_id
+       LEFT JOIN \`${schema}\`.nas nas ON nas.id = ct.nas_id
+       LEFT JOIN \`${schema}\`.pops p ON p.id = COALESCE(ct.pop_id, nas.pop_id)
        WHERE n.status = 'pendente_aprovacao'
        ORDER BY n.created_at ASC`,
     );

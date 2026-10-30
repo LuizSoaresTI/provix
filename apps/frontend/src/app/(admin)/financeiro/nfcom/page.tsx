@@ -1,6 +1,6 @@
 'use client';
 
-import { Suspense, useCallback, useEffect, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { CheckCircle2, FileText, Loader2, Send, Settings } from 'lucide-react';
@@ -21,6 +21,7 @@ import {
 } from '@/lib/api';
 import { NfcomStatusBadge } from '@/components/nfcom/NfcomStatusBadge';
 import { useToast } from '@/components/ui/Toast';
+import { getPops } from '@/lib/network-api';
 
 type NfcomRow = {
   id: number;
@@ -38,6 +39,13 @@ type NfcomRow = {
 
 type PendenteRow = NfcomRow & {
   chave_acesso: string | null;
+  pop_id?: number | null;
+  pop_name?: string | null;
+};
+
+type PopOption = {
+  id: number;
+  name: string;
 };
 
 const fmtMoney = (v: number | string) =>
@@ -111,6 +119,9 @@ function NfcomPageContent() {
   const [aprovandoLoteAtivo, setAprovandoLoteAtivo] = useState(false);
   const [carregandoPendentes, setCarregandoPendentes] = useState(false);
   const [aprovacaoAutomatica, setAprovacaoAutomatica] = useState(false);
+  const [pops, setPops] = useState<PopOption[]>([]);
+  const [popPendente, setPopPendente] = useState('');
+  const [popLista, setPopLista] = useState('');
 
   const saveBlob = (blob: Blob, filename: string) => {
     const url = URL.createObjectURL(blob);
@@ -151,6 +162,12 @@ function NfcomPageContent() {
     getNfcomSettings()
       .then((r) => setAprovacaoAutomatica(!!r.data?.nfcom_aprovacao_automatica))
       .catch(() => setAprovacaoAutomatica(false));
+    getPops()
+      .then((r) => {
+        const rows = Array.isArray(r.data) ? (r.data as PopOption[]) : [];
+        setPops([...rows].sort((a, b) => a.name.localeCompare(b.name, 'pt-BR')));
+      })
+      .catch(() => setPops([]));
   }, []);
 
   const fetchList = useCallback(async () => {
@@ -159,6 +176,7 @@ function NfcomPageContent() {
       const { data } = await getNfcomList({
         competencia: filtroCompetencia,
         status: filtroStatus || undefined,
+        pop_id: popLista || undefined,
       });
       setNfcoms(data || []);
     } catch (err: unknown) {
@@ -167,7 +185,7 @@ function NfcomPageContent() {
       setNfcoms([]);
     }
     setLoading(false);
-  }, [filtroCompetencia, filtroStatus]);
+  }, [filtroCompetencia, filtroStatus, popLista]);
 
   useEffect(() => {
     let cancelled = false;
@@ -206,12 +224,17 @@ function NfcomPageContent() {
     el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   }, [highlightInvoiceId, loading, nfcoms]);
 
+  const pendentesVisiveis = useMemo(() => {
+    if (!popPendente) return pendentesAprovacao;
+    return pendentesAprovacao.filter((n) => Number(n.pop_id) === Number(popPendente));
+  }, [pendentesAprovacao, popPendente]);
+
   const stats = {
     total: nfcoms.length,
     autorizadas: nfcoms.filter((n) => n.status === 'autorizada').length,
     rejeitadas: nfcoms.filter((n) => n.status === 'rejeitada').length,
     pendentes: nfcoms.filter((n) => n.status === 'pendente').length,
-    aguardandoAprovacao: pendentesAprovacao.length,
+    aguardandoAprovacao: pendentesVisiveis.length,
   };
 
   const toggleSelecionado = (id: number) => {
@@ -219,10 +242,10 @@ function NfcomPageContent() {
   };
 
   const toggleSelecionarTodos = () => {
-    if (selecionados.length === pendentesAprovacao.length) {
+    if (selecionados.length === pendentesVisiveis.length) {
       setSelecionados([]);
     } else {
-      setSelecionados(pendentesAprovacao.map((n) => n.id));
+      setSelecionados(pendentesVisiveis.map((n) => n.id));
     }
   };
 
@@ -248,8 +271,8 @@ function NfcomPageContent() {
 
   const handleAprovarLote = async (apenasSelecionados: boolean) => {
     const ids = apenasSelecionados
-      ? selecionados
-      : pendentesAprovacao.map((n) => n.id);
+      ? selecionados.filter((id) => pendentesVisiveis.some((n) => n.id === id))
+      : pendentesVisiveis.map((n) => n.id);
     if (ids.length === 0) return;
     if (
       !confirm(
@@ -489,11 +512,29 @@ function NfcomPageContent() {
 
       <div className="provix-table-wrap mb-6">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-orange-200 bg-orange-50 px-4 py-3 dark:border-orange-900/40 dark:bg-orange-950/20">
-          <div className="flex items-center gap-2">
-            <h2 className="font-semibold text-gray-900 dark:text-gray-100">Aguardando Aprovacao</h2>
-            <span className="inline-flex items-center rounded-full bg-orange-100 px-2.5 py-0.5 text-xs font-medium text-orange-800 dark:bg-orange-900/40 dark:text-orange-300">
-              {pendentesAprovacao.length}
-            </span>
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center gap-2">
+              <h2 className="font-semibold text-gray-900 dark:text-gray-100">Aguardando Aprovacao</h2>
+              <span className="inline-flex items-center rounded-full bg-orange-100 px-2.5 py-0.5 text-xs font-medium text-orange-800 dark:bg-orange-900/40 dark:text-orange-300">
+                {pendentesVisiveis.length}
+              </span>
+            </div>
+            <select
+              value={popPendente}
+              onChange={(e) => {
+                setPopPendente(e.target.value);
+                setSelecionados([]);
+              }}
+              className="min-w-[180px] px-3 py-1.5 rounded-lg border border-orange-200 bg-white text-sm focus:ring-2 focus:ring-primary focus:outline-none dark:border-orange-900 dark:bg-gray-800"
+              aria-label="POP das notas aguardando aprovacao"
+            >
+              <option value="">Todos os POPs</option>
+              {pops.map((pop) => (
+                <option key={pop.id} value={String(pop.id)}>
+                  {pop.name}
+                </option>
+              ))}
+            </select>
           </div>
           <div className="flex flex-wrap gap-2">
             <button
@@ -512,7 +553,7 @@ function NfcomPageContent() {
             <button
               type="button"
               onClick={() => handleAprovarLote(false)}
-              disabled={pendentesAprovacao.length === 0 || aprovandoLoteAtivo || aprovando}
+              disabled={pendentesVisiveis.length === 0 || aprovandoLoteAtivo || aprovando}
               className="flex items-center gap-1.5 rounded-md bg-[#DC2626] px-3 py-1.5 text-sm font-medium text-white hover:bg-[#B91C1C] disabled:opacity-50"
             >
               {aprovandoLoteAtivo ? (
@@ -531,11 +572,11 @@ function NfcomPageContent() {
                 <input
                   type="checkbox"
                   checked={
-                    pendentesAprovacao.length > 0 &&
-                    selecionados.length === pendentesAprovacao.length
+                    pendentesVisiveis.length > 0 &&
+                    selecionados.length === pendentesVisiveis.length
                   }
                   onChange={toggleSelecionarTodos}
-                  disabled={pendentesAprovacao.length === 0 || aprovandoLoteAtivo}
+                  disabled={pendentesVisiveis.length === 0 || aprovandoLoteAtivo}
                   className="rounded border-gray-300"
                 />
               </th>
@@ -554,14 +595,16 @@ function NfcomPageContent() {
                   <div className="h-4 animate-pulse rounded bg-gray-100 dark:bg-gray-800" />
                 </td>
               </tr>
-            ) : pendentesAprovacao.length === 0 ? (
+            ) : pendentesVisiveis.length === 0 ? (
               <tr>
                 <td colSpan={7} className="p-6 text-center text-gray-500">
-                  Nenhuma NFCom aguardando aprovacao.
+                  {popPendente
+                    ? 'Nenhuma NFCom aguardando aprovacao neste POP.'
+                    : 'Nenhuma NFCom aguardando aprovacao.'}
                 </td>
               </tr>
             ) : (
-              pendentesAprovacao.map((row) => (
+              pendentesVisiveis.map((row) => (
                 <tr
                   key={row.id}
                   className="border-b border-gray-100 last:border-0 hover:bg-gray-50 dark:border-gray-800 dark:hover:bg-[#0a0a0a]"
@@ -633,6 +676,21 @@ function NfcomPageContent() {
               <option value="autorizada">Autorizada</option>
               <option value="rejeitada">Rejeitada</option>
               <option value="cancelada">Cancelada</option>
+            </select>
+          </div>
+          <div className="min-w-[160px] flex-1">
+            <label className="mb-1 block text-sm font-medium text-gray-600 dark:text-gray-400">POP</label>
+            <select
+              value={popLista}
+              onChange={(e) => setPopLista(e.target.value)}
+              className={inp}
+            >
+              <option value="">Todos os POPs</option>
+              {pops.map((pop) => (
+                <option key={pop.id} value={String(pop.id)}>
+                  {pop.name}
+                </option>
+              ))}
             </select>
           </div>
           <button
