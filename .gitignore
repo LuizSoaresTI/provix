@@ -40,6 +40,8 @@ uploads/
 *.pem
 *.key
 *.crt
+!nfcom-service/trust/icp-brasil-v5.crt
+!nfcom-service/trust/icp-brasil-v10.crt
 
 # PM2
 .pm2/
