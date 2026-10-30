@@ -1,6 +1,6 @@
 import api from './api';
 
-export type GatewayAccountType = 'efi' | 'asaas' | 'sicoob' | 'internal' | 'lytex';
+export type GatewayAccountType = 'efi' | 'asaas' | 'sicoob' | 'internal' | 'lytex' | 'sicredi';
 
 export type GatewayAccountListItem = {
   id: number;
@@ -34,6 +34,16 @@ export type GatewayAccountDetail = GatewayAccountListItem & {
   daily_interest_percent?: number | null;
   webhook_urls?: Record<string, string>;
   warning?: string;
+  x_api_key_configurada?: boolean;
+  codigo_acesso_configurado?: boolean;
+  webhook_token_configurado?: boolean;
+  sicredi_cooperativa?: string | null;
+  sicredi_posto?: string | null;
+  sicredi_codigo_beneficiario?: string | null;
+  sicredi_tipo_cobranca?: 'HIBRIDO' | 'NORMAL' | null;
+  qr_validade_apos_vencimento_dias?: number | null;
+  reabrir_fatura_estorno?: boolean;
+  migracao_boletos_habilitada?: boolean;
 };
 
 export const GATEWAY_TYPE_LABELS: Record<GatewayAccountType, string> = {
@@ -42,9 +52,10 @@ export const GATEWAY_TYPE_LABELS: Record<GatewayAccountType, string> = {
   sicoob: 'Sicoob',
   internal: 'Cobranca Interna',
   lytex: 'Lytex',
+  sicredi: 'Sicredi',
 };
 
-export const GATEWAY_TYPE_ORDER: GatewayAccountType[] = ['efi', 'asaas', 'sicoob', 'internal', 'lytex'];
+export const GATEWAY_TYPE_ORDER: GatewayAccountType[] = ['efi', 'asaas', 'sicoob', 'internal', 'lytex', 'sicredi'];
 
 export function extractApiError(err: unknown, fallback = 'Erro na operacao'): string {
   const apiErr = err as { response?: { data?: { message?: string | string[] } } };
@@ -83,3 +94,59 @@ export const toggleGatewayAccountActive = (id: number) =>
 
 export const deleteGatewayAccount = (id: number) =>
   api.delete<{ id: number; deleted: boolean; warning?: string | null }>(`/isp/gateways/accounts/${id}`);
+
+export const createGatewayAccountJson = (data: Record<string, unknown>) =>
+  api.post<GatewayAccountDetail>('/isp/gateways/accounts', data);
+
+export type SicrediConexao = { ok: boolean; ambiente: 'sandbox' | 'producao'; mensagem: string };
+
+export type SicrediWebhookStatus = {
+  contratado: boolean;
+  url_mascarada: string | null;
+  url_status: string | null;
+  contrato_status: string | null;
+};
+
+export type SicrediMonitorAlerta = {
+  data: string;
+  invoice_id: number;
+  cliente_nome: string | null;
+  mensagem: string;
+};
+
+export type SicrediMonitor = {
+  alertas: SicrediMonitorAlerta[];
+  webhooks: {
+    recebidos_7d: number;
+    processados_7d: number;
+    pendentes: number;
+    com_erro: number;
+    ultimo_recebido_em: string | null;
+  };
+  conciliacao: { ultima_baixa_em: string | null };
+};
+
+export const testSicrediConnection = (id: number) =>
+  api.post<SicrediConexao>(`/isp/gateways/accounts/${id}/sicredi/test-connection`);
+
+export const getSicrediWebhookStatus = (id: number) =>
+  api.get<SicrediWebhookStatus>(`/isp/gateways/accounts/${id}/sicredi/webhook/status`);
+
+export const registerSicrediWebhook = (id: number, substituir = false) =>
+  api.post(`/isp/gateways/accounts/${id}/sicredi/webhook/register`, { substituir });
+
+export const getSicrediMonitor = (id: number) =>
+  api.get<SicrediMonitor>(`/isp/gateways/accounts/${id}/sicredi/monitor`);
+
+export function urlAtualConflito409(err: unknown): string | null {
+  const res = (err as { response?: { status?: number; data?: { message?: unknown; url_atual?: unknown } } })
+    .response;
+  if (res?.status !== 409) return null;
+  const corpo = res.data?.message;
+  if (corpo && typeof corpo === 'object' && 'url_atual' in corpo) {
+    const url = (corpo as { url_atual?: unknown }).url_atual;
+    return typeof url === 'string' ? url : '';
+  }
+  if (typeof res.data?.url_atual === 'string') return res.data.url_atual;
+  return '';
+}

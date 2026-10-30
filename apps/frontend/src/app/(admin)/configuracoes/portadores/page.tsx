@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { PageHeader } from '@/components/ui/PageHeader';
 import GatewayAccountModal from '@/components/gateways/GatewayAccountModal';
+import SicrediAccountTools from '@/components/gateways/SicrediAccountTools';
 import { getBillingSettings, saveBillingSettings } from '@/lib/api';
 import {
   extractApiError,
@@ -52,6 +53,10 @@ export default function PortadoresPage() {
   const [editAccountId, setEditAccountId] = useState<number | undefined>();
   const [createGateway, setCreateGateway] = useState<GatewayAccountType>('efi');
   const [newAccountMenuOpen, setNewAccountMenuOpen] = useState(false);
+  const [sicrediTools, setSicrediTools] = useState<{
+    account: GatewayAccountListItem;
+    tab: 'conexao' | 'webhook' | 'monitor';
+  } | null>(null);
 
   const [billingLoading, setBillingLoading] = useState(true);
   const [billingSaving, setBillingSaving] = useState(false);
@@ -202,7 +207,7 @@ export default function PortadoresPage() {
     <div>
       <PageHeader
         title="Contas Portadoras"
-        subtitle="Gerencie multiplas contas por gateway (Efi, Asaas, Sicoob, Interno). A configuracao unica legada permanece em Gateway de Pagamento."
+        subtitle="Gerencie multiplas contas por gateway (Efi, Asaas, Sicoob, Interno, Sicredi). A configuracao unica legada permanece em Gateway de Pagamento."
         actions={
           <div className="relative">
             <button
@@ -420,6 +425,40 @@ export default function PortadoresPage() {
                                   >
                                     Editar
                                   </button>
+                                  {account.gateway === 'sicredi' && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        className="w-full px-3 py-2 text-left hover:bg-gray-50 dark:hover:bg-gray-800"
+                                        onClick={() => {
+                                          setSicrediTools({ account, tab: 'conexao' });
+                                          setMenuOpen(null);
+                                        }}
+                                      >
+                                        Testar conexao
+                                      </button>
+                                      <button
+                                        type="button"
+                                        className="w-full px-3 py-2 text-left hover:bg-gray-50 dark:hover:bg-gray-800"
+                                        onClick={() => {
+                                          setSicrediTools({ account, tab: 'webhook' });
+                                          setMenuOpen(null);
+                                        }}
+                                      >
+                                        Webhook
+                                      </button>
+                                      <button
+                                        type="button"
+                                        className="w-full px-3 py-2 text-left hover:bg-gray-50 dark:hover:bg-gray-800"
+                                        onClick={() => {
+                                          setSicrediTools({ account, tab: 'monitor' });
+                                          setMenuOpen(null);
+                                        }}
+                                      >
+                                        Monitoramento
+                                      </button>
+                                    </>
+                                  )}
                                   {account.active && !account.is_default && (
                                     <button
                                       type="button"
@@ -475,6 +514,15 @@ export default function PortadoresPage() {
         initialGateway={createGateway}
         onClose={() => setModalOpen(false)}
         onSaved={load}
+      />
+
+      <SicrediAccountTools
+        open={!!sicrediTools}
+        accountId={sicrediTools?.account.id ?? null}
+        apelido={sicrediTools?.account.apelido ?? null}
+        sandbox={!!sicrediTools?.account.sandbox}
+        initialTab={sicrediTools?.tab ?? 'conexao'}
+        onClose={() => setSicrediTools(null)}
       />
 
       {confirmAction && (

@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { Copy, Loader2 } from 'lucide-react';
 import {
   createGatewayAccount,
+  createGatewayAccountJson,
   extractApiError,
   GatewayAccountDetail,
   GatewayAccountType,
@@ -25,6 +26,10 @@ type Props = {
 
 const inp =
   'w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-primary dark:border-gray-700 dark:bg-gray-900';
+
+function somenteDigitos(valor: string, tamanho: number): string {
+  return valor.replace(/\D/g, '').slice(0, tamanho);
+}
 
 export default function GatewayAccountModal({
   open,
@@ -59,6 +64,16 @@ export default function GatewayAccountModal({
   const [blockDays, setBlockDays] = useState('1');
   const [finePercent, setFinePercent] = useState('2');
   const [dailyInterestPercent, setDailyInterestPercent] = useState('0.033');
+  const [sicrediXApiKey, setSicrediXApiKey] = useState('');
+  const [sicrediCodigo, setSicrediCodigo] = useState('');
+  const [sicrediCoop, setSicrediCoop] = useState('');
+  const [sicrediPosto, setSicrediPosto] = useState('');
+  const [sicrediBenef, setSicrediBenef] = useState('');
+  const [sicrediTipo, setSicrediTipo] = useState<'HIBRIDO' | 'NORMAL'>('HIBRIDO');
+  const [sicrediQrDias, setSicrediQrDias] = useState('30');
+  const [reabrirEstorno, setReabrirEstorno] = useState(false);
+  const [migracaoBoletos, setMigracaoBoletos] = useState(false);
+  const [autoBoleto, setAutoBoleto] = useState(false);
 
   useEffect(() => {
     if (!open) return;
@@ -67,6 +82,8 @@ export default function GatewayAccountModal({
     setClientSecret('');
     setApiKey('');
     setCertPassword('');
+    setSicrediXApiKey('');
+    setSicrediCodigo('');
     setCopiedKey(null);
 
     if (mode === 'create') {
@@ -84,6 +101,16 @@ export default function GatewayAccountModal({
       setBlockDays('1');
       setFinePercent('2');
       setDailyInterestPercent('0.033');
+      setSicrediXApiKey('');
+      setSicrediCodigo('');
+      setSicrediCoop('');
+      setSicrediPosto('');
+      setSicrediBenef('');
+      setSicrediTipo('HIBRIDO');
+      setSicrediQrDias('30');
+      setReabrirEstorno(false);
+      setMigracaoBoletos(false);
+      setAutoBoleto(false);
       setDetail(null);
       return;
     }
@@ -107,6 +134,16 @@ export default function GatewayAccountModal({
         setBlockDays(String(data.block_days_after_due ?? 1));
         setFinePercent(String(data.fine_percent ?? 2));
         setDailyInterestPercent(String(data.daily_interest_percent ?? 0.033));
+        setSicrediXApiKey('');
+        setSicrediCodigo('');
+        setSicrediCoop(data.sicredi_cooperativa || '');
+        setSicrediPosto(data.sicredi_posto || '');
+        setSicrediBenef(data.sicredi_codigo_beneficiario || '');
+        setSicrediTipo(data.sicredi_tipo_cobranca === 'NORMAL' ? 'NORMAL' : 'HIBRIDO');
+        setSicrediQrDias(String(data.qr_validade_apos_vencimento_dias ?? 30));
+        setReabrirEstorno(!!data.reabrir_fatura_estorno);
+        setMigracaoBoletos(!!data.migracao_boletos_habilitada);
+        setAutoBoleto(!!data.auto_boleto);
       })
       .catch((err) => setError(extractApiError(err, 'Erro ao carregar conta')))
       .finally(() => setLoading(false));
@@ -207,7 +244,41 @@ export default function GatewayAccountModal({
       if (!clientId.trim()) return 'Informe o Client ID';
       if (!isEdit && !clientSecret.trim()) return 'Informe o Client Secret';
     }
+    if (effectiveGateway === 'sicredi') {
+      if (!isEdit && !sicrediXApiKey.trim()) return 'Informe a chave da aplicacao (x-api-key)';
+      if (!isEdit && !sicrediCodigo.trim()) return 'Informe o codigo de acesso';
+      if (!/^\d{4}$/.test(sicrediCoop)) return 'Cooperativa deve ter 4 digitos';
+      if (!/^\d{2}$/.test(sicrediPosto)) return 'Posto deve ter 2 digitos';
+      if (!/^\d{5}$/.test(sicrediBenef)) return 'Codigo do beneficiario deve ter 5 digitos';
+      if (sicrediTipo === 'HIBRIDO') {
+        const dias = Number(sicrediQrDias);
+        if (!Number.isInteger(dias) || dias < 1 || dias > 365) {
+          return 'Validade do QR Code deve ser de 1 a 365 dias';
+        }
+      }
+    }
     return null;
+  };
+
+  const buildSicrediPayload = (creating: boolean): Record<string, unknown> => {
+    const payload: Record<string, unknown> = {
+      apelido: apelido.trim(),
+      sandbox,
+      active,
+      sicredi_cooperativa: sicrediCoop,
+      sicredi_posto: sicrediPosto,
+      sicredi_codigo_beneficiario: sicrediBenef,
+      sicredi_tipo_cobranca: sicrediTipo,
+      qr_validade_apos_vencimento_dias: Number(sicrediQrDias) || 30,
+      reabrir_fatura_estorno: reabrirEstorno,
+      migracao_boletos_habilitada: migracaoBoletos,
+      auto_boleto: autoBoleto,
+      ...billingJsonFields(),
+    };
+    if (creating) payload.gateway = 'sicredi';
+    if (sicrediXApiKey.trim()) payload.x_api_key = sicrediXApiKey.trim();
+    if (sicrediCodigo.trim()) payload.codigo_acesso = sicrediCodigo.trim();
+    return payload;
   };
 
   const handleSave = async () => {
@@ -243,6 +314,8 @@ export default function GatewayAccountModal({
           fd.append('client_secret', clientSecret.trim());
           appendBilling(fd);
           await createGatewayAccount(fd);
+        } else if (effectiveGateway === 'sicredi') {
+          await createGatewayAccountJson(buildSicrediPayload(true));
         } else {
           const fd = new FormData();
           fd.append('gateway', 'internal');
@@ -277,6 +350,8 @@ export default function GatewayAccountModal({
           };
           if (clientSecret.trim()) payload.client_secret = clientSecret.trim();
           await updateGatewayAccountJson(accountId, payload);
+        } else if (effectiveGateway === 'sicredi') {
+          await updateGatewayAccountJson(accountId, buildSicrediPayload(false));
         } else {
           await updateGatewayAccountJson(accountId, {
             apelido: apelido.trim(),
@@ -351,18 +426,22 @@ export default function GatewayAccountModal({
               />
             </div>
 
-            <div className="flex flex-wrap gap-4">
-              <label className="flex items-center gap-2 text-sm">
-                <input type="checkbox" checked={sandbox} onChange={(e) => setSandbox(e.target.checked)} />
-                Sandbox
-              </label>
-              {isEdit && (
-                <label className="flex items-center gap-2 text-sm">
-                  <input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} />
-                  Conta ativa
-                </label>
-              )}
-            </div>
+            {(effectiveGateway !== 'sicredi' || isEdit) && (
+              <div className="flex flex-wrap gap-4">
+                {effectiveGateway !== 'sicredi' && (
+                  <label className="flex items-center gap-2 text-sm">
+                    <input type="checkbox" checked={sandbox} onChange={(e) => setSandbox(e.target.checked)} />
+                    Sandbox
+                  </label>
+                )}
+                {isEdit && (
+                  <label className="flex items-center gap-2 text-sm">
+                    <input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} />
+                    Conta ativa
+                  </label>
+                )}
+              </div>
+            )}
             {effectiveGateway === 'lytex' && (
               <p className="text-xs text-gray-500">
                 Sandbox e producao usam Client ID diferentes no painel Lytex. Marque Sandbox
@@ -509,9 +588,161 @@ export default function GatewayAccountModal({
               </form>
             )}
 
+            {effectiveGateway === 'sicredi' && (
+              <div className="space-y-3">
+                <div>
+                  <label className="mb-1 block text-sm font-medium">Ambiente</label>
+                  <select
+                    className={inp}
+                    value={sandbox ? 'sandbox' : 'producao'}
+                    onChange={(e) => setSandbox(e.target.value === 'sandbox')}
+                  >
+                    <option value="sandbox">Sandbox</option>
+                    <option value="producao">Producao</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-sm font-medium">Chave da aplicacao (x-api-key)</label>
+                  <input
+                    className={inp}
+                    type="password"
+                    name="x_api_key"
+                    autoComplete="new-password"
+                    data-case="preserve"
+                    value={sicrediXApiKey}
+                    placeholder={
+                      isEdit && detail?.x_api_key_configurada
+                        ? 'Configurada - deixe em branco para manter'
+                        : 'Chave da aplicacao'
+                    }
+                    onChange={(e) => setSicrediXApiKey(e.target.value)}
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-sm font-medium">Codigo de acesso</label>
+                  <input
+                    className={inp}
+                    type="password"
+                    name="codigo_acesso"
+                    autoComplete="new-password"
+                    data-case="preserve"
+                    value={sicrediCodigo}
+                    placeholder={
+                      isEdit && detail?.codigo_acesso_configurado
+                        ? 'Configurada - deixe em branco para manter'
+                        : 'Codigo de acesso'
+                    }
+                    onChange={(e) => setSicrediCodigo(e.target.value)}
+                  />
+                </div>
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <div>
+                    <label className="mb-1 block text-sm font-medium">Cooperativa</label>
+                    <input
+                      className={inp}
+                      inputMode="numeric"
+                      maxLength={4}
+                      value={sicrediCoop}
+                      placeholder="0000"
+                      onChange={(e) => setSicrediCoop(somenteDigitos(e.target.value, 4))}
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-sm font-medium">Posto</label>
+                    <input
+                      className={inp}
+                      inputMode="numeric"
+                      maxLength={2}
+                      value={sicrediPosto}
+                      placeholder="00"
+                      onChange={(e) => setSicrediPosto(somenteDigitos(e.target.value, 2))}
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-sm font-medium">Codigo do beneficiario</label>
+                    <input
+                      className={inp}
+                      inputMode="numeric"
+                      maxLength={5}
+                      value={sicrediBenef}
+                      placeholder="00000"
+                      onChange={(e) => setSicrediBenef(somenteDigitos(e.target.value, 5))}
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="mb-1 block text-sm font-medium">Modalidade do boleto</label>
+                  <select
+                    className={inp}
+                    value={sicrediTipo}
+                    onChange={(e) => setSicrediTipo(e.target.value === 'NORMAL' ? 'NORMAL' : 'HIBRIDO')}
+                  >
+                    <option value="HIBRIDO">Hibrido (boleto + Pix)</option>
+                    <option value="NORMAL">Tradicional</option>
+                  </select>
+                  <p className="mt-1 text-xs text-gray-500">
+                    Hibrido exige a modalidade habilitada pela cooperativa no Portal PJ.
+                  </p>
+                </div>
+                {sicrediTipo === 'HIBRIDO' && (
+                  <div>
+                    <label className="mb-1 block text-sm font-medium">Validade do QR Code apos o vencimento (dias)</label>
+                    <input
+                      className={inp}
+                      inputMode="numeric"
+                      value={sicrediQrDias}
+                      onChange={(e) => setSicrediQrDias(somenteDigitos(e.target.value, 3))}
+                    />
+                  </div>
+                )}
+                <label className="flex items-start gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    className="mt-1"
+                    checked={autoBoleto}
+                    onChange={(e) => setAutoBoleto(e.target.checked)}
+                  />
+                  <span>Geracao automatica de boleto</span>
+                </label>
+                {isEdit && detail?.is_default && (
+                  <p className="text-xs text-gray-500">Conta padrao deste tipo.</p>
+                )}
+                <label className="flex items-start gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    className="mt-1"
+                    checked={reabrirEstorno}
+                    onChange={(e) => setReabrirEstorno(e.target.checked)}
+                  />
+                  <span>
+                    <span className="block">Reabrir fatura automaticamente em caso de estorno</span>
+                    <span className="mt-1 block text-xs text-gray-500">
+                      O estorno sempre gera alerta. Marque para tambem reabrir a fatura sozinho.
+                    </span>
+                  </span>
+                </label>
+                <label className="flex items-start gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    className="mt-1"
+                    checked={migracaoBoletos}
+                    onChange={(e) => setMigracaoBoletos(e.target.checked)}
+                  />
+                  <span>
+                    <span className="block">Habilitar migracao de boletos existentes</span>
+                    <span className="mt-1 block text-xs text-gray-500">
+                      Permite vincular boletos ja registrados no Sicredi por outro sistema. A importacao fica disponivel nesta conta.
+                    </span>
+                  </span>
+                </label>
+              </div>
+            )}
+
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
-                <label className="mb-1 block text-sm font-medium">Multa por atraso (%)</label>
+                <label className="mb-1 block text-sm font-medium">
+                  {effectiveGateway === 'sicredi' ? 'Multa (%)' : 'Multa por atraso (%)'}
+                </label>
                 <input
                   className={inp}
                   inputMode="decimal"
@@ -521,7 +752,9 @@ export default function GatewayAccountModal({
                 />
               </div>
               <div>
-                <label className="mb-1 block text-sm font-medium">Juros diario (%)</label>
+                <label className="mb-1 block text-sm font-medium">
+                  {effectiveGateway === 'sicredi' ? 'Juros ao dia (%)' : 'Juros diario (%)'}
+                </label>
                 <input
                   className={inp}
                   inputMode="decimal"
@@ -529,6 +762,11 @@ export default function GatewayAccountModal({
                   onChange={(e) => setDailyInterestPercent(e.target.value)}
                   placeholder="0.033"
                 />
+                {effectiveGateway === 'sicredi' && (
+                  <p className="mt-1 text-xs text-gray-500">
+                    Enviado ao Sicredi como juro mensal equivalente (x 30).
+                  </p>
+                )}
               </div>
             </div>
 
@@ -539,6 +777,7 @@ export default function GatewayAccountModal({
 
             {isEdit &&
               effectiveGateway !== 'lytex' &&
+              effectiveGateway !== 'sicredi' &&
               detail?.webhook_urls &&
               Object.keys(detail.webhook_urls).length > 0 && (
               <div className="rounded-lg border border-gray-200 bg-gray-50 p-3 dark:border-gray-700 dark:bg-gray-900/50">

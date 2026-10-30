@@ -208,6 +208,11 @@ export class GatewaysController {
     return this.sicrediSettlement.statusContrato(slug, id);
   }
 
+  @Get('accounts/:id/sicredi/monitor')
+  sicrediMonitor(@ProviderSlug() slug: string, @Param('id', ParseIntPipe) id: number) {
+    return this.sicrediSettlement.monitorar(slug, id);
+  }
+
   @Delete('accounts/:id')
   deleteAccount(@ProviderSlug() slug: string, @Param('id', ParseIntPipe) id: number) {
     return this.gatewayAccountsService.deleteAccount(slug, id);

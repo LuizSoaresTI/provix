@@ -184,6 +184,84 @@ export class SicrediSettlementService {
     return { ok: true, acao: 'contratado', url_mascarada: mascararUrlWebhook(url) };
   }
 
+  async monitorar(slug: string, accountId: number) {
+    const provider = await assertValidProviderSlug(this.dataSource, slug);
+    const safe = provider.slug;
+    const [conta] = await this.dataSource.query(
+      `
+      SELECT id
+      FROM \`provix_isp_${safe}\`.gateway_configs
+      WHERE id = ? AND gateway = 'sicredi' AND deleted_at IS NULL
+      LIMIT 1
+    `,
+      [accountId],
+    );
+    if (!conta) throw new BadRequestException('Conta Sicredi nao encontrada');
+
+    const alertas = await this.dataSource.query(
+      `
+      SELECT
+        al.created_at AS data,
+        i.id AS invoice_id,
+        cl.name AS cliente_nome,
+        al.action AS mensagem
+      FROM \`provix_isp_${safe}\`.activity_logs al
+      INNER JOIN \`provix_isp_${safe}\`.invoices i
+        ON al.related_object = CONCAT('Fatura #', i.id)
+      LEFT JOIN \`provix_isp_${safe}\`.clients cl ON cl.id = i.client_id
+      WHERE i.gateway = 'sicredi'
+        AND i.payment_account_id = ?
+        AND al.action LIKE '[ALERTA SICREDI]%'
+      ORDER BY al.created_at DESC
+      LIMIT 50
+    `,
+      [accountId],
+    );
+
+    const [webhooks] = await this.dataSource.query(
+      `
+      SELECT
+        SUM(CASE WHEN created_at >= NOW() - INTERVAL 7 DAY THEN 1 ELSE 0 END) AS recebidos_7d,
+        SUM(CASE WHEN created_at >= NOW() - INTERVAL 7 DAY AND processed = 1 THEN 1 ELSE 0 END) AS processados_7d,
+        SUM(CASE WHEN processed = 0 THEN 1 ELSE 0 END) AS pendentes,
+        SUM(CASE WHEN processed = 0 AND last_error IS NOT NULL AND last_error <> '' THEN 1 ELSE 0 END) AS com_erro,
+        MAX(created_at) AS ultimo_recebido_em
+      FROM \`provix_isp_${safe}\`.gateway_webhook_logs
+      WHERE gateway = 'sicredi' AND account_id = ?
+    `,
+      [accountId],
+    );
+
+    const [baixa] = await this.dataSource.query(
+      `
+      SELECT MAX(gateway_paid_at) AS ultima_baixa_em
+      FROM \`provix_isp_${safe}\`.invoices
+      WHERE gateway = 'sicredi' AND payment_account_id = ?
+    `,
+      [accountId],
+    );
+
+    const numero = (valor: unknown) => Number(valor || 0);
+    return {
+      alertas: (alertas as Array<Record<string, unknown>>).map((row) => ({
+        data: row.data,
+        invoice_id: Number(row.invoice_id),
+        cliente_nome: row.cliente_nome || null,
+        mensagem: row.mensagem,
+      })),
+      webhooks: {
+        recebidos_7d: numero(webhooks?.recebidos_7d),
+        processados_7d: numero(webhooks?.processados_7d),
+        pendentes: numero(webhooks?.pendentes),
+        com_erro: numero(webhooks?.com_erro),
+        ultimo_recebido_em: webhooks?.ultimo_recebido_em || null,
+      },
+      conciliacao: {
+        ultima_baixa_em: baixa?.ultima_baixa_em || null,
+      },
+    };
+  }
+
   async statusContrato(slug: string, accountId: number) {
     const safe = await this.exigirProducao(slug, accountId);
     const contratos = await this.sicrediService.consultarContratosWebhook(safe, accountId);

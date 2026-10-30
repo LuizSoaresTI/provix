@@ -4,6 +4,7 @@ export type GatewayFlags = {
   asaas: boolean;
   sicoob: boolean;
   lytex?: boolean;
+  sicredi?: boolean;
 };
 
 export type ConfiguredGateway = { value: string; label?: string; sandbox?: number };
@@ -45,7 +46,14 @@ export function pickGatewayForContract(
     : contracts[0];
   const gw = contract?.gateway || contractGatewayHint;
 
-  if (gw === 'sicoob' || gw === 'efi' || gw === 'asaas' || gw === 'internal' || gw === 'lytex') {
+  if (
+    gw === 'sicoob' ||
+    gw === 'efi' ||
+    gw === 'asaas' ||
+    gw === 'internal' ||
+    gw === 'lytex' ||
+    gw === 'sicredi'
+  ) {
     return gw;
   }
 
@@ -54,5 +62,6 @@ export function pickGatewayForContract(
   if (flags.asaas) return 'asaas';
   if (flags.lytex) return 'lytex';
   if (flags.internal) return 'internal';
+  if (flags.sicredi) return 'sicredi';
   return 'sicoob';
 }
