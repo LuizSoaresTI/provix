@@ -253,7 +253,7 @@ function NfcomPageContent() {
     for (const row of nfcoms) {
       if (row.status === 'rejeitada' || row.status === 'pendente') ids.add(row.invoice_id);
     }
-    return [...ids];
+    return Array.from(ids);
   }, [nfcoms]);
 
   const pendentesVisiveis = useMemo(() => {
