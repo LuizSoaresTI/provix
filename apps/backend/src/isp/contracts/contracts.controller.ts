@@ -249,9 +249,10 @@ export class ContractsController {
     @Param('id', ParseIntPipe) id: number,
     @Body('password') password: string,
   ) {
-    if (!password || password.length < 6) {
+    const normalized = typeof password === 'string' ? password.trim() : '';
+    if (normalized.length < 6) {
       throw new BadRequestException('Senha deve ter no minimo 6 caracteres');
     }
-    return this.portalService.setPortalPassword(slug, id, password);
+    return this.portalService.setPortalPassword(slug, id, normalized);
   }
 }

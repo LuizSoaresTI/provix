@@ -513,27 +513,31 @@ export class PortalService {
   }
 
   async setPortalPassword(slug: string, contractId: number, password: string) {
-    if (!password || password.length < 6) {
+    const normalized = typeof password === 'string' ? password.trim() : '';
+    if (normalized.length < 6) {
       throw new BadRequestException('Senha deve ter no minimo 6 caracteres');
     }
 
     const s = this.schema(slug);
     const [contract] = await this.dataSource.query(
-      `SELECT id FROM \`${s}\`.contracts WHERE id = ? LIMIT 1`,
+      `SELECT id, client_id FROM \`${s}\`.contracts WHERE id = ? LIMIT 1`,
       [contractId],
     );
     if (!contract) {
       throw new NotFoundException('Contrato nao encontrado');
     }
 
-    const hash = await bcrypt.hash(password, 10);
+    const hash = await bcrypt.hash(normalized, 10);
+    // A central entra pelo CPF e escolhe um contrato. A mesma senha precisa
+    // valer em todos os contratos ativos, senao o primeiro cadastro nao autentica.
     await this.dataSource.query(
       `
       UPDATE \`${s}\`.contracts
       SET portal_password_hash = ?, updated_at = NOW()
       WHERE id = ?
+         OR (client_id = ? AND status != 'cancelled' AND deleted_at IS NULL)
     `,
-      [hash, contractId],
+      [hash, contractId, contract.client_id],
     );
 
     return { message: 'Senha da central atualizada' };

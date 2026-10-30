@@ -80,7 +80,7 @@ export class PortalAuthService {
 
     const cpfCnpjClean = cpfCnpj.replace(/\D/g, '');
 
-    const [client] = await this.dataSource.query(
+    const contracts = await this.dataSource.query(
       `
       SELECT
         cl.id           AS client_id,
@@ -104,17 +104,30 @@ export class PortalAuthService {
           ELSE 1
         END ASC,
         ct.id DESC
-      LIMIT 1
+      LIMIT 20
     `,
       [cpfCnpjClean],
     );
 
-    if (!client) {
+    if (!contracts?.length) {
       throw new UnauthorizedException('CPF/CNPJ ou senha incorretos');
     }
 
-    const valid = await bcrypt.compare(password, client.portal_password_hash);
-    if (!valid) {
+    let client: (typeof contracts)[number] | null = null;
+    for (const row of contracts) {
+      const hash = row?.portal_password_hash;
+      if (typeof hash !== 'string' || !hash.startsWith('$2')) continue;
+      try {
+        if (await bcrypt.compare(password, hash)) {
+          client = row;
+          break;
+        }
+      } catch {
+        continue;
+      }
+    }
+
+    if (!client) {
       throw new UnauthorizedException('CPF/CNPJ ou senha incorretos');
     }
 
