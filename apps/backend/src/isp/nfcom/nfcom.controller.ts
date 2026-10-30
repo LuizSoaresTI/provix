@@ -90,6 +90,17 @@ export class NfcomController {
     });
   }
 
+  @Get('resumo')
+  resumoPorPop(
+    @ProviderSlug() slug: string,
+    @Query('competencia') competencia?: string,
+  ) {
+    if (!competencia || !/^\d{4}-\d{2}$/.test(competencia)) {
+      throw new BadRequestException('Competencia invalida');
+    }
+    return this.nfcomService.resumoPorPop(slug, competencia);
+  }
+
   @Get('invoice/:invoiceId')
   findByInvoice(
     @ProviderSlug() slug: string,

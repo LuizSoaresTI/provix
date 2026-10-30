@@ -260,6 +260,24 @@ export class NfcomService {
     return { excluidas };
   }
 
+  async resumoPorPop(slug: string, competencia: string) {
+    const schema = this.schema(slug);
+    return this.dataSource.query(
+      `SELECT COALESCE(ct.pop_id, nas.pop_id) AS pop_id,
+              p.name AS pop_name,
+              CAST(SUM(CASE WHEN n.status = 'autorizada' THEN 1 ELSE 0 END) AS UNSIGNED) AS autorizadas,
+              CAST(SUM(CASE WHEN n.status = 'rejeitada' THEN 1 ELSE 0 END) AS UNSIGNED) AS rejeitadas
+       FROM \`${schema}\`.nfcoms n
+       LEFT JOIN \`${schema}\`.contracts ct ON ct.id = n.contract_id
+       LEFT JOIN \`${schema}\`.nas nas ON nas.id = ct.nas_id
+       LEFT JOIN \`${schema}\`.pops p ON p.id = COALESCE(ct.pop_id, nas.pop_id)
+       WHERE n.competencia = ?
+       GROUP BY COALESCE(ct.pop_id, nas.pop_id), p.name
+       ORDER BY p.name`,
+      [competencia],
+    );
+  }
+
   async findOne(slug: string, id: number) {
     const rows = await this.dataSource.query(
       `SELECT n.id, n.invoice_id, n.contract_id, n.client_id, n.competencia, n.numero, n.serie,

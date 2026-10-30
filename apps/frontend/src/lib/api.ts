@@ -361,6 +361,9 @@ export const getNfcomList = (params: {
   return api.get(`/isp/nfcom${qs ? `?${qs}` : ''}`);
 };
 
+export const getNfcomResumo = (competencia: string) =>
+  api.get(`/isp/nfcom/resumo?competencia=${encodeURIComponent(competencia)}`);
+
 export const excluirNfcomRejeitadasSemFatura = (payload: {
   competencia: string;
   pop_id?: number;

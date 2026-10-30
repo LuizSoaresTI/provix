@@ -17,6 +17,7 @@ import {
   getNfcomDetail,
   getNfcomList,
   getNfcomPendentesAprovacao,
+  getNfcomResumo,
   getNfcomSettings,
   prepararLoteNfcom,
 } from '@/lib/api';
@@ -48,6 +49,13 @@ type PendenteRow = NfcomRow & {
 type PopOption = {
   id: number;
   name: string;
+};
+
+type ResumoPop = {
+  pop_id: number | null;
+  pop_name: string | null;
+  autorizadas: number | string;
+  rejeitadas: number | string;
 };
 
 const fmtMoney = (v: number | string) =>
@@ -144,6 +152,7 @@ function NfcomPageContent() {
   const [carregandoPendentes, setCarregandoPendentes] = useState(false);
   const [aprovacaoAutomatica, setAprovacaoAutomatica] = useState(false);
   const [pops, setPops] = useState<PopOption[]>([]);
+  const [resumoPops, setResumoPops] = useState<ResumoPop[]>([]);
   const [popPendente, setPopPendente] = useState('');
   const [semFaturaPendente, setSemFaturaPendente] = useState(false);
   const [popLista, setPopLista] = useState('');
@@ -218,6 +227,14 @@ function NfcomPageContent() {
       setNfcoms([]);
       setBuscaSemFatura(false);
     }
+    if (/^\d{4}-\d{2}$/.test(filtroCompetencia)) {
+      try {
+        const resumo = await getNfcomResumo(filtroCompetencia);
+        setResumoPops(Array.isArray(resumo.data) ? resumo.data : []);
+      } catch {
+        setResumoPops([]);
+      }
+    }
     setLoading(false);
   }, [filtroCompetencia, filtroStatus, popLista, semFatura]);
 
@@ -275,10 +292,38 @@ function NfcomPageContent() {
     });
   }, [pendentesAprovacao, popPendente, semFaturaPendente]);
 
+  const linhasResumo = useMemo(() => {
+    const quantidade = (valor: number | string | undefined) => Number(valor || 0);
+    const porId = new Map(resumoPops.map((row) => [Number(row.pop_id), row]));
+    const linhas = pops.map((pop) => {
+      const row = porId.get(pop.id);
+      return {
+        id: pop.id,
+        nome: pop.name,
+        autorizadas: quantidade(row?.autorizadas),
+        rejeitadas: quantidade(row?.rejeitadas),
+      };
+    });
+    for (const row of resumoPops) {
+      const id = row.pop_id == null ? null : Number(row.pop_id);
+      if (id != null && pops.some((pop) => pop.id === id)) continue;
+      const autorizadas = quantidade(row.autorizadas);
+      const rejeitadas = quantidade(row.rejeitadas);
+      if (autorizadas === 0 && rejeitadas === 0) continue;
+      linhas.push({
+        id: id ?? 0,
+        nome: row.pop_name || 'Sem POP',
+        autorizadas,
+        rejeitadas,
+      });
+    }
+    return linhas;
+  }, [pops, resumoPops]);
+
   const stats = {
     total: nfcoms.length,
-    autorizadas: nfcoms.filter((n) => n.status === 'autorizada').length,
-    rejeitadas: nfcoms.filter((n) => n.status === 'rejeitada').length,
+    autorizadas: linhasResumo.reduce((soma, linha) => soma + linha.autorizadas, 0),
+    rejeitadas: linhasResumo.reduce((soma, linha) => soma + linha.rejeitadas, 0),
     pendentes: nfcoms.filter((n) => n.status === 'pendente').length,
     aguardandoAprovacao: pendentesVisiveis.length,
   };
@@ -621,10 +666,26 @@ function NfcomPageContent() {
         <div className="provix-card">
           <span className="text-sm text-gray-500">Autorizadas</span>
           <p className="mt-1 text-2xl font-bold text-green-500">{stats.autorizadas}</p>
+          <ul className="mt-3 space-y-1 border-t border-gray-100 pt-3 text-sm dark:border-gray-800">
+            {linhasResumo.map((linha) => (
+              <li key={`aut-${linha.id}`} className="flex items-center justify-between gap-3">
+                <span className="text-gray-600 dark:text-gray-400">{linha.nome}</span>
+                <span className="font-medium text-green-600 dark:text-green-400">{linha.autorizadas}</span>
+              </li>
+            ))}
+          </ul>
         </div>
         <div className="provix-card">
           <span className="text-sm text-gray-500">Rejeitadas</span>
           <p className="mt-1 text-2xl font-bold text-red-500">{stats.rejeitadas}</p>
+          <ul className="mt-3 space-y-1 border-t border-gray-100 pt-3 text-sm dark:border-gray-800">
+            {linhasResumo.map((linha) => (
+              <li key={`rej-${linha.id}`} className="flex items-center justify-between gap-3">
+                <span className="text-gray-600 dark:text-gray-400">{linha.nome}</span>
+                <span className="font-medium text-red-500">{linha.rejeitadas}</span>
+              </li>
+            ))}
+          </ul>
         </div>
         <div className="provix-card">
           <span className="text-sm text-gray-500">Pendentes</span>
