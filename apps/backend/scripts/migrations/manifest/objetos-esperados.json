@@ -2219,6 +2219,19 @@
         }
       ]
     },
+    "v090": {
+      "file": "v090_nfcom_aprovacao_automatica.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "provider_settings",
+          "column": "nfcom_aprovacao_automatica"
+        }
+      ]
+    },
     "vNNN": {
       "example": true,
       "file": "TEMPLATE-vNNN.js",

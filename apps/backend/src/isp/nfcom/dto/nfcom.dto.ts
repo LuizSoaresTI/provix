@@ -1,4 +1,4 @@
-import { IsString, IsOptional, IsEnum, IsArray, IsInt } from 'class-validator';
+import { IsString, IsOptional, IsEnum, IsArray, IsInt, IsBoolean } from 'class-validator';
 
 export class EmitirNfcomDto {
   @IsString()
@@ -32,6 +32,10 @@ export class SubstituirNfcomDto {
 export class UpdateNfcomSettingsDto {
   @IsOptional()
   nfcom_ativo?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  nfcom_aprovacao_automatica?: boolean;
 
   @IsOptional()
   @IsEnum(['homologacao', 'producao'])

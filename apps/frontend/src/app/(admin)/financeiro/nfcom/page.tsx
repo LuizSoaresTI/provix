@@ -16,6 +16,7 @@ import {
   getNfcomDetail,
   getNfcomList,
   getNfcomPendentesAprovacao,
+  getNfcomSettings,
   prepararLoteNfcom,
 } from '@/lib/api';
 import { NfcomStatusBadge } from '@/components/nfcom/NfcomStatusBadge';
@@ -109,6 +110,7 @@ function NfcomPageContent() {
   const [aprovando, setAprovando] = useState(false);
   const [aprovandoLoteAtivo, setAprovandoLoteAtivo] = useState(false);
   const [carregandoPendentes, setCarregandoPendentes] = useState(false);
+  const [aprovacaoAutomatica, setAprovacaoAutomatica] = useState(false);
 
   const saveBlob = (blob: Blob, filename: string) => {
     const url = URL.createObjectURL(blob);
@@ -144,6 +146,12 @@ function NfcomPageContent() {
   useEffect(() => {
     carregarPendentes();
   }, [carregarPendentes]);
+
+  useEffect(() => {
+    getNfcomSettings()
+      .then((r) => setAprovacaoAutomatica(!!r.data?.nfcom_aprovacao_automatica))
+      .catch(() => setAprovacaoAutomatica(false));
+  }, []);
 
   const fetchList = useCallback(async () => {
     setLoading(true);
@@ -268,13 +276,17 @@ function NfcomPageContent() {
   };
 
   const handlePrepararLote = async () => {
-    const msg = `Preparar NFCom em lote para a competencia ${fmtCompetencia(filtroCompetencia)}?\n\nAs notas serao montadas e assinadas, mas NAO transmitidas a SEFAZ. Apos a preparacao, aprove individualmente ou em lote na secao Aguardando Aprovacao.\n\nApenas faturas com nfcom_automatica=1 e sem nota autorizada ou pendente serao processadas.`;
+    const msg = aprovacaoAutomatica
+      ? `Gerar e enviar NFCom em lote para a competencia ${fmtCompetencia(filtroCompetencia)}?\n\nA aprovacao automatica esta ligada: as notas serao montadas, aprovadas e transmitidas a SEFAZ.\n\nApenas faturas com nfcom_automatica=1 e sem nota autorizada ou pendente serao processadas.`
+      : `Preparar NFCom em lote para a competencia ${fmtCompetencia(filtroCompetencia)}?\n\nAs notas serao montadas e assinadas, mas NAO transmitidas a SEFAZ. Apos a preparacao, aprove individualmente ou em lote na secao Aguardando Aprovacao.\n\nApenas faturas com nfcom_automatica=1 e sem nota autorizada ou pendente serao processadas.`;
     if (!confirm(msg)) return;
     setEmitindo(true);
     try {
       const { data } = await prepararLoteNfcom(filtroCompetencia);
       toast.success(
-        `Lote NFCom preparado — ${data.preparadas} preparada(s), ${data.rejeitadas} rejeitada(s) de ${data.total} fatura(s). Aguardando aprovacao.`,
+        data.aprovacao_automatica
+          ? `Lote NFCom enviado a SEFAZ — ${data.autorizadas} autorizada(s), ${data.rejeitadas} rejeitada(s) de ${data.total} fatura(s).`
+          : `Lote NFCom preparado — ${data.preparadas} preparada(s), ${data.rejeitadas} rejeitada(s) de ${data.total} fatura(s). Aguardando aprovacao.`,
       );
       await carregarPendentes();
       await fetchList();

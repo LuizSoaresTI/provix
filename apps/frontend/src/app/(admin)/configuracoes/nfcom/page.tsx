@@ -21,6 +21,7 @@ type PopRow = {
 type NfcomSettings = {
   id?: number;
   nfcom_ativo?: number | boolean;
+  nfcom_aprovacao_automatica?: number | boolean;
   nfcom_ambiente?: string;
   nfcom_serie?: string;
   nfcom_regime?: string;
@@ -54,6 +55,7 @@ export default function NfcomConfigPage() {
 
   const [habilitacao, setHabilitacao] = useState({
     nfcom_ativo: false,
+    nfcom_aprovacao_automatica: false,
     nfcom_ambiente: 'homologacao',
     nfcom_serie: '1',
     nfcom_regime: 'simples',
@@ -76,6 +78,7 @@ export default function NfcomConfigPage() {
         setSettings(d || {});
         setHabilitacao({
           nfcom_ativo: !!d?.nfcom_ativo,
+          nfcom_aprovacao_automatica: !!d?.nfcom_aprovacao_automatica,
           nfcom_ambiente: d?.nfcom_ambiente || 'homologacao',
           nfcom_serie: d?.nfcom_serie || '1',
           nfcom_regime: d?.nfcom_regime || 'simples',
@@ -121,6 +124,7 @@ export default function NfcomConfigPage() {
     try {
       const { data } = await updateNfcomSettings({
         nfcom_ativo: habilitacao.nfcom_ativo,
+        nfcom_aprovacao_automatica: habilitacao.nfcom_aprovacao_automatica,
         nfcom_ambiente: habilitacao.nfcom_ambiente,
         nfcom_serie: habilitacao.nfcom_serie,
         nfcom_regime: habilitacao.nfcom_regime,
@@ -286,6 +290,22 @@ export default function NfcomConfigPage() {
                 onChange={(e) => setHabilitacao({ ...habilitacao, nfcom_ativo: e.target.checked })}
               />
               Habilitar emissao de NFCom
+            </label>
+            <label className="flex items-start gap-2 text-sm">
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                checked={habilitacao.nfcom_aprovacao_automatica}
+                onChange={(e) =>
+                  setHabilitacao({ ...habilitacao, nfcom_aprovacao_automatica: e.target.checked })
+                }
+              />
+              <span>
+                Aprovação automática
+                <span className="block text-xs text-gray-500">
+                  Marcada, a NFCom gerada é aprovada e enviada à SEFAZ. Desmarcada, fica aguardando aprovação.
+                </span>
+              </span>
             </label>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>

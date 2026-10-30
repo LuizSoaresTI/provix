@@ -97,7 +97,7 @@ export class NfcomService {
 
   async getSettings(slug: string) {
     const rows = await this.dataSource.query(
-      `SELECT id, nfcom_ativo, nfcom_ambiente, nfcom_serie, nfcom_regime,
+      `SELECT id, nfcom_ativo, nfcom_aprovacao_automatica, nfcom_ambiente, nfcom_serie, nfcom_regime,
               nfcom_aliquota_icms, nfcom_aliquota_pis, nfcom_aliquota_cofins,
               nfcom_cclass, nfcom_cfop, nfcom_inscricao_estadual,
               nfcom_mensagem_contribuinte,
@@ -111,6 +111,9 @@ export class NfcomService {
     const payload: Record<string, unknown> = { ...dto };
     if (payload.nfcom_ativo !== undefined) {
       payload.nfcom_ativo = payload.nfcom_ativo ? 1 : 0;
+    }
+    if (payload.nfcom_aprovacao_automatica !== undefined) {
+      payload.nfcom_aprovacao_automatica = payload.nfcom_aprovacao_automatica ? 1 : 0;
     }
     if (payload.nfcom_cert_senha) {
       payload.nfcom_cert_senha = encrypt(String(payload.nfcom_cert_senha));
@@ -218,7 +221,7 @@ export class NfcomService {
     await this.assertPopPermiteNfcom(slug, invoice.contract_id);
 
     const settings = await this.dataSource.query(
-      `SELECT nfcom_ativo, nfcom_ambiente, nfcom_serie, nfcom_regime, nfcom_cfop, nfcom_cclass,
+      `SELECT nfcom_ativo, nfcom_aprovacao_automatica, nfcom_ambiente, nfcom_serie, nfcom_regime, nfcom_cfop, nfcom_cclass,
               nfcom_aliquota_icms, nfcom_aliquota_pis, nfcom_aliquota_cofins,
               nfcom_inscricao_estadual, nfcom_cert_senha
        FROM \`${schema}\`.provider_settings LIMIT 1`,
@@ -372,6 +375,32 @@ export class NfcomService {
          WHERE id = ?`,
         [result.chave, result.xml_assinado, nfcomId],
       );
+      if (cfg.nfcom_aprovacao_automatica) {
+        try {
+          const tx = await this.aprovarETransmitir(slug, nfcomId);
+          return {
+            ...result,
+            ...tx,
+            nfcom_id: nfcomId,
+            status: tx.autorizada ? 'autorizada' : 'rejeitada',
+            preparada: true,
+            transmitida: true,
+            autorizada: !!tx.autorizada,
+          };
+        } catch (txErr: any) {
+          this.logger.error(
+            `[NFCom] Aprovacao automatica falhou ${slug} nfcom=${nfcomId}: ${txErr.message}`,
+          );
+          return {
+            ...result,
+            nfcom_id: nfcomId,
+            status: 'pendente_aprovacao',
+            preparada: true,
+            transmitida: false,
+            aprovacao_automatica_erro: txErr.message,
+          };
+        }
+      }
       return { ...result, nfcom_id: nfcomId, status: 'pendente_aprovacao' };
     } catch (err: any) {
       await this.dataSource.query(
@@ -501,18 +530,38 @@ export class NfcomService {
       [competencia],
     );
 
+    const [autoRow] = await this.dataSource.query(
+      `SELECT nfcom_aprovacao_automatica FROM \`${schema}\`.provider_settings LIMIT 1`,
+    );
     const resultados = {
       total: invoices.length,
       preparadas: 0,
       rejeitadas: 0,
+      autorizadas: 0,
+      aprovacao_automatica: !!autoRow?.nfcom_aprovacao_automatica,
       erros: [] as { invoice_id: number; erro: string }[],
     };
 
     for (const inv of invoices) {
       try {
         const result = await this.preparar(slug, inv.id);
-        if (result.preparada) resultados.preparadas++;
-        else resultados.rejeitadas++;
+        if (result.autorizada) {
+          resultados.preparadas++;
+          resultados.autorizadas++;
+        } else if (result.status === 'rejeitada') {
+          resultados.rejeitadas++;
+          resultados.erros.push({
+            invoice_id: inv.id,
+            erro: result.xmotivo || result.erro_mensagem || 'Rejeitada pela SEFAZ',
+          });
+        } else if (result.preparada) {
+          resultados.preparadas++;
+          if (result.aprovacao_automatica_erro) {
+            resultados.erros.push({ invoice_id: inv.id, erro: result.aprovacao_automatica_erro });
+          }
+        } else {
+          resultados.rejeitadas++;
+        }
       } catch (err: any) {
         resultados.rejeitadas++;
         resultados.erros.push({ invoice_id: inv.id, erro: err.message });
@@ -879,7 +928,9 @@ export class NfcomService {
     try {
       const result = await this.prepararLote(slug, competencia);
       this.logger.log(
-        `[NFCom] ${slug} — ${result.preparadas} preparadas, ${result.rejeitadas} rejeitadas (aguardando aprovacao)`,
+        result.aprovacao_automatica
+          ? `[NFCom] ${slug} — ${result.autorizadas} autorizadas, ${result.preparadas} preparadas, ${result.rejeitadas} rejeitadas (aprovacao automatica)`
+          : `[NFCom] ${slug} — ${result.preparadas} preparadas, ${result.rejeitadas} rejeitadas (aguardando aprovacao)`,
       );
       if (result.erros && result.erros.length > 0) {
         this.logger.warn(`[NFCom] ${slug} -- detalhe dos erros:`);
