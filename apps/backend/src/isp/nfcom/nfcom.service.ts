@@ -40,6 +40,47 @@ export class NfcomService {
     return `provix_isp_${slug}`;
   }
 
+  private partesHojeFortaleza() {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Fortaleza',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(new Date());
+    const ano = parts.find((parte) => parte.type === 'year')?.value || '';
+    const mes = parts.find((parte) => parte.type === 'month')?.value || '';
+    const dia = parts.find((parte) => parte.type === 'day')?.value || '';
+    return { competencia: `${ano}-${mes}`, data: `${ano}-${mes}-${dia}` };
+  }
+
+  private competenciaAtual(): string {
+    return this.partesHojeFortaleza().competencia;
+  }
+
+  private dataHojeFortaleza(): string {
+    return this.partesHojeFortaleza().data;
+  }
+
+  private notaAtrasada(competencia: string | null | undefined): boolean {
+    const comp = String(competencia || '').slice(0, 7);
+    return /^\d{4}-\d{2}$/.test(comp) && comp < this.competenciaAtual();
+  }
+
+  private validarDataEmissao(valor: string) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(valor)) {
+      throw new BadRequestException('Data de emissao invalida');
+    }
+    const [ano, mes, dia] = valor.split('-').map(Number);
+    const data = new Date(Date.UTC(ano, mes - 1, dia));
+    if (
+      data.getUTCFullYear() !== ano ||
+      data.getUTCMonth() !== mes - 1 ||
+      data.getUTCDate() !== dia
+    ) {
+      throw new BadRequestException('Data de emissao invalida');
+    }
+  }
+
   /**
    * POP efetivo: COALESCE(contracts.pop_id, nas.pop_id).
    * Se nao resolvivel (ambos NULL), permite — legado/cadastro incompleto.
@@ -396,7 +437,10 @@ export class NfcomService {
       );
       if (cfg.nfcom_aprovacao_automatica) {
         try {
-          const tx = await this.aprovarETransmitir(slug, nfcomId);
+          const dataAuto = this.notaAtrasada(invoice.reference_month)
+            ? this.dataHojeFortaleza()
+            : undefined;
+          const tx = await this.aprovarETransmitir(slug, nfcomId, dataAuto);
           return {
             ...result,
             ...tx,
@@ -430,11 +474,43 @@ export class NfcomService {
     }
   }
 
-  async aprovarETransmitir(slug: string, nfcomId: number) {
+  private async reassinarComDataEmissao(
+    slug: string,
+    nfcom: { id: number; invoice_id: number; numero: number },
+    dataEmissao: string,
+  ) {
+    const schema = this.schema(slug);
+    const { payload } = await this.coletarDadosEmissao(slug, nfcom.invoice_id);
+    const response = await firstValueFrom(
+      this.httpService.post(
+        `${NFCOM_SERVICE_URL}/nfcom/preparar`,
+        { ...payload, numero: Number(nfcom.numero), data_emissao: dataEmissao },
+        { timeout: 60000 },
+      ),
+    );
+    const result = response.data;
+    if (!result?.xml_assinado || !result?.chave) {
+      throw new BadRequestException('Nao foi possivel remontar a NFCom com a data escolhida.');
+    }
+    const atualizado = await this.dataSource.query(
+      `UPDATE \`${schema}\`.nfcoms SET
+       chave_acesso = ?, xml_enviado = ?, updated_at = NOW()
+       WHERE id = ? AND status = 'pendente_aprovacao'`,
+      [result.chave, result.xml_assinado, nfcom.id],
+    );
+    const linhas = Number(atualizado?.affectedRows ?? atualizado?.[0]?.affectedRows ?? 0);
+    if (!linhas) {
+      throw new NotFoundException('NFCom nao encontrada ou nao esta pendente de aprovacao');
+    }
+    return { chave: result.chave as string, xml: result.xml_assinado as string };
+  }
+
+  async aprovarETransmitir(slug: string, nfcomId: number, dataEmissao?: string) {
     const schema = this.schema(slug);
 
     const nfcoms = await this.dataSource.query(
-      `SELECT id, contract_id, ambiente, xml_enviado, chave_acesso FROM \`${schema}\`.nfcoms
+      `SELECT id, invoice_id, contract_id, numero, competencia, ambiente, xml_enviado, chave_acesso
+       FROM \`${schema}\`.nfcoms
        WHERE id = ? AND status = 'pendente_aprovacao'`,
       [nfcomId],
     );
@@ -444,6 +520,23 @@ export class NfcomService {
     const nfcom = nfcoms[0];
 
     await this.assertPopPermiteNfcom(slug, nfcom.contract_id);
+
+    if (this.notaAtrasada(nfcom.competencia)) {
+      if (!dataEmissao) {
+        throw new BadRequestException('Selecione o mes e o dia da emissao para a nota atrasada.');
+      }
+      this.validarDataEmissao(dataEmissao);
+      try {
+        const reass = await this.reassinarComDataEmissao(slug, nfcom, dataEmissao);
+        nfcom.xml_enviado = reass.xml;
+        nfcom.chave_acesso = reass.chave;
+      } catch (err: any) {
+        if (err instanceof BadRequestException || err instanceof NotFoundException) throw err;
+        throw new BadRequestException(
+          `Erro ao atualizar a data de emissao: ${detalheComunicacaoNfcom(err)}`,
+        );
+      }
+    }
 
     if (!nfcom.xml_enviado?.trim()) {
       throw new BadRequestException('XML assinado nao encontrado para esta NFCom');
@@ -493,7 +586,7 @@ export class NfcomService {
     }
   }
 
-  async aprovarLote(slug: string, ids: number[]) {
+  async aprovarLote(slug: string, ids: number[], dataEmissao?: string) {
     const resultados = {
       total: ids.length,
       autorizadas: 0,
@@ -502,7 +595,7 @@ export class NfcomService {
     };
     for (const id of ids) {
       try {
-        const result = await this.aprovarETransmitir(slug, id);
+        const result = await this.aprovarETransmitir(slug, id, dataEmissao);
         if (result.autorizada) resultados.autorizadas++;
         else resultados.rejeitadas++;
       } catch (err: any) {

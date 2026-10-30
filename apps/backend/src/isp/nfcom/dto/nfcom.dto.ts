@@ -1,4 +1,4 @@
-import { IsString, IsOptional, IsEnum, IsArray, IsInt, IsBoolean } from 'class-validator';
+import { IsString, IsOptional, IsEnum, IsArray, IsInt, IsBoolean, Matches } from 'class-validator';
 
 export class EmitirNfcomDto {
   @IsString()
@@ -10,10 +10,22 @@ export class EmitirLoteDto {
   competencia: string; // formato YYYY-MM
 }
 
+export class AprovarNfcomDto {
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  data_emissao?: string;
+}
+
 export class AprovarLoteDto {
   @IsArray()
   @IsInt({ each: true })
   ids: number[];
+
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  data_emissao?: string;
 }
 
 export class CancelarNfcomDto {

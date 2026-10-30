@@ -14,10 +14,29 @@ BR_TZ = ZoneInfo('America/Fortaleza')
 
 def agora_br():
     """Data/hora no fuso BR, independente do TZ do processo Python (PM2)."""
-    dt = datetime.now(BR_TZ)
+    return formatar_dh_emi(datetime.now(BR_TZ))
+
+
+def formatar_dh_emi(dt):
     off = dt.strftime('%z')
     off_fmt = f'{off[:3]}:{off[3:]}' if off else '-03:00'
     return dt, dt.strftime(f'%Y-%m-%dT%H:%M:%S{off_fmt}')
+
+
+def resolver_dh_emi(dados):
+    """Usa a data escolhida na aprovacao. Sem data, vale o relogio atual."""
+    bruto = str((dados or {}).get('data_emissao') or '').strip()
+    agora = datetime.now(BR_TZ)
+    if not bruto:
+        return formatar_dh_emi(agora)
+    if not re.fullmatch(r'\d{4}-\d{2}-\d{2}', bruto):
+        raise ValueError('Data de emissao invalida')
+    ano, mes, dia = (int(parte) for parte in bruto.split('-'))
+    try:
+        escolhida = agora.replace(year=ano, month=mes, day=dia)
+    except ValueError as exc:
+        raise ValueError('Data de emissao invalida') from exc
+    return formatar_dh_emi(escolhida)
 from cryptography.hazmat.primitives.serialization import pkcs12
 from cryptography.hazmat.primitives import serialization
 from lxml import etree
@@ -875,7 +894,10 @@ def preparar():
         import random
         cod_num = str(random.randint(1000000, 9999999))
         emit_cnpj = dados['emitente']['cnpj']
-        dh_emi, dados['dh_emi'] = agora_br()
+        try:
+            dh_emi, dados['dh_emi'] = resolver_dh_emi(dados)
+        except ValueError as exc:
+            return jsonify({'erro': str(exc)}), 400
         aamm = formatar_aamm(data_emissao=dh_emi)
         chave, dv, cod_num_fmt = calcular_chave(
             dados['emitente']['cuf'],
@@ -991,7 +1013,10 @@ def emitir():
         import random
         cod_num = str(random.randint(1000000, 9999999))
         emit_cnpj = dados['emitente']['cnpj']
-        dh_emi, dados['dh_emi'] = agora_br()
+        try:
+            dh_emi, dados['dh_emi'] = resolver_dh_emi(dados)
+        except ValueError as exc:
+            return jsonify({'erro': str(exc)}), 400
         aamm = formatar_aamm(data_emissao=dh_emi)
         chave, dv, cod_num_fmt = calcular_chave(
             dados['emitente']['cuf'],

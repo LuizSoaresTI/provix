@@ -376,11 +376,11 @@ export const prepararNfcom = (invoiceId: number) =>
 export const prepararLoteNfcom = (competencia: string) =>
   api.post('/isp/nfcom/preparar-lote', { competencia });
 
-export const aprovarNfcom = (id: number) =>
-  api.post(`/isp/nfcom/${id}/aprovar`);
+export const aprovarNfcom = (id: number, dataEmissao?: string) =>
+  api.post(`/isp/nfcom/${id}/aprovar`, dataEmissao ? { data_emissao: dataEmissao } : {});
 
-export const aprovarLoteNfcom = (ids: number[]) =>
-  api.post('/isp/nfcom/aprovar-lote', { ids });
+export const aprovarLoteNfcom = (ids: number[], dataEmissao?: string) =>
+  api.post('/isp/nfcom/aprovar-lote', dataEmissao ? { ids, data_emissao: dataEmissao } : { ids });
 
 export const cancelarNfcom = (id: number, motivo: string) =>
   api.post(`/isp/nfcom/${id}/cancelar`, { motivo });

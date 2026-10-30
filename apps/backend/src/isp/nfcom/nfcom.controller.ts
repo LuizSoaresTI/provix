@@ -21,6 +21,7 @@ import { ProviderSlug } from '../../common/decorators/provider-slug.decorator';
 import { NfcomService } from './nfcom.service';
 import {
   AprovarLoteDto,
+  AprovarNfcomDto,
   EmitirLoteDto,
   CancelarNfcomDto,
   UpdateNfcomSettingsDto,
@@ -174,15 +175,16 @@ export class NfcomController {
 
   @Post('aprovar-lote')
   aprovarLote(@ProviderSlug() slug: string, @Body() dto: AprovarLoteDto) {
-    return this.nfcomService.aprovarLote(slug, dto.ids);
+    return this.nfcomService.aprovarLote(slug, dto.ids, dto.data_emissao);
   }
 
   @Post(':id/aprovar')
   aprovar(
     @ProviderSlug() slug: string,
     @Param('id', ParseIntPipe) id: number,
+    @Body() dto: AprovarNfcomDto,
   ) {
-    return this.nfcomService.aprovarETransmitir(slug, id);
+    return this.nfcomService.aprovarETransmitir(slug, id, dto?.data_emissao);
   }
 
   @Post(':id/cancelar')

@@ -53,9 +53,26 @@ const fmtMoney = (v: number | string) =>
 
 const MESES = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
 
+function partesHojeFortaleza() {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Fortaleza',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(new Date());
+  const ano = parts.find((parte) => parte.type === 'year')?.value || '';
+  const mes = parts.find((parte) => parte.type === 'month')?.value || '';
+  const dia = parts.find((parte) => parte.type === 'day')?.value || '';
+  return { competencia: `${ano}-${mes}`, data: `${ano}-${mes}-${dia}` };
+}
+
 function currentCompetencia() {
-  const now = new Date();
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  return partesHojeFortaleza().competencia;
+}
+
+function competenciaAtrasada(competencia: string) {
+  const comp = String(competencia || '').slice(0, 7);
+  return /^\d{4}-\d{2}$/.test(comp) && comp < currentCompetencia();
 }
 
 function fmtCompetencia(ym: string) {
@@ -122,6 +139,11 @@ function NfcomPageContent() {
   const [pops, setPops] = useState<PopOption[]>([]);
   const [popPendente, setPopPendente] = useState('');
   const [popLista, setPopLista] = useState('');
+  const [calendario, setCalendario] = useState<{
+    ids: number[];
+    atrasadas: number;
+    data: string;
+  } | null>(null);
 
   const saveBlob = (blob: Blob, filename: string) => {
     const url = URL.createObjectURL(blob);
@@ -249,15 +271,24 @@ function NfcomPageContent() {
     }
   };
 
-  const handleAprovar = async (id: number) => {
-    if (!confirm('Aprovar e transmitir esta NFCom para a SEFAZ? Esta acao nao pode ser desfeita.')) return;
-    setAprovando(true);
+  const executarAprovacao = async (ids: number[], dataEmissao?: string) => {
+    const lote = ids.length > 1;
+    if (lote) setAprovandoLoteAtivo(true);
+    else setAprovando(true);
     try {
-      const { data: result } = await aprovarNfcom(id);
-      if (result.autorizada) {
-        toast.success('NFCom autorizada com sucesso.');
+      if (lote) {
+        const { data: result } = await aprovarLoteNfcom(ids, dataEmissao);
+        toast.success(
+          `Lote concluido. Autorizadas: ${result.autorizadas}. Rejeitadas: ${result.rejeitadas}.`,
+        );
+        setSelecionados([]);
       } else {
-        toast.error(`NFCom rejeitada pela SEFAZ: ${result.xmotivo || 'verifique os dados.'}`);
+        const { data: result } = await aprovarNfcom(ids[0], dataEmissao);
+        if (result.autorizada) {
+          toast.success('NFCom autorizada com sucesso.');
+        } else {
+          toast.error(`NFCom rejeitada pela SEFAZ: ${result.xmotivo || 'verifique os dados.'}`);
+        }
       }
       await carregarPendentes();
       await fetchList();
@@ -266,14 +297,32 @@ function NfcomPageContent() {
       toast.error(apiErr.response?.data?.message || apiErr.message || 'Erro ao aprovar');
     } finally {
       setAprovando(false);
+      setAprovandoLoteAtivo(false);
     }
   };
 
-  const handleAprovarLote = async (apenasSelecionados: boolean) => {
+  const abrirCalendarioSeAtrasada = (ids: number[]) => {
+    const notas = ids
+      .map((id) => pendentesVisiveis.find((nota) => nota.id === id))
+      .filter((nota): nota is PendenteRow => !!nota);
+    const atrasadas = notas.filter((nota) => competenciaAtrasada(nota.competencia)).length;
+    if (atrasadas === 0) return false;
+    setCalendario({ ids, atrasadas, data: partesHojeFortaleza().data });
+    return true;
+  };
+
+  const handleAprovar = (row: PendenteRow) => {
+    if (abrirCalendarioSeAtrasada([row.id])) return;
+    if (!confirm('Aprovar e transmitir esta NFCom para a SEFAZ? Esta acao nao pode ser desfeita.')) return;
+    void executarAprovacao([row.id]);
+  };
+
+  const handleAprovarLote = (apenasSelecionados: boolean) => {
     const ids = apenasSelecionados
       ? selecionados.filter((id) => pendentesVisiveis.some((n) => n.id === id))
       : pendentesVisiveis.map((n) => n.id);
     if (ids.length === 0) return;
+    if (abrirCalendarioSeAtrasada(ids)) return;
     if (
       !confirm(
         `Aprovar e transmitir ${ids.length} NFCom(s) para a SEFAZ? Esta acao nao pode ser desfeita.`,
@@ -281,21 +330,14 @@ function NfcomPageContent() {
     ) {
       return;
     }
-    setAprovandoLoteAtivo(true);
-    try {
-      const { data: result } = await aprovarLoteNfcom(ids);
-      toast.success(
-        `Lote concluido. Autorizadas: ${result.autorizadas}. Rejeitadas: ${result.rejeitadas}.`,
-      );
-      setSelecionados([]);
-      await carregarPendentes();
-      await fetchList();
-    } catch (err: unknown) {
-      const apiErr = err as { response?: { data?: { message?: string } }; message?: string };
-      toast.error(apiErr.response?.data?.message || apiErr.message || 'Erro ao aprovar lote');
-    } finally {
-      setAprovandoLoteAtivo(false);
-    }
+    void executarAprovacao(ids);
+  };
+
+  const confirmarDataEmissao = () => {
+    if (!calendario?.data) return;
+    const { ids, data } = calendario;
+    setCalendario(null);
+    void executarAprovacao(ids, data);
   };
 
   const handlePrepararLote = async () => {
@@ -637,7 +679,7 @@ function NfcomPageContent() {
                       </button>
                       <button
                         type="button"
-                        onClick={() => handleAprovar(row.id)}
+                        onClick={() => handleAprovar(row)}
                         disabled={aprovando || aprovandoLoteAtivo}
                         className="rounded-md border border-[#DC2626]/30 bg-red-50 px-2 py-0.5 text-xs text-[#DC2626] hover:bg-red-100 dark:border-red-900 dark:bg-red-950/30"
                       >
@@ -828,6 +870,54 @@ function NfcomPageContent() {
           </tbody>
         </table>
       </div>
+
+      {calendario && (
+        <div
+          className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/60 p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !aprovando && !aprovandoLoteAtivo) setCalendario(null);
+          }}
+        >
+          <div className="w-full max-w-md rounded-xl border border-gray-200 bg-white p-5 dark:border-gray-800 dark:bg-[#111111]">
+            <h3 className="text-lg font-semibold">Data de emissao</h3>
+            <p className="mt-2 text-sm text-gray-500">
+              {calendario.ids.length === 1
+                ? 'Esta nota e de um mes anterior. Escolha o mes e o dia da emissao. A competencia da fatura permanece a mesma.'
+                : calendario.atrasadas === calendario.ids.length
+                  ? `${calendario.atrasadas} notas sao de meses anteriores. A data escolhida vale para todas. A competencia de cada fatura permanece a mesma.`
+                  : `${calendario.atrasadas} notas sao de meses anteriores e recebem a data escolhida. As notas do mes atual seguem com a data de hoje.`}
+            </p>
+            <label className="mb-1 mt-4 block text-sm font-medium text-gray-600 dark:text-gray-400" htmlFor="nfcom-data-emissao">
+              Mes e dia
+            </label>
+            <input
+              id="nfcom-data-emissao"
+              type="date"
+              value={calendario.data}
+              onChange={(e) => setCalendario({ ...calendario, data: e.target.value })}
+              className={`${inp} dark:[color-scheme:dark]`}
+            />
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setCalendario(null)}
+                disabled={aprovando || aprovandoLoteAtivo}
+                className="rounded-lg border border-gray-200 px-3 py-1.5 text-sm dark:border-gray-700 disabled:opacity-50"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={confirmarDataEmissao}
+                disabled={!calendario.data || aprovando || aprovandoLoteAtivo}
+                className="rounded-lg bg-[#DC2626] px-3 py-1.5 text-sm font-medium text-white hover:bg-[#B91C1C] disabled:opacity-50"
+              >
+                Aprovar e transmitir
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {xmlModal.open && (
         <div
