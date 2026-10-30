@@ -235,11 +235,17 @@ def normalizar_keyinfo_nfcom(xml_assinado):
 
 
 def texto_fiscal(valor, fallback='NAO INFORMADO', tamanho_max=60, tamanho_min=2):
-    """Garante texto valido para campos String do schema NFCom (minimo 2 caracteres)."""
+    """Garante texto valido para campos String do schema NFCom.
+
+    O pattern do XSD nao aceita espaco no inicio nem no fim. O corte no
+    tamanho maximo pode deixar um espaco na ultima posicao, entao o strip
+    acontece de novo depois do corte.
+    """
     texto = re.sub(r'\s+', ' ', str(valor or '').strip())
+    texto = texto[:tamanho_max].strip()
     if len(texto) < tamanho_min:
-        texto = fallback
-    return texto[:tamanho_max]
+        texto = re.sub(r'\s+', ' ', str(fallback or '').strip())[:tamanho_max].strip()
+    return texto
 
 
 def cep_fiscal(valor):
@@ -310,7 +316,11 @@ def montar_det_item(inf, fatura, fiscal, n_item=1, c_prod=None):
     aliq_fust = float(fiscal.get('aliquota_fust', 0))
     aliq_funttel = float(fiscal.get('aliquota_funttel', 0))
     cst_icms = fiscal.get('cst_icms', '90' if crt == 1 else ('00' if aliq_icms > 0 else '40'))
-    descricao = fatura.get('descricao', 'Servico de acesso a internet')[:120]
+    descricao = texto_fiscal(
+        fatura.get('descricao'),
+        fallback='Servico de acesso a internet',
+        tamanho_max=120,
+    )
 
     det = etree.SubElement(inf, 'det')
     det.set('nItem', str(n_item))
@@ -464,15 +474,16 @@ def montar_xml_nfcom(dados):
     etree.SubElement(emit_el, 'CNPJ').text = re.sub(r'\D', '', emit['cnpj'])
     etree.SubElement(emit_el, 'IE').text = re.sub(r'\D', '', emit['ie'])
     etree.SubElement(emit_el, 'CRT').text = str(emit['crt'])  # 1=SN, 3=Presumido/Real
-    etree.SubElement(emit_el, 'xNome').text = emit['razao_social'][:60]
-    fantasia = emit.get('nome_fantasia', '').strip()
-    if fantasia and fantasia != emit['razao_social'][:60]:
-        etree.SubElement(emit_el, 'xFant').text = fantasia[:60]
+    razao = texto_fiscal(emit.get('razao_social'), fallback='EMITENTE')
+    etree.SubElement(emit_el, 'xNome').text = razao
+    fantasia = texto_fiscal(emit.get('nome_fantasia'), fallback='', tamanho_min=1)
+    if fantasia and fantasia != razao:
+        etree.SubElement(emit_el, 'xFant').text = fantasia
     montar_grupo_endereco(emit_el, 'enderEmit', emit)
 
     # Destinatario — ordem MOC: xNome, CPF/CNPJ, indIEDest, IE, enderDest
     dest_el = etree.SubElement(inf, 'dest')
-    etree.SubElement(dest_el, 'xNome').text = dest['nome'][:60]
+    etree.SubElement(dest_el, 'xNome').text = texto_fiscal(dest.get('nome'), fallback='CONSUMIDOR')
     doc = re.sub(r'\D', '', dest['cpf_cnpj'])
     if len(doc) == 11:
         etree.SubElement(dest_el, 'CPF').text = doc
