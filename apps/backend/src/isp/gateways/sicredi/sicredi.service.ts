@@ -642,9 +642,9 @@ export class SicrediService {
     if (!pending) {
       pending = this.renovarToken(slug, conta, cache);
       this.tokenInflight.set(chave, pending);
-      pending.finally(() => {
+      void pending.finally(() => {
         if (this.tokenInflight.get(chave) === pending) this.tokenInflight.delete(chave);
-      });
+      }).catch(() => undefined);
     }
     const entry = await pending;
     return entry.accessToken;
