@@ -125,6 +125,8 @@ function NfcomPageContent() {
   const [emitindo, setEmitindo] = useState(false);
   const [cancelandoId, setCancelandoId] = useState<number | null>(null);
   const [reemitindoId, setReemitindoId] = useState<number | null>(null);
+  const [reemitindoMassa, setReemitindoMassa] = useState(false);
+  const [reemitirProgresso, setReemitirProgresso] = useState(0);
   const [xmlModal, setXmlModal] = useState({ open: false, xml: '' });
   const [xmlLoading, setXmlLoading] = useState(false);
   const [downloadingId, setDownloadingId] = useState<number | null>(null);
@@ -245,6 +247,14 @@ function NfcomPageContent() {
     const el = document.getElementById(`nfcom-invoice-${highlightInvoiceId}`);
     el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   }, [highlightInvoiceId, loading, nfcoms]);
+
+  const faturasReemitir = useMemo(() => {
+    const ids = new Set<number>();
+    for (const row of nfcoms) {
+      if (row.status === 'rejeitada' || row.status === 'pendente') ids.add(row.invoice_id);
+    }
+    return [...ids];
+  }, [nfcoms]);
 
   const pendentesVisiveis = useMemo(() => {
     if (!popPendente) return pendentesAprovacao;
@@ -404,6 +414,42 @@ function NfcomPageContent() {
       toast.error(apiErr.response?.data?.message || 'Erro ao re-emitir NFCom');
     }
     setReemitindoId(null);
+  };
+
+  const handleReemitirMassa = async () => {
+    const ids = faturasReemitir;
+    if (ids.length === 0) {
+      toast.error('Nenhuma nota rejeitada ou pendente nesta busca.');
+      return;
+    }
+    if (
+      !confirm(
+        `Re-emitir ${ids.length} nota(s) da competencia ${fmtCompetencia(filtroCompetencia)}?\n\nEntram apenas notas rejeitadas e pendentes desta busca. Cada fatura e enviada uma vez. Notas autorizadas e canceladas nao entram.`,
+      )
+    ) {
+      return;
+    }
+    setReemitindoMassa(true);
+    let autorizadas = 0;
+    let rejeitadas = 0;
+    let erros = 0;
+    for (let i = 0; i < ids.length; i++) {
+      setReemitirProgresso(i + 1);
+      try {
+        const { data } = await emitirNfcom(ids[i]);
+        if (data.autorizada) autorizadas += 1;
+        else rejeitadas += 1;
+      } catch {
+        erros += 1;
+      }
+    }
+    toast.success(
+      `Reemissao concluida. Autorizadas: ${autorizadas}. Rejeitadas: ${rejeitadas}. Erros: ${erros}.`,
+    );
+    setReemitindoMassa(false);
+    setReemitirProgresso(0);
+    await fetchList();
+    await carregarPendentes();
   };
 
   const handleXml = async (row: NfcomRow | PendenteRow) => {
@@ -744,6 +790,16 @@ function NfcomPageContent() {
             {loading && <Loader2 size={14} className="animate-spin" />}
             Buscar
           </button>
+          <button
+            type="button"
+            onClick={handleReemitirMassa}
+            disabled={reemitindoMassa || loading || faturasReemitir.length === 0}
+            className="rounded-md border border-[#DC2626] px-4 py-2 text-sm font-medium text-[#DC2626] hover:bg-red-50 disabled:opacity-50 dark:hover:bg-red-950/30"
+          >
+            {reemitindoMassa
+              ? `Re-emitindo ${reemitirProgresso}/${faturasReemitir.length}`
+              : `Re-emitir em massa${faturasReemitir.length ? ` (${faturasReemitir.length})` : ''}`}
+          </button>
         </div>
         {highlightInvoiceId ? (
           <div className="flex items-center justify-between border-t border-gray-100 bg-green-50 px-4 py-2 text-sm text-green-800 dark:border-gray-800 dark:bg-green-950/30 dark:text-green-300">
@@ -856,7 +912,7 @@ function NfcomPageContent() {
                         <button
                           type="button"
                           onClick={() => handleReemitir(row)}
-                          disabled={reemitindoId === row.id}
+                          disabled={reemitindoId === row.id || reemitindoMassa}
                           className="text-xs text-[#DC2626] hover:underline disabled:opacity-50"
                         >
                           {reemitindoId === row.id ? 'Emitindo...' : 'Re-emitir'}
