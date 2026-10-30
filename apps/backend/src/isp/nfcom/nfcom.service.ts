@@ -644,9 +644,11 @@ export class NfcomService {
       `SELECT n.id, n.invoice_id, n.contract_id, n.client_id, n.competencia, n.numero, n.serie,
               n.tipo, n.status, n.valor, n.ambiente, n.chave_acesso, n.created_at, n.updated_at,
               c.name AS client_name, c.cpf_cnpj,
+              i.status AS invoice_status,
               COALESCE(ct.pop_id, nas.pop_id) AS pop_id, p.name AS pop_name
        FROM \`${schema}\`.nfcoms n
        LEFT JOIN \`${schema}\`.clients c ON c.id = n.client_id
+       LEFT JOIN \`${schema}\`.invoices i ON i.id = n.invoice_id
        LEFT JOIN \`${schema}\`.contracts ct ON ct.id = n.contract_id
        LEFT JOIN \`${schema}\`.nas nas ON nas.id = ct.nas_id
        LEFT JOIN \`${schema}\`.pops p ON p.id = COALESCE(ct.pop_id, nas.pop_id)

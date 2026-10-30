@@ -42,6 +42,7 @@ type PendenteRow = NfcomRow & {
   chave_acesso: string | null;
   pop_id?: number | null;
   pop_name?: string | null;
+  invoice_status?: string | null;
 };
 
 type PopOption = {
@@ -144,6 +145,7 @@ function NfcomPageContent() {
   const [aprovacaoAutomatica, setAprovacaoAutomatica] = useState(false);
   const [pops, setPops] = useState<PopOption[]>([]);
   const [popPendente, setPopPendente] = useState('');
+  const [semFaturaPendente, setSemFaturaPendente] = useState(false);
   const [popLista, setPopLista] = useState('');
   const [calendario, setCalendario] = useState<{
     ids: number[];
@@ -266,9 +268,12 @@ function NfcomPageContent() {
   }, [nfcoms, buscaSemFatura]);
 
   const pendentesVisiveis = useMemo(() => {
-    if (!popPendente) return pendentesAprovacao;
-    return pendentesAprovacao.filter((n) => Number(n.pop_id) === Number(popPendente));
-  }, [pendentesAprovacao, popPendente]);
+    return pendentesAprovacao.filter((nota) => {
+      if (popPendente && Number(nota.pop_id) !== Number(popPendente)) return false;
+      if (!semFaturaPendente) return true;
+      return !nota.invoice_status || nota.invoice_status === 'cancelled';
+    });
+  }, [pendentesAprovacao, popPendente, semFaturaPendente]);
 
   const stats = {
     total: nfcoms.length,
@@ -658,6 +663,19 @@ function NfcomPageContent() {
                 </option>
               ))}
             </select>
+            <label className="flex items-center gap-2 text-sm font-medium text-gray-700 dark:text-gray-300">
+              <input
+                type="checkbox"
+                checked={semFaturaPendente}
+                onChange={(e) => {
+                  setSemFaturaPendente(e.target.checked);
+                  setSelecionados([]);
+                }}
+                disabled={carregandoPendentes || aprovandoLoteAtivo}
+                className="rounded border-gray-300"
+              />
+              Sem Fatura
+            </label>
           </div>
           <div className="flex flex-wrap gap-2">
             <button
@@ -721,9 +739,11 @@ function NfcomPageContent() {
             ) : pendentesVisiveis.length === 0 ? (
               <tr>
                 <td colSpan={7} className="p-6 text-center text-gray-500">
-                  {popPendente
-                    ? 'Nenhuma NFCom aguardando aprovacao neste POP.'
-                    : 'Nenhuma NFCom aguardando aprovacao.'}
+                  {semFaturaPendente
+                    ? 'Nenhuma NFCom sem fatura aguardando aprovacao neste filtro.'
+                    : popPendente
+                      ? 'Nenhuma NFCom aguardando aprovacao neste POP.'
+                      : 'Nenhuma NFCom aguardando aprovacao.'}
                 </td>
               </tr>
             ) : (
