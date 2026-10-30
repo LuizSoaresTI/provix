@@ -2232,6 +2232,155 @@
         }
       ]
     },
+    "v091": {
+      "file": "v091_sicredi_gateway.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "enum",
+          "scope": "isp",
+          "table": "gateway_configs",
+          "column": "gateway",
+          "tokens": [
+            "efi",
+            "asaas",
+            "sicoob",
+            "internal",
+            "lytex",
+            "sicredi"
+          ]
+        },
+        {
+          "kind": "enum",
+          "scope": "isp",
+          "table": "contracts",
+          "column": "gateway",
+          "tokens": [
+            "efi",
+            "asaas",
+            "internal",
+            "sicoob",
+            "lytex",
+            "sicredi"
+          ]
+        },
+        {
+          "kind": "enum",
+          "scope": "isp",
+          "table": "invoices",
+          "column": "gateway",
+          "tokens": [
+            "efi",
+            "asaas",
+            "internal",
+            "sicoob",
+            "lytex",
+            "sicredi"
+          ]
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "gateway_configs",
+          "column": "sicredi_cooperativa"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "gateway_configs",
+          "column": "sicredi_posto"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "gateway_configs",
+          "column": "sicredi_codigo_beneficiario"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "gateway_configs",
+          "column": "sicredi_tipo_cobranca"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "gateway_configs",
+          "column": "sicredi_webhook_token"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "gateway_configs",
+          "column": "qr_validade_apos_vencimento_dias"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "gateway_configs",
+          "column": "reabrir_fatura_estorno"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "gateway_configs",
+          "column": "migracao_boletos_habilitada"
+        },
+        {
+          "kind": "table",
+          "scope": "isp",
+          "table": "boleto_import_batches"
+        },
+        {
+          "kind": "index",
+          "scope": "isp",
+          "table": "boleto_import_batches",
+          "index": "idx_boleto_import_batches_account_created"
+        },
+        {
+          "kind": "index",
+          "scope": "isp",
+          "table": "boleto_import_batches",
+          "index": "fk_boleto_import_batches_account"
+        },
+        {
+          "kind": "table",
+          "scope": "isp",
+          "table": "boleto_import_items"
+        },
+        {
+          "kind": "index",
+          "scope": "isp",
+          "table": "boleto_import_items",
+          "index": "idx_boleto_import_items_batch_resultado"
+        },
+        {
+          "kind": "index",
+          "scope": "isp",
+          "table": "boleto_import_items",
+          "index": "idx_boleto_import_items_nosso_numero"
+        },
+        {
+          "kind": "index",
+          "scope": "isp",
+          "table": "boleto_import_items",
+          "index": "idx_boleto_import_items_invoice"
+        },
+        {
+          "kind": "index",
+          "scope": "isp",
+          "table": "boleto_import_items",
+          "index": "fk_boleto_import_items_batch"
+        },
+        {
+          "kind": "index",
+          "scope": "isp",
+          "table": "boleto_import_items",
+          "index": "fk_boleto_import_items_invoice"
+        }
+      ]
+    },
     "vNNN": {
       "example": true,
       "file": "TEMPLATE-vNNN.js",
