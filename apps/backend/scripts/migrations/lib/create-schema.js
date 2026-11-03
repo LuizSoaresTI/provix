@@ -75,6 +75,7 @@ async function createSchema(conn, slug) {
       \`address_lng\` DECIMAL(10,7) NULL,
       \`asaas_customer_id\` VARCHAR(50) NULL,
       \`notes\` TEXT NULL,
+      \`inscricao_estadual\` VARCHAR(20) NULL,
       \`created_by\` INT UNSIGNED NULL,
       \`created_at\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
       \`updated_at\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,

@@ -11,6 +11,7 @@ import {
   PERSON_TYPE_OPTIONS,
   fieldsFromViaCep,
   inferPersonTypeFromDocument,
+  isPessoaJuridica,
   type AddressZone,
   type PersonType,
 } from '@/lib/client-dici';
@@ -19,6 +20,7 @@ type ClientForm = {
   name: string;
   cpfCnpj: string;
   personType: PersonType;
+  inscricaoEstadual: string;
   email: string;
   phone: string;
   whatsapp: string;
@@ -42,6 +44,7 @@ const emptyForm: ClientForm = {
   name: '',
   cpfCnpj: '',
   personType: '',
+  inscricaoEstadual: '',
   email: '',
   phone: '',
   whatsapp: '',
@@ -76,6 +79,7 @@ export default function EditarClientePage() {
           name: c.name || '',
           cpfCnpj: c.cpf_cnpj || '',
           personType: (c.person_type || '') as PersonType,
+          inscricaoEstadual: c.inscricao_estadual || '',
           email: c.email || '',
           phone: c.phone || '',
           whatsapp: c.whatsapp || '',
@@ -188,6 +192,7 @@ export default function EditarClientePage() {
                     if (f.personType !== 'uso_proprio') {
                       next.personType = inferPersonTypeFromDocument(cpfCnpj);
                     }
+                    if (!isPessoaJuridica(next.personType, cpfCnpj)) next.inscricaoEstadual = '';
                     return next;
                   });
                 }}
@@ -198,7 +203,14 @@ export default function EditarClientePage() {
               <label className="block text-sm font-medium mb-1">Tipo de pessoa</label>
               <select
                 value={form.personType}
-                onChange={(e) => set('personType', e.target.value)}
+                onChange={(e) => {
+                  const personType = e.target.value;
+                  setForm((f) => f ? {
+                    ...f,
+                    personType: personType as ClientForm['personType'],
+                    inscricaoEstadual: isPessoaJuridica(personType, f.cpfCnpj) ? f.inscricaoEstadual : '',
+                  } : f);
+                }}
                 className={inp}
               >
                 <option value="">Selecione...</option>
@@ -207,6 +219,18 @@ export default function EditarClientePage() {
                 ))}
               </select>
             </div>
+            {isPessoaJuridica(form.personType, form.cpfCnpj) && (
+              <div>
+                <label className="block text-sm font-medium mb-1">Inscricao Estadual</label>
+                <input
+                  value={form.inscricaoEstadual}
+                  onChange={(e) => set('inscricaoEstadual', e.target.value.replace(/\D/g, '').slice(0, 14))}
+                  className={inp}
+                  inputMode="numeric"
+                  placeholder="Somente numeros"
+                />
+              </div>
+            )}
             <div>
               <label className="block text-sm font-medium mb-1">Data nascimento</label>
               <input

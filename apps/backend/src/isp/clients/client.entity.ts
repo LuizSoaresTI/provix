@@ -101,6 +101,9 @@ export class Client {
   })
   ie_indicador: ClientIeIndicador;
 
+  @Column({ name: 'inscricao_estadual', type: 'varchar', length: 20, nullable: true })
+  inscricao_estadual: string | null;
+
   @Column({ name: 'nfcom_automatica', type: 'boolean', default: true })
   nfcom_automatica: boolean;
 

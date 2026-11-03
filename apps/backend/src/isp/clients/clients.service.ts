@@ -20,6 +20,11 @@ export class ClientsService {
     return this.inferPersonType(dto.cpfCnpj);
   }
 
+  private normalizeInscricaoEstadual(value?: string | null): string | null {
+    const digits = String(value || '').replace(/\D/g, '');
+    return digits ? digits.slice(0, 14) : null;
+  }
+
   private async clientColumnExists(schema: string, column: string): Promise<boolean> {
     const [row] = await this.dataSource.query(
       `
@@ -80,7 +85,8 @@ export class ClientsService {
    * Revisao: 2026-07-05 — nunca SELECT *; campos internos ficam fora da query.
    * Expostos: id, name, cpf_cnpj, person_type?, email, phone, whatsapp, birth_date,
    * status, endereco completo (sem lat/lng/ibge), address_zone?, notes, created_at
-   * Omitidos: asaas_customer_id, created_by, ie_indicador, nfcom_automatica,
+   * Omitidos: asaas_customer_id, created_by, ie_indicador, inscricao_estadual,
+   * nfcom_automatica,
    * address_lat, address_lng, address_ibge_code, updated_at
    */
   private async clientPublicDetailColumns(schema: string): Promise<string> {
@@ -208,12 +214,16 @@ export class ClientsService {
     const qr = this.dataSource.createQueryRunner();
     await qr.connect();
     try {
+      const personType = this.resolvePersonType(dto);
+      const inscricaoEstadual = personType === 'pj'
+        ? this.normalizeInscricaoEstadual(dto.inscricaoEstadual)
+        : null;
       const result = await qr.query(
-        `INSERT INTO \`${schema}\`.\`clients\` (name, cpf_cnpj, person_type, email, phone, whatsapp, birth_date, status, address_street, address_number, address_complement, address_neighborhood, address_city, address_state, address_ibge_code, address_zone, address_zip, address_lat, address_lng, notes, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO \`${schema}\`.\`clients\` (name, cpf_cnpj, person_type, email, phone, whatsapp, birth_date, status, address_street, address_number, address_complement, address_neighborhood, address_city, address_state, address_ibge_code, address_zone, address_zip, address_lat, address_lng, notes, inscricao_estadual, ie_indicador, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           dto.name,
           dto.cpfCnpj || null,
-          this.resolvePersonType(dto),
+          personType,
           dto.email || null,
           dto.phone || null,
           dto.whatsapp || null,
@@ -231,6 +241,8 @@ export class ClientsService {
           dto.addressLat ?? null,
           dto.addressLng ?? null,
           dto.notes || null,
+          inscricaoEstadual,
+          inscricaoEstadual ? 'contribuinte' : 'nao_contribuinte',
           createdBy,
         ],
       );
@@ -257,7 +269,7 @@ export class ClientsService {
 
   async update(providerSlug: string, id: number, dto: UpdateClientDto) {
     const schema = `provix_isp_${providerSlug}`;
-    await this.findOne(providerSlug, id);
+    const existing = await this.findOne(providerSlug, id);
     const fields: string[] = [];
     const values: any[] = [];
     if (dto.name) { fields.push('name = ?'); values.push(dto.name); }
@@ -286,6 +298,27 @@ export class ClientsService {
     if (dto.addressLat !== undefined) { fields.push('address_lat = ?'); values.push(dto.addressLat ?? null); }
     if (dto.addressLng !== undefined) { fields.push('address_lng = ?'); values.push(dto.addressLng ?? null); }
     if (dto.notes !== undefined) { fields.push('notes = ?'); values.push(dto.notes); }
+    const nextPerson = dto.personType !== undefined
+      ? (dto.personType || this.inferPersonType(dto.cpfCnpj) || null)
+      : dto.cpfCnpj !== undefined
+        ? this.inferPersonType(dto.cpfCnpj)
+        : existing.person_type;
+    if (dto.inscricaoEstadual !== undefined || (dto.personType !== undefined && nextPerson !== 'pj')) {
+      const inscricaoEstadual = nextPerson === 'pj'
+        ? this.normalizeInscricaoEstadual(
+          dto.inscricaoEstadual !== undefined ? dto.inscricaoEstadual : existing.inscricao_estadual,
+        )
+        : null;
+      fields.push('inscricao_estadual = ?');
+      values.push(inscricaoEstadual);
+      if (inscricaoEstadual) {
+        fields.push('ie_indicador = ?');
+        values.push('contribuinte');
+      } else if (existing.ie_indicador === 'contribuinte') {
+        fields.push('ie_indicador = ?');
+        values.push('nao_contribuinte');
+      }
+    }
     if (fields.length > 0) {
       values.push(id);
       await this.dataSource.query(`UPDATE \`${schema}\`.\`clients\` SET ${fields.join(', ')} WHERE id = ?`, values);

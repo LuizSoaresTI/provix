@@ -227,6 +227,9 @@ export default function ClienteDetailPage() {
             </h3>
             <div className="provix-data-row"><span className="provix-label">Nome</span><span className="provix-value">{client.name}</span></div>
             <div className="provix-data-row"><span className="provix-label">CPF/CNPJ</span><span className="provix-value">{client.cpf_cnpj || '-'}</span></div>
+            {(client.person_type === 'pj' || client.inscricao_estadual) && (
+              <div className="provix-data-row"><span className="provix-label">Inscricao Estadual</span><span className="provix-value">{client.inscricao_estadual || '-'}</span></div>
+            )}
             <div className="provix-data-row"><span className="provix-label">RG</span><span className="provix-value">{client.rg || '-'}</span></div>
             <div className="provix-data-row"><span className="provix-label">Nascimento</span><span className="provix-value">{client.birth_date ? formatDateBr(client.birth_date) : '-'}</span></div>
           </div>

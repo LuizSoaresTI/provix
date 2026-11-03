@@ -1,6 +1,11 @@
 export type PersonType = '' | 'pf' | 'pj' | 'uso_proprio';
 export type AddressZone = '' | 'urbana' | 'rural';
 
+export function isPessoaJuridica(personType: string, cpfCnpj: string): boolean {
+  if (personType === 'pj') return true;
+  return cpfCnpj.replace(/\D/g, '').length === 14;
+}
+
 export function inferPersonTypeFromDocument(cpfCnpj: string): 'pf' | 'pj' | '' {
   const digits = cpfCnpj.replace(/\D/g, '');
   if (digits.length === 11) return 'pf';

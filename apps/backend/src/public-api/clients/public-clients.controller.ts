@@ -131,7 +131,7 @@ export class PublicClientsController {
   @ApiResponse({
     status: 200,
     description:
-      'Detalhe: id, name, cpf_cnpj, person_type?, email, phone, whatsapp, birth_date, status, endereco completo, address_zone?, notes, created_at. Omitidos: asaas_customer_id, created_by, ie_indicador, nfcom_automatica.',
+      'Detalhe: id, name, cpf_cnpj, person_type?, email, phone, whatsapp, birth_date, status, endereco completo, address_zone?, notes, created_at. Omitidos: asaas_customer_id, created_by, ie_indicador, inscricao_estadual, nfcom_automatica.',
     content: jsonExample(CLIENT_DETAIL),
   })
   @ApiResponse({ status: 404, description: 'Cliente nao encontrado' })

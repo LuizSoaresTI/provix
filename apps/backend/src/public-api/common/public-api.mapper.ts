@@ -2,6 +2,7 @@ const CLIENT_INTERNAL_FIELDS = [
   'asaas_customer_id',
   'created_by',
   'ie_indicador',
+  'inscricao_estadual',
   'nfcom_automatica',
 ] as const;
 

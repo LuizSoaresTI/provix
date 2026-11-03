@@ -9,6 +9,7 @@ import {
   PERSON_TYPE_OPTIONS,
   fieldsFromViaCep,
   inferPersonTypeFromDocument,
+  isPessoaJuridica,
   type AddressZone,
   type PersonType,
 } from '@/lib/client-dici';
@@ -40,6 +41,7 @@ export default function NovoClientePage() {
     cpfCnpj: '',
     rg: '',
     personType: '' as PersonType,
+    inscricaoEstadual: '',
     email: '',
     phone: '',
     whatsapp: '',
@@ -145,6 +147,7 @@ export default function NovoClientePage() {
       if (c.personType !== 'uso_proprio') {
         next.personType = inferPersonTypeFromDocument(value);
       }
+      if (!isPessoaJuridica(next.personType, value)) next.inscricaoEstadual = '';
       return next;
     });
     clearTimeout(cpfCheckRef.current);
@@ -251,7 +254,14 @@ export default function NovoClientePage() {
               <label className="block text-sm font-medium mb-1">Tipo de pessoa</label>
               <select
                 value={client.personType}
-                onChange={(e) => setClient({ ...client, personType: e.target.value as PersonType })}
+                onChange={(e) => {
+                  const personType = e.target.value as PersonType;
+                  setClient((c) => ({
+                    ...c,
+                    personType,
+                    inscricaoEstadual: isPessoaJuridica(personType, c.cpfCnpj) ? c.inscricaoEstadual : '',
+                  }));
+                }}
                 className={inp}
               >
                 <option value="">Selecione...</option>
@@ -260,6 +270,18 @@ export default function NovoClientePage() {
                 ))}
               </select>
             </div>
+            {isPessoaJuridica(client.personType, client.cpfCnpj) && (
+              <div>
+                <label className="block text-sm font-medium mb-1">Inscricao Estadual</label>
+                <input
+                  value={client.inscricaoEstadual}
+                  onChange={(e) => setClient({ ...client, inscricaoEstadual: e.target.value.replace(/\D/g, '').slice(0, 14) })}
+                  className={inp}
+                  inputMode="numeric"
+                  placeholder="Somente numeros"
+                />
+              </div>
+            )}
             <div><label className="block text-sm font-medium mb-1">RG</label><input value={client.rg} onChange={e => setClient({...client, rg: e.target.value})} className={inp} /></div>
             <div><label className="block text-sm font-medium mb-1">Data nascimento</label><input type="date" value={client.birthDate} onChange={e => setClient({...client, birthDate: e.target.value})} className={inp} /></div>
             <div><label className="block text-sm font-medium mb-1">E-mail</label><input type="email" value={client.email} onChange={e => setClient({...client, email: e.target.value})} className={inp} /></div>

@@ -2381,6 +2381,19 @@
         }
       ]
     },
+    "v093": {
+      "file": "v093_cliente_inscricao_estadual.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "clients",
+          "column": "inscricao_estadual"
+        }
+      ]
+    },
     "v092": {
       "file": "v092_sicredi_webhook_logs.js",
       "scope": "isp",

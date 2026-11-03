@@ -1,4 +1,4 @@
-import { IsString, IsEmail, IsOptional, IsEnum, IsDateString, MinLength, IsNumber, Min, Max } from 'class-validator';
+import { IsString, IsEmail, IsOptional, IsEnum, IsDateString, MinLength, MaxLength, IsNumber, Min, Max } from 'class-validator';
 import { Transform } from 'class-transformer';
 
 const emptyToUndefined = ({ value }: { value: unknown }) =>
@@ -35,4 +35,5 @@ export class CreateClientDto {
   @IsOptional() @Transform(emptyToNumber) @IsNumber() @Min(-90) @Max(90) addressLat?: number;
   @IsOptional() @Transform(emptyToNumber) @IsNumber() @Min(-180) @Max(180) addressLng?: number;
   @IsOptional() @IsString() notes?: string;
+  @IsOptional() @IsString() @MaxLength(20) inscricaoEstadual?: string;
 }

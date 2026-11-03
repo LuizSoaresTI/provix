@@ -315,7 +315,7 @@ export class NfcomService {
               c.name AS client_name, c.cpf_cnpj, c.email, c.phone,
               c.address_street, c.address_number, c.address_complement,
               c.address_neighborhood, c.address_city, c.address_state,
-              c.address_zip, c.ie_indicador,
+              c.address_zip, c.ie_indicador, c.inscricao_estadual,
               ct.id AS contract_id, ct.start_date,
               sp.name AS plan_name
        FROM \`${schema}\`.invoices i
@@ -373,6 +373,14 @@ export class NfcomService {
 
     const grupoFiscal = await this.gruposFiscaisService.resolverGrupoFiscal(slug, invoice.contract_id);
 
+    const docDest = String(invoice.cpf_cnpj || '').replace(/\D/g, '');
+    const ieDest = docDest.length === 14
+      ? String(invoice.inscricao_estadual || '').replace(/\D/g, '').slice(0, 14)
+      : '';
+    const ieIndicadorDest = ieDest
+      ? 'contribuinte'
+      : (invoice.ie_indicador || 'nao_contribuinte');
+
     const payload = {
       cert_path: certPath,
       cert_senha: certSenha,
@@ -400,7 +408,8 @@ export class NfcomService {
       destinatario: {
         cpf_cnpj: invoice.cpf_cnpj,
         nome: invoice.client_name,
-        ie_indicador: invoice.ie_indicador || 'nao_contribuinte',
+        ie_indicador: ieIndicadorDest,
+        ie: ieDest,
         logradouro: invoice.address_street || '',
         numero_end: invoice.address_number || 'S/N',
         complemento: invoice.address_complement || '',
