@@ -33,6 +33,15 @@ export const getContracts = (params?: object) => api.get('/isp/contracts', { par
 export const getContract = (id: string) => api.get(`/isp/contracts/${id}`);
 export const getClientContracts = (clientId: string) => api.get(`/isp/contracts/client/${clientId}`);
 export const createContract = (data: object) => api.post('/isp/contracts', data);
+export const checkPppoeUsername = (username: string, excludeContractId?: string | number) =>
+  api.get('/isp/contracts/check-pppoe', {
+    params: {
+      username,
+      ...(excludeContractId != null && excludeContractId !== ''
+        ? { excludeContractId }
+        : {}),
+    },
+  });
 export const updateContract = (id: string, data: object) => api.patch(`/isp/contracts/${id}`, data);
 export const updateContractStatus = (id: string, status: string) => api.patch(`/isp/contracts/${id}/status`, { status });
 export const getContractOpenInvoices = (id: string | number) =>

@@ -21,6 +21,10 @@ import MapLocationPicker from '@/components/common/MapLocationPicker';
 import { buildMapAddressQuery } from '@/lib/map-address-query';
 import type { AccessMedium } from '@/lib/contract-dici';
 import { pickDefaultDueDay, useAllowedDueDays } from '@/hooks/useAllowedDueDays';
+import PppoeLoginConflictAlert, {
+  pppoeConflictMessage,
+  usePppoeLoginCheck,
+} from '@/components/contracts/PppoeLoginConflictAlert';
 
 export default function NovoClientePage() {
   const router = useRouter();
@@ -92,6 +96,7 @@ export default function NovoClientePage() {
   const [comodato, setComodato] = useState({ equipmentType: '', brand: '', model: '', serialNumber: '', macAddress: '', deliveredAt: '' });
 
   const { dueDays } = useAllowedDueDays();
+  const pppoeConflict = usePppoeLoginCheck(contract.pppoeUsername);
 
   useEffect(() => {
     api.get('/isp/pops').then(r => setPops(r.data)).catch(() => {});
@@ -171,6 +176,10 @@ export default function NovoClientePage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (cpfWarning) return;
+    if (pppoeConflict) {
+      alert(pppoeConflictMessage(pppoeConflict));
+      return;
+    }
     setLoading(true);
     try {
       // 1. Create client
@@ -356,7 +365,11 @@ export default function NovoClientePage() {
                 {plans.map(p => <option key={p.id} value={p.id}>{p.name} — {p.download_mbps}/{p.upload_mbps} Mbps</option>)}
               </select>
             </div>
-            <div><label className="block text-sm font-medium mb-1">Login PPPoE *</label><input required value={contract.pppoeUsername} onChange={e => setContract({...contract, pppoeUsername: e.target.value})} className={inp} /></div>
+            <div>
+              <label className="block text-sm font-medium mb-1">Login PPPoE *</label>
+              <input required value={contract.pppoeUsername} onChange={e => setContract({...contract, pppoeUsername: e.target.value})} className={inp} autoCapitalize="off" autoCorrect="off" spellCheck={false} />
+              <PppoeLoginConflictAlert conflict={pppoeConflict} />
+            </div>
             <div><label className="block text-sm font-medium mb-1">Senha PPPoE *</label><input required value={contract.pppoePassword} onChange={e => setContract({...contract, pppoePassword: e.target.value})} className={inp} /></div>
             <div><label className="block text-sm font-medium mb-1">MAC Address</label><input value={contract.macAddress} onChange={e => setContract({...contract, macAddress: e.target.value})} placeholder="AA:BB:CC:DD:EE:FF" className={inp} /></div>
             <div><label className="block text-sm font-medium mb-1">Valor (R$)</label><input type="number" step="0.01" min="0" value={contract.price || ''} placeholder="0,00" onChange={e => setContract({...contract, price: +e.target.value})} className={inp} /></div>
@@ -428,7 +441,7 @@ export default function NovoClientePage() {
 
         <div className="flex gap-3 pt-4 border-t border-gray-200 dark:border-gray-700">
           <button type="button" onClick={() => router.push('/clientes')} className="px-4 py-2 border border-gray-200 dark:border-gray-700 rounded-lg text-sm hover:bg-gray-50 dark:hover:bg-gray-800">Cancelar</button>
-          <button type="submit" disabled={loading || !!cpfWarning} className="px-6 py-2 bg-[#DC2626] hover:bg-[#B91C1C] text-white rounded-lg text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2">
+          <button type="submit" disabled={loading || !!cpfWarning || !!pppoeConflict} className="px-6 py-2 bg-[#DC2626] hover:bg-[#B91C1C] text-white rounded-lg text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2">
             {loading ? <><Loader2 size={14} className="animate-spin" />Salvando...</> : 'Salvar'}
           </button>
         </div>

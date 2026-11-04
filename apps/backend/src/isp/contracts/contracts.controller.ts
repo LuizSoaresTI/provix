@@ -58,6 +58,22 @@ export class ContractsController {
     });
   }
 
+  @Get('check-pppoe')
+  checkPppoe(
+    @ProviderSlug() slug: string,
+    @Query('username') username?: string,
+    @Query('excludeContractId') excludeContractId?: string,
+  ) {
+    const exclude = excludeContractId != null && excludeContractId !== ''
+      ? Number(excludeContractId)
+      : undefined;
+    return this.service.checkPppoeUsername(
+      slug,
+      username,
+      exclude != null && Number.isFinite(exclude) ? exclude : undefined,
+    );
+  }
+
   @Get('client/:clientId')
   findByClient(@ProviderSlug() slug: string, @Param('clientId', ParseIntPipe) clientId: number) {
     return this.service.findByClient(slug, clientId);

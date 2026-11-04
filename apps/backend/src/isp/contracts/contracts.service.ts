@@ -94,31 +94,63 @@ export class ContractsService {
     return status === 'active' || status === 'inactive' || status === 'suspended';
   }
 
+  /**
+   * Contrato nao cancelado que ja usa o login.
+   * excludeContractId ignora o proprio contrato na troca de login.
+   */
+  async checkPppoeUsername(
+    providerSlug: string,
+    username: string | undefined | null,
+    excludeContractId?: number,
+  ): Promise<{
+    exists: boolean;
+    username?: string;
+    contract_id?: number;
+    client_id?: number;
+    client_name?: string;
+    contract_status?: string;
+  }> {
+    const trimmed = normalizePppoeCredential(username);
+    if (!trimmed) return { exists: false };
+
+    const schema = `provix_isp_${providerSlug}`;
+    const params: Array<string | number> = [trimmed];
+    let sql = `
+      SELECT ct.id, ct.client_id, ct.status, cl.name AS client_name
+      FROM \`${schema}\`.\`contracts\` ct
+      LEFT JOIN \`${schema}\`.\`clients\` cl ON cl.id = ct.client_id
+      WHERE LOWER(ct.pppoe_username) = LOWER(?)
+        AND ct.status <> 'cancelled'
+        AND ct.deleted_at IS NULL
+    `;
+    if (excludeContractId != null && Number.isFinite(excludeContractId)) {
+      sql += ' AND ct.id <> ?';
+      params.push(excludeContractId);
+    }
+    sql += ' LIMIT 1';
+    const [row] = await this.dataSource.query(sql, params);
+    if (!row) return { exists: false };
+
+    return {
+      exists: true,
+      username: trimmed,
+      contract_id: Number(row.id),
+      client_id: row.client_id != null ? Number(row.client_id) : undefined,
+      client_name: row.client_name || undefined,
+      contract_status: row.status || undefined,
+    };
+  }
+
   /** Impede dois contratos nao cancelados com o mesmo login PPPoE. */
   private async assertUniquePppoeUsername(
     providerSlug: string,
     username: string | undefined | null,
     excludeContractId?: number,
   ): Promise<void> {
-    const trimmed = normalizePppoeCredential(username);
-    if (!trimmed) return;
-    const schema = `provix_isp_${providerSlug}`;
-    const params: Array<string | number> = [trimmed];
-    let sql = `
-      SELECT id, client_id, status
-      FROM \`${schema}\`.\`contracts\`
-      WHERE LOWER(pppoe_username) = LOWER(?)
-        AND status <> 'cancelled'
-    `;
-    if (excludeContractId != null) {
-      sql += ' AND id <> ?';
-      params.push(excludeContractId);
-    }
-    sql += ' LIMIT 1';
-    const [row] = await this.dataSource.query(sql, params);
-    if (row) {
+    const found = await this.checkPppoeUsername(providerSlug, username, excludeContractId);
+    if (found.exists) {
       throw new BadRequestException(
-        `Login PPPoE ${trimmed} ja esta em uso no contrato #${row.id}. Informe um login diferente.`,
+        `Login PPPoE ${found.username} ja existe no contrato #${found.contract_id}.`,
       );
     }
   }

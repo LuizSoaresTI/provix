@@ -13,6 +13,10 @@ import {
   validateInstallAddressForm,
 } from '@/lib/contract-install-address';
 import { pickDefaultDueDay, useAllowedDueDays } from '@/hooks/useAllowedDueDays';
+import PppoeLoginConflictAlert, {
+  pppoeConflictMessage,
+  usePppoeLoginCheck,
+} from '@/components/contracts/PppoeLoginConflictAlert';
 
 export default function NovoContratoPage() {
   const router = useRouter();
@@ -43,6 +47,7 @@ export default function NovoContratoPage() {
   });
   const [installAddress, setInstallAddress] = useState(emptyInstallAddressForm);
   const { dueDays: dueDayOptions } = useAllowedDueDays();
+  const pppoeConflict = usePppoeLoginCheck(form.pppoeUsername);
 
   useEffect(() => {
     setForm((f) =>
@@ -101,6 +106,10 @@ export default function NovoContratoPage() {
     const installError = validateInstallAddressForm(installAddress);
     if (installError) {
       alert(installError);
+      return;
+    }
+    if (pppoeConflict) {
+      alert(pppoeConflictMessage(pppoeConflict));
       return;
     }
     setLoading(true);
@@ -193,7 +202,11 @@ export default function NovoContratoPage() {
           </div>
           <div><label className="block text-sm font-medium mb-1">Data Inicio *</label><input type="date" required value={form.startDate} onChange={e => set('startDate', e.target.value)} className="w-full px-3 py-2 rounded-md border border-border bg-background text-sm focus:ring-2 focus:ring-primary focus:outline-none" /></div>
           <div><label className="block text-sm font-medium mb-1">Data Fim</label><input type="date" value={form.endDate} onChange={e => set('endDate', e.target.value)} className="w-full px-3 py-2 rounded-md border border-border bg-background text-sm focus:ring-2 focus:ring-primary focus:outline-none" /></div>
-          <div><label className="block text-sm font-medium mb-1">PPPoE Username</label><input value={form.pppoeUsername} onChange={e => set('pppoeUsername', e.target.value)} className="w-full px-3 py-2 rounded-md border border-border bg-background text-sm focus:ring-2 focus:ring-primary focus:outline-none" /></div>
+          <div>
+            <label className="block text-sm font-medium mb-1">PPPoE Username</label>
+            <input value={form.pppoeUsername} onChange={e => set('pppoeUsername', e.target.value)} className="w-full px-3 py-2 rounded-md border border-border bg-background text-sm focus:ring-2 focus:ring-primary focus:outline-none" autoCapitalize="off" autoCorrect="off" spellCheck={false} />
+            <PppoeLoginConflictAlert conflict={pppoeConflict} />
+          </div>
           <div><label className="block text-sm font-medium mb-1">PPPoE Password</label><input value={form.pppoePassword} onChange={e => set('pppoePassword', e.target.value)} className="w-full px-3 py-2 rounded-md border border-border bg-background text-sm focus:ring-2 focus:ring-primary focus:outline-none" /></div>
           <div><label className="block text-sm font-medium mb-1">IP Address</label><input value={form.ipAddress} onChange={e => set('ipAddress', e.target.value)} className="w-full px-3 py-2 rounded-md border border-border bg-background text-sm focus:ring-2 focus:ring-primary focus:outline-none" /></div>
           <div><label className="block text-sm font-medium mb-1">MAC Address</label><input value={form.macAddress} onChange={e => set('macAddress', e.target.value)} className="w-full px-3 py-2 rounded-md border border-border bg-background text-sm focus:ring-2 focus:ring-primary focus:outline-none" /></div>
@@ -214,7 +227,7 @@ export default function NovoContratoPage() {
         <div><label className="block text-sm font-medium mb-1">Observacoes</label><textarea value={form.notes} onChange={e => set('notes', e.target.value)} rows={2} className="w-full px-3 py-2 rounded-md border border-border bg-background text-sm focus:ring-2 focus:ring-primary focus:outline-none" /></div>
         <div className="flex gap-3 pt-2">
           <button type="button" onClick={() => router.push('/contratos')} className="px-4 py-2 border border-border rounded-md text-sm hover:bg-accent">Cancelar</button>
-          <button type="submit" disabled={loading} className="px-4 py-2 bg-primary hover:bg-primary-hover text-white rounded-md text-sm font-medium disabled:opacity-50 flex items-center gap-2">{loading && <Loader2 size={14} className="animate-spin" />}Salvar</button>
+          <button type="submit" disabled={loading || !!pppoeConflict} className="px-4 py-2 bg-primary hover:bg-primary-hover text-white rounded-md text-sm font-medium disabled:opacity-50 flex items-center gap-2">{loading && <Loader2 size={14} className="animate-spin" />}Salvar</button>
         </div>
       </form>
     </div>
