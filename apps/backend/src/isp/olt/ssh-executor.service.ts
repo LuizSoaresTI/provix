@@ -17,11 +17,12 @@ import {
   isDisplayServicePortEmpty,
   isOntAddFailureOutput,
   parseServicePortIndexes,
+  stripAnsiEscapes,
 } from './olt-huawei-scripts';
 
 export interface SshScriptOptions {
   enablePassword?: string;
-  /** undo interactive / undo smart / scroll antes de enable (padrao: true) */
+  /** undo interactive / undo smart / scroll apos config (padrao: true) */
   terminalInit?: boolean;
   /** Comando save ao concluir com sucesso */
   saveOnComplete?: boolean;
@@ -215,12 +216,13 @@ export class SshExecutorService {
       };
 
       const appendOutput = (chunk: string) => {
-        if (chunk.length > 0) {
+        const clean = stripAnsiEscapes(chunk);
+        if (clean.length > 0) {
           lastDataAt = Date.now();
           awaitingResponse = false;
         }
-        output += chunk;
-        tail = (tail + chunk).slice(-800);
+        output += clean;
+        tail = (tail + clean).slice(-800);
       };
 
       const hasPasswordPrompt = () => /Password\s*:/i.test(tail);
@@ -637,31 +639,30 @@ export class SshExecutorService {
         stream.write(`${normalized}\r\n`);
       };
 
-      /** Inicializacao com delays fixos (padrao SGP) — nao depende de prompt */
-      const scheduleTerminalInit = (stream: NodeJS.ReadWriteStream) => {
-        if (!useTerminalInit || terminalInitDone) {
-          setTimeout(() => processOutput(stream), 500);
+      const canRunTerminalInitHere = () => {
+        if (needConfig) return isAtConfigRootPrompt();
+        const lastLine = getLastPromptLine();
+        return /#\s*$/.test(lastLine) && !/config-if-/i.test(lastLine);
+      };
+
+      /** Apos config (ou # sem config): undo interactive/smart/scroll, depois script */
+      const enterCommandsPhase = (stream: NodeJS.ReadWriteStream) => {
+        if (
+          useTerminalInit &&
+          !terminalInitDone &&
+          terminalInitStep < HUAWEI_TERMINAL_INIT_COMMANDS.length
+        ) {
+          phase = 'terminal_init';
+          const initCmd = HUAWEI_TERMINAL_INIT_COMMANDS[terminalInitStep];
+          terminalInitStep += 1;
+          tail = '';
+          awaitingResponse = true;
+          sendLine(stream, initCmd);
           return;
         }
-
-        phase = 'terminal_init';
-        let step = 0;
-
-        const runStep = () => {
-          if (resolved) return;
-          if (step < HUAWEI_TERMINAL_INIT_COMMANDS.length) {
-            sendLine(stream, HUAWEI_TERMINAL_INIT_COMMANDS[step]);
-            step += 1;
-            terminalInitStep = step;
-            setTimeout(runStep, 1500);
-            return;
-          }
-          terminalInitDone = true;
-          phase = 'boot';
-          setTimeout(() => processOutput(stream), 800);
-        };
-
-        setTimeout(runStep, 2500);
+        terminalInitDone = true;
+        phase = 'commands';
+        sendNextScriptLine(stream);
       };
 
       const sendNextScriptLine = (stream: NodeJS.WritableStream) => {
@@ -696,7 +697,14 @@ export class SshExecutorService {
       };
 
       const processOutput = (stream: NodeJS.ReadWriteStream) => {
-        if (phase === 'done' || phase === 'saving' || phase === 'terminal_init') return;
+        if (phase === 'done' || phase === 'saving') return;
+
+        if (phase === 'terminal_init') {
+          if (canRunTerminalInitHere() && hasPrivilegedPrompt()) {
+            enterCommandsPhase(stream);
+          }
+          return;
+        }
 
         if (hasMorePrompt()) {
           throttle(() => {
@@ -779,7 +787,7 @@ export class SshExecutorService {
               sendLine(stream, 'config');
               tail = '';
             } else {
-              sendNextScriptLine(stream);
+              enterCommandsPhase(stream);
             }
             return;
           }
@@ -803,7 +811,7 @@ export class SshExecutorService {
               sendLine(stream, 'config');
               tail = '';
             } else {
-              sendNextScriptLine(stream);
+              enterCommandsPhase(stream);
             }
           }
           return;
@@ -817,8 +825,7 @@ export class SshExecutorService {
               sendLine(stream, 'config');
               tail = '';
             } else {
-              phase = 'commands';
-              sendNextScriptLine(stream);
+              enterCommandsPhase(stream);
             }
           }
           return;
@@ -869,7 +876,7 @@ export class SshExecutorService {
 
       conn.on('ready', () => {
         armCommandTimeout();
-        conn.shell({ term: 'vt100' }, (err, stream) => {
+        conn.shell({ term: 'vt100', cols: 512, rows: 40 }, (err, stream) => {
           if (err) {
             finish(false, `Erro ao abrir shell: ${err.message}`);
             return;
@@ -905,7 +912,7 @@ export class SshExecutorService {
             finish(true);
           });
 
-          scheduleTerminalInit(stream);
+          setTimeout(() => processOutput(stream), 500);
         });
       });
 

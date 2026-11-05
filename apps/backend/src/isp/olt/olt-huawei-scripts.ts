@@ -5,6 +5,14 @@ export const HUAWEI_TERMINAL_INIT_COMMANDS = [
   'scroll',
 ] as const;
 
+/** Remove cores e sequencias de cursor do terminal Huawei. */
+export function stripAnsiEscapes(value: string): string {
+  return String(value || '')
+    .replace(/\u001B\[[0-9;?]*[A-Za-z]/g, '')
+    .replace(/\u001B\][^\u0007]*(?:\u0007|\u001B\\)/g, '')
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '');
+}
+
 export function isHuaweiBootstrapCommand(line: string): boolean {
   const cmd = line.trim().toLowerCase();
   return (
