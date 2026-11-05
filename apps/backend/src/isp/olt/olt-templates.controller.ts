@@ -52,8 +52,14 @@ export class OltTemplatesController {
   preview(
     @ProviderSlug() slug: string,
     @Param('id', ParseIntPipe) id: number,
-    @Body() body: { onu_data: Record<string, unknown>; contract_id: string },
+    @Body() body: { onu_data: Record<string, unknown>; contract_id: string; configure_wan?: boolean },
   ) {
-    return this.templatesService.previewScript(slug, id, body.onu_data, body.contract_id);
+    return this.templatesService.previewScript(
+      slug,
+      id,
+      body.onu_data,
+      body.contract_id,
+      body.configure_wan === true,
+    );
   }
 }

@@ -1,7 +1,13 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
-import { buildProvisionScriptPreview, parseTemplateGemport } from './olt-huawei-scripts';
+import { oltWanColumnFlags, oltWanSelectList } from './olt-columns';
+import {
+  buildProvisionScriptPreview,
+  huaweiConfigureWanBlockReason,
+  maskPppoePassword,
+  parseTemplateGemport,
+} from './olt-huawei-scripts';
 
 @Injectable()
 export class OltTemplatesService {
@@ -108,24 +114,32 @@ export class OltTemplatesService {
     templateId: number,
     onuData: Record<string, unknown>,
     contractId: string,
+    configureWan = false,
   ) {
     const template = await this.findOne(slug, templateId);
+    const schema = `provix_isp_${slug}`;
+    const wanColumns = await oltWanColumnFlags(this.dataSource, schema);
 
     const [contract] = await this.dataSource.query(
       `
-      SELECT ct.id, ct.pppoe_username, cl.name AS client_name
-      FROM \`provix_isp_${slug}\`.contracts ct
-      JOIN \`provix_isp_${slug}\`.clients cl ON cl.id = ct.client_id
+      SELECT ct.id, ct.pppoe_username, ${configureWan ? 'ct.pppoe_password,' : ''} cl.name AS client_name
+      FROM \`${schema}\`.contracts ct
+      JOIN \`${schema}\`.clients cl ON cl.id = ct.client_id
       WHERE ct.id = ?
     `,
       [contractId],
     );
 
     const [olt] = await this.dataSource.query(
-      `SELECT vendor FROM \`provix_isp_${slug}\`.olts WHERE id = ? LIMIT 1`,
+      `SELECT vendor, ${oltWanSelectList(wanColumns)} FROM \`${schema}\`.olts WHERE id = ? LIMIT 1`,
       [template.olt_id],
     );
     const vendor = (olt?.vendor as string) || 'huawei';
+
+    if (configureWan) {
+      const blocked = huaweiConfigureWanBlockReason(vendor, contract?.pppoe_username, contract?.pppoe_password);
+      if (blocked) throw new BadRequestException(blocked);
+    }
 
     // ZTE: preview espelha comandos reais do microservico (nao o texto do template).
     if (vendor === 'zte') {
@@ -150,6 +164,10 @@ export class OltTemplatesService {
       !!srvprofile &&
       !Number.isNaN(vlan);
 
+    const oltGemport =
+      olt?.default_gemport != null && olt.default_gemport !== ''
+        ? Number(olt.default_gemport)
+        : undefined;
     const scriptPreview = useHuaweiBuilder
       ? buildProvisionScriptPreview(
           {
@@ -160,7 +178,16 @@ export class OltTemplatesService {
             srvprofile,
             vlan,
             pppoe_login: String(contract?.pppoe_username || ''),
-            gemport: parseTemplateGemport(template.script_provision),
+            gemport:
+              oltGemport != null && !Number.isNaN(oltGemport)
+                ? oltGemport
+                : parseTemplateGemport(template.script_provision),
+            configure_wan: configureWan,
+            pppoe_password: configureWan ? String(contract?.pppoe_password || '') : undefined,
+            tr069_profile_id:
+              configureWan && olt?.tr069_profile_id != null && olt.tr069_profile_id !== ''
+                ? Number(olt.tr069_profile_id)
+                : null,
           },
           ontId,
         )
@@ -168,7 +195,7 @@ export class OltTemplatesService {
 
     return {
       template_name: template.name,
-      script_preview: scriptPreview,
+      script_preview: maskPppoePassword(scriptPreview, configureWan ? contract?.pppoe_password : undefined),
       variables_used: onuData,
     };
   }

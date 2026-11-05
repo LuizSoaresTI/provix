@@ -1,4 +1,4 @@
-import { IsBoolean, IsEnum, IsInt, IsIP, IsNotEmpty, IsOptional, IsString, MaxLength, Min } from 'class-validator';
+import { IsBoolean, IsEnum, IsInt, IsIP, IsNotEmpty, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
 
 export class CreateOltDto {
   @IsString() @IsNotEmpty() @MaxLength(100) name: string;
@@ -11,5 +11,7 @@ export class CreateOltDto {
   @IsOptional() @IsInt() @Min(1) default_vlan?: number;
   @IsOptional() @IsString() @MaxLength(50) default_lineprofile?: string;
   @IsOptional() @IsString() @MaxLength(50) default_srvprofile?: string;
+  @IsOptional() @IsInt() @Min(0) @Max(4095) default_gemport?: number | null;
+  @IsOptional() @IsInt() @Min(0) @Max(65535) tr069_profile_id?: number | null;
   @IsOptional() @IsEnum(['huawei', 'parks', 'zte', '2flex']) vendor?: 'huawei' | 'parks' | 'zte' | '2flex';
 }

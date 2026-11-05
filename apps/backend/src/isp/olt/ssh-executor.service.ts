@@ -15,7 +15,11 @@ import {
   filterHuaweiScriptLines,
   isDisplayAutofindComplete,
   isDisplayServicePortEmpty,
+  detectHuaweiWanCommandFailure,
+  isBenignMissingServicePortFailure,
+  isHuaweiWanCommandLine,
   isOntAddFailureOutput,
+  maskPppoePassword,
   parseServicePortIndexes,
   stripAnsiEscapes,
 } from './olt-huawei-scripts';
@@ -37,6 +41,8 @@ export interface SshScriptOptions {
   phase2Builder?: (output: string, ontId: number | null) => string | null;
   /** Responder automaticamente a prompts y/n (undo service-port, ont delete, ont reset) */
   confirmYesNo?: boolean;
+  /** Valores que nao podem aparecer em log nem no output devolvido. O socket recebe o texto real. */
+  redactSecrets?: string[];
 }
 
 @Injectable()
@@ -97,7 +103,7 @@ export class SshExecutorService {
     script: string,
     enablePasswordOrOptions?: string | SshScriptOptions,
     legacyTimeoutMs = 15000,
-  ): Promise<{ success: boolean; output: string; error?: string; ontId?: number }> {
+  ): Promise<{ success: boolean; output: string; error?: string; ontId?: number; wanRejected?: boolean; wanErrorLine?: string }> {
     const options: SshScriptOptions =
       typeof enablePasswordOrOptions === 'string'
         ? { enablePassword: enablePasswordOrOptions, timeoutMs: legacyTimeoutMs }
@@ -143,6 +149,16 @@ export class SshExecutorService {
       let terminalInitStep = 0;
       let terminalInitDone = !useTerminalInit;
       let sentSave = false;
+    let wanRejected = false;
+    let wanErrorLine: string | undefined;
+
+    const redact = (value: string | undefined) => {
+      let out = value || '';
+      for (const secret of options.redactSecrets || []) {
+        out = maskPppoePassword(out, secret);
+      }
+      return out;
+    };
 
       type Phase =
         | 'boot'
@@ -162,7 +178,7 @@ export class SshExecutorService {
         clearInterval(idleTimer);
         if (!success && output.trim()) {
           this.logger.warn(
-            `SSH OLT ${host} falhou: ${error ?? 'erro'} — ultimos chars: ${output.slice(-400).replace(/\s+/g, ' ')}`,
+            `SSH OLT ${host} falhou: ${redact(error) || 'erro'} — ultimos chars: ${redact(output.slice(-400)).replace(/\s+/g, ' ')}`,
           );
         }
         try {
@@ -170,7 +186,14 @@ export class SshExecutorService {
         } catch {
           /* ignore */
         }
-        resolve({ success, output, error, ontId: parsedOntId ?? undefined });
+        resolve({
+          success,
+          output: redact(output),
+          error: error ? redact(error) : error,
+          ontId: parsedOntId ?? undefined,
+          wanRejected: wanRejected || undefined,
+          wanErrorLine: wanErrorLine ? redact(wanErrorLine) : undefined,
+        });
       };
 
       /** Encerra sessao; executa save antes se configurado */
@@ -266,6 +289,13 @@ export class SshExecutorService {
         /Make configuration repeatedly/i.test(tail);
 
       const hasCommandError = () => {
+        if (isHuaweiWanCommandLine(lastScriptLine())) return false;
+        if (
+          /\bundo service-port\b/i.test(lastScriptLine()) &&
+          isBenignMissingServicePortFailure(tail)
+        ) {
+          return false;
+        }
         if (/% Unknown command/i.test(tail)) return true;
         // display sem service-port retorna Failure — segue para ont delete
         if (isRemoveDisplayPhase() && !phase2Injected) return false;
@@ -274,6 +304,33 @@ export class SshExecutorService {
         return (
           /Failure\s*:/i.test(tail) && !/success\s*:\s*1/i.test(tail.slice(-400))
         );
+      };
+
+      const wanOutputSlice = () => {
+        const cmd = lastScriptLine();
+        if (!isHuaweiWanCommandLine(cmd)) return '';
+        const marker = /\btr069-server-config\b/i.test(cmd)
+          ? 'ont tr069-server-config'
+          : 'ont ipconfig';
+        const pos = output.toLowerCase().lastIndexOf(marker);
+        return pos >= 0 ? output.slice(pos) : tail;
+      };
+
+      const abortWanIfRejected = (stream?: NodeJS.ReadWriteStream | null): boolean => {
+        if (resolved || wanRejected) return wanRejected;
+        const line = detectHuaweiWanCommandFailure(wanOutputSlice());
+        if (!line) return false;
+        wanRejected = true;
+        wanErrorLine = line;
+        if (stream) {
+          try {
+            stream.write('quit\r\n');
+          } catch {
+            /* a sessao seguinte de remocao abre SSH novo */
+          }
+        }
+        finish(false, line);
+        return true;
       };
 
       const lastScriptLine = () =>
@@ -453,7 +510,7 @@ export class SshExecutorService {
           );
         } else {
           this.logger.debug(
-            `SSH OLT ${host} provision fase 2 (ONTID ${parsedOntId}): ${parseScriptLines(phase2Script).join(' | ')}`,
+            `SSH OLT ${host} provision fase 2 (ONTID ${parsedOntId}): ${redact(parseScriptLines(phase2Script).join(' | '))}`,
           );
         }
         schedulePhase2Send();
@@ -472,7 +529,7 @@ export class SshExecutorService {
         if (/\bquit\b/i.test(next) && /config-if-gpon/i.test(tail)) {
           return Date.now() - lastDataAt > 500;
         }
-        if (/\binterface gpon\b/i.test(next) || isNativeVlanLine(next)) {
+        if (/\binterface gpon\b/i.test(next) || isNativeVlanLine(next) || isHuaweiWanCommandLine(next)) {
           return (
             Date.now() - lastDataAt > 500 &&
             (hasPrivilegedPrompt() || /config-if-gpon/i.test(tail))
@@ -498,6 +555,7 @@ export class SshExecutorService {
       };
 
       const sendPendingCommands = (stream: NodeJS.ReadWriteStream) => {
+        if (abortWanIfRejected(stream)) return;
         if (phase !== 'commands' || awaitingResponse) return;
         if (hasCrConfirmationPrompt()) return;
         if (commandIndex >= phase1Count && options.phase2Builder && !phase2Injected) {
@@ -513,6 +571,7 @@ export class SshExecutorService {
 
       const tryFinishCommand = () => {
         if (phase !== 'commands') return;
+        if (abortWanIfRejected(activeStream)) return;
 
         if (isDisplayOutputComplete()) {
           if (handleDisplayComplete()) return;
@@ -550,6 +609,9 @@ export class SshExecutorService {
               sendPendingCommands(activeStream);
               return;
             }
+            if (isRemoveScript && isBenignMissingServicePortFailure(output)) {
+              /* undo sem service-port: ont delete e save seguem */
+            } else {
             const oltOnt = output.match(/ONTID\s*:\s*(\d+)/i)?.[1];
             const hint =
               oltOnt && parsedOntId != null && String(parsedOntId) !== oltOnt
@@ -557,6 +619,7 @@ export class SshExecutorService {
                 : '';
             finish(false, `Falha ao configurar VLAN ou service-port na OLT.${hint}`);
             return;
+            }
           }
           if (!phase2Injected && options.phase2Builder && canInjectProvisionPhase2()) {
             if (tryInjectPhase2() && activeStream) {
@@ -635,7 +698,8 @@ export class SshExecutorService {
 
       const sendLine = (stream: NodeJS.WritableStream, line: string) => {
         const normalized = this.normalizeHuaweiCommandLine(line);
-        this.logger.debug(`SSH OLT ${host} >> ${normalized === enablePass ? '[senha]' : normalized}`);
+        const logged = redact(normalized);
+        this.logger.debug(`SSH OLT ${host} >> ${logged === enablePass ? '[senha]' : logged}`);
         stream.write(`${normalized}\r\n`);
       };
 
@@ -731,7 +795,7 @@ export class SshExecutorService {
             tail = '';
 
             const prevCmd = lastScriptLine();
-            if (isNativeVlanLine(prevCmd)) {
+            if (isNativeVlanLine(prevCmd) || isHuaweiWanCommandLine(prevCmd)) {
               setTimeout(() => {
                 if (!resolved && activeStream && phase === 'commands') {
                   sendPendingCommands(activeStream);
@@ -832,6 +896,7 @@ export class SshExecutorService {
         }
 
         if (phase === 'commands') {
+          if (abortWanIfRejected(stream)) return;
           if (hasCommandError() && Date.now() - lastDataAt > 800) {
             const errTail = tail.replace(/\s+/g, ' ').slice(-200);
             finish(false, `Comando rejeitado pela OLT: ${errTail}`);
@@ -948,7 +1013,7 @@ export class SshExecutorService {
     data: HuaweiProvisionData,
     ontId: number,
     enablePassword?: string,
-  ): Promise<{ success: boolean; output: string; error?: string; ontId?: number }> {
+  ): Promise<{ success: boolean; output: string; error?: string; ontId?: number; wanRejected?: boolean; wanErrorLine?: string }> {
     const script = buildProvisionPhase2FromConfig(data, ontId);
     const result = await this.executeScript(host, port, username, password, script, {
       enablePassword,
@@ -956,6 +1021,7 @@ export class SshExecutorService {
       needConfig: true,
       timeoutMs: 180000,
       saveOnComplete: true,
+      redactSecrets: data.pppoe_password ? [data.pppoe_password] : undefined,
     });
     return { ...result, ontId };
   }
@@ -968,7 +1034,7 @@ export class SshExecutorService {
     password: string,
     data: HuaweiProvisionData,
     options?: Pick<SshScriptOptions, 'enablePassword' | 'fallbackOntId'>,
-  ): Promise<{ success: boolean; output: string; error?: string; ontId?: number }> {
+  ): Promise<{ success: boolean; output: string; error?: string; ontId?: number; wanRejected?: boolean; wanErrorLine?: string }> {
     const phase1 = buildProvisionPhase1(data);
     return this.executeScript(host, port, username, password, phase1, {
       enablePassword: options?.enablePassword,
@@ -977,6 +1043,7 @@ export class SshExecutorService {
       timeoutMs: 180000,
       saveOnComplete: true,
       fallbackOntId: options?.fallbackOntId,
+      redactSecrets: data.pppoe_password ? [data.pppoe_password] : undefined,
       phase2Builder: (output, ontId) => {
         if (ontId == null) return null;
         return buildProvisionPhase2(data, ontId, output);

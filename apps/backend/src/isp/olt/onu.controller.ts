@@ -40,6 +40,7 @@ export class OnuController {
       dto.onu_data,
       req.user?.id,
       getClientIp(req) || undefined,
+      dto.configure_wan === true,
     );
   }
 

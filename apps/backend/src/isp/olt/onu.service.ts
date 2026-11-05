@@ -1,17 +1,20 @@
-import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, UnprocessableEntityException } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { HttpService } from '@nestjs/axios';
 import { firstValueFrom } from 'rxjs';
 import { ActivityLogsService } from '../clients/activity-logs/activity-logs.service';
 import { AuthorizedOnusService } from './authorized-onus.service';
+import { oltWanColumnFlags, oltWanSelectList } from './olt-columns';
 import {
   buildProvisionScriptPreview,
+  huaweiConfigureWanBlockReason,
   HuaweiProvisionData,
   isProvisionFromOltOk,
   isRemoveFromOltOk,
   isResetFromOltOk,
   isServicePortCommandOk,
+  maskPppoePassword,
   parseTemplateGemport,
   trimOltSessionLog,
 } from './olt-huawei-scripts';
@@ -68,16 +71,25 @@ export class OnuService {
     const [onu] = await this.dataSource.query(
       `
       SELECT o.*, olt.name AS olt_name, olt.model AS olt_model,
-             t.name AS template_name
+             t.name AS template_name,
+             ct.pppoe_username AS pppoe_username,
+             CASE
+               WHEN ct.pppoe_username IS NOT NULL AND TRIM(ct.pppoe_username) <> ''
+                AND ct.pppoe_password IS NOT NULL AND TRIM(ct.pppoe_password) <> ''
+               THEN 1 ELSE 0
+             END AS pppoe_completo
       FROM \`provix_isp_${slug}\`.contract_onus o
       JOIN \`provix_isp_${slug}\`.olts olt ON olt.id = o.olt_id
       LEFT JOIN \`provix_isp_${slug}\`.olt_templates t ON t.id = o.template_id
+      LEFT JOIN \`provix_isp_${slug}\`.contracts ct ON ct.id = o.contract_id
       WHERE o.contract_id = ?
       ORDER BY o.created_at DESC LIMIT 1
     `,
       [contractId],
     );
-    return onu || null;
+    if (!onu) return null;
+    onu.pppoe_completo = Number(onu.pppoe_completo) === 1;
+    return onu;
   }
 
   async saveOnu(slug: string, contractId: number | string, dto: SaveOnuDto & { template_id?: number }) {
@@ -145,13 +157,17 @@ export class OnuService {
     onuData: Record<string, unknown>,
     userId?: string,
     ipAddress?: string,
+    configureWan = false,
   ) {
     const template = await this.oltTemplatesService.findOne(slug, templateId);
+    const schema = `provix_isp_${slug}`;
+    const wanColumns = await oltWanColumnFlags(this.dataSource, schema);
 
     const [olt] = await this.dataSource.query(
       `SELECT id, name, model, ip_address, ssh_port, username, password, enable_password, active,
-              default_vlan, default_lineprofile, default_srvprofile, vendor
-       FROM \`provix_isp_${slug}\`.olts WHERE id = ? AND active = 1 LIMIT 1`,
+              default_vlan, default_lineprofile, default_srvprofile, vendor,
+              ${oltWanSelectList(wanColumns)}
+       FROM \`${schema}\`.olts WHERE id = ? AND active = 1 LIMIT 1`,
       [template.olt_id],
     );
     if (!olt) throw new BadRequestException('OLT nao encontrada');
@@ -160,13 +176,22 @@ export class OnuService {
 
     const [contract] = await this.dataSource.query(
       `
-      SELECT ct.client_id, ct.pppoe_username, cl.name AS client_name
-      FROM \`provix_isp_${slug}\`.contracts ct
-      JOIN \`provix_isp_${slug}\`.clients cl ON cl.id = ct.client_id
+      SELECT ct.client_id, ct.pppoe_username, ${configureWan ? 'ct.pppoe_password,' : ''} cl.name AS client_name
+      FROM \`${schema}\`.contracts ct
+      JOIN \`${schema}\`.clients cl ON cl.id = ct.client_id
       WHERE ct.id = ?
     `,
       [contractId],
     );
+
+    if (configureWan) {
+      const blocked = huaweiConfigureWanBlockReason(
+        olt.vendor || 'huawei',
+        contract?.pppoe_username,
+        contract?.pppoe_password,
+      );
+      if (blocked) throw new BadRequestException(blocked);
+    }
 
     if ((olt.vendor || 'huawei') === 'parks') {
       return this.provisionParks(
@@ -227,6 +252,10 @@ export class OnuService {
       );
     }
 
+    const oltGemport =
+      olt.default_gemport != null && olt.default_gemport !== ''
+        ? Number(olt.default_gemport)
+        : undefined;
     const provisionData: HuaweiProvisionData = {
       slot: Number(resolvedOnuData.slot ?? 0),
       port: Number(resolvedOnuData.port ?? 0),
@@ -239,8 +268,19 @@ export class OnuService {
       srvprofile,
       vlan,
       pppoe_login: String(contract?.pppoe_username || resolvedOnuData.descricao || ''),
-      gemport: parseTemplateGemport(template.script_provision),
+      gemport:
+        oltGemport != null && !Number.isNaN(oltGemport)
+          ? oltGemport
+          : parseTemplateGemport(template.script_provision),
+      configure_wan: configureWan,
+      pppoe_password: configureWan ? String(contract?.pppoe_password || '') : undefined,
+      tr069_profile_id:
+        configureWan && olt.tr069_profile_id != null && olt.tr069_profile_id !== ''
+          ? Number(olt.tr069_profile_id)
+          : null,
     };
+    const maskWan = (text: string | undefined) =>
+      maskPppoePassword(text || '', provisionData.pppoe_password);
 
     const fallbackOntId = provisionData.ont_id;
 
@@ -264,6 +304,8 @@ export class OnuService {
       output: string;
       error?: string;
       ontId?: number;
+      wanRejected?: boolean;
+      wanErrorLine?: string;
     };
 
     if (usePhase2Only) {
@@ -290,7 +332,7 @@ export class OnuService {
       const ontIdMatch = (sshResult.output || '').match(/ONTID\s*:\s*(\d+)/i);
       const ontIdForRetry =
         ontIdMatch != null ? parseInt(ontIdMatch[1], 10) : knownOntId;
-      if (ontIdForRetry != null && ontIdForRetry > 0 && !phase2Ran) {
+      if (!sshResult.wanRejected && ontIdForRetry != null && ontIdForRetry > 0 && !phase2Ran) {
         const phase2Result = await this.sshExecutor.executeProvisionPhase2Only(
           olt.ip_address,
           olt.ssh_port,
@@ -305,6 +347,8 @@ export class OnuService {
           output: `${sshResult.output || ''}\n\n--- fase 2 (ONU ja na OLT, ONTID ${ontIdForRetry}) ---\n${phase2Result.output || ''}`,
           error: phase2Result.error,
           ontId: ontIdForRetry,
+          wanRejected: phase2Result.wanRejected,
+          wanErrorLine: phase2Result.wanErrorLine,
         };
       }
     }
@@ -335,9 +379,68 @@ export class OnuService {
 
     const result = {
       success: provisionSucceeded,
-      output: fullOutput,
-      error: provisionSucceeded ? undefined : lastError,
+      output: maskWan(fullOutput),
+      error: provisionSucceeded ? undefined : maskWan(lastError),
     };
+
+    if (sshResult.wanRejected) {
+      const ontId = parsedOntId != null ? Number(parsedOntId) : knownOntId;
+      let removeOk = false;
+      let removeOutput = '';
+      if (ontId != null && ontId > 0) {
+        try {
+          const removed = await this.sshExecutor.executeRemove(
+            olt.ip_address,
+            olt.ssh_port,
+            olt.username,
+            olt.password,
+            { slot: provisionData.slot, port: provisionData.port, ont_id: ontId },
+            sshOpts.enablePassword,
+          );
+          removeOutput = removed.output || '';
+          removeOk = isRemoveFromOltOk(removeOutput, removed.success);
+        } catch (error: any) {
+          removeOutput = error?.message || 'Falha ao remover a ONU';
+        }
+      }
+      const line = maskWan(sshResult.wanErrorLine || 'Failure');
+      const message = removeOk
+        ? `A OLT rejeitou a configuração da WAN. A ONU foi removida da OLT. Resposta da OLT: ${line}`
+        : `A OLT rejeitou a configuração da WAN e a remoção automática falhou. Remova a ONU manualmente na OLT. Resposta da OLT: ${line}`;
+      const maskedLog = trimOltSessionLog(maskWan(`${fullOutput}\n${removeOutput}`));
+      await this.saveOnu(slug, contractId, {
+        olt_id: olt.id,
+        template_id: templateId,
+        serial_number: String(resolvedOnuData.serial_number || ''),
+        slot: Number(resolvedOnuData.slot ?? 0),
+        port: Number(resolvedOnuData.port ?? 0),
+        ont_id: ontId != null ? Number(ontId) : undefined,
+        lineprofile: resolvedOnuData.lineprofile ? String(resolvedOnuData.lineprofile) : undefined,
+        srvprofile: resolvedOnuData.srvprofile ? String(resolvedOnuData.srvprofile) : undefined,
+        vlan: resolvedOnuData.vlan != null ? Number(resolvedOnuData.vlan) : undefined,
+        descricao: resolvedOnuData.descricao ? String(resolvedOnuData.descricao) : undefined,
+      });
+      await this.dataSource.query(
+        `
+        UPDATE \`provix_isp_${slug}\`.contract_onus SET
+          status = 'error', provision_log = ?, updated_at = NOW()
+        WHERE contract_id = ?
+      `,
+        [maskedLog, contractId],
+      );
+      await this.activityLogsService.log(slug, {
+        clientId: contract?.client_id,
+        contractId,
+        application: 'provix',
+        userId,
+        relatedObject: `ONU ${resolvedOnuData.serial_number}`,
+        action: maskWan(
+          `Configurar WAN rejeitado pela OLT (${line}). ${removeOk ? 'ONU removida automaticamente.' : 'Remocao automatica falhou.'} ${removeOutput}`,
+        ),
+        ipAddress,
+      });
+      throw new UnprocessableEntityException(message);
+    }
 
     await this.saveOnu(slug, contractId, {
       olt_id: olt.id,
@@ -359,7 +462,7 @@ export class OnuService {
         status = ?, provision_log = ?, updated_at = NOW()
       WHERE contract_id = ?
     `,
-      [newStatus, trimOltSessionLog(result.output || ''), contractId],
+      [newStatus, trimOltSessionLog(maskWan(result.output || '')), contractId],
     );
 
     await this.activityLogsService.log(slug, {
@@ -368,9 +471,9 @@ export class OnuService {
       application: 'provix',
       userId,
       relatedObject: `ONU ${resolvedOnuData.serial_number}`,
-      action: provisionSucceeded
+      action: maskWan(provisionSucceeded
           ? `ONU ${resolvedOnuData.serial_number} provisionada via template ${template.name}${ontIdFromOlt ? ` (ONTID ${ontIdFromOlt})` : ''}`
-          : `Erro ao provisionar ONU ${resolvedOnuData.serial_number}: ${lastError || 'comandos incompletos na OLT'}`,
+          : `Erro ao provisionar ONU ${resolvedOnuData.serial_number}: ${lastError || 'comandos incompletos na OLT'}`),
       ipAddress,
     });
 
@@ -398,9 +501,9 @@ export class OnuService {
         : `Falha ao liberar ONU ${serial} na OLT. ${lastError || 'Verifique o log da operacao.'}`,
       ont_id: parsedOntId != null ? Number(parsedOntId) : null,
       template_used: template.name,
-      script_executed: scriptPreview,
+      script_executed: maskWan(scriptPreview),
       output: result.output,
-      error: provisionSucceeded ? undefined : lastError,
+      error: provisionSucceeded ? undefined : maskWan(lastError),
     };
   }
 

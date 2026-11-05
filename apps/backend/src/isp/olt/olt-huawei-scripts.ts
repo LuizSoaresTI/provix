@@ -50,6 +50,67 @@ export interface HuaweiProvisionData {
   pppoe_login: string;
   /** GEM index do line-profile na OLT (padrao 1) */
   gemport?: number;
+  /** So true envia TR-069 e ipconfig. Ausente ou false mantem o script atual. */
+  configure_wan?: boolean;
+  pppoe_password?: string;
+  /** NULL ou ausente: nao envia ont tr069-server-config */
+  tr069_profile_id?: number | null;
+}
+
+const HUAWEI_PPPOE_REJECTED = /[\s"'?\u0000-\u001F\u007F]/;
+
+export function maskPppoePassword(text: string, password: string | null | undefined): string {
+  const secret = String(password ?? '');
+  if (!secret || !text) return text || '';
+  return String(text).split(secret).join('***');
+}
+
+export function huaweiConfigureWanBlockReason(
+  vendor: string | null | undefined,
+  login: unknown,
+  password: unknown,
+): string | null {
+  if ((vendor || 'huawei') !== 'huawei') {
+    return 'Configurar WAN só está disponível para OLT Huawei.';
+  }
+  const user = String(login ?? '');
+  const pass = String(password ?? '');
+  if (!user.trim() || !pass.trim()) {
+    return 'Contrato sem login/senha PPPoE. Preencha o PPPoE do contrato para liberar com Configurar WAN.';
+  }
+  if (HUAWEI_PPPOE_REJECTED.test(user) || HUAWEI_PPPOE_REJECTED.test(pass)) {
+    return 'Login ou senha PPPoE com caractere não aceito pela OLT Huawei (espaço, aspas ou ?). Ajuste o PPPoE do contrato.';
+  }
+  return null;
+}
+
+export function isHuaweiWanCommandLine(line: string): boolean {
+  return /\bont\s+(?:tr069-server-config|ipconfig)\b/i.test(line);
+}
+
+/** Trecho da saida de ont tr069-server-config ou ont ipconfig. Null = segue a liberacao. */
+export function detectHuaweiWanCommandFailure(text: string): string | null {
+  if (!text) return null;
+  const patterns = [
+    /Failure\s*:[^\n]*/i,
+    /%\s*Parameter error[^\n]*/i,
+    /%\s*Unknown command[^\n]*/i,
+    /\bError\b[^\n]*/i,
+  ];
+  for (const line of String(text).split(/\r?\n/)) {
+    for (const pattern of patterns) {
+      const match = line.match(pattern);
+      if (match) return match[0].trim();
+    }
+  }
+  return null;
+}
+
+/** undo service-port sem service-port na OLT: nao e falha fatal, o ont delete segue. */
+export function isBenignMissingServicePortFailure(output: string): boolean {
+  const failures = String(output || '').match(/Failure\s*:[^\n]*/gi) || [];
+  if (!failures.length) return false;
+  return failures.every((line) => /service virtual port/i.test(line));
 }
 
 export const DEFAULT_HUAWEI_GEMPORT = 1;
@@ -68,6 +129,20 @@ function resolveGemport(data: HuaweiProvisionData): number {
 
 function buildServicePortLine(data: HuaweiProvisionData, ontId: number): string {
   return `service-port vlan ${data.vlan} gpon 0/${data.slot}/${data.port} ont ${ontId} gemport ${resolveGemport(data)} multi-service user-vlan ${data.vlan} tag-transform translate`;
+}
+
+function buildWanCommandLines(data: HuaweiProvisionData, ontId: number): string[] {
+  if (data.configure_wan !== true) return [];
+  const lines: string[] = [];
+  if (data.tr069_profile_id != null && Number.isFinite(Number(data.tr069_profile_id))) {
+    lines.push(
+      `ont tr069-server-config ${data.port} ${ontId} profile-id ${Number(data.tr069_profile_id)}`,
+    );
+  }
+  lines.push(
+    `ont ipconfig ${data.port} ${ontId} ip-index 0 pppoe vlan ${data.vlan} user-account username ${String(data.pppoe_login || '')} password ${String(data.pppoe_password || '')}`,
+  );
+  return lines;
 }
 
 export interface HuaweiRemoveData {
@@ -93,6 +168,7 @@ export function buildProvisionPhase2InGponSession(
   ontId: number,
 ): string {
   return [
+    ...buildWanCommandLines(data, ontId),
     `ont port native-vlan ${data.port} ${ontId} eth 1 vlan ${data.vlan}`,
     'quit',
     buildServicePortLine(data, ontId),
@@ -106,6 +182,7 @@ export function buildProvisionPhase2FromConfig(
 ): string {
   return [
     `interface gpon 0/${data.slot}`,
+    ...buildWanCommandLines(data, ontId),
     `ont port native-vlan ${data.port} ${ontId} eth 1 vlan ${data.vlan}`,
     'quit',
     buildServicePortLine(data, ontId),
@@ -289,6 +366,7 @@ export function buildProvisionScriptPreview(data: HuaweiProvisionData, ontId: nu
   return [
     `interface gpon 0/${data.slot}`,
     `ont add ${data.port} sn-auth ${data.serial_number} omci ont-lineprofile-id ${data.lineprofile} ont-srvprofile-id ${data.srvprofile} desc "${login}"`,
+    ...buildWanCommandLines(data, ontId),
     `ont port native-vlan ${data.port} ${ontId} eth 1 vlan ${data.vlan}`,
     'quit',
     buildServicePortLine(data, ontId),

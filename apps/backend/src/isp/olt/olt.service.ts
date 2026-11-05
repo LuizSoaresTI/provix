@@ -6,6 +6,7 @@ import { firstValueFrom } from 'rxjs';
 import { CreateOltDto } from './dto/create-olt.dto';
 import { UpdateOltDto } from './dto/update-olt.dto';
 import { SshExecutorService } from './ssh-executor.service';
+import { oltWanColumnFlags, oltWanSelectList } from './olt-columns';
 
 const OLT_SERVICE_URL = process.env.OLT_SERVICE_URL || 'http://127.0.0.1:5000';
 
@@ -18,9 +19,11 @@ export class OltService {
   ) {}
 
   async findAll(slug: string) {
+    const flags = await oltWanColumnFlags(this.dataSource, `provix_isp_${slug}`);
     return this.dataSource.query(`
       SELECT o.id, o.name, o.model, o.ip_address, o.ssh_port, o.username, o.active,
              o.vendor, o.default_vlan, o.default_lineprofile, o.default_srvprofile,
+             ${oltWanSelectList(flags, 'o')},
              (SELECT COUNT(*) FROM \`provix_isp_${slug}\`.olt_templates t
               WHERE t.olt_id = o.id AND t.active = 1) AS template_count
       FROM \`provix_isp_${slug}\`.olts o
@@ -29,9 +32,11 @@ export class OltService {
   }
 
   async findOne(slug: string, id: number) {
+    const flags = await oltWanColumnFlags(this.dataSource, `provix_isp_${slug}`);
     const [olt] = await this.dataSource.query(
       `SELECT id, name, model, ip_address, ssh_port, username, password, enable_password, active,
-              vendor, default_vlan, default_lineprofile, default_srvprofile, created_at, updated_at
+              vendor, default_vlan, default_lineprofile, default_srvprofile, created_at, updated_at,
+              ${oltWanSelectList(flags)}
        FROM \`provix_isp_${slug}\`.olts WHERE id = ?`,
       [id],
     );
@@ -40,26 +45,39 @@ export class OltService {
   }
 
   async create(slug: string, dto: CreateOltDto) {
+    const flags = await oltWanColumnFlags(this.dataSource, `provix_isp_${slug}`);
+    const columns = [
+      'name', 'model', 'ip_address', 'ssh_port', 'username', 'password', 'enable_password',
+      'default_vlan', 'default_lineprofile', 'default_srvprofile', 'vendor',
+    ];
+    const values: unknown[] = [
+      dto.name,
+      dto.model || null,
+      dto.ip_address,
+      dto.ssh_port || 22,
+      dto.username,
+      dto.password,
+      dto.enable_password || null,
+      dto.default_vlan ?? null,
+      dto.default_lineprofile || null,
+      dto.default_srvprofile || null,
+      dto.vendor || 'huawei',
+    ];
+    if (flags.gemport && dto.default_gemport !== undefined) {
+      columns.push('default_gemport');
+      values.push(dto.default_gemport);
+    }
+    if (flags.tr069 && dto.tr069_profile_id !== undefined) {
+      columns.push('tr069_profile_id');
+      values.push(dto.tr069_profile_id);
+    }
     const result = await this.dataSource.query(
       `
       INSERT INTO \`provix_isp_${slug}\`.olts
-        (name, model, ip_address, ssh_port, username, password, enable_password,
-         default_vlan, default_lineprofile, default_srvprofile, vendor)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        (${columns.join(', ')})
+      VALUES (${columns.map(() => '?').join(', ')})
     `,
-      [
-        dto.name,
-        dto.model || null,
-        dto.ip_address,
-        dto.ssh_port || 22,
-        dto.username,
-        dto.password,
-        dto.enable_password || null,
-        dto.default_vlan ?? null,
-        dto.default_lineprofile || null,
-        dto.default_srvprofile || null,
-        dto.vendor || 'huawei',
-      ],
+      values,
     );
     return { id: result.insertId, message: 'OLT cadastrada com sucesso' };
   }
@@ -69,6 +87,7 @@ export class OltService {
     const sets: string[] = ['updated_at = NOW()'];
     const params: unknown[] = [];
 
+    const flags = await oltWanColumnFlags(this.dataSource, `provix_isp_${slug}`);
     const fields: (keyof UpdateOltDto)[] = [
       'name',
       'model',
@@ -83,6 +102,8 @@ export class OltService {
       'default_srvprofile',
       'vendor',
     ];
+    if (flags.gemport) fields.push('default_gemport');
+    if (flags.tr069) fields.push('tr069_profile_id');
 
     for (const field of fields) {
       if (dto[field] !== undefined) {

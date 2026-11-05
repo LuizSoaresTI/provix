@@ -178,7 +178,13 @@ export class ContractsController {
   }
 
   @Get(':id')
-  findOne(@ProviderSlug() slug: string, @Param('id', ParseIntPipe) id: number) { return this.service.findOne(slug, id); }
+  async findOne(@ProviderSlug() slug: string, @Param('id', ParseIntPipe) id: number) {
+    const contract = await this.service.findOne(slug, id);
+    const login = String(contract?.pppoe_username || '').trim();
+    const password = String(contract?.pppoe_password || '').trim();
+    contract.pppoe_completo = login.length > 0 && password.length > 0;
+    return contract;
+  }
 
   @Post()
   create(@ProviderSlug() slug: string, @Body() dto: CreateContractDto, @Request() req: any) {
