@@ -20,6 +20,8 @@ type OltRow = {
   default_vlan?: number | null;
   default_lineprofile?: string | null;
   default_srvprofile?: string | null;
+  default_gemport?: number | null;
+  tr069_profile_id?: number | null;
 };
 
 type ParksPortProfile = {
@@ -59,6 +61,8 @@ function OltsPageContent() {
     default_vlan: '' as number | '',
     default_lineprofile: '',
     default_srvprofile: '',
+    default_gemport: '' as number | '',
+    tr069_profile_id: '' as number | '',
   });
 
   const [parksProfiles, setParksProfiles] = useState<ParksPortProfile[]>([]);
@@ -132,6 +136,8 @@ function OltsPageContent() {
       default_vlan: '',
       default_lineprofile: '',
       default_srvprofile: '',
+      default_gemport: '',
+      tr069_profile_id: '',
     });
     setParksProfiles([]);
     setTestResult('');
@@ -161,6 +167,8 @@ function OltsPageContent() {
         default_vlan: data.default_vlan ?? '',
         default_lineprofile: data.default_lineprofile || '',
         default_srvprofile: data.default_srvprofile || '',
+        default_gemport: data.default_gemport ?? '',
+        tr069_profile_id: data.tr069_profile_id ?? '',
       });
       setTestResult('');
       setFormOpen(true);
@@ -258,7 +266,21 @@ function OltsPageContent() {
         default_vlan: form.default_vlan === '' ? null : form.default_vlan,
         default_lineprofile: form.default_lineprofile || null,
         default_srvprofile: form.default_srvprofile || null,
+        default_gemport:
+          form.vendor === 'huawei'
+            ? form.default_gemport === ''
+              ? null
+              : form.default_gemport
+            : undefined,
+        tr069_profile_id:
+          form.vendor === 'huawei'
+            ? form.tr069_profile_id === ''
+              ? null
+              : form.tr069_profile_id
+            : undefined,
       };
+      if (payload.default_gemport === undefined) delete payload.default_gemport;
+      if (payload.tr069_profile_id === undefined) delete payload.tr069_profile_id;
       if (editId && !form.password) delete payload.password;
       if (editId) await updateOlt(editId, payload);
       else await createOlt(payload);
@@ -650,6 +672,44 @@ function OltsPageContent() {
                   Srv Profile padrao para novas ONUs
                 </span>
               </div>
+              {form.vendor === 'huawei' && (
+                <>
+                  <div>
+                    <label className="block text-gray-500 mb-1">Gemport</label>
+                    <input
+                      type="number"
+                      className="w-full border rounded-lg px-3 py-2 dark:bg-[#0a0a0a] dark:border-gray-700"
+                      value={form.default_gemport}
+                      onChange={(e) =>
+                        setForm({
+                          ...form,
+                          default_gemport: e.target.value === '' ? '' : +e.target.value,
+                        })
+                      }
+                    />
+                    <span style={{ fontSize: '11px', color: '#9ca3af' }}>
+                      Vazio = usa o do template ou 1.
+                    </span>
+                  </div>
+                  <div>
+                    <label className="block text-gray-500 mb-1">Profile TR-069 (profile-id)</label>
+                    <input
+                      type="number"
+                      className="w-full border rounded-lg px-3 py-2 dark:bg-[#0a0a0a] dark:border-gray-700"
+                      value={form.tr069_profile_id}
+                      onChange={(e) =>
+                        setForm({
+                          ...form,
+                          tr069_profile_id: e.target.value === '' ? '' : +e.target.value,
+                        })
+                      }
+                    />
+                    <span style={{ fontSize: '11px', color: '#9ca3af' }}>
+                      Vazio = a WAN sai como INTERNET, sem gerência TR-069.
+                    </span>
+                  </div>
+                </>
+              )}
                 </>
               ) : !editId ? (
                 <div className="col-span-2 text-sm text-gray-500 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg p-3">

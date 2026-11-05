@@ -41,7 +41,7 @@ export const updateTemplate = (id: number, data: Record<string, unknown>) =>
 export const deleteTemplate = (id: number) => api.delete(`/isp/olt-templates/${id}`);
 export const previewTemplate = (
   id: number,
-  data: { onu_data: Record<string, unknown>; contract_id: string },
+  data: { onu_data: Record<string, unknown>; contract_id: string; configure_wan?: boolean },
 ) => api.post(`/isp/olt-templates/${id}/preview`, data);
 
 export const getContractOnu = (contractId: string) =>
@@ -52,7 +52,7 @@ const OLT_SSH_TIMEOUT_MS = 300000;
 
 export const provisionOnu = (
   contractId: string,
-  data: { template_id: number; onu_data: Record<string, unknown> },
+  data: { template_id: number; onu_data: Record<string, unknown>; configure_wan?: boolean },
 ) =>
   api.post(`/isp/contracts/${contractId}/onu/provision`, data, {
     timeout: OLT_SSH_TIMEOUT_MS,

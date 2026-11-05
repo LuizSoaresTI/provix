@@ -53,6 +53,8 @@ type OltRow = {
   default_vlan?: number | null;
   default_lineprofile?: string | null;
   default_srvprofile?: string | null;
+  default_gemport?: number | null;
+  tr069_profile_id?: number | null;
 };
 
 type ZteOnuType = { onu_type: string; description?: string };
@@ -76,6 +78,7 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
   const [foundOnus, setFoundOnus] = useState<AutofindOnu[]>([]);
 
   const [provisionOpen, setProvisionOpen] = useState(false);
+  const [configureWan, setConfigureWan] = useState(false);
   const [provisionLoading, setProvisionLoading] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewScript, setPreviewScript] = useState('');
@@ -108,6 +111,9 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
 
   const isZteOlt = autofindOlt?.vendor === 'zte';
   const is2flexOlt = autofindOlt?.vendor === '2flex';
+  const isHuaweiAutofind = !autofindOlt?.vendor || autofindOlt.vendor === 'huawei';
+  const pppoeCompleto = contract?.pppoe_completo === true || contract?.pppoe_completo === 1;
+  const hasTr069Profile = autofindOlt?.tr069_profile_id != null;
   const autoOntIdVendor = isZteOlt || is2flexOlt;
 
   const loadOlts = useCallback(async () => {
@@ -317,6 +323,7 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
           setPonIdsLoading(false);
         });
     }
+    setConfigureWan(false);
     setProvisionOpen(true);
   };
 
@@ -347,6 +354,7 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
       const { data } = await previewTemplate(provForm.template_id, {
         onu_data: buildOnuData(),
         contract_id: contractId,
+        ...(configureWan && isHuaweiAutofind ? { configure_wan: true } : {}),
       });
       setPreviewName(data.template_name);
       setPreviewScript(data.script_preview);
@@ -397,10 +405,12 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
       const { data } = await provisionOnu(contractId, {
         template_id: provForm.template_id,
         onu_data: buildOnuData(),
+        ...(configureWan && isHuaweiAutofind ? { configure_wan: true } : {}),
       });
       setLog(data.output || data.error || '');
       setProvisionOpen(false);
       setPreviewOpen(false);
+      setConfigureWan(false);
 
       const provisionOk = data.success || data.status === 'provisioned';
       if (provisionOk) {
@@ -928,6 +938,77 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
                   <p className="text-xs text-orange-500 mt-1">Nenhum template para esta OLT. Cadastre em Configuracoes → OLTs → Templates.</p>
                 )}
               </div>
+              {isHuaweiAutofind && (
+                <div className="rounded-lg border border-gray-200 dark:border-gray-700 p-3 mb-4">
+                  <label className="flex items-start gap-2 text-sm cursor-pointer">
+                    <input
+                      type="checkbox"
+                      className="mt-0.5"
+                      checked={configureWan}
+                      onChange={(e) => setConfigureWan(e.target.checked)}
+                    />
+                    <span>Configurar WAN</span>
+                  </label>
+                  <p className="text-xs text-gray-500 mt-1">
+                    A OLT cria na ONT a WAN PPPoE com o login e a senha do contrato.
+                  </p>
+                  {configureWan && (
+                    <>
+                      {!pppoeCompleto && (
+                        <div className="rounded-lg border border-amber-300 bg-amber-50 dark:bg-amber-900/20 dark:border-amber-700 p-3 mt-3">
+                          <div className="flex items-start gap-2 text-amber-900 dark:text-amber-200">
+                            <AlertTriangle size={18} className="shrink-0 mt-0.5" />
+                            <p className="text-xs leading-relaxed">
+                              Contrato sem login/senha PPPoE. Preencha o PPPoE do contrato para liberar com Configurar WAN.
+                            </p>
+                          </div>
+                        </div>
+                      )}
+                      <div className="grid grid-cols-2 gap-3 text-sm mb-4 mt-3">
+                        <div>
+                          <label className="text-gray-500 block mb-1">Login PPPoE</label>
+                          <input
+                            readOnly
+                            className="w-full border rounded px-2 py-1 dark:bg-[#0a0a0a] dark:border-gray-700 opacity-80 cursor-not-allowed"
+                            value={contract?.pppoe_username || ''}
+                          />
+                        </div>
+                        <div>
+                          <label className="text-gray-500 block mb-1">Senha PPPoE</label>
+                          <input
+                            readOnly
+                            className="w-full border rounded px-2 py-1 dark:bg-[#0a0a0a] dark:border-gray-700 opacity-80 cursor-not-allowed"
+                            value={pppoeCompleto ? '••••••••' : ''}
+                          />
+                        </div>
+                        <div>
+                          <label className="text-gray-500 block mb-1">VLAN da WAN</label>
+                          <input
+                            readOnly
+                            className="w-full border rounded px-2 py-1 dark:bg-[#0a0a0a] dark:border-gray-700 opacity-80 cursor-not-allowed"
+                            value={provForm.vlan}
+                          />
+                        </div>
+                        <div>
+                          <label className="text-gray-500 block mb-1">Tipo de conexão</label>
+                          <input
+                            readOnly
+                            className="w-full border rounded px-2 py-1 dark:bg-[#0a0a0a] dark:border-gray-700 opacity-80 cursor-not-allowed"
+                            value={
+                              hasTr069Profile
+                                ? 'TR069_INTERNET'
+                                : 'INTERNET (OLT sem profile TR-069)'
+                            }
+                          />
+                        </div>
+                      </div>
+                      <p className="text-xs text-gray-500">
+                        Login e senha vêm do contrato e não podem ser alterados aqui. A VLAN é a mesma do provisionamento.
+                      </p>
+                    </>
+                  )}
+                </div>
+              )}
               {previewOpen && (
                 <div className="mb-4 rounded-lg border border-gray-200 dark:border-gray-700 p-3">
                   <div className="flex items-center justify-between gap-2 mb-2">
@@ -949,9 +1030,9 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
                 </div>
               )}
               <div className="flex justify-end gap-2">
-                <button type="button" onClick={() => { setProvisionOpen(false); setPreviewOpen(false); }} className="px-4 py-2 text-sm border rounded-lg">Cancelar</button>
+                <button type="button" onClick={() => { setProvisionOpen(false); setPreviewOpen(false); setConfigureWan(false); }} className="px-4 py-2 text-sm border rounded-lg">Cancelar</button>
                 <button type="button" onClick={handlePreview} className="px-4 py-2 text-sm border border-[#F97316] text-[#F97316] rounded-lg">Ver Preview do Script</button>
-                <button type="button" onClick={handleProvision} disabled={provisionLoading} className="px-4 py-2 text-sm bg-[#DC2626] text-white rounded-lg disabled:opacity-50">
+                <button type="button" onClick={handleProvision} disabled={provisionLoading || (configureWan && isHuaweiAutofind && !pppoeCompleto)} className="px-4 py-2 text-sm bg-[#DC2626] text-white rounded-lg disabled:opacity-50">
                   {provisionLoading ? 'Provisionando na OLT...' : 'Provisionar'}
                 </button>
               </div>
