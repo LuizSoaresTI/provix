@@ -2437,6 +2437,25 @@
         }
       ]
     },
+    "v094": {
+      "file": "v094_olt_pppoe_wan_tr069.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "olts",
+          "column": "default_gemport"
+        },
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "olts",
+          "column": "tr069_profile_id"
+        }
+      ]
+    },
     "vNNN": {
       "example": true,
       "file": "TEMPLATE-vNNN.js",
