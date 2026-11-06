@@ -74,6 +74,7 @@ export type LytexLocalInvoice = {
   status: string;
   total?: number | string;
   amount?: number | string;
+  discount?: number | string;
   payment_account_id?: number | string | null;
   gateway_charge_id?: string | null;
 };
@@ -1031,16 +1032,10 @@ export class LytexService {
     }
 
     const apiAmount = this.extractLytexAmountRaw(confirmed);
-    const localCents = Math.round(Number(invoice.total ?? invoice.amount) * 100);
-    if (apiAmount == null || !Number.isFinite(localCents)) {
+    const accepted = this.acceptedLytexPayment(apiAmount, invoice);
+    if (apiAmount == null || !accepted.ok) {
       this.logger.error(
-        `${logPrefix}: valor indisponivel para conferencia slug=${slug} invoiceId=${lytexInvoiceId} fatura=#${invoice.id} apiAmount=${apiAmount ?? '-'} localCents=${localCents}`,
-      );
-      return 'failed';
-    }
-    if (!this.lytexAmountsMatch(apiAmount, localCents)) {
-      this.logger.error(
-        `${logPrefix} SUSPEITO: valor diverge. slug=${slug} invoiceId=${lytexInvoiceId} fatura=#${invoice.id} localCents=${localCents} apiAmount=${apiAmount}`,
+        `${logPrefix} SUSPEITO: valor diverge. slug=${slug} invoiceId=${lytexInvoiceId} fatura=#${invoice.id} localCents=${accepted.totalCents} faceCents=${accepted.faceCents} apiAmount=${apiAmount ?? '-'}`,
       );
       return 'failed';
     }
@@ -1075,9 +1070,15 @@ export class LytexService {
         this.lytexDateToSql(paymentData.payedAt) || this.lytexDateToSql(lastPayment.payedAt);
     }
 
-    await this.markInvoicePaidFromGateway(slug, invoice.id, paidAtSql);
+    await this.markInvoicePaidFromGateway(
+      slug,
+      invoice.id,
+      paidAtSql,
+      accepted.adjustToFace ? accepted.paidReais : null,
+    );
     this.logger.log(
-      `${logPrefix}: baixa aplicada fatura #${invoice.id} slug=${slug} invoiceId=${lytexInvoiceId}`,
+      `${logPrefix}: baixa aplicada fatura #${invoice.id} slug=${slug} invoiceId=${lytexInvoiceId}` +
+        (accepted.adjustToFace ? ' valor original do boleto' : ''),
     );
     return 'settled';
   }
@@ -1148,11 +1149,11 @@ export class LytexService {
         ? (raw.lastPayment as Record<string, unknown>)
         : {};
     const candidates = [
-      raw.totalValue,
-      raw.invoiceValue,
       paymentData.payedValue,
       lastPayment.payedValue,
       lastPayment.value,
+      raw.totalValue,
+      raw.invoiceValue,
     ];
     for (const c of candidates) {
       const n = Number(c);
@@ -1162,10 +1163,46 @@ export class LytexService {
   }
 
   private lytexAmountsMatch(apiAmount: number, localCents: number): boolean {
+    return this.lytexPaidReais(apiAmount, localCents) != null;
+  }
+
+  /** Converte o valor da API para reais quando ele bate com o alvo em centavos ou em reais. */
+  private lytexPaidReais(apiAmount: number, localCents: number): number | null {
+    if (!Number.isFinite(apiAmount) || !Number.isFinite(localCents) || localCents <= 0) return null;
     const apiRounded = Math.round(apiAmount);
-    if (Math.abs(apiRounded - localCents) <= 1) return true;
+    if (Math.abs(apiRounded - localCents) <= 1) return apiRounded / 100;
     const apiAsReaisToCents = Math.round(apiAmount * 100);
-    return Math.abs(apiAsReaisToCents - localCents) <= 1;
+    if (Math.abs(apiAsReaisToCents - localCents) <= 1) return apiAmount;
+    return null;
+  }
+
+  /**
+   * A multa e os juros diarios ficam so na fatura. O boleto registrado na Lytex
+   * continua no valor original. A baixa aceita o total corrigido ou esse valor.
+   */
+  private acceptedLytexPayment(
+    apiAmount: number | null,
+    invoice: LytexLocalInvoice,
+  ): { ok: boolean; totalCents: number; faceCents: number; paidReais: number; adjustToFace: boolean } {
+    const amount = Number(invoice.amount);
+    const discount = Number(invoice.discount ?? 0);
+    const total = Number(invoice.total ?? invoice.amount);
+    const safeAmount = Number.isFinite(amount) ? amount : 0;
+    const safeDiscount = Number.isFinite(discount) ? discount : 0;
+    const faceCents = Math.round((safeAmount - safeDiscount) * 100);
+    const totalCents = Math.round((Number.isFinite(total) ? total : safeAmount) * 100);
+    const empty = { ok: false, totalCents, faceCents, paidReais: 0, adjustToFace: false };
+    if (apiAmount == null) return empty;
+
+    const paidTotal = this.lytexPaidReais(apiAmount, totalCents);
+    if (paidTotal != null) {
+      return { ok: true, totalCents, faceCents, paidReais: paidTotal, adjustToFace: false };
+    }
+    const paidFace = faceCents > 0 ? this.lytexPaidReais(apiAmount, faceCents) : null;
+    if (paidFace != null && Math.abs(faceCents - totalCents) > 1) {
+      return { ok: true, totalCents, faceCents, paidReais: paidFace, adjustToFace: true };
+    }
+    return empty;
   }
 
   private async findInvoiceForWebhook(
@@ -1182,7 +1219,7 @@ export class LytexService {
     gateway_charge_id?: string | null;
   } | null> {
     const fields =
-      'id, status, total, amount, payment_account_id, gateway_charge_id';
+      'id, status, total, amount, discount, payment_account_id, gateway_charge_id';
     const accountFilter = accountId != null ? ' AND payment_account_id = ?' : '';
     if (chargeId) {
       const params: unknown[] = [chargeId];
@@ -1231,15 +1268,23 @@ export class LytexService {
     slug: string,
     invoiceId: number,
     paidAtSql?: string | null,
+    faceTotal?: number | null,
   ): Promise<void> {
     const paidExpr = paidAtSql ? '?' : 'NOW()';
-    const params: unknown[] = paidAtSql ? [paidAtSql, paidAtSql, invoiceId] : [invoiceId];
+    const params: unknown[] = [];
+    if (paidAtSql) params.push(paidAtSql, paidAtSql);
+    const feeReset =
+      faceTotal != null && Number.isFinite(faceTotal)
+        ? ', fine = 0, interest = 0, total = ?'
+        : '';
+    if (feeReset) params.push(Number(faceTotal).toFixed(2));
+    params.push(invoiceId);
     await this.dataSource.query(
       `
       UPDATE \`provix_isp_${slug}\`.invoices SET
         status = 'paid',
         paid_at = ${paidExpr},
-        gateway_paid_at = ${paidExpr},
+        gateway_paid_at = ${paidExpr}${feeReset},
         updated_at = NOW()
       WHERE id = ? AND status IN ('pending', 'overdue')
     `,
@@ -1260,13 +1305,17 @@ export class LytexService {
         minimumFractionDigits: 2,
         maximumFractionDigits: 2,
       });
+      const ajuste =
+        faceTotal != null
+          ? ' — valor pago do boleto; multa e juros locais nao estavam no boleto'
+          : '';
       await this.activityLogsService.log(slug, {
         clientId: inv.client_id,
         contractId: inv.contract_id,
         application: 'provix',
         userName: 'Sistema',
         relatedObject: `Fatura #${String(invoiceId).slice(0, 8)}`,
-        action: `Fatura baixada — Baixa automatica via gateway Lytex — R$ ${valor}`,
+        action: `Fatura baixada — Baixa automatica via gateway Lytex — R$ ${valor}${ajuste}`,
       });
     }
 

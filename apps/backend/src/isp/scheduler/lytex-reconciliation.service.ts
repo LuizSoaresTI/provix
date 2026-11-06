@@ -79,7 +79,7 @@ export class LytexReconciliationService {
     const stats = { checked: 0, settled: 0, errors: 0 };
     const invoices = await this.dataSource.query(
       `
-      SELECT id, status, total, amount, payment_account_id, gateway_charge_id
+      SELECT id, status, total, amount, discount, payment_account_id, gateway_charge_id
       FROM \`provix_isp_${slug}\`.invoices
       WHERE gateway = 'lytex'
         AND status IN ('pending', 'overdue')
