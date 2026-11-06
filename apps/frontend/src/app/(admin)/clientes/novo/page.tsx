@@ -72,6 +72,7 @@ export default function NovoClientePage() {
     servicePlanId: '',
     pppoeUsername: '',
     pppoePassword: '',
+    portalPassword: '',
     macAddress: '',
     price: 0,
     paymentMethod: 'boleto',
@@ -180,6 +181,11 @@ export default function NovoClientePage() {
       alert(pppoeConflictMessage(pppoeConflict));
       return;
     }
+    const portalPassword = contract.portalPassword.trim();
+    if (portalPassword.length < 6) {
+      alert('Senha da central deve ter no minimo 6 caracteres');
+      return;
+    }
     setLoading(true);
     try {
       // 1. Create client
@@ -199,6 +205,7 @@ export default function NovoClientePage() {
       const contractData: any = {
         ...contract,
         clientId,
+        portalPassword,
         paymentType: contract.paymentMethod,
         generateInstallationOccurrence,
       };
@@ -371,6 +378,24 @@ export default function NovoClientePage() {
               <PppoeLoginConflictAlert conflict={pppoeConflict} />
             </div>
             <div><label className="block text-sm font-medium mb-1">Senha PPPoE *</label><input required value={contract.pppoePassword} onChange={e => setContract({...contract, pppoePassword: e.target.value})} className={inp} /></div>
+            <div>
+              <label className="block text-sm font-medium mb-1">Senha da Central *</label>
+              <input
+                required
+                type="password"
+                name="provix-central-access-code"
+                autoComplete="new-password"
+                autoCapitalize="off"
+                autoCorrect="off"
+                spellCheck={false}
+                minLength={6}
+                maxLength={72}
+                value={contract.portalPassword}
+                onChange={e => setContract({ ...contract, portalPassword: e.target.value })}
+                className={inp}
+              />
+              <p className="mt-1 text-xs text-gray-500">Minimo 6 caracteres. O cliente entra na central com o CPF e esta senha.</p>
+            </div>
             <div><label className="block text-sm font-medium mb-1">MAC Address</label><input value={contract.macAddress} onChange={e => setContract({...contract, macAddress: e.target.value})} placeholder="AA:BB:CC:DD:EE:FF" className={inp} /></div>
             <div><label className="block text-sm font-medium mb-1">Valor (R$)</label><input type="number" step="0.01" min="0" value={contract.price || ''} placeholder="0,00" onChange={e => setContract({...contract, price: +e.target.value})} className={inp} /></div>
             <div>

@@ -2,6 +2,7 @@ import { Injectable, NotFoundException, ConflictException, BadRequestException, 
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import * as crypto from 'crypto';
+import * as bcrypt from 'bcrypt';
 import { normalizePppoeCredential } from '../../common/utils/normalize-pppoe.util';
 import { CreateContractDto } from './dto/create-contract.dto';
 import { UpdateContractDto } from './dto/update-contract.dto';
@@ -836,6 +837,10 @@ export class ContractsService {
 
     dto.pppoeUsername = normalizePppoeCredential(dto.pppoeUsername) || undefined;
     dto.pppoePassword = normalizePppoeCredential(dto.pppoePassword) || undefined;
+    const portalPassword = typeof dto.portalPassword === 'string' ? dto.portalPassword.trim() : '';
+    if (portalPassword && portalPassword.length < 6) {
+      throw new BadRequestException('Senha da central deve ter no minimo 6 caracteres');
+    }
 
     this.validateDiciAccessFields(dto.accessMedium, dto.accessTechnology);
     await assertAllowedDueDay(this.dataSource, schema, dto.dueDay);
@@ -973,6 +978,34 @@ export class ContractsService {
     }
 
     const contract = await this.findOne(providerSlug, id);
+
+    if (portalPassword.length >= 6) {
+      const hash = await bcrypt.hash(portalPassword, 10);
+      await this.dataSource.query(
+        `
+        UPDATE \`${schema}\`.\`contracts\`
+        SET portal_password_hash = ?, updated_at = NOW()
+        WHERE id = ?
+           OR (client_id = ? AND status != 'cancelled' AND deleted_at IS NULL)
+      `,
+        [hash, id, dto.clientId],
+      );
+      try {
+        await this.activityLogsService.log(providerSlug, {
+          clientId: dto.clientId,
+          contractId: id,
+          application: 'provix',
+          userId,
+          relatedObject: `Contrato #${id}`,
+          action: 'Senha da central definida no cadastro',
+        });
+      } catch (logError: any) {
+        this.logger.warn(
+          `Falha ao registrar senha da central no historico: ${logError?.message || logError}`,
+        );
+      }
+    }
+
     return { ...contract, osId };
   }
 

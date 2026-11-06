@@ -1,4 +1,4 @@
-import { IsString, IsEnum, IsOptional, IsInt, IsNumber, Min, Max, IsDateString, IsObject, IsBoolean, MaxLength, Length, Matches } from 'class-validator';
+import { IsString, IsEnum, IsOptional, IsInt, IsNumber, Min, Max, MinLength, MaxLength, IsDateString, IsObject, IsBoolean, Length, Matches } from 'class-validator';
 import { Transform, Type } from 'class-transformer';
 import { parseFormBoolean } from '../../../common/utils/parse-form-boolean';
 
@@ -19,6 +19,15 @@ export class CreateContractDto {
   @Transform(emptyToNumber) @IsInt() servicePlanId: number;
   @IsOptional() @IsString() pppoeUsername?: string;
   @IsOptional() @IsString() pppoePassword?: string;
+  @IsOptional()
+  @Transform(({ value }) => {
+    if (value === '' || value === null || value === undefined) return undefined;
+    return typeof value === 'string' ? value.trim() : value;
+  })
+  @IsString()
+  @MinLength(6, { message: 'Senha da central deve ter no minimo 6 caracteres' })
+  @MaxLength(72, { message: 'Senha da central deve ter no maximo 72 caracteres' })
+  portalPassword?: string;
   @IsOptional() @IsString() macAddress?: string;
   @IsNumber() @Min(0) @Transform(emptyToNumber) price: number;
   @IsOptional() @Transform(emptyToUndefined) @IsEnum(['efi', 'asaas', 'internal', 'sicoob', 'lytex', 'sicredi']) gateway?: string;
