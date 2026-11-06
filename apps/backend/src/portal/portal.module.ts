@@ -9,9 +9,11 @@ import { PortalService } from './portal.service';
 import { PortalJwtStrategy } from './portal-jwt.strategy';
 import { GatewaysModule } from '../isp/gateways/gateways.module';
 import { NetworkMaintenancesModule } from '../isp/network-maintenances/network-maintenances.module';
+import { ClientsModule } from '../isp/clients/clients.module';
 
 @Module({
   imports: [
+    ClientsModule,
     GatewaysModule,
     NetworkMaintenancesModule,
     PassportModule.register({ defaultStrategy: 'portal-jwt' }),

@@ -1,6 +1,7 @@
-import { Body, Controller, Param, Post } from '@nestjs/common';
+import { Body, Controller, Param, Post, Request } from '@nestjs/common';
 import { PortalAuthService } from './portal-auth.service';
 import { ExchangeSupportTokenDto } from './dto/exchange-support-token.dto';
+import { getClientIp } from '../common/client-ip';
 
 @Controller('portal/:slug/auth')
 export class PortalAuthController {
@@ -11,8 +12,9 @@ export class PortalAuthController {
     @Param('slug') slug: string,
     @Body('cpf_cnpj') cpfCnpj: string,
     @Body('password') password: string,
+    @Request() req: any,
   ) {
-    return this.portalAuthService.login(slug, cpfCnpj, password);
+    return this.portalAuthService.login(slug, cpfCnpj, password, getClientIp(req));
   }
 
   @Post('exchange-support-token')
