@@ -169,6 +169,34 @@ export class CarnePdfService {
       </div>`;
   }
 
+  private resolveCoverAmounts(
+    cover: CarneCover,
+    parcelas: CarneParcela[],
+  ): { valorPlano: number; proporcional: number | null } {
+    const planAmount = Number(cover.monthly_amount);
+    const slipAmounts = parcelas
+      .map((parcela) => Number(parcela.amount))
+      .filter((amount) => Number.isFinite(amount) && amount > 0);
+    const valorPlano =
+      Number.isFinite(planAmount) && planAmount > 0
+        ? planAmount
+        : slipAmounts.length
+          ? Math.max(...slipAmounts)
+          : 0;
+    const marked = parcelas.find((parcela) => {
+      const amount = Number(parcela.amount);
+      return Boolean(parcela.is_proportional) && Number.isFinite(amount) && amount > 0;
+    });
+    const lower = parcelas.find((parcela) => {
+      const amount = Number(parcela.amount);
+      return Number.isFinite(amount) && amount > 0 && valorPlano > amount + 0.009;
+    });
+    const chosen = Number(marked?.amount ?? lower?.amount);
+    const proporcional =
+      Number.isFinite(chosen) && chosen > 0 && valorPlano > chosen + 0.009 ? chosen : null;
+    return { valorPlano, proporcional };
+  }
+
   private buildCarneCoverDocument(
     data: CarnePrintData,
     compact = false,
@@ -177,7 +205,7 @@ export class CarnePdfService {
     const cover = data.cover;
     const parcelas = data.parcelas as CarneParcela[];
     const qtde = parcelas.length;
-    const unit = Number(parcelas[0]?.amount ?? cover.monthly_amount);
+    const { valorPlano, proporcional } = this.resolveCoverAmounts(cover, parcelas);
     const displayName = escHtml(cover.provider_trade_name || cover.provider_name || 'Provedor');
     const processedLogo = preparePrintLogoDataUrl(cover.provider_logo);
     const logoSrc = processedLogo || resolveImageSrc(cover.provider_logo);
@@ -239,7 +267,7 @@ export class CarnePdfService {
         </div>
         <div style="border:1px solid #cfcfcf;border-radius:6px;padding:8px 12px;min-width:120px">
           <div style="font-size:10px;font-weight:bold">VALOR</div>
-          <div style="font-size:16px;font-weight:bold;margin-top:4px">${escHtml(formatMoneyBr(unit))}</div>
+          <div style="font-size:16px;font-weight:bold;margin-top:4px">${escHtml(formatMoneyBr(valorPlano))}</div>
         </div>
       </div>
     </div>
@@ -251,6 +279,11 @@ export class CarnePdfService {
     <div style="padding:7px 10px 2px;font-size:11px;line-height:1.4">
       <span style="font-weight:bold">PLANO</span>
       <span style="font-weight:normal;margin-left:8px">${escHtml(cover.plan_name || '—')}</span>
+      ${
+        proporcional != null
+          ? `<span style="font-weight:bold;margin-left:16px">BOLETO PROPORCIONAL</span><span style="font-weight:normal;margin-left:8px">${escHtml(formatMoneyBr(proporcional))}</span>`
+          : ''
+      }
     </div>
   </div>
 </body>
