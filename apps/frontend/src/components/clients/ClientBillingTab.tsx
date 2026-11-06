@@ -638,8 +638,9 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
         if (result.data?.gateway_warning) {
           warnings.push(`#${inv.id}: ${result.data.gateway_warning}`);
         }
-      } catch {
+      } catch (err: unknown) {
         fail += 1;
+        warnings.push(`#${inv.id}: ${await apiErrorMessage(err, 'erro ao cancelar')}`);
       }
     }
     setCancelTargets([]);
@@ -648,7 +649,7 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
     if (warnings.length || fail) {
       alert(
         `Cancelados: ${ok}. Falhas: ${fail}.${
-          warnings.length ? `\n\nAvisos do portador:\n${warnings.join('\n')}` : ''
+          warnings.length ? `\n\nAvisos:\n${warnings.join('\n')}` : ''
         }`,
       );
     } else if (ok > 0) {

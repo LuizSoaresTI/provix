@@ -749,7 +749,11 @@ export class ClientBillingService {
       throw new BadRequestException('Titulo ja esta cancelado');
     }
 
-    await this.nfcomService.cancelarNotasAutorizadasDaFatura(slug, Number(invoiceId), trimmedReason);
+    const nfcomAviso = await this.nfcomService.cancelarNotasAutorizadasDaFatura(
+      slug,
+      Number(invoiceId),
+      trimmedReason,
+    );
 
     const gatewayWarning = await this.cancelGatewayCharge(slug, invoice);
     if (String(invoice.gateway || '').toLowerCase() === 'lytex' && gatewayWarning) {
@@ -777,7 +781,8 @@ export class ClientBillingService {
 
     const portador = invoice.gateway ? String(invoice.gateway).toUpperCase() : 'LOCAL';
     const ref = invoice.gateway_charge_id ? ` — ref. ${invoice.gateway_charge_id}` : '';
-    const gatewayNote = gatewayWarning ? ` — Aviso gateway: ${gatewayWarning}` : '';
+    const aviso = [nfcomAviso, gatewayWarning].filter(Boolean).join(' — ') || null;
+    const gatewayNote = aviso ? ` — Aviso: ${aviso}` : '';
 
     await this.activityLogsService.log(slug, {
       clientId: invoice.client_id,
@@ -792,7 +797,7 @@ export class ClientBillingService {
 
     return {
       message: 'Titulo cancelado com sucesso',
-      gateway_warning: gatewayWarning,
+      gateway_warning: aviso,
     };
   }
 

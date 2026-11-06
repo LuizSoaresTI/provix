@@ -25,6 +25,9 @@ function detalheComunicacaoNfcom(err: any): string {
 export const NFCOM_POP_BLOQUEADO_MSG =
   'Este POP nao esta habilitado a emitir nota fiscal NFCom';
 
+export const NFCOM_FORA_DO_PRAZO_MSG =
+  'A SEFAZ nao permite cancelar esta NFCom. A autorizacao e anterior ao prazo de 120 horas apos o fim do mes da autorizacao. A nota continua autorizada.';
+
 @Injectable()
 export class NfcomService {
   private readonly logger = new Logger(NfcomService.name);
@@ -64,6 +67,59 @@ export class NfcomService {
   private notaAtrasada(competencia: string | null | undefined): boolean {
     const comp = String(competencia || '').slice(0, 7);
     return /^\d{4}-\d{2}$/.test(comp) && comp < this.competenciaAtual();
+  }
+
+  private rejeicaoForaDoPrazo(texto: string): boolean {
+    return /prazo permitido|anterior ao prazo/i.test(texto);
+  }
+
+  private textoExcecao(err: unknown): string {
+    if (err instanceof BadRequestException) {
+      const res = err.getResponse();
+      if (typeof res === 'string') return res;
+      if (res && typeof res === 'object' && 'message' in res) {
+        const msg = (res as { message: string | string[] }).message;
+        return Array.isArray(msg) ? msg.join(' ') : String(msg);
+      }
+    }
+    if (err instanceof Error) return err.message;
+    return String(err || '');
+  }
+
+  /** Fim do mes da autorizacao, em Fortaleza, mais 120 horas e 5 minutos de tolerancia. */
+  private autorizacaoForaDoPrazoCancelamento(instante: Date): boolean {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Fortaleza',
+      year: 'numeric',
+      month: '2-digit',
+    }).formatToParts(instante);
+    const year = Number(parts.find((parte) => parte.type === 'year')?.value);
+    const month = Number(parts.find((parte) => parte.type === 'month')?.value);
+    if (!year || !month) return false;
+    const proximoMes = month === 12 ? 1 : month + 1;
+    const anoSeguinte = month === 12 ? year + 1 : year;
+    const inicioMesSeguinteUtc = Date.UTC(anoSeguinte, proximoMes - 1, 1, 3, 0, 0);
+    const limite = inicioMesSeguinteUtc + (120 * 60 + 5) * 60 * 1000;
+    return Date.now() > limite;
+  }
+
+  private instanteAutorizacao(
+    dhRecbto: string | null | undefined,
+    emitidaAt: string | Date | null | undefined,
+  ): Date | null {
+    const recebido = String(dhRecbto || '').trim();
+    if (recebido) {
+      const data = new Date(recebido);
+      if (!Number.isNaN(data.getTime())) return data;
+    }
+    if (emitidaAt instanceof Date && !Number.isNaN(emitidaAt.getTime())) return emitidaAt;
+    const texto = String(emitidaAt || '').trim();
+    if (!texto) return null;
+    const normalizado = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(texto)
+      ? `${texto.replace(' ', 'T')}Z`
+      : texto;
+    const data = new Date(normalizado);
+    return Number.isNaN(data.getTime()) ? null : data;
   }
 
   private validarDataEmissao(valor: string) {
@@ -852,16 +908,31 @@ export class NfcomService {
     return (texto.length >= 15 ? texto : 'Cancelamento do boleto').slice(0, 255);
   }
 
-  async cancelarNotasAutorizadasDaFatura(slug: string, invoiceId: number, motivo: string) {
+  async cancelarNotasAutorizadasDaFatura(
+    slug: string,
+    invoiceId: number,
+    motivo: string,
+  ): Promise<string | null> {
     const schema = this.schema(slug);
     const notas = await this.dataSource.query(
-      `SELECT id FROM \`${schema}\`.nfcoms WHERE invoice_id = ? AND status = 'autorizada'`,
+      `SELECT id, numero FROM \`${schema}\`.nfcoms WHERE invoice_id = ? AND status = 'autorizada'`,
       [invoiceId],
     );
     const justificativa = this.justificativaCancelamento(motivo);
+    const avisos: string[] = [];
     for (const nota of notas) {
-      await this.cancelar(slug, nota.id, justificativa);
+      try {
+        await this.cancelar(slug, nota.id, justificativa);
+      } catch (err) {
+        const msg = this.textoExcecao(err);
+        if (this.rejeicaoForaDoPrazo(msg)) {
+          avisos.push(`NFCom ${nota.numero}: ${NFCOM_FORA_DO_PRAZO_MSG}`);
+          continue;
+        }
+        throw err;
+      }
     }
+    return avisos.length ? avisos.join(' ') : null;
   }
 
   async excluirNotasNaoAutorizadasDaFatura(slug: string, invoiceId: number) {
@@ -877,12 +948,22 @@ export class NfcomService {
     const schema = this.schema(slug);
 
     const nfcoms = await this.dataSource.query(
-      `SELECT id, ambiente, chave_acesso, protocolo FROM \`${schema}\`.nfcoms
+      `SELECT id, ambiente, chave_acesso, protocolo, emitida_at,
+        CASE
+          WHEN xml_retorno LIKE '%<dhRecbto>%'
+          THEN SUBSTRING(xml_retorno, LOCATE('<dhRecbto>', xml_retorno) + 11, 25)
+          ELSE NULL
+        END AS dh_recbto
+       FROM \`${schema}\`.nfcoms
        WHERE id = ? AND status = 'autorizada'`,
       [nfcomId],
     );
     if (!nfcoms[0]) throw new NotFoundException('NFCom nao encontrada ou nao esta autorizada');
     const nfcom = nfcoms[0];
+    const autorizadaEm = this.instanteAutorizacao(nfcom.dh_recbto, nfcom.emitida_at);
+    if (autorizadaEm && this.autorizacaoForaDoPrazoCancelamento(autorizadaEm)) {
+      throw new BadRequestException(NFCOM_FORA_DO_PRAZO_MSG);
+    }
 
     const settings = await this.dataSource.query(
       `SELECT nfcom_cert_senha FROM \`${schema}\`.provider_settings LIMIT 1`,
@@ -921,10 +1002,13 @@ export class NfcomService {
         );
         return result;
       }
-      throw new BadRequestException(
-        `Cancelamento rejeitado pela SEFAZ: ${result.xmotivo || result.cstat || 'motivo nao informado'}`,
-      );
+      const motivoSefaz = String(result.xmotivo || result.cstat || 'motivo nao informado');
+      if (this.rejeicaoForaDoPrazo(motivoSefaz) || String(result.cstat) === '220') {
+        throw new BadRequestException(NFCOM_FORA_DO_PRAZO_MSG);
+      }
+      throw new BadRequestException(`Cancelamento rejeitado pela SEFAZ: ${motivoSefaz}`);
     } catch (err: any) {
+      if (err instanceof BadRequestException || err instanceof NotFoundException) throw err;
       throw new BadRequestException(`Erro ao cancelar NFCom: ${err.message}`);
     }
   }
