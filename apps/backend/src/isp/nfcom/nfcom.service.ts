@@ -12,6 +12,7 @@ import { encrypt, decrypt } from '../../common/utils/crypto.util';
 import { UpdateNfcomSettingsDto } from './dto/nfcom.dto';
 import { NfcomGruposFiscaisService } from './nfcom-grupos-fiscais.service';
 import { NfcomDanfeService } from './nfcom-danfe.service';
+import { montarXmlDistribuicaoNfcom } from './nfcom-xml-distribuicao';
 
 const NFCOM_SERVICE_URL = process.env.NFCOM_SERVICE_URL || 'http://127.0.0.1:5001';
 
@@ -349,6 +350,9 @@ export class NfcomService {
       [id],
     );
     if (!rows[0]) throw new NotFoundException('NFCom nao encontrada');
+    if (['autorizada', 'cancelada'].includes(rows[0].status)) {
+      rows[0].xml_enviado = montarXmlDistribuicaoNfcom(rows[0].xml_enviado, rows[0].xml_retorno);
+    }
     return rows[0];
   }
 
@@ -679,12 +683,13 @@ export class NfcomService {
       const result = response.data;
 
       if (result.autorizada) {
+        const xmlDistribuicao = montarXmlDistribuicaoNfcom(nfcom.xml_enviado, result.xml_retorno);
         await this.dataSource.query(
           `UPDATE \`${schema}\`.nfcoms SET
            status = 'autorizada', chave_acesso = COALESCE(?, chave_acesso), protocolo = ?,
-           xml_retorno = ?, emitida_at = NOW(), updated_at = NOW()
+           xml_enviado = ?, xml_retorno = ?, emitida_at = NOW(), updated_at = NOW()
            WHERE id = ?`,
-          [result.chave || nfcom.chave_acesso, result.protocolo, result.xml_retorno, nfcomId],
+          [result.chave || nfcom.chave_acesso, result.protocolo, xmlDistribuicao, result.xml_retorno, nfcomId],
         );
       } else {
         await this.dataSource.query(
@@ -841,12 +846,13 @@ export class NfcomService {
       const result = response.data;
 
       if (result.autorizada) {
+        const xmlDistribuicao = montarXmlDistribuicaoNfcom(result.xml_enviado, result.xml_retorno);
         await this.dataSource.query(
           `UPDATE \`${schema}\`.nfcoms SET
            status = 'autorizada', chave_acesso = ?, protocolo = ?,
            xml_enviado = ?, xml_retorno = ?, emitida_at = NOW(), updated_at = NOW()
            WHERE id = ?`,
-          [result.chave, result.protocolo, result.xml_enviado, result.xml_retorno, nfcomId],
+          [result.chave, result.protocolo, xmlDistribuicao, result.xml_retorno, nfcomId],
         );
       } else {
         await this.dataSource.query(
@@ -1034,7 +1040,7 @@ export class NfcomService {
     const schema = this.schema(slug);
 
     const notas = await this.dataSource.query(
-      `SELECT n.id, n.numero, n.chave_acesso, n.xml_enviado, n.status, c.name AS client_name
+      `SELECT n.id, n.numero, n.chave_acesso, n.xml_enviado, n.xml_retorno, n.status, c.name AS client_name
        FROM \`${schema}\`.nfcoms n
        LEFT JOIN \`${schema}\`.clients c ON c.id = n.client_id
        WHERE n.competencia = ?
@@ -1055,7 +1061,7 @@ export class NfcomService {
     archive.pipe(res);
 
     for (const nota of notas) {
-      const xml = String(nota.xml_enviado || '').trim();
+      const xml = montarXmlDistribuicaoNfcom(nota.xml_enviado, nota.xml_retorno);
       if (!xml) continue;
       const content = xml.startsWith('<?xml')
         ? xml
