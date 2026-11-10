@@ -60,8 +60,42 @@ export class EfiService {
     return this.getConfig(slug);
   }
 
+  /**
+   * O SDK 1.0.2 grava api.gerencianet.com.br. O Cloudflare desse host
+   * responde 403 HTML para o cliente Node. As rotas são as mesmas em
+   * efipay.com.br. Se o pacote já apontar para lá, ou não expuser esse
+   * mapa, a instância segue com o endereço que ela mesma trouxer.
+   */
+  private useCurrentEfiHosts(): void {
+    let constantsModule: any;
+    try {
+      constantsModule = require('sdk-typescript-apis-efi/dist/src/constants');
+    } catch (e: any) {
+      if (e?.code === 'MODULE_NOT_FOUND') return;
+      throw e;
+    }
+    const constants = constantsModule?.default ?? constantsModule;
+    const apis = constants?.APIS;
+    const hosts: Record<string, { PRODUCTION: string; SANDBOX: string }> = {
+      DEFAULT: {
+        PRODUCTION: 'https://cobrancas.api.efipay.com.br/v1',
+        SANDBOX: 'https://cobrancas-h.api.efipay.com.br/v1',
+      },
+      PIX: {
+        PRODUCTION: 'https://pix.api.efipay.com.br',
+        SANDBOX: 'https://pix-h.api.efipay.com.br',
+      },
+    };
+    for (const [name, url] of Object.entries(hosts)) {
+      if (!apis?.[name]?.URL) continue;
+      apis[name].URL.PRODUCTION = url.PRODUCTION;
+      apis[name].URL.SANDBOX = url.SANDBOX;
+    }
+  }
+
   private getEfiInstance(config: any) {
     try {
+      this.useCurrentEfiHosts();
       // CommonJS require devolve { default: EfiPay }; a classe exige `new`
       const EfiPayModule = require('sdk-typescript-apis-efi');
       const EfiPay = EfiPayModule?.default ?? EfiPayModule;
@@ -121,6 +155,11 @@ export class EfiService {
 
   private mapEfiError(e: unknown): never {
     const msg = this.flattenEfiError(e);
+    if (/<!DOCTYPE html/i.test(msg) || /attention required/i.test(msg)) {
+      throw new BadRequestException(
+        'Efí bloqueou a conexão (Cloudflare) antes de registrar o boleto. Tente de novo em alguns minutos.',
+      );
+    }
     if (/unauthoriz/i.test(msg)) {
       throw new BadRequestException(
         'Efí rejeitou as credenciais (Unauthorized). Verifique Client ID, Client Secret e se o Sandbox corresponde ao ambiente das chaves no painel Efí (Client_Secret_...).',
