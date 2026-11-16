@@ -367,8 +367,10 @@ export class CarnePdfService {
       ? await this.boletoPdfResolver.origem(slug, parcela.invoice_id, atual)
       : atual;
     const pdf = String(resolvido || '').trim();
-    if (pdf) return pdf;
     const link = String(parcela.boleto_link || '').trim();
+    const preferred = this.preferEfiPdfUrl(pdf) || this.preferEfiPdfUrl(link);
+    if (preferred) return preferred;
+    if (pdf) return pdf;
     if (!link) return '';
     try {
       const host = new URL(link).hostname.toLowerCase();
@@ -379,6 +381,56 @@ export class CarnePdfService {
       /* nao e URL absoluta */
     }
     return link;
+  }
+
+  /** A pagina de visualizacao da Efi costuma cair no Cloudflare; o .pdf direto nao. */
+  private preferEfiPdfUrl(source: string): string {
+    const urls = this.efiPdfCandidateUrls(source);
+    return urls.find((url) => /\.pdf($|\?)/i.test(url)) || '';
+  }
+
+  private efiPdfCandidateUrls(source: string): string[] {
+    const raw = String(source || '').trim();
+    if (!raw || (!raw.startsWith('http://') && !raw.startsWith('https://'))) {
+      return [];
+    }
+    const urls: string[] = [];
+    const push = (value: string) => {
+      if (value && !urls.includes(value)) urls.push(value);
+    };
+    try {
+      const parsed = new URL(raw);
+      const host = parsed.hostname.toLowerCase();
+      const path = parsed.pathname.replace(/\/+$/, '');
+      if (host === 'download.sejaefi.com.br' || host === 'download.gerencianet.com.br') {
+        const withoutV1 = path.replace(/^\/v1(?=\/)/, '');
+        const withPdf = withoutV1.toLowerCase().endsWith('.pdf')
+          ? withoutV1
+          : `${withoutV1}.pdf`;
+        push(`https://download.sejaefi.com.br${withPdf}`);
+      }
+      if (
+        host === 'visualizacao.gerencianet.com.br' ||
+        host === 'visualizacao.sejaefi.com.br'
+      ) {
+        const parts = path.split('/').filter(Boolean);
+        const emissao = parts.indexOf('emissao');
+        if (emissao >= 0 && parts[emissao + 1] && parts[emissao + 2]) {
+          const carnet = parts[emissao + 1];
+          const middle = parts[emissao + 2].replace(/^A4CL-/i, '');
+          const charge = parts[emissao + 3];
+          push(
+            charge
+              ? `https://download.sejaefi.com.br/${carnet}/${middle}/${charge}.pdf`
+              : `https://download.sejaefi.com.br/${carnet}/${middle}.pdf`,
+          );
+        }
+      }
+    } catch {
+      /* URL invalida — usa a original */
+    }
+    push(raw);
+    return urls;
   }
 
   private isOfficialPdfSource(source: string): boolean {
@@ -656,20 +708,71 @@ export class CarnePdfService {
     }
 
     if (raw.startsWith('http://') || raw.startsWith('https://')) {
-      const res = await axios.get<ArrayBuffer>(raw, {
-        responseType: 'arraybuffer',
-        timeout: 30000,
-        maxRedirects: 5,
-        validateStatus: (status) => status >= 200 && status < 400,
-      });
-      const buf = Buffer.from(res.data);
-      this.assertPdfMagic(buf, label);
-      return buf;
+      const urls = this.efiPdfCandidateUrls(raw);
+      let lastError: unknown;
+      for (const url of urls) {
+        try {
+          return await this.downloadPdfWithRetry(url, label);
+        } catch (error) {
+          lastError = error;
+        }
+      }
+      const message =
+        lastError instanceof Error ? lastError.message : String(lastError || 'download falhou');
+      throw new Error(message);
     }
 
     const buf = Buffer.from(raw, 'base64');
     this.assertPdfMagic(buf, label);
     return buf;
+  }
+
+  private isRetryablePdfDownload(error: unknown): boolean {
+    const err = error as {
+      code?: string;
+      message?: string;
+      response?: { status?: number };
+    };
+    const status = Number(err?.response?.status || 0);
+    if (status === 502 || status === 503 || status === 504) return true;
+    const code = String(err?.code || '');
+    if (['ECONNRESET', 'ETIMEDOUT', 'ECONNABORTED', 'EAI_AGAIN'].includes(code)) {
+      return true;
+    }
+    return /status code 50[234]/i.test(String(err?.message || ''));
+  }
+
+  private async downloadPdfWithRetry(url: string, label: string): Promise<Buffer> {
+    const attempts = 3;
+    let lastError: unknown;
+    for (let attempt = 1; attempt <= attempts; attempt += 1) {
+      try {
+        const res = await axios.get<ArrayBuffer>(url, {
+          responseType: 'arraybuffer',
+          timeout: 20000,
+          maxRedirects: 5,
+          validateStatus: (status) => status >= 200 && status < 400,
+          headers: {
+            Accept: 'application/pdf,*/*',
+            'User-Agent': 'Provix-ISP/carne-pdf',
+          },
+        });
+        const buf = Buffer.from(res.data);
+        this.assertPdfMagic(buf, label);
+        return buf;
+      } catch (error) {
+        lastError = error;
+        if (attempt >= attempts || !this.isRetryablePdfDownload(error)) {
+          throw error instanceof Error ? error : new Error(String(error));
+        }
+        const waitMs = 400 * 2 ** (attempt - 1);
+        this.logger.warn(
+          `${label}: ${url} falhou (${error instanceof Error ? error.message : String(error)}) — nova tentativa em ${waitMs}ms`,
+        );
+        await new Promise((resolve) => setTimeout(resolve, waitMs));
+      }
+    }
+    throw lastError instanceof Error ? lastError : new Error(String(lastError));
   }
 
   private assertPdfMagic(buf: Buffer, label: string) {
