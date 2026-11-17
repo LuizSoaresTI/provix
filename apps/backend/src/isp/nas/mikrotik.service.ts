@@ -959,6 +959,7 @@ export class MikrotikService {
     password: string,
     logins: string[],
     vpnOptions?: MikrotikVpnOptions,
+    confirmStillSuspended?: (login: string) => Promise<boolean>,
   ): Promise<Array<{ login: string; changed: boolean; dropped: boolean }>> {
     const unique = [...new Set(logins.map((login) => String(login || '').trim()).filter(Boolean))];
     if (unique.length === 0) return [];
@@ -969,6 +970,10 @@ export class MikrotikService {
     const results: Array<{ login: string; changed: boolean; dropped: boolean }> = [];
     try {
       api = await this.connect(host, port, username, password, vpnOptions);
+      const stillSuspended = async (login: string): Promise<boolean> => {
+        if (!confirmStillSuspended) return true;
+        return confirmStillSuspended(login);
+      };
       for (const login of unique) {
         const secret = await this.findPppoeSecret(api, login);
         if (!secret) {
@@ -977,9 +982,34 @@ export class MikrotikService {
           continue;
         }
         const current = String(secret.profile || '').trim();
+        const session = await this.findActivePppSession(api, login);
+        const sessionIp = String(session?.address || '').trim();
+        const needsProfileChange = current !== MIKROTIK_SUSPENDED_PROFILE;
+        const needsDrop = !!session && (needsProfileChange || !isMikrotikBlockingIp(sessionIp));
+        if (!needsProfileChange && !needsDrop) {
+          results.push({ login, changed: false, dropped: false });
+          continue;
+        }
         let changed = false;
         try {
-          if (current !== MIKROTIK_SUSPENDED_PROFILE) {
+          let suspendedNow = false;
+          try {
+            suspendedNow = await stillSuspended(login);
+          } catch (err: any) {
+            this.logger.error(
+              `Secret '${login}' no ${host} nao rebloqueado — falha ao reler o contrato: ${err?.message || err}`,
+            );
+            results.push({ login, changed: false, dropped: false });
+            continue;
+          }
+          if (!suspendedNow) {
+            this.logger.log(
+              `Secret '${login}' no ${host} nao rebloqueado — contrato nao esta mais suspenso`,
+            );
+            results.push({ login, changed: false, dropped: false });
+            continue;
+          }
+          if (needsProfileChange) {
             await this.applySecretProfile(api, secret, MIKROTIK_SUSPENDED_PROFILE);
             const applied = await this.readSecretProfile(api, login);
             if (applied !== MIKROTIK_SUSPENDED_PROFILE) {
@@ -993,9 +1023,31 @@ export class MikrotikService {
             );
           }
           let dropped = false;
-          const session = await this.findActivePppSession(api, login);
-          const sessionIp = String(session?.address || '').trim();
-          if (session && (changed || !isMikrotikBlockingIp(sessionIp))) {
+          if (needsDrop && session) {
+            try {
+              suspendedNow = await stillSuspended(login);
+            } catch (err: any) {
+              this.logger.error(
+                `Sessao de '${login}' no ${host} nao derrubada — falha ao reler o contrato: ${err?.message || err}`,
+              );
+              suspendedNow = false;
+            }
+            if (!suspendedNow) {
+              if (changed) {
+                try {
+                  await this.applySecretProfile(api, secret, current || 'default');
+                  this.logger.warn(
+                    `Secret '${login}' no ${host} revertido para '${current || 'default'}' — contrato nao esta mais suspenso`,
+                  );
+                } catch (revertErr: any) {
+                  this.logger.error(
+                    `Falha ao reverter profile de '${login}' no ${host}: ${revertErr?.message || revertErr}`,
+                  );
+                }
+              }
+              results.push({ login, changed: false, dropped: false });
+              continue;
+            }
             await this.safeApiWrite(api, '/ppp/active/remove', [`=.id=${session['.id']}`]);
             dropped = true;
             this.logger.warn(
@@ -1008,6 +1060,150 @@ export class MikrotikService {
             `Falha ao reaplicar suspensao de '${login}' no ${host}: ${err?.message || err}`,
           );
           results.push({ login, changed: false, dropped: false });
+        }
+      }
+    } finally {
+      await this.closeApi(api);
+    }
+    return results;
+  }
+
+  /**
+   * Contrato ativo que ficou com profile `suspenso` (corrida do scheduler com a baixa)
+   * volta ao profile do plano. Derruba sessao no IP de bloqueio para reconectar.
+   * Nao cria secret.
+   */
+  async restoreReleasedSecrets(
+    host: string,
+    port: number,
+    username: string,
+    password: string,
+    targets: Array<{ login: string; profile: string; rateLimit?: string }>,
+    vpnOptions?: MikrotikVpnOptions,
+    confirmStillActive?: (login: string) => Promise<boolean>,
+  ): Promise<Array<{ login: string; restored: boolean; dropped: boolean }>> {
+    const unique = new Map<string, { login: string; profile: string; rateLimit?: string }>();
+    for (const target of targets) {
+      const login = String(target?.login || '').trim();
+      if (!login) continue;
+      unique.set(login.toLowerCase(), {
+        login,
+        profile: String(target.profile || '').trim() || 'default',
+        rateLimit: target.rateLimit,
+      });
+    }
+    const list = [...unique.values()];
+    if (list.length === 0) return [];
+
+    const ensured = new Set<string>();
+    for (const target of list) {
+      if (target.profile === 'default' || ensured.has(target.profile)) continue;
+      await this.ensurePlanProfile(
+        host,
+        port,
+        username,
+        password,
+        target.profile,
+        target.rateLimit,
+        vpnOptions,
+      );
+      ensured.add(target.profile);
+    }
+
+    const stillActive = async (login: string): Promise<boolean> => {
+      if (!confirmStillActive) return true;
+      return confirmStillActive(login);
+    };
+
+    let api: RouterOSAPI | undefined;
+    const results: Array<{ login: string; restored: boolean; dropped: boolean }> = [];
+    try {
+      api = await this.connect(host, port, username, password, vpnOptions);
+      for (const target of list) {
+        const secret = await this.findPppoeSecret(api, target.login);
+        if (!secret) {
+          this.logger.error(`Secret '${target.login}' nao encontrado no ${host} — liberacao nao aplicada`);
+          results.push({ login: target.login, restored: false, dropped: false });
+          continue;
+        }
+        const current = String(secret.profile || '').trim();
+        const session = await this.findActivePppSession(api, target.login);
+        const sessionIp = String(session?.address || '').trim();
+        const needsRestore = current === MIKROTIK_SUSPENDED_PROFILE;
+        const needsDrop = !!session && (needsRestore || isMikrotikBlockingIp(sessionIp));
+        if (!needsRestore && !needsDrop) {
+          results.push({ login: target.login, restored: false, dropped: false });
+          continue;
+        }
+        let restored = false;
+        try {
+          let activeNow = false;
+          try {
+            activeNow = await stillActive(target.login);
+          } catch (err: any) {
+            this.logger.error(
+              `Secret '${target.login}' no ${host} nao liberado — falha ao reler o contrato: ${err?.message || err}`,
+            );
+            results.push({ login: target.login, restored: false, dropped: false });
+            continue;
+          }
+          if (!activeNow) {
+            this.logger.log(
+              `Secret '${target.login}' no ${host} nao liberado — contrato nao esta ativo`,
+            );
+            results.push({ login: target.login, restored: false, dropped: false });
+            continue;
+          }
+          if (needsRestore) {
+            await this.applySecretProfile(api, secret, target.profile);
+            const applied = await this.readSecretProfile(api, target.login);
+            if (applied !== target.profile) {
+              throw new BadRequestException(
+                `Falha ao restaurar profile '${target.profile}' no secret '${target.login}' (atual: ${applied || current || 'vazio'})`,
+              );
+            }
+            restored = true;
+          }
+          let dropped = false;
+          if (needsDrop && session) {
+            try {
+              activeNow = await stillActive(target.login);
+            } catch (err: any) {
+              this.logger.error(
+                `Sessao de '${target.login}' no ${host} nao derrubada — falha ao reler o contrato: ${err?.message || err}`,
+              );
+              activeNow = false;
+            }
+            if (!activeNow) {
+              if (restored) {
+                try {
+                  await this.applySecretProfile(api, secret, MIKROTIK_SUSPENDED_PROFILE);
+                  this.logger.warn(
+                    `Secret '${target.login}' no ${host} voltou para '${MIKROTIK_SUSPENDED_PROFILE}' — contrato nao esta mais ativo`,
+                  );
+                } catch (revertErr: any) {
+                  this.logger.error(
+                    `Falha ao reverter profile de '${target.login}' no ${host}: ${revertErr?.message || revertErr}`,
+                  );
+                }
+              }
+              results.push({ login: target.login, restored: false, dropped: false });
+              continue;
+            }
+            await this.safeApiWrite(api, '/ppp/active/remove', [`=.id=${session['.id']}`]);
+            dropped = true;
+          }
+          if (restored || dropped) {
+            this.logger.warn(
+              `Secret '${target.login}' no ${host} liberado (profile '${current}' -> '${restored ? target.profile : current}', sessao derrubada=${dropped})`,
+            );
+          }
+          results.push({ login: target.login, restored, dropped });
+        } catch (err: any) {
+          this.logger.error(
+            `Falha ao liberar '${target.login}' no ${host}: ${err?.message || err}`,
+          );
+          results.push({ login: target.login, restored: false, dropped: false });
         }
       }
     } finally {

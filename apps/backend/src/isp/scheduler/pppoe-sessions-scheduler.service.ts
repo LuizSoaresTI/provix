@@ -14,7 +14,7 @@ export class PppoeSessionsSchedulerService {
     private pppoeService: PppoeService,
   ) {}
 
-  /** A cada 1 minuto — contrato suspenso tem que estar bloqueado no Mikrotik. */
+  /** A cada 1 minuto — suspenso fica bloqueado; ativo que ainda esta em profile suspenso volta ao plano. */
   @Cron('* * * * *')
   async enforceSuspendedBlocks(): Promise<void> {
     if (this.enforceRunning) return;

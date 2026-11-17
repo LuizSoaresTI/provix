@@ -9,7 +9,12 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import * as crypto from 'crypto';
 import { RouterOSAPI } from 'node-routeros';
-import { MikrotikService, mikrotikVpnOptionsFromNas } from '../nas/mikrotik.service';
+import {
+  MikrotikService,
+  MIKROTIK_SUSPENDED_PROFILE,
+  buildMikrotikRateLimit,
+  mikrotikVpnOptionsFromNas,
+} from '../nas/mikrotik.service';
 import { nasLinkedToPopSql } from '../nas/nas-pop.util';
 import { RadiusService } from '../radius/radius.service';
 import { ActivityLogsService } from '../clients/activity-logs/activity-logs.service';
@@ -27,6 +32,8 @@ import {
 @Injectable()
 export class PppoeService {
   private readonly logger = new Logger(PppoeService.name);
+  /** Serializa rebloqueio e liberacao para os dois crons nao disputarem o mesmo secret. */
+  private mikrotikSuspensionTail: Promise<void> = Promise.resolve();
 
   constructor(
     @InjectDataSource() private dataSource: DataSource,
@@ -1482,7 +1489,11 @@ export class PppoeService {
     );
   }
 
-  async recordReactivationSession(slug: string, contractId: number | string) {
+  async recordReactivationSession(
+    slug: string,
+    contractId: number | string,
+    reason = 'Reativação manual',
+  ) {
     const s = this.schema(slug);
     const [blockSession] = await this.dataSource.query(
       `SELECT id, connected_at FROM \`${s}\`.\`pppoe_sessions\`
@@ -1503,9 +1514,9 @@ export class PppoeService {
       `UPDATE \`${s}\`.\`pppoe_sessions\` SET
         disconnected_at = NOW(),
         duration_seconds = ?,
-        disconnect_reason = 'Reativação manual'
+        disconnect_reason = ?
        WHERE id = ?`,
-      [durationSeconds, blockSession.id],
+      [durationSeconds, reason, blockSession.id],
     );
   }
 
@@ -1558,6 +1569,19 @@ export class PppoeService {
   }
 
   async enforceAllSuspendedForAllProviders(): Promise<void> {
+    await this.runMikrotikSuspensionSync(() => this.enforceSuspendedForAllProvidersNow());
+  }
+
+  private runMikrotikSuspensionSync<T>(work: () => Promise<T>): Promise<T> {
+    const run = this.mikrotikSuspensionTail.then(work, work);
+    this.mikrotikSuspensionTail = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
+  private async enforceSuspendedForAllProvidersNow(): Promise<void> {
     const providers = await this.dataSource.query(
       `SELECT slug FROM provix_core.providers WHERE status IN ('active', 'trial')`,
     );
@@ -1572,7 +1596,7 @@ export class PppoeService {
       for (const nas of nasList) {
         if (!nas.password_encrypted) continue;
         try {
-          await this.enforceSuspendedContractsOnNas(
+          await this.alignMikrotikSuspension(
             slug,
             nas,
             this.nasCredentials(nas),
@@ -1580,11 +1604,21 @@ export class PppoeService {
           );
         } catch (err: any) {
           this.logger.error(
-            `${slug} NAS ${nas.name || nas.id}: falha ao reaplicar suspensos — ${err?.message || err}`,
+            `${slug} NAS ${nas.name || nas.id}: falha ao alinhar suspensao PPPoE — ${err?.message || err}`,
           );
         }
       }
     }
+  }
+
+  private async alignMikrotikSuspension(
+    slug: string,
+    nas: { id: number | string; name?: string },
+    creds: { host: string; port: number; user: string; password: string },
+    vpnOpts: ReturnType<typeof mikrotikVpnOptionsFromNas>,
+  ): Promise<void> {
+    await this.enforceSuspendedContractsOnNas(slug, nas, creds, vpnOpts);
+    await this.releaseActiveContractsStillBlockedOnNas(slug, nas, creds, vpnOpts);
   }
 
   private async enforceSuspendedContractsOnNas(
@@ -1611,6 +1645,10 @@ export class PppoeService {
       creds.password,
       suspendedContracts.map((row: { pppoe_username: string }) => row.pppoe_username),
       vpnOpts,
+      async (login) => {
+        const statuses = await this.loginContractStatuses(slug, nas.id, login);
+        return statuses.includes('suspended') && !statuses.includes('active');
+      },
     );
     const remediado = remediations.filter((row) => row.changed || row.dropped);
     if (remediado.length === 0) return;
@@ -1650,6 +1688,162 @@ export class PppoeService {
   }
 
   /**
+   * Le o status no primario. O readwritesplit pode devolver a replica atrasada
+   * e fazer o scheduler rebloquear um contrato que acabou de ser pago.
+   */
+  private async loginContractStatuses(
+    slug: string,
+    nasId: number | string,
+    login: string,
+  ): Promise<string[]> {
+    const rows = await this.dataSource.query(
+      `/* maxscale route to master */
+       SELECT status
+       FROM \`${this.schema(slug)}\`.\`contracts\`
+       WHERE nas_id = ?
+         AND deleted_at IS NULL
+         AND LOWER(TRIM(pppoe_username)) = LOWER(?)`,
+      [nasId, login],
+    );
+    return rows.map((row: { status?: string }) => String(row.status || ''));
+  }
+
+  /**
+   * Contrato active com secret ainda em `suspenso`, ou sessao aberta no IP de bloqueio.
+   * Cobre a corrida em que a baixa libera o banco e o scheduler devolve o profile suspenso.
+   */
+  private async releaseActiveContractsStillBlockedOnNas(
+    slug: string,
+    nas: { id: number | string; name?: string },
+    creds: { host: string; port: number; user: string; password: string },
+    vpnOpts: ReturnType<typeof mikrotikVpnOptionsFromNas>,
+  ): Promise<void> {
+    const s = this.schema(slug);
+    const contracts = await this.dataSource.query(
+      `SELECT c.id, c.client_id, c.pppoe_username,
+              sp.name AS plan_name, sp.mikrotik_profile, sp.download_mbps, sp.upload_mbps
+       FROM \`${s}\`.\`contracts\` c
+       INNER JOIN (
+         SELECT s.contract_id
+         FROM \`${s}\`.\`pppoe_sessions\` s
+         WHERE s.disconnected_at IS NULL
+           AND (
+             LOWER(IFNULL(s.profile, '')) = ?
+             OR IFNULL(s.ip_address, '') LIKE '10.24.%'
+           )
+         UNION
+         SELECT al.contract_id
+         FROM \`${s}\`.\`activity_logs\` al
+         WHERE al.contract_id IS NOT NULL
+           AND al.created_at >= DATE_SUB(NOW(), INTERVAL 20 MINUTE)
+           AND al.action LIKE 'Contrato reativado%'
+       ) hit ON hit.contract_id = c.id
+       LEFT JOIN \`${s}\`.\`service_plans\` sp ON sp.id = c.service_plan_id
+       WHERE c.nas_id = ?
+         AND c.status = 'active'
+         AND c.deleted_at IS NULL
+         AND c.pppoe_username IS NOT NULL
+         AND TRIM(c.pppoe_username) <> ''`,
+      [MIKROTIK_SUSPENDED_PROFILE, nas.id],
+    );
+    if (contracts.length === 0) return;
+
+    const byLogin = new Map<string, { id: number; client_id: number; pppoe_username: string }>();
+    const targets = contracts.map(
+      (row: {
+        id: number;
+        client_id: number;
+        pppoe_username: string;
+        plan_name?: string | null;
+        mikrotik_profile?: string | null;
+        download_mbps?: number | null;
+        upload_mbps?: number | null;
+      }) => {
+        const login = String(row.pppoe_username).trim();
+        byLogin.set(login.toLowerCase(), {
+          id: row.id,
+          client_id: row.client_id,
+          pppoe_username: login,
+        });
+        const profile = String(row.mikrotik_profile || '').trim()
+          || this.mikrotikService.resolvePlanProfile(row.plan_name || 'default');
+        return {
+          login,
+          profile,
+          rateLimit: buildMikrotikRateLimit(Number(row.download_mbps || 0), Number(row.upload_mbps || 0)),
+        };
+      },
+    );
+
+    const restored = await this.mikrotikService.restoreReleasedSecrets(
+      creds.host,
+      creds.port,
+      creds.user,
+      creds.password,
+      targets,
+      vpnOpts,
+      async (login) => {
+        const statuses = await this.loginContractStatuses(slug, nas.id, login);
+        return statuses.includes('active') && !statuses.includes('suspended');
+      },
+    );
+    const liberados = restored.filter((row) => row.restored || row.dropped);
+    if (liberados.length === 0) return;
+
+    this.logger.warn(
+      `${slug} NAS ${nas.name || nas.id}: perfil do plano restaurado em ${liberados.length} contrato(s) ativo(s)` +
+        ` (${liberados
+          .slice(0, 8)
+          .map((row) => row.login)
+          .join(', ')})`,
+    );
+
+    for (const item of liberados) {
+      const contract = byLogin.get(String(item.login).trim().toLowerCase());
+      if (!contract) continue;
+      try {
+        await this.dataSource.query(
+          `UPDATE \`${s}\`.\`contracts\`
+           SET mikrotik_synced = 1, mikrotik_sync_error = NULL
+           WHERE id = ? AND status = 'active'`,
+          [contract.id],
+        );
+      } catch (err: any) {
+        this.logger.error(
+          `${slug}: falha ao limpar sync do contrato ${contract.id}: ${err?.message || err}`,
+        );
+      }
+      if (item.dropped) {
+        try {
+          await this.recordReactivationSession(
+            slug,
+            contract.id,
+            'Sessão de bloqueio encerrada — contrato ativo',
+          );
+        } catch (err: any) {
+          this.logger.error(
+            `${slug}: falha ao encerrar sessao de bloqueio do contrato ${contract.id}: ${err?.message || err}`,
+          );
+        }
+      }
+      try {
+        await this.activityLogsService.log(slug, {
+          clientId: contract.client_id,
+          contractId: contract.id,
+          application: 'provix',
+          userName: 'Sistema',
+          relatedObject: `Contrato #${contract.id}`,
+          action: item.restored
+            ? 'Perfil do plano restaurado no Mikrotik — contrato ativo estava com profile suspenso'
+            : 'Sessao de bloqueio derrubada no Mikrotik — contrato ativo ainda estava no IP de bloqueio',
+        });
+      } catch {
+        /* log nao bloqueia a liberacao */
+      }
+    }
+  }
+
+  /**
    * Reconcilia pppoe_sessions de um NAS com /ppp/active/print do Mikrotik.
    * Usado pelo scheduler periodico (modulo 57).
    */
@@ -1675,7 +1869,9 @@ export class PppoeService {
     const creds = this.nasCredentials(nas);
     const vpnOpts = mikrotikVpnOptionsFromNas(nas);
 
-    await this.enforceSuspendedContractsOnNas(slug, nas, creds, vpnOpts);
+    await this.runMikrotikSuspensionSync(() =>
+      this.alignMikrotikSuspension(slug, nas, creds, vpnOpts),
+    );
 
     const mikrotikSessions = await this.mikrotikService.listActivePppoeSessions(
       creds.host,
