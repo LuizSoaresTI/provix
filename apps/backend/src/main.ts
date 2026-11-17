@@ -1,10 +1,25 @@
 import './isp/nas/mikrotik-routeros-patch';
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
-import { ValidationPipe } from '@nestjs/common';
+import { BadRequestException, ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import { ValidationError } from 'class-validator';
+import { ApiExceptionFilter } from './common/filters/api-exception.filter';
+import { messageForValidation } from './common/filters/user-facing-error';
 import { PublicApiModule } from './public-api/public-api.module';
+
+function validationMessages(errors: ValidationError[]): string[] {
+  const messages: string[] = [];
+  const walk = (list: ValidationError[]) => {
+    for (const error of list) {
+      if (error.constraints) messages.push(messageForValidation(error.property, error.constraints));
+      if (error.children?.length) walk(error.children);
+    }
+  };
+  walk(errors);
+  return messages;
+}
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
@@ -29,8 +44,14 @@ async function bootstrap() {
     credentials: true,
   });
 
+  app.useGlobalFilters(new ApiExceptionFilter());
   app.useGlobalPipes(
-    new ValidationPipe({ whitelist: true, transform: true }),
+    new ValidationPipe({
+      whitelist: true,
+      transform: true,
+      exceptionFactory: (errors: ValidationError[]) =>
+        new BadRequestException(validationMessages(errors).join(' ') || 'Dados invalidos. Revise o formulario.'),
+    }),
   );
 
   app.setGlobalPrefix('api');

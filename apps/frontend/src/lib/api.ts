@@ -39,9 +39,23 @@ function shouldSkipUnauthorizedRedirect(error: { config?: { url?: string } }): b
     || /\/isp\/2fa\/(activate|disable|regenerate-backup-codes)(?:\?|$)/.test(url);
 }
 
+function userFacingMessage(data: unknown): string | undefined {
+  if (!data || typeof data !== 'object') return undefined;
+  const message = (data as { message?: unknown }).message;
+  if (typeof message === 'string' && message.trim()) return message.trim();
+  if (Array.isArray(message)) {
+    const text = message.map((item) => String(item || '').trim()).filter(Boolean).join(' ');
+    return text || undefined;
+  }
+  return undefined;
+}
+
 api.interceptors.response.use(
   (res) => res,
   (error) => {
+    const data = error.response?.data;
+    const text = userFacingMessage(data);
+    if (text && data && typeof data === 'object') data.message = text;
     if (error.response?.status === 401 && !shouldSkipUnauthorizedRedirect(error)) {
       removeToken();
       window.location.href = '/login';

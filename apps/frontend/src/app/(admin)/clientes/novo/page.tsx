@@ -8,6 +8,7 @@ import {
   ADDRESS_ZONE_OPTIONS,
   PERSON_TYPE_OPTIONS,
   fieldsFromViaCep,
+  formatCepInput,
   inferPersonTypeFromDocument,
   isPessoaJuridica,
   type AddressZone,
@@ -305,7 +306,7 @@ export default function NovoClientePage() {
             <div><label className="block text-sm font-medium mb-1">WhatsApp</label><input value={client.whatsapp} onChange={e => setClient({...client, whatsapp: e.target.value})} className={inp} /></div>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mt-4">
-            <div><label className="block text-sm font-medium mb-1">CEP</label><div className="flex gap-1"><input value={client.addressZip} onChange={e => setClient({...client, addressZip: e.target.value})} className={inp} /><button type="button" onClick={handleCepSearch} className="px-2 py-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">Buscar</button></div></div>
+            <div><label className="block text-sm font-medium mb-1">CEP</label><div className="flex gap-1"><input value={client.addressZip} onChange={e => setClient({...client, addressZip: formatCepInput(e.target.value)})} inputMode="numeric" maxLength={9} placeholder="00000-000" className={inp} /><button type="button" onClick={handleCepSearch} className="px-2 py-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">Buscar</button></div></div>
             <div className="md:col-span-2"><label className="block text-sm font-medium mb-1">Rua</label><input value={client.addressStreet} onChange={e => setClient({...client, addressStreet: e.target.value})} className={`${inp} uppercase`} /></div>
             <div><label className="block text-sm font-medium mb-1">Número</label><input value={client.addressNumber} onChange={e => setClient({...client, addressNumber: e.target.value})} className={`${inp} uppercase`} /></div>
             <div><label className="block text-sm font-medium mb-1">Complemento</label><input value={client.addressComplement} onChange={e => setClient({...client, addressComplement: e.target.value})} className={`${inp} uppercase`} /></div>

@@ -13,6 +13,13 @@ export function inferPersonTypeFromDocument(cpfCnpj: string): 'pf' | 'pj' | '' {
   return '';
 }
 
+/** CEP da tela: no maximo 8 numeros, exibido como 00000-000. */
+export function formatCepInput(value: string): string {
+  const digits = value.replace(/\D/g, '').slice(0, 8);
+  if (digits.length <= 5) return digits;
+  return `${digits.slice(0, 5)}-${digits.slice(5)}`;
+}
+
 export function fieldsFromViaCep(data: Record<string, unknown>) {
   return {
     addressStreet: String(data.logradouro || ''),

@@ -20,6 +20,17 @@ export class ClientsService {
     return this.inferPersonType(dto.cpfCnpj);
   }
 
+  /** Coluna address_zip e VARCHAR(9): 00000-000. Ponto, espaco e "CEP" nao entram. */
+  private normalizeAddressZip(value?: string | null): string | null {
+    const raw = String(value || '').trim();
+    if (!raw) return null;
+    const digits = raw.replace(/\D/g, '');
+    if (digits.length !== 8) {
+      throw new BadRequestException('CEP invalido. Informe 8 numeros, no formato 00000-000.');
+    }
+    return `${digits.slice(0, 5)}-${digits.slice(5)}`;
+  }
+
   private normalizeInscricaoEstadual(value?: string | null): string | null {
     const digits = String(value || '').replace(/\D/g, '');
     return digits ? digits.slice(0, 14) : null;
@@ -237,7 +248,7 @@ export class ClientsService {
           dto.addressState || null,
           dto.addressIbgeCode || null,
           dto.addressZone || null,
-          dto.addressZip || null,
+          this.normalizeAddressZip(dto.addressZip),
           dto.addressLat ?? null,
           dto.addressLng ?? null,
           dto.notes || null,
@@ -294,7 +305,7 @@ export class ClientsService {
     if (dto.addressState !== undefined) { fields.push('address_state = ?'); values.push(dto.addressState); }
     if (dto.addressIbgeCode !== undefined) { fields.push('address_ibge_code = ?'); values.push(dto.addressIbgeCode || null); }
     if (dto.addressZone !== undefined) { fields.push('address_zone = ?'); values.push(dto.addressZone || null); }
-    if (dto.addressZip !== undefined) { fields.push('address_zip = ?'); values.push(dto.addressZip); }
+    if (dto.addressZip !== undefined) { fields.push('address_zip = ?'); values.push(this.normalizeAddressZip(dto.addressZip)); }
     if (dto.addressLat !== undefined) { fields.push('address_lat = ?'); values.push(dto.addressLat ?? null); }
     if (dto.addressLng !== undefined) { fields.push('address_lng = ?'); values.push(dto.addressLng ?? null); }
     if (dto.notes !== undefined) { fields.push('notes = ?'); values.push(dto.notes); }

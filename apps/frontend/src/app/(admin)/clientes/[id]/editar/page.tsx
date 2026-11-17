@@ -10,6 +10,7 @@ import {
   ADDRESS_ZONE_OPTIONS,
   PERSON_TYPE_OPTIONS,
   fieldsFromViaCep,
+  formatCepInput,
   inferPersonTypeFromDocument,
   isPessoaJuridica,
   type AddressZone,
@@ -289,7 +290,10 @@ export default function EditarClientePage() {
               <div className="flex gap-1">
                 <input
                   value={form.addressZip}
-                  onChange={(e) => set('addressZip', e.target.value)}
+                  onChange={(e) => set('addressZip', formatCepInput(e.target.value))}
+                  inputMode="numeric"
+                  maxLength={9}
+                  placeholder="00000-000"
                   className={inp}
                 />
                 <button
