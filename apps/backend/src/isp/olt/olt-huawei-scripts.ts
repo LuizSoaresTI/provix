@@ -55,6 +55,8 @@ export interface HuaweiProvisionData {
   pppoe_password?: string;
   /** NULL ou ausente: nao envia ont tr069-server-config */
   tr069_profile_id?: number | null;
+  /** NULL ou ausente: nao envia ont wan-config. internet-config segue. */
+  wan_profile_id?: number | null;
 }
 
 const HUAWEI_PPPOE_REJECTED = /[\s"'?\u0000-\u001F\u007F]/;
@@ -85,7 +87,7 @@ export function huaweiConfigureWanBlockReason(
 }
 
 export function isHuaweiWanCommandLine(line: string): boolean {
-  return /\bont\s+(?:tr069-server-config|ipconfig)\b/i.test(line);
+  return /\bont\s+(?:tr069-server-config|ipconfig|internet-config|wan-config)\b/i.test(line);
 }
 
 /** Trecho da saida de ont tr069-server-config ou ont ipconfig. Null = segue a liberacao. */
@@ -142,6 +144,12 @@ function buildWanCommandLines(data: HuaweiProvisionData, ontId: number): string[
   lines.push(
     `ont ipconfig ${data.port} ${ontId} ip-index 0 pppoe vlan ${data.vlan} user-account username ${String(data.pppoe_login || '')} password ${String(data.pppoe_password || '')}`,
   );
+  lines.push(`ont internet-config ${data.port} ${ontId} ip-index 0`);
+  if (data.wan_profile_id != null && Number.isFinite(Number(data.wan_profile_id))) {
+    lines.push(
+      `ont wan-config ${data.port} ${ontId} ip-index 0 profile-id ${Number(data.wan_profile_id)}`,
+    );
+  }
   return lines;
 }
 

@@ -2469,6 +2469,19 @@
         }
       ]
     },
+    "v096": {
+      "file": "v096_olt_wan_profile_id.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "olts",
+          "column": "wan_profile_id"
+        }
+      ]
+    },
     "vNNN": {
       "example": true,
       "file": "TEMPLATE-vNNN.js",

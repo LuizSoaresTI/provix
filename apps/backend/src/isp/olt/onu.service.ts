@@ -287,6 +287,10 @@ export class OnuService {
         configureWan && olt.tr069_profile_id != null && olt.tr069_profile_id !== ''
           ? Number(olt.tr069_profile_id)
           : null,
+      wan_profile_id:
+        configureWan && olt.wan_profile_id != null && olt.wan_profile_id !== ''
+          ? Number(olt.wan_profile_id)
+          : null,
     };
     const maskWan = (text: string | undefined) =>
       maskPppoePassword(text || '', provisionData.pppoe_password);

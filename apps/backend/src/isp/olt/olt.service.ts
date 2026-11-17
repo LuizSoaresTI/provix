@@ -86,6 +86,10 @@ export class OltService {
       columns.push('tr069_profile_id');
       values.push(dto.tr069_profile_id);
     }
+    if (flags.wanProfile && dto.wan_profile_id !== undefined) {
+      columns.push('wan_profile_id');
+      values.push(dto.wan_profile_id);
+    }
     const result = await this.dataSource.query(
       `
       INSERT INTO \`${schema}\`.olts
@@ -120,6 +124,7 @@ export class OltService {
     ];
     if (flags.gemport) fields.push('default_gemport');
     if (flags.tr069) fields.push('tr069_profile_id');
+    if (flags.wanProfile) fields.push('wan_profile_id');
     if (access.access) fields.push('access_protocol');
 
     for (const field of fields) {

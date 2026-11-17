@@ -23,6 +23,7 @@ type OltRow = {
   default_srvprofile?: string | null;
   default_gemport?: number | null;
   tr069_profile_id?: number | null;
+  wan_profile_id?: number | null;
 };
 
 type ParksPortProfile = {
@@ -65,6 +66,7 @@ function OltsPageContent() {
     default_srvprofile: '',
     default_gemport: '' as number | '',
     tr069_profile_id: '' as number | '',
+    wan_profile_id: '' as number | '',
   });
 
   const [parksProfiles, setParksProfiles] = useState<ParksPortProfile[]>([]);
@@ -141,6 +143,7 @@ function OltsPageContent() {
       default_srvprofile: '',
       default_gemport: '',
       tr069_profile_id: '',
+      wan_profile_id: '',
     });
     setParksProfiles([]);
     setTestResult('');
@@ -173,6 +176,7 @@ function OltsPageContent() {
         default_srvprofile: data.default_srvprofile || '',
         default_gemport: data.default_gemport ?? '',
         tr069_profile_id: data.tr069_profile_id ?? '',
+        wan_profile_id: data.wan_profile_id ?? '',
       });
       setTestResult('');
       setFormOpen(true);
@@ -282,10 +286,17 @@ function OltsPageContent() {
               ? null
               : form.tr069_profile_id
             : undefined,
+        wan_profile_id:
+          form.vendor === 'huawei'
+            ? form.wan_profile_id === ''
+              ? null
+              : form.wan_profile_id
+            : undefined,
         access_protocol: form.vendor === 'huawei' ? form.access_protocol : 'ssh',
       };
       if (payload.default_gemport === undefined) delete payload.default_gemport;
       if (payload.tr069_profile_id === undefined) delete payload.tr069_profile_id;
+      if (payload.wan_profile_id === undefined) delete payload.wan_profile_id;
       if (editId && !form.password) delete payload.password;
       if (editId) await updateOlt(editId, payload);
       else await createOlt(payload);
@@ -739,6 +750,23 @@ function OltsPageContent() {
                     />
                     <span style={{ fontSize: '11px', color: '#9ca3af' }}>
                       Vazio = a WAN sai como INTERNET, sem gerência TR-069.
+                    </span>
+                  </div>
+                  <div>
+                    <label className="block text-gray-500 mb-1">Perfil WAN (profile-id)</label>
+                    <input
+                      type="number"
+                      className="w-full border rounded-lg px-3 py-2 dark:bg-[#0a0a0a] dark:border-gray-700"
+                      value={form.wan_profile_id}
+                      onChange={(e) =>
+                        setForm({
+                          ...form,
+                          wan_profile_id: e.target.value === '' ? '' : +e.target.value,
+                        })
+                      }
+                    />
+                    <span style={{ fontSize: '11px', color: '#9ca3af' }}>
+                      Vazio = cria a interface WAN sem aplicar o perfil de NAT.
                     </span>
                   </div>
                 </>

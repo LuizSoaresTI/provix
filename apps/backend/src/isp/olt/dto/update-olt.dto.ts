@@ -15,5 +15,6 @@ export class UpdateOltDto {
   @IsOptional() @IsString() @MaxLength(50) default_srvprofile?: string;
   @IsOptional() @IsInt() @Min(0) @Max(4095) default_gemport?: number | null;
   @IsOptional() @IsInt() @Min(0) @Max(65535) tr069_profile_id?: number | null;
+  @IsOptional() @IsInt() @Min(0) @Max(65535) wan_profile_id?: number | null;
   @IsOptional() @IsEnum(['huawei', 'parks', 'zte', '2flex']) vendor?: 'huawei' | 'parks' | 'zte' | '2flex';
 }

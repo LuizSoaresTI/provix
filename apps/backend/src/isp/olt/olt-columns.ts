@@ -17,22 +17,24 @@ export async function oltColumnExists(
 export async function oltWanColumnFlags(
   dataSource: DataSource,
   schema: string,
-): Promise<{ gemport: boolean; tr069: boolean }> {
-  const [gemport, tr069] = await Promise.all([
+): Promise<{ gemport: boolean; tr069: boolean; wanProfile: boolean }> {
+  const [gemport, tr069, wanProfile] = await Promise.all([
     oltColumnExists(dataSource, schema, 'default_gemport'),
     oltColumnExists(dataSource, schema, 'tr069_profile_id'),
+    oltColumnExists(dataSource, schema, 'wan_profile_id'),
   ]);
-  return { gemport, tr069 };
+  return { gemport, tr069, wanProfile };
 }
 
 export function oltWanSelectList(
-  flags: { gemport: boolean; tr069: boolean },
+  flags: { gemport: boolean; tr069: boolean; wanProfile: boolean },
   alias = '',
 ): string {
   const prefix = alias ? `${alias}.` : '';
   const gemport = flags.gemport ? `${prefix}default_gemport` : 'NULL AS default_gemport';
   const tr069 = flags.tr069 ? `${prefix}tr069_profile_id` : 'NULL AS tr069_profile_id';
-  return `${gemport}, ${tr069}`;
+  const wanProfile = flags.wanProfile ? `${prefix}wan_profile_id` : 'NULL AS wan_profile_id';
+  return `${gemport}, ${tr069}, ${wanProfile}`;
 }
 
 export async function oltAccessColumnFlags(
