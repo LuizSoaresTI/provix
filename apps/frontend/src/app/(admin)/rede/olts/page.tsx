@@ -13,6 +13,7 @@ type OltRow = {
   model?: string;
   ip_address: string;
   ssh_port: number;
+  access_protocol?: 'ssh' | 'telnet';
   username: string;
   active: number;
   vendor?: 'huawei' | 'parks' | 'zte' | '2flex';
@@ -55,6 +56,7 @@ function OltsPageContent() {
     vendor: 'huawei' as 'huawei' | 'parks' | 'zte' | '2flex',
     ip_address: '',
     ssh_port: 22,
+    access_protocol: 'ssh' as 'ssh' | 'telnet',
     username: '',
     password: '',
     enable_password: '',
@@ -130,6 +132,7 @@ function OltsPageContent() {
       vendor: 'huawei',
       ip_address: '',
       ssh_port: 22,
+      access_protocol: 'ssh' as 'ssh' | 'telnet',
       username: '',
       password: '',
       enable_password: '',
@@ -161,6 +164,7 @@ function OltsPageContent() {
                 : 'huawei',
         ip_address: data.ip_address || '',
         ssh_port: data.ssh_port || 22,
+        access_protocol: data.access_protocol === 'telnet' ? 'telnet' : 'ssh',
         username: data.username || '',
         password: data.password || '',
         enable_password: data.enable_password || '',
@@ -278,6 +282,7 @@ function OltsPageContent() {
               ? null
               : form.tr069_profile_id
             : undefined,
+        access_protocol: form.vendor === 'huawei' ? form.access_protocol : 'ssh',
       };
       if (payload.default_gemport === undefined) delete payload.default_gemport;
       if (payload.tr069_profile_id === undefined) delete payload.tr069_profile_id;
@@ -448,6 +453,7 @@ function OltsPageContent() {
                       <td>{olt.model || '—'}</td>
                       <td className="font-mono text-xs">
                         {olt.ip_address}:{olt.ssh_port}
+                        {olt.vendor === 'huawei' && olt.access_protocol === 'telnet' ? ' Telnet' : ''}
                       </td>
                       <td>{olt.template_count ?? 0}</td>
                       <td>
@@ -556,7 +562,9 @@ function OltsPageContent() {
                 </select>
               </div>
               <div>
-                <label className="block text-gray-500 mb-1">Porta SSH/Telnet</label>
+                <label className="block text-gray-500 mb-1">
+                  Porta {form.vendor === 'huawei' ? (form.access_protocol === 'telnet' ? 'Telnet' : 'SSH') : 'SSH/Telnet'}
+                </label>
                 <input
                   type="number"
                   className="w-full border rounded-lg px-3 py-2 dark:bg-[#0a0a0a] dark:border-gray-700"
@@ -564,6 +572,31 @@ function OltsPageContent() {
                   onChange={(e) => setForm({ ...form, ssh_port: +e.target.value })}
                 />
               </div>
+              {form.vendor === 'huawei' && (
+                <div>
+                  <label className="block text-gray-500 mb-1">Protocolo</label>
+                  <select
+                    className="w-full border rounded-lg px-3 py-2 dark:bg-[#0a0a0a] dark:border-gray-700"
+                    value={form.access_protocol}
+                    onChange={(e) => {
+                      const access_protocol = e.target.value === 'telnet' ? 'telnet' : 'ssh';
+                      setForm((prev) => ({
+                        ...prev,
+                        access_protocol,
+                        ssh_port:
+                          access_protocol === 'telnet' && prev.ssh_port === 22
+                            ? 23
+                            : access_protocol === 'ssh' && prev.ssh_port === 23
+                              ? 22
+                              : prev.ssh_port,
+                      }));
+                    }}
+                  >
+                    <option value="ssh">SSH (Stelnet)</option>
+                    <option value="telnet">Telnet</option>
+                  </select>
+                </div>
+              )}
               <div className="col-span-2">
                 <label className="block text-gray-500 mb-1">IP *</label>
                 <input

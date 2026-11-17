@@ -5,6 +5,7 @@ export class UpdateOltDto {
   @IsOptional() @IsString() @MaxLength(100) model?: string;
   @IsOptional() @IsIP() ip_address?: string;
   @IsOptional() @IsInt() @Min(1) ssh_port?: number;
+  @IsOptional() @IsEnum(['ssh', 'telnet']) access_protocol?: 'ssh' | 'telnet';
   @IsOptional() @IsString() @MaxLength(100) username?: string;
   @IsOptional() @IsString() @MaxLength(255) password?: string;
   @IsOptional() @IsString() @MaxLength(255) enable_password?: string;

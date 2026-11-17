@@ -5,7 +5,8 @@ import { HttpService } from '@nestjs/axios';
 import { firstValueFrom } from 'rxjs';
 import { ActivityLogsService } from '../clients/activity-logs/activity-logs.service';
 import { AuthorizedOnusService } from './authorized-onus.service';
-import { oltWanColumnFlags, oltWanSelectList } from './olt-columns';
+import { huaweiAccessProtocol } from './huawei-telnet';
+import { oltAccessColumnFlags, oltAccessSelect, oltWanColumnFlags, oltWanSelectList } from './olt-columns';
 import {
   buildProvisionScriptPreview,
   huaweiConfigureWanBlockReason,
@@ -63,8 +64,14 @@ export class OnuService {
         lower.includes('ont port') ||
         lower.includes('display ont'),
       timeoutMs,
+      protocol: huaweiAccessProtocol(olt.access_protocol),
       ...extra,
     };
+  }
+
+  private async oltAccessFragment(slug: string): Promise<string> {
+    const access = await oltAccessColumnFlags(this.dataSource, `provix_isp_${slug}`);
+    return oltAccessSelect(access.access);
   }
 
   async findByContract(slug: string, contractId: number | string) {
@@ -162,10 +169,12 @@ export class OnuService {
     const template = await this.oltTemplatesService.findOne(slug, templateId);
     const schema = `provix_isp_${slug}`;
     const wanColumns = await oltWanColumnFlags(this.dataSource, schema);
+    const access = await oltAccessColumnFlags(this.dataSource, schema);
 
     const [olt] = await this.dataSource.query(
       `SELECT id, name, model, ip_address, ssh_port, username, password, enable_password, active,
               default_vlan, default_lineprofile, default_srvprofile, vendor,
+              ${oltAccessSelect(access.access)},
               ${oltWanSelectList(wanColumns)}
        FROM \`${schema}\`.olts WHERE id = ? AND active = 1 LIMIT 1`,
       [template.olt_id],
@@ -292,6 +301,7 @@ export class OnuService {
     const sshOpts = {
       enablePassword: (olt.enable_password as string) || undefined,
       fallbackOntId: knownOntId,
+      protocol: huaweiAccessProtocol(olt.access_protocol),
     };
 
     const usePhase2Only =
@@ -317,6 +327,7 @@ export class OnuService {
         provisionData,
         knownOntId,
         sshOpts.enablePassword,
+        sshOpts.protocol,
       );
     } else {
       sshResult = await this.sshExecutor.executeProvision(
@@ -341,6 +352,7 @@ export class OnuService {
           provisionData,
           ontIdForRetry,
           sshOpts.enablePassword,
+          sshOpts.protocol,
         );
         sshResult = {
           success: phase2Result.success,
@@ -396,6 +408,7 @@ export class OnuService {
             olt.password,
             { slot: provisionData.slot, port: provisionData.port, ont_id: ontId },
             sshOpts.enablePassword,
+            sshOpts.protocol,
           );
           removeOutput = removed.output || '';
           removeOk = isRemoveFromOltOk(removeOutput, removed.success);
@@ -1290,8 +1303,10 @@ export class OnuService {
     const onu = await this.findByContract(slug, contractId);
     if (!onu) throw new BadRequestException('ONU nao cadastrada para este contrato');
 
+    const accessSql = await this.oltAccessFragment(slug);
     const [olt] = await this.dataSource.query(
-      `SELECT id, name, model, ip_address, ssh_port, username, password, enable_password, active, vendor
+      `SELECT id, name, model, ip_address, ssh_port, username, password, enable_password, active, vendor,
+              ${accessSql}
        FROM \`provix_isp_${slug}\`.olts WHERE id = ? AND active = 1 LIMIT 1`,
       [onu.olt_id],
     );
@@ -1343,6 +1358,7 @@ export class OnuService {
         ont_id: Number(onu.ont_id),
       },
       (olt.enable_password as string) || undefined,
+      huaweiAccessProtocol(olt.access_protocol),
     );
 
     const removedFromOlt = isRemoveFromOltOk(result.output || '', result.success);
@@ -1399,8 +1415,10 @@ export class OnuService {
     const onu = await this.findByContract(slug, contractId);
     if (!onu) throw new BadRequestException('ONU nao cadastrada para este contrato');
 
+    const accessSql = await this.oltAccessFragment(slug);
     const [olt] = await this.dataSource.query(
-      `SELECT id, name, model, ip_address, ssh_port, username, password, enable_password, active, vendor
+      `SELECT id, name, model, ip_address, ssh_port, username, password, enable_password, active, vendor,
+              ${accessSql}
        FROM \`provix_isp_${slug}\`.olts WHERE id = ? AND active = 1 LIMIT 1`,
       [onu.olt_id],
     );
@@ -1438,6 +1456,7 @@ export class OnuService {
         ont_id: Number(onu.ont_id),
       },
       (olt.enable_password as string) || undefined,
+      huaweiAccessProtocol(olt.access_protocol),
     );
 
     const resetOk = isResetFromOltOk(result.output || '', result.success);
@@ -1477,8 +1496,10 @@ export class OnuService {
       };
     }
 
+    const accessSql = await this.oltAccessFragment(slug);
     const [olt] = await this.dataSource.query(
-      `SELECT id, name, model, ip_address, ssh_port, username, password, enable_password, active, vendor
+      `SELECT id, name, model, ip_address, ssh_port, username, password, enable_password, active, vendor,
+              ${accessSql}
        FROM \`provix_isp_${slug}\`.olts WHERE id = ? AND active = 1 LIMIT 1`,
       [onu.olt_id],
     );

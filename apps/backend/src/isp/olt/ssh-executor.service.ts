@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Client, Algorithms } from 'ssh2';
+import { HuaweiAccessProtocol, openHuaweiTelnet } from './huawei-telnet';
 import {
   buildDisplayServicePortCommand,
   buildProvisionPhase1,
@@ -43,6 +44,8 @@ export interface SshScriptOptions {
   confirmYesNo?: boolean;
   /** Valores que nao podem aparecer em log nem no output devolvido. O socket recebe o texto real. */
   redactSecrets?: string[];
+  /** Huawei: ssh (padrao) ou telnet. Parks, ZTE e 2Flex nao passam por este executor. */
+  protocol?: HuaweiAccessProtocol;
 }
 
 @Injectable()
@@ -111,6 +114,7 @@ export class SshExecutorService {
 
     const timeoutMs = options.timeoutMs ?? legacyTimeoutMs;
     const enablePass = options.enablePassword || password;
+    const protocol: HuaweiAccessProtocol = options.protocol === 'telnet' ? 'telnet' : 'ssh';
 
     const useTerminalInit = options.terminalInit !== false;
     const saveOnComplete = options.saveOnComplete === true;
@@ -131,7 +135,14 @@ export class SshExecutorService {
     const parseScriptLines = (scriptText: string) => filterHuaweiScriptLines(scriptText);
 
     return new Promise((resolve) => {
-      const conn = new Client();
+      const conn = protocol === 'ssh' ? new Client() : null;
+      let closeTransport = () => {
+        try {
+          conn?.end();
+        } catch {
+          /* ignore */
+        }
+      };
       let output = '';
       let tail = '';
       let resolved = false;
@@ -178,14 +189,10 @@ export class SshExecutorService {
         clearInterval(idleTimer);
         if (!success && output.trim()) {
           this.logger.warn(
-            `SSH OLT ${host} falhou: ${redact(error) || 'erro'} — ultimos chars: ${redact(output.slice(-400)).replace(/\s+/g, ' ')}`,
+            `${protocol.toUpperCase()} OLT ${host} falhou: ${redact(error) || 'erro'} — ultimos chars: ${redact(output.slice(-400)).replace(/\s+/g, ' ')}`,
           );
         }
-        try {
-          conn.end();
-        } catch {
-          /* ignore */
-        }
+        closeTransport();
         resolve({
           success,
           output: redact(output),
@@ -233,7 +240,7 @@ export class SshExecutorService {
           }
           finish(
             false,
-            'Timeout ao conectar ou executar comandos na OLT. Verifique IP, porta SSH, senha enable e conectividade.',
+            'Timeout ao conectar ou executar comandos na OLT. Verifique IP, porta, protocolo (SSH ou Telnet) e conectividade.',
           );
         }, timeoutMs);
       };
@@ -380,7 +387,7 @@ export class SshExecutorService {
           /Product\s+Version\s*:/i.test(output) ||
           /Software\s+Version\s*:/i.test(output) ||
           /Patch\s+Version\s*:/i.test(output) ||
-          (/MA\d+/i.test(output) && /Version/i.test(output)));
+          (/MA\d+/i.test(output) && /(?<!display )\bVersion\b\s*:/i.test(output)));
 
       const isRemoveDisplayPhase = () =>
         /\bdisplay service-port\b/i.test(script) && Boolean(options.phase2Builder);
@@ -699,7 +706,7 @@ export class SshExecutorService {
       const sendLine = (stream: NodeJS.WritableStream, line: string) => {
         const normalized = this.normalizeHuaweiCommandLine(line);
         const logged = redact(normalized);
-        this.logger.debug(`SSH OLT ${host} >> ${logged === enablePass ? '[senha]' : logged}`);
+        this.logger.debug(`${protocol.toUpperCase()} OLT ${host} >> ${logged === enablePass ? '[senha]' : logged}`);
         stream.write(`${normalized}\r\n`);
       };
 
@@ -939,68 +946,96 @@ export class SshExecutorService {
         tryFinishCommand();
       }, 500);
 
-      conn.on('ready', () => {
+      const attachShell = (
+        stream: NodeJS.ReadWriteStream & { stderr?: NodeJS.EventEmitter },
+      ) => {
         armCommandTimeout();
-        conn.shell({ term: 'vt100', cols: 512, rows: 40 }, (err, stream) => {
-          if (err) {
-            finish(false, `Erro ao abrir shell: ${err.message}`);
+        activeStream = stream;
+
+        stream.on('data', (data: Buffer | string) => {
+          appendOutput(data.toString());
+          processOutput(stream);
+        });
+
+        stream.stderr?.on('data', (data: Buffer | string) => {
+          appendOutput(String(data));
+          processOutput(stream);
+        });
+
+        stream.on('error', (err: Error) => {
+          finish(false, err?.message || 'Conexao com a OLT caiu');
+        });
+
+        stream.on('close', () => {
+          if (/Reenter times have reached the upper limit/i.test(output)) {
+            finish(
+              false,
+              'Senha enable incorreta ou tentativas excedidas na OLT. Verifique a senha enable ou aguarde alguns minutos.',
+            );
             return;
           }
-
-          activeStream = stream;
-
-          stream.on('data', (data: Buffer) => {
-            appendOutput(data.toString());
-            processOutput(stream);
-          });
-
-          stream.stderr.on('data', (data: Buffer) => {
-            appendOutput(data.toString());
-            processOutput(stream);
-          });
-
-          stream.on('close', () => {
-            if (/Reenter times have reached the upper limit/i.test(output)) {
-              finish(
-                false,
-                'Senha enable incorreta ou tentativas excedidas na OLT. Verifique a senha enable ou aguarde alguns minutos.',
-              );
-              return;
-            }
-            if (isPhase2Pending()) {
-              finish(
-                false,
-                'Conexao SSH encerrada antes de concluir os comandos da OLT (fase 2 pendente).',
-              );
-              return;
-            }
-            finish(true);
-          });
-
-          setTimeout(() => processOutput(stream), 500);
+          if (isPhase2Pending()) {
+            finish(
+              false,
+              'Conexao encerrada antes de concluir os comandos da OLT (fase 2 pendente).',
+            );
+            return;
+          }
+          finish(true);
         });
-      });
 
-      conn.on('error', (err) => {
-        this.logger.warn(`SSH OLT ${host}: ${err.message}`);
-        let msg = err.message;
-        if (/Reenter times have reached the upper limit/i.test(msg)) {
-          msg =
-            'Conta SSH bloqueada na OLT (muitas tentativas). Verifique usuario/senha enable e aguarde alguns minutos.';
-        }
-        finish(false, msg);
-      });
+        setTimeout(() => processOutput(stream), 500);
+      };
 
-      conn.connect({
-        host,
-        port,
-        username,
-        password,
-        readyTimeout: Math.max(timeoutMs, 45000),
-        keepaliveInterval: 10000,
-        keepaliveCountMax: 5,
-        algorithms: this.sshAlgorithms,
-      });
+      if (protocol === 'telnet') {
+        void openHuaweiTelnet({
+          host,
+          port,
+          username,
+          password,
+          timeoutMs: Math.max(timeoutMs, 45000),
+        })
+          .then(({ shell, banner }) => {
+            closeTransport = () => shell.close();
+            attachShell(shell);
+            shell.emitLogin(banner);
+          })
+          .catch((err: Error) => {
+            this.logger.warn(`TELNET OLT ${host}: ${err.message}`);
+            finish(false, err.message || 'Falha ao conectar via Telnet na OLT');
+          });
+      } else if (conn) {
+        conn.on('ready', () => {
+          conn.shell({ term: 'vt100', cols: 512, rows: 40 }, (err, stream) => {
+            if (err) {
+              finish(false, `Erro ao abrir shell: ${err.message}`);
+              return;
+            }
+            attachShell(stream);
+          });
+        });
+
+        conn.on('error', (err) => {
+          this.logger.warn(`SSH OLT ${host}: ${err.message}`);
+          let msg = err.message;
+          if (/Reenter times have reached the upper limit/i.test(msg)) {
+            msg =
+              'Conta SSH bloqueada na OLT (muitas tentativas). Verifique usuario/senha enable e aguarde alguns minutos.';
+          }
+          finish(false, msg);
+        });
+
+        conn.connect({
+          host,
+          port,
+          username,
+          password,
+          readyTimeout: Math.max(timeoutMs, 45000),
+          keepaliveInterval: 10000,
+          keepaliveCountMax: 5,
+          algorithms: this.sshAlgorithms,
+        });
+      }
     });
   }
 
@@ -1013,6 +1048,7 @@ export class SshExecutorService {
     data: HuaweiProvisionData,
     ontId: number,
     enablePassword?: string,
+    protocol?: HuaweiAccessProtocol,
   ): Promise<{ success: boolean; output: string; error?: string; ontId?: number; wanRejected?: boolean; wanErrorLine?: string }> {
     const script = buildProvisionPhase2FromConfig(data, ontId);
     const result = await this.executeScript(host, port, username, password, script, {
@@ -1021,6 +1057,7 @@ export class SshExecutorService {
       needConfig: true,
       timeoutMs: 180000,
       saveOnComplete: true,
+      protocol,
       redactSecrets: data.pppoe_password ? [data.pppoe_password] : undefined,
     });
     return { ...result, ontId };
@@ -1033,11 +1070,12 @@ export class SshExecutorService {
     username: string,
     password: string,
     data: HuaweiProvisionData,
-    options?: Pick<SshScriptOptions, 'enablePassword' | 'fallbackOntId'>,
+    options?: Pick<SshScriptOptions, 'enablePassword' | 'fallbackOntId' | 'protocol'>,
   ): Promise<{ success: boolean; output: string; error?: string; ontId?: number; wanRejected?: boolean; wanErrorLine?: string }> {
     const phase1 = buildProvisionPhase1(data);
     return this.executeScript(host, port, username, password, phase1, {
       enablePassword: options?.enablePassword,
+      protocol: options?.protocol,
       needEnable: true,
       needConfig: true,
       timeoutMs: 180000,
@@ -1059,10 +1097,12 @@ export class SshExecutorService {
     password: string,
     data: HuaweiRemoveData,
     enablePassword?: string,
+    protocol?: HuaweiAccessProtocol,
   ): Promise<{ success: boolean; output: string; error?: string }> {
     const phase1 = buildDisplayServicePortCommand(data);
     const result = await this.executeScript(host, port, username, password, phase1, {
       enablePassword,
+      protocol,
       needEnable: true,
       needConfig: true,
       timeoutMs: 120000,
@@ -1082,10 +1122,12 @@ export class SshExecutorService {
     password: string,
     data: HuaweiResetData,
     enablePassword?: string,
+    protocol?: HuaweiAccessProtocol,
   ): Promise<{ success: boolean; output: string; error?: string }> {
     const script = buildResetScript(data);
     return this.executeScript(host, port, username, password, script, {
       enablePassword,
+      protocol,
       needEnable: true,
       needConfig: true,
       timeoutMs: 90000,

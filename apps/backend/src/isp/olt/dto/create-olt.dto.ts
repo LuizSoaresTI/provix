@@ -5,6 +5,7 @@ export class CreateOltDto {
   @IsOptional() @IsString() @MaxLength(100) model?: string;
   @IsIP() @IsNotEmpty() ip_address: string;
   @IsOptional() @IsInt() @Min(1) ssh_port?: number;
+  @IsOptional() @IsEnum(['ssh', 'telnet']) access_protocol?: 'ssh' | 'telnet';
   @IsString() @IsNotEmpty() @MaxLength(100) username: string;
   @IsString() @IsNotEmpty() @MaxLength(255) password: string;
   @IsOptional() @IsString() @MaxLength(255) enable_password?: string;

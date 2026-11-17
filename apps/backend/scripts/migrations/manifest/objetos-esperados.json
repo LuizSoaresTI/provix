@@ -2456,6 +2456,19 @@
         }
       ]
     },
+    "v095": {
+      "file": "v095_olt_huawei_access_protocol.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "olts",
+          "column": "access_protocol"
+        }
+      ]
+    },
     "vNNN": {
       "example": true,
       "file": "TEMPLATE-vNNN.js",

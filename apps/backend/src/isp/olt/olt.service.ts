@@ -6,7 +6,8 @@ import { firstValueFrom } from 'rxjs';
 import { CreateOltDto } from './dto/create-olt.dto';
 import { UpdateOltDto } from './dto/update-olt.dto';
 import { SshExecutorService } from './ssh-executor.service';
-import { oltWanColumnFlags, oltWanSelectList } from './olt-columns';
+import { huaweiAccessProtocol } from './huawei-telnet';
+import { oltAccessColumnFlags, oltAccessSelect, oltWanColumnFlags, oltWanSelectList } from './olt-columns';
 
 const OLT_SERVICE_URL = process.env.OLT_SERVICE_URL || 'http://127.0.0.1:5000';
 
@@ -19,10 +20,13 @@ export class OltService {
   ) {}
 
   async findAll(slug: string) {
-    const flags = await oltWanColumnFlags(this.dataSource, `provix_isp_${slug}`);
+    const schema = `provix_isp_${slug}`;
+    const flags = await oltWanColumnFlags(this.dataSource, schema);
+    const access = await oltAccessColumnFlags(this.dataSource, schema);
     return this.dataSource.query(`
       SELECT o.id, o.name, o.model, o.ip_address, o.ssh_port, o.username, o.active,
              o.vendor, o.default_vlan, o.default_lineprofile, o.default_srvprofile,
+             ${oltAccessSelect(access.access, 'o')},
              ${oltWanSelectList(flags, 'o')},
              (SELECT COUNT(*) FROM \`provix_isp_${slug}\`.olt_templates t
               WHERE t.olt_id = o.id AND t.active = 1) AS template_count
@@ -32,12 +36,15 @@ export class OltService {
   }
 
   async findOne(slug: string, id: number) {
-    const flags = await oltWanColumnFlags(this.dataSource, `provix_isp_${slug}`);
+    const schema = `provix_isp_${slug}`;
+    const flags = await oltWanColumnFlags(this.dataSource, schema);
+    const access = await oltAccessColumnFlags(this.dataSource, schema);
     const [olt] = await this.dataSource.query(
       `SELECT id, name, model, ip_address, ssh_port, username, password, enable_password, active,
               vendor, default_vlan, default_lineprofile, default_srvprofile, created_at, updated_at,
+              ${oltAccessSelect(access.access)},
               ${oltWanSelectList(flags)}
-       FROM \`provix_isp_${slug}\`.olts WHERE id = ?`,
+       FROM \`${schema}\`.olts WHERE id = ?`,
       [id],
     );
     if (!olt) throw new NotFoundException('OLT nao encontrada');
@@ -45,7 +52,9 @@ export class OltService {
   }
 
   async create(slug: string, dto: CreateOltDto) {
-    const flags = await oltWanColumnFlags(this.dataSource, `provix_isp_${slug}`);
+    const schema = `provix_isp_${slug}`;
+    const flags = await oltWanColumnFlags(this.dataSource, schema);
+    const access = await oltAccessColumnFlags(this.dataSource, schema);
     const columns = [
       'name', 'model', 'ip_address', 'ssh_port', 'username', 'password', 'enable_password',
       'default_vlan', 'default_lineprofile', 'default_srvprofile', 'vendor',
@@ -63,6 +72,12 @@ export class OltService {
       dto.default_srvprofile || null,
       dto.vendor || 'huawei',
     ];
+    if (access.access) {
+      columns.push('access_protocol');
+      values.push(
+        (dto.vendor || 'huawei') === 'huawei' && dto.access_protocol === 'telnet' ? 'telnet' : 'ssh',
+      );
+    }
     if (flags.gemport && dto.default_gemport !== undefined) {
       columns.push('default_gemport');
       values.push(dto.default_gemport);
@@ -73,7 +88,7 @@ export class OltService {
     }
     const result = await this.dataSource.query(
       `
-      INSERT INTO \`provix_isp_${slug}\`.olts
+      INSERT INTO \`${schema}\`.olts
         (${columns.join(', ')})
       VALUES (${columns.map(() => '?').join(', ')})
     `,
@@ -88,6 +103,7 @@ export class OltService {
     const params: unknown[] = [];
 
     const flags = await oltWanColumnFlags(this.dataSource, `provix_isp_${slug}`);
+    const access = await oltAccessColumnFlags(this.dataSource, `provix_isp_${slug}`);
     const fields: (keyof UpdateOltDto)[] = [
       'name',
       'model',
@@ -104,11 +120,14 @@ export class OltService {
     ];
     if (flags.gemport) fields.push('default_gemport');
     if (flags.tr069) fields.push('tr069_profile_id');
+    if (access.access) fields.push('access_protocol');
 
     for (const field of fields) {
       if (dto[field] !== undefined) {
         sets.push(`${field} = ?`);
-        params.push(dto[field]);
+        params.push(
+          field === 'access_protocol' && dto.vendor && dto.vendor !== 'huawei' ? 'ssh' : dto[field],
+        );
       }
     }
 
@@ -190,6 +209,7 @@ export class OltService {
       enablePassword: olt.enable_password || undefined,
       needConfig: false,
       timeoutMs: 30000,
+      protocol: huaweiAccessProtocol(olt.access_protocol),
     };
 
     // MA5800: display version costuma funcionar no modo usuario (>)
@@ -291,13 +311,14 @@ export class OltService {
         needEnable: true,
         needConfig: true,
         timeoutMs: 90000,
+        protocol: huaweiAccessProtocol(olt.access_protocol),
       },
     );
 
     if (!result.success) {
       const hint = result.output?.slice(-300).replace(/\s+/g, ' ').trim();
       throw new BadRequestException(
-        `Erro ao buscar ONUs: ${result.error || 'falha SSH'}${hint ? ` — ${hint}` : ''}`,
+        `Erro ao buscar ONUs: ${result.error || 'falha na conexao com a OLT'}${hint ? ` — ${hint}` : ''}`,
       );
     }
 

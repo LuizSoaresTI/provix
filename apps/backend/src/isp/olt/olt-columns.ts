@@ -34,3 +34,17 @@ export function oltWanSelectList(
   const tr069 = flags.tr069 ? `${prefix}tr069_profile_id` : 'NULL AS tr069_profile_id';
   return `${gemport}, ${tr069}`;
 }
+
+export async function oltAccessColumnFlags(
+  dataSource: DataSource,
+  schema: string,
+): Promise<{ access: boolean }> {
+  return { access: await oltColumnExists(dataSource, schema, 'access_protocol') };
+}
+
+/** Coluna ausente (migration v095 ainda nao rodou) le como ssh. */
+export function oltAccessSelect(exists: boolean, alias = ''): string {
+  if (!exists) return "'ssh' AS access_protocol";
+  const prefix = alias ? `${alias}.` : '';
+  return `${prefix}access_protocol`;
+}
