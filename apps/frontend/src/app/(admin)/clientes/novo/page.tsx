@@ -26,6 +26,7 @@ import PppoeLoginConflictAlert, {
   pppoeConflictMessage,
   usePppoeLoginCheck,
 } from '@/components/contracts/PppoeLoginConflictAlert';
+import PlanSearchSelect from '@/components/service-plans/PlanSearchSelect';
 
 export default function NovoClientePage() {
   const router = useRouter();
@@ -361,17 +362,17 @@ export default function NovoClientePage() {
             <div><label className="block text-sm font-medium mb-1">POP *</label><select required value={contract.popId} onChange={e => handlePopChange(e.target.value)} className={inp}><option value="">Selecione...</option>{pops.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></div>
             <div><label className="block text-sm font-medium mb-1">NAS *</label><select required value={contract.nasId} onChange={e => setContract({...contract, nasId: e.target.value})} disabled={!contract.popId} className={inp}><option value="">{contract.popId ? 'Selecione...' : 'Selecione um POP primeiro'}</option>{nasList.map(n => <option key={n.id} value={n.id}>{n.name}</option>)}</select></div>
             <div>
-              <label className="block text-sm font-medium mb-1">Plano *</label>
-              <select
-                required
+              <label htmlFor="novo-cliente-plano" className="block text-sm font-medium mb-1">Plano *</label>
+              <PlanSearchSelect
+                id="novo-cliente-plano"
+                plans={plans}
                 value={contract.servicePlanId}
-                onChange={e => handlePlanChange(e.target.value)}
+                onChange={handlePlanChange}
                 disabled={!contract.popId}
+                required
+                placeholder={contract.popId ? 'Selecione...' : 'Selecione um POP primeiro'}
                 className={`${inp} disabled:opacity-60`}
-              >
-                <option value="">{contract.popId ? 'Selecione...' : 'Selecione um POP primeiro'}</option>
-                {plans.map(p => <option key={p.id} value={p.id}>{p.name} — {p.download_mbps}/{p.upload_mbps} Mbps</option>)}
-              </select>
+              />
             </div>
             <div>
               <label className="block text-sm font-medium mb-1">Login PPPoE *</label>

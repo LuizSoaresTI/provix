@@ -1,14 +1,16 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Plus, Wifi } from 'lucide-react';
+import { Plus, Search, Wifi } from 'lucide-react';
 import api from '@/lib/api';
 import { deleteServicePlan, getServicePlans } from '@/lib/isp-api';
 import PromoBadge from '@/components/service-plans/PromoBadge';
+import { planMatchesQuery } from '@/components/service-plans/PlanSearchSelect';
 
 export default function PlanosServicoPage() {
   const router = useRouter();
   const [plans, setPlans] = useState<any[]>([]);
+  const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(true);
 
   const fetch = () => {
@@ -43,12 +45,26 @@ export default function PlanosServicoPage() {
     }
   };
 
+  const visiblePlans = plans.filter((plan) => planMatchesQuery(plan, query));
+
   return (
     <div>
       <div className="flex items-center justify-between mb-6">
         <h1 className="text-2xl font-bold">Planos de Serviço</h1>
         <button onClick={() => router.push('/configuracoes/planos/novo')} className="flex items-center gap-2 px-4 py-2 bg-[#DC2626] hover:bg-[#B91C1C] text-white rounded-lg text-sm font-medium"><Plus size={16} />Novo Plano</button>
       </div>
+
+      {!loading && plans.length > 0 ? (
+        <div className="relative mb-4 max-w-md">
+          <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+          <input
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Pesquisar plano"
+            className="w-full rounded-lg border border-gray-200 bg-white py-2 pl-9 pr-3 text-sm focus:outline-none focus:ring-2 focus:ring-primary dark:border-gray-700 dark:bg-gray-800"
+          />
+        </div>
+      ) : null}
 
       {loading ? (
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">{Array.from({length:3}).map((_,i) => <div key={i} className="h-40 bg-gray-100 dark:bg-gray-800 rounded-xl animate-pulse"></div>)}</div>
@@ -60,9 +76,15 @@ export default function PlanosServicoPage() {
             <p className="text-sm mt-1">Sem planos não é possível gerar faturas.</p>
           </div>
         </div>
-      ) : (
+      ) : visiblePlans.length === 0 ? (
+          <div className="provix-table-wrap">
+            <div className="text-center py-12 text-gray-500">
+              <p>Nenhum plano encontrado.</p>
+            </div>
+          </div>
+        ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {plans.map(plan => (
+          {visiblePlans.map(plan => (
             <div key={plan.id} className="provix-card">
               <div className="flex items-center justify-between mb-3">
                 <h3 className="font-semibold">{plan.name}</h3>

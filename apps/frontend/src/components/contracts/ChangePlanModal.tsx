@@ -4,6 +4,7 @@ import { useEffect, useState, type MouseEvent } from 'react';
 import { Loader2 } from 'lucide-react';
 import { changePlan, getChangePlanPreview } from '@/lib/api';
 import { getServicePlans, getServicePlansByPop } from '@/lib/isp-api';
+import PlanSearchSelect from '@/components/service-plans/PlanSearchSelect';
 import { formatDateBr } from '@/lib/format-date';
 
 type Plan = {
@@ -157,20 +158,18 @@ export default function ChangePlanModal({
               Plano atual: <strong>{currentPlanName}</strong> — {fmt(currentPrice)}/mes
             </p>
 
-            <label className="mb-1 block text-sm font-medium">Novo plano</label>
-            <select
-              value={newPlanId}
-              onChange={(e) => setNewPlanId(e.target.value)}
-              className="mb-4 w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm dark:border-gray-700 dark:bg-[#1a1a1a]"
-            >
-              <option value="">Selecionar plano</option>
-              {plans.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name} — {fmt(p.price)}
-                  {p.download_mbps ? ` (${p.download_mbps}M)` : ''}
-                </option>
-              ))}
-            </select>
+            <label htmlFor="troca-plano" className="mb-1 block text-sm font-medium">Novo plano</label>
+            <div className="mb-4">
+              <PlanSearchSelect
+                id="troca-plano"
+                plans={plans}
+                value={newPlanId}
+                onChange={setNewPlanId}
+                placeholder="Selecionar plano"
+                overlay={false}
+                className="w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm dark:border-gray-700 dark:bg-[#1a1a1a]"
+              />
+            </div>
 
             {error && <p className="mb-3 text-sm text-red-600">{error}</p>}
 
