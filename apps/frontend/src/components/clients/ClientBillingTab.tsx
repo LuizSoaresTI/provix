@@ -5,7 +5,10 @@ import { useRouter } from 'next/navigation';
 import { FileText, Loader2, Receipt } from 'lucide-react';
 import InvoiceStatusBadge from '@/components/invoices/InvoiceStatusBadge';
 import CancelTituloModal from '@/components/clients/CancelTituloModal';
-import ManualPayModal, { type ManualPayMethod } from '@/components/clients/ManualPayModal';
+import ManualPayModal, {
+  type ManualPayMethod,
+  type ManualPaySplit,
+} from '@/components/clients/ManualPayModal';
 import PaymentPromiseModal from '@/components/clients/PaymentPromiseModal';
 import PaymentPromiseBadge from '@/components/clients/PaymentPromiseBadge';
 import { BoletoPdfModal } from '@/components/clients/BoletoPdfModal';
@@ -597,13 +600,24 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
     setManualPayTarget(invoice);
   };
 
-  const confirmManualPay = async (paymentMethod: ManualPayMethod, removeInterest: boolean) => {
+  const confirmManualPay = async (
+    paymentMethod: ManualPayMethod,
+    removeInterest: boolean,
+    split?: ManualPaySplit,
+  ) => {
     if (!manualPayTarget) return;
     setBusy(true);
     try {
       await manualPayInvoice(clientId, manualPayTarget.id, {
         payment_method: paymentMethod,
         remove_interest: removeInterest,
+        ...(split
+          ? {
+              split_cash_amount: split.cashAmount,
+              split_other_method: split.otherMethod,
+              split_other_amount: split.otherAmount,
+            }
+          : {}),
       });
       refreshAll();
     } finally {

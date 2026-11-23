@@ -320,6 +320,50 @@ export class ClientBillingService {
     return this.dispatchChargeGeneration(slug, invoiceId, resolved, 'boleto');
   }
 
+  private moneyAmount(raw: number | string | undefined): number | null {
+    if (raw == null || raw === '') return null;
+    const normalized = String(raw).trim().replace(/\s/g, '');
+    const value = Number(
+      normalized.includes(',') ? normalized.replace(/\./g, '').replace(',', '.') : normalized,
+    );
+    if (!Number.isFinite(value)) return null;
+    return Math.round(value * 100) / 100;
+  }
+
+  private parseManualPaySplit(
+    method: string,
+    paidTotal: number,
+    cashRaw?: number | string,
+    otherMethodRaw?: string,
+    otherRaw?: number | string,
+  ): { cashAmount: number; otherMethod: string; otherAmount: number } | null {
+    const informed =
+      (cashRaw != null && String(cashRaw) !== '') ||
+      (otherMethodRaw != null && String(otherMethodRaw).trim() !== '') ||
+      (otherRaw != null && String(otherRaw) !== '');
+    if (!informed) return null;
+    if (method !== 'dinheiro') {
+      throw new BadRequestException('Pagamento fracionado so vale para Dinheiro/Loja');
+    }
+    const cashAmount = this.moneyAmount(cashRaw);
+    const otherAmount = this.moneyAmount(otherRaw);
+    const otherMethod = String(otherMethodRaw || '').trim().toLowerCase();
+    if (cashAmount == null || cashAmount <= 0 || otherAmount == null || otherAmount <= 0) {
+      throw new BadRequestException('Informe os dois valores do pagamento fracionado');
+    }
+    if (!['pix', 'cartao', 'boleto'].includes(otherMethod)) {
+      throw new BadRequestException('Selecione a outra forma: pix, cartao ou boleto');
+    }
+    const expected = Math.round(Number(paidTotal) * 100);
+    const got = Math.round(cashAmount * 100) + Math.round(otherAmount * 100);
+    if (got !== expected) {
+      throw new BadRequestException(
+        'A soma do pagamento fracionado precisa fechar o total do titulo, com juros quando eles forem cobrados',
+      );
+    }
+    return { cashAmount, otherMethod, otherAmount };
+  }
+
   async manualPay(
     slug: string,
     invoiceId: string,
@@ -329,6 +373,9 @@ export class ClientBillingService {
     ipAddress?: string,
     paymentMethod?: string,
     removeInterest = false,
+    splitCashAmount?: number | string,
+    splitOtherMethod?: string,
+    splitOtherAmount?: number | string,
   ) {
     this.assertFinancialRole(userRole);
 
@@ -376,6 +423,14 @@ export class ClientBillingService {
       paidTotal = +(amount - discount).toFixed(2);
     }
 
+    const split = this.parseManualPaySplit(
+      method,
+      paidTotal,
+      splitCashAmount,
+      splitOtherMethod,
+      splitOtherAmount,
+    );
+
     let userName = 'Sistema';
     if (userId) {
       const [user] = await this.dataSource.query(
@@ -389,38 +444,68 @@ export class ClientBillingService {
       ? `${paidAt} 12:00:00`
       : new Date().toISOString().slice(0, 19).replace('T', ' ');
 
-    await this.dataSource.query(
-      `
-      UPDATE \`provix_isp_${slug}\`.invoices SET
-        status = 'paid',
-        paid_at = ?,
-        paid_by = ?,
-        paid_by_id = ?,
-        payment_method = ?,
-        fine = ?,
-        interest = ?,
-        total = ?,
-        updated_at = NOW()
-      WHERE id = ?
-    `,
-      [paidValue, userName, userId || null, method, fine, interest, paidTotal, invoiceId],
-    );
+    await this.dataSource.transaction(async (manager) => {
+      await manager.query(
+        `
+        UPDATE \`provix_isp_${slug}\`.invoices SET
+          status = 'paid',
+          paid_at = ?,
+          paid_by = ?,
+          paid_by_id = ?,
+          payment_method = ?,
+          fine = ?,
+          interest = ?,
+          total = ?,
+          updated_at = NOW()
+        WHERE id = ?
+      `,
+        [paidValue, userName, userId || null, method, fine, interest, paidTotal, invoiceId],
+      );
 
-    try {
-      await this.userCashboxService.registerManualPay(slug, {
-        userId: userId || 0,
-        userName,
-        invoiceId,
-        clientId: invoice.client_id,
-        clientName: invoice.client_name,
-        amount: paidTotal,
-        paymentMethod: method,
-      });
-    } catch {
-      /* caixa do operador nao bloqueia a baixa — valor ja entrou no caixa da empresa */
+      if (split) {
+        await manager.query(
+          `
+          INSERT INTO \`provix_isp_${slug}\`.invoice_manual_payment_parts
+            (invoice_id, payment_method, amount)
+          VALUES (?, 'dinheiro', ?), (?, ?, ?)
+          `,
+          [invoiceId, split.cashAmount, invoiceId, split.otherMethod, split.otherAmount],
+        );
+      }
+    });
+
+    const cashboxParts = split
+      ? [
+          { amount: split.cashAmount, paymentMethod: 'dinheiro' },
+          { amount: split.otherAmount, paymentMethod: split.otherMethod },
+        ]
+      : [{ amount: paidTotal, paymentMethod: method }];
+    for (const part of cashboxParts) {
+      try {
+        const partLabel = methodLabels[part.paymentMethod] || part.paymentMethod;
+        await this.userCashboxService.registerManualPay(slug, {
+          userId: userId || 0,
+          userName,
+          invoiceId,
+          clientId: invoice.client_id,
+          clientName: invoice.client_name,
+          amount: part.amount,
+          paymentMethod: part.paymentMethod,
+          description: `Baixa manual fatura #${invoiceId} — ${invoice.client_name} — ${partLabel}`,
+        });
+      } catch {
+        /* caixa do operador nao bloqueia a baixa — valor ja entrou no caixa da empresa */
+      }
     }
 
-    const jurosLabel = removeInterest ? ' com juros removidos' : '';
+    const jurosLabel = removeInterest
+      ? ' com juros removidos'
+      : Number(invoice.interest || 0) + Number(invoice.fine || 0) > 0
+        ? ' com juros'
+        : '';
+    const splitLabel = split
+      ? ` fracionada (${methodLabels.dinheiro} ${split.cashAmount.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })} + ${methodLabels[split.otherMethod] || split.otherMethod} ${split.otherAmount.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })})`
+      : ` (${methodLabels[method] || method})`;
     await this.activityLogsService.log(slug, {
       clientId: invoice.client_id,
       contractId: invoice.contract_id,
@@ -428,7 +513,7 @@ export class ClientBillingService {
       userId,
       userName,
       relatedObject: `Fatura #${invoiceId.slice(0, 8)}`,
-      action: `Baixa manual (${methodLabels[method] || method})${jurosLabel} realizada por ${userName} — Fatura #${invoiceId.slice(0, 8)}`,
+      action: `Baixa manual${splitLabel}${jurosLabel} realizada por ${userName} — Fatura #${invoiceId.slice(0, 8)}`,
       ipAddress,
     });
 

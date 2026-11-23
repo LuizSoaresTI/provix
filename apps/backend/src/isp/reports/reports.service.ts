@@ -44,8 +44,9 @@ export class ReportsService {
       `
       SELECT
         i.id,
-        COALESCE(i.total, i.amount) AS amount,
-        i.paid_at, i.gateway, i.payment_method,
+        COALESCE(p.amount, i.total, i.amount) AS amount,
+        i.paid_at, i.gateway,
+        COALESCE(p.payment_method, i.payment_method) AS payment_method,
         cl.id AS client_id, cl.name AS client_name, cl.cpf_cnpj,
         sp.name AS plan_name,
         ct.pppoe_username
@@ -53,9 +54,10 @@ export class ReportsService {
       JOIN \`${this.schema(slug)}\`.contracts ct ON ct.id = i.contract_id
       JOIN \`${this.schema(slug)}\`.clients cl ON cl.id = ct.client_id
       JOIN \`${this.schema(slug)}\`.service_plans sp ON sp.id = ct.service_plan_id
+      LEFT JOIN \`${this.schema(slug)}\`.invoice_manual_payment_parts p ON p.invoice_id = i.id
       WHERE i.status = 'paid'
         AND DATE(i.paid_at) BETWEEN ? AND ?
-      ORDER BY i.paid_at DESC
+      ORDER BY i.paid_at DESC, p.id ASC
     `,
       [startDate, endDate],
     );
@@ -118,10 +120,11 @@ export class ReportsService {
       `
       SELECT
         i.id,
-        COALESCE(i.total, i.amount) AS amount,
+        COALESCE(p.amount, i.total, i.amount) AS amount,
         i.paid_at,
         i.paid_by,
         i.gateway,
+        COALESCE(p.payment_method, i.payment_method) AS payment_method,
         cl.id AS client_id, cl.name AS client_name,
         cl.cpf_cnpj,
         sp.name AS plan_name
@@ -129,10 +132,11 @@ export class ReportsService {
       JOIN \`${this.schema(slug)}\`.contracts ct ON ct.id = i.contract_id
       JOIN \`${this.schema(slug)}\`.clients cl ON cl.id = ct.client_id
       JOIN \`${this.schema(slug)}\`.service_plans sp ON sp.id = ct.service_plan_id
+      LEFT JOIN \`${this.schema(slug)}\`.invoice_manual_payment_parts p ON p.invoice_id = i.id
       WHERE i.status = 'paid'
         AND i.paid_by IS NOT NULL
         AND DATE(i.paid_at) BETWEEN ? AND ?
-      ORDER BY i.paid_at DESC
+      ORDER BY i.paid_at DESC, p.id ASC
     `,
       [startDate, endDate],
     );
@@ -183,18 +187,21 @@ export class ReportsService {
       .trim()
       .toLowerCase();
     if (method) {
-      whereExtra += ' AND LOWER(COALESCE(i.payment_method, \'\')) = ?';
-      params.push(method);
+      whereExtra += ` AND (
+        (p.id IS NULL AND LOWER(COALESCE(i.payment_method, '')) = ?)
+        OR LOWER(COALESCE(p.payment_method, '')) = ?
+      )`;
+      params.push(method, method);
     }
 
     const rowsRaw = await this.dataSource.query(
       `
       SELECT
         i.id,
-        COALESCE(i.total, i.amount) AS amount,
+        COALESCE(p.amount, i.total, i.amount) AS amount,
         i.due_date,
         i.paid_at,
-        i.payment_method,
+        COALESCE(p.payment_method, i.payment_method) AS payment_method,
         i.gateway,
         i.paid_by,
         cl.id AS client_id, cl.name AS client_name,
@@ -209,6 +216,7 @@ export class ReportsService {
       JOIN \`${s}\`.clients cl ON cl.id = ct.client_id
       JOIN \`${s}\`.service_plans sp ON sp.id = ct.service_plan_id
       LEFT JOIN \`${s}\`.nas n ON n.id = ct.nas_id
+      LEFT JOIN \`${s}\`.invoice_manual_payment_parts p ON p.invoice_id = i.id
       WHERE i.status = 'paid'
         AND DATE(i.paid_at) BETWEEN ? AND ?
         ${whereExtra}

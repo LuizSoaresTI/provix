@@ -172,7 +172,14 @@ export const generateClientBoleto = (
 export const manualPayInvoice = (
   clientId: string,
   invoiceId: string | number,
-  data?: { paid_at?: string; payment_method: string; remove_interest?: boolean },
+  data?: {
+    paid_at?: string;
+    payment_method: string;
+    remove_interest?: boolean;
+    split_cash_amount?: number;
+    split_other_method?: string;
+    split_other_amount?: number;
+  },
 ) => api.patch(`/isp/clients/${clientId}/billing/${invoiceId}/manual-pay`, data || {});
 
 export const getInvoiceReceipt = (clientId: string, invoiceId: string | number) =>

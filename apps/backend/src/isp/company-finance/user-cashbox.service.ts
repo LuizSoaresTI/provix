@@ -10,6 +10,7 @@ export type ManualPayCashboxInput = {
   clientName: string;
   amount: number;
   paymentMethod: string;
+  description?: string;
 };
 
 @Injectable()
@@ -110,7 +111,9 @@ export class UserCashboxService {
     if (!Number.isFinite(amount) || amount <= 0) return null;
 
     const clientName = String(input.clientName || 'Cliente');
-    const description = `Baixa manual fatura #${invoiceId} — ${clientName}`;
+    const description =
+      String(input.description || '').trim() ||
+      `Baixa manual fatura #${invoiceId} — ${clientName}`;
 
     await this.dataSource.query(
       `

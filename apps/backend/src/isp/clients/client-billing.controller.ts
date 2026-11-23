@@ -123,6 +123,9 @@ export class ClientBillingController {
     @Body('paid_at') paidAt: string | undefined,
     @Body('payment_method') paymentMethod: string | undefined,
     @Body('remove_interest') removeInterest: boolean | undefined,
+    @Body('split_cash_amount') splitCashAmount: number | string | undefined,
+    @Body('split_other_method') splitOtherMethod: string | undefined,
+    @Body('split_other_amount') splitOtherAmount: number | string | undefined,
     @Request() req: any,
   ) {
     return this.clientBillingService.manualPay(
@@ -134,6 +137,9 @@ export class ClientBillingController {
       getClientIp(req) || undefined,
       paymentMethod,
       parseFormBoolean(removeInterest),
+      splitCashAmount,
+      splitOtherMethod,
+      splitOtherAmount,
     );
   }
 

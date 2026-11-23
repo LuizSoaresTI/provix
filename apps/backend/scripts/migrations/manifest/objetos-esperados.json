@@ -2482,6 +2482,24 @@
         }
       ]
     },
+    "v097": {
+      "file": "v097_manual_pay_split.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "table",
+          "scope": "isp",
+          "table": "invoice_manual_payment_parts"
+        },
+        {
+          "kind": "index",
+          "scope": "isp",
+          "table": "fin_user_cashbox_entries",
+          "index": "uq_fin_user_cashbox_entries_invoice_method"
+        }
+      ]
+    },
     "vNNN": {
       "example": true,
       "file": "TEMPLATE-vNNN.js",

@@ -700,12 +700,23 @@ async function createSchema(conn, slug) {
       \`description\` VARCHAR(255) NOT NULL,
       \`created_at\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
       PRIMARY KEY (\`id\`),
-      UNIQUE KEY \`uq_fin_user_cashbox_entries_invoice\` (\`invoice_id\`),
+      UNIQUE KEY \`uq_fin_user_cashbox_entries_invoice_method\` (\`invoice_id\`, \`payment_method\`),
       KEY \`idx_fin_user_cashbox_entries_cashbox\` (\`cashbox_id\`),
       KEY \`idx_fin_user_cashbox_entries_user\` (\`user_id\`),
       KEY \`idx_fin_user_cashbox_entries_created\` (\`created_at\`),
       CONSTRAINT \`fk_fin_user_cashbox_entries_cashbox\`
         FOREIGN KEY (\`cashbox_id\`) REFERENCES \`${schema}\`.\`fin_user_cashboxes\` (\`id\`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+    `CREATE TABLE IF NOT EXISTS \`${schema}\`.\`invoice_manual_payment_parts\` (
+      \`id\` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+      \`invoice_id\` INT UNSIGNED NOT NULL,
+      \`payment_method\` VARCHAR(50) NOT NULL,
+      \`amount\` DECIMAL(10,2) NOT NULL,
+      \`created_at\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (\`id\`),
+      UNIQUE KEY \`uq_invoice_manual_payment_parts\` (\`invoice_id\`, \`payment_method\`),
+      KEY \`idx_invoice_manual_payment_parts_invoice\` (\`invoice_id\`)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 
     `CREATE TABLE IF NOT EXISTS \`${schema}\`.\`cpe_managers\` (

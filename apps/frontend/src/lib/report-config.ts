@@ -72,6 +72,7 @@ const reports: Record<string, ReportDef> = {
     columns: [
       { key: 'client_name', label: 'Cliente' },
       { key: 'amount', label: 'Valor', format: 'money' },
+      { key: 'payment_method', label: 'Forma' },
       { key: 'paid_at', label: 'Baixa em', format: 'datetime' },
       { key: 'paid_by', label: 'Baixado por' },
     ],
