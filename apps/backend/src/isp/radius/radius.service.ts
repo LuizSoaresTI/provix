@@ -3,6 +3,8 @@ import { ConfigService } from '@nestjs/config';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource, EntityManager } from 'typeorm';
 import * as dgram from 'dgram';
+import * as http from 'http';
+import * as https from 'https';
 import * as radius from 'radius';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
@@ -913,9 +915,11 @@ export class RadiusService {
 
     try {
       const port = this.resolveCoaPort(coaPort);
+      const viaRelay = this.coaRelayUrl() !== '';
       const result = await this.sendDisconnectPacket(host, secret, attributes, 4000, port);
       this.logger.log(
         `Disconnect ${result.code} user=${username} nas=${host}:${port}` +
+          ` via=${viaRelay ? 'relay' : 'direto'}` +
           ` session=${acctSessionId || '-'} nasIp=${nasIpAddress || '-'} rtt=${result.rttMs}ms`,
       );
       const ack = result.code === 'Disconnect-ACK';
@@ -1068,6 +1072,14 @@ export class RadiusService {
     };
   }
 
+  /**
+   * O NAS so responde Disconnect vindo do IP do FreeRADIUS que ele ja confia.
+   * Pacote saido do pod (app-k3s) estoura o tempo e a sessao fica no IP antigo.
+   */
+  private coaRelayUrl(): string {
+    return String(this.configService.get<string>('COA_RELAY_URL') || '').trim();
+  }
+
   /** Monta e envia Disconnect-Request — compartilhado por sendDisconnectRequest. */
   private sendDisconnectPacket(
     host: string,
@@ -1076,12 +1088,89 @@ export class RadiusService {
     timeoutMs: number,
     coaPort?: number | null,
   ): Promise<{ code: string; rttMs: number }> {
+    const port = this.resolveCoaPort(coaPort);
+    const relayUrl = this.coaRelayUrl();
+    if (relayUrl) {
+      return this.sendDisconnectViaRelay(relayUrl, host, port, secret, attributes, timeoutMs);
+    }
     const encoded = radius.encode({
       code: 'Disconnect-Request',
       secret,
       attributes,
     });
-    return this.sendUdpAndWait(host, this.resolveCoaPort(coaPort), encoded, secret, timeoutMs);
+    return this.sendUdpAndWait(host, port, encoded, secret, timeoutMs);
+  }
+
+  private sendDisconnectViaRelay(
+    relayUrl: string,
+    host: string,
+    port: number,
+    secret: string,
+    attributes: Array<[string, string]>,
+    timeoutMs: number,
+  ): Promise<{ code: string; rttMs: number }> {
+    const token = String(this.configService.get<string>('COA_RELAY_TOKEN') || '').trim();
+    if (!token) {
+      return Promise.reject(new Error('COA_RELAY_TOKEN ausente'));
+    }
+
+    let target: URL;
+    try {
+      target = new URL(relayUrl);
+    } catch {
+      return Promise.reject(new Error('COA_RELAY_URL invalida'));
+    }
+
+    const payload = JSON.stringify({ host, port, secret, attributes });
+    const lib = target.protocol === 'https:' ? https : http;
+    const started = Date.now();
+
+    return new Promise((resolve, reject) => {
+      const req = lib.request(
+        {
+          method: 'POST',
+          protocol: target.protocol,
+          hostname: target.hostname,
+          port: target.port || (target.protocol === 'https:' ? 443 : 80),
+          path: `${target.pathname}${target.search}`,
+          headers: {
+            'Content-Type': 'application/json',
+            'Content-Length': Buffer.byteLength(payload),
+            Authorization: `Bearer ${token}`,
+          },
+          timeout: Math.max(timeoutMs, 8000),
+        },
+        (res) => {
+          const chunks: Buffer[] = [];
+          res.on('data', (chunk) => chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)));
+          res.on('end', () => {
+            const text = Buffer.concat(chunks).toString('utf8');
+            let body: { code?: string; rttMs?: number; message?: string } = {};
+            try {
+              body = JSON.parse(text);
+            } catch {
+              body = {};
+            }
+            const status = res.statusCode || 500;
+            if (status >= 300 || !body.code) {
+              reject(new Error(body.message || `Relay CoA HTTP ${status}`));
+              return;
+            }
+            resolve({
+              code: String(body.code),
+              rttMs: Number(body.rttMs) || Date.now() - started,
+            });
+          });
+        },
+      );
+      req.on('timeout', () => {
+        req.destroy();
+        reject(new Error(`Timeout relay CoA ${host}:${port}`));
+      });
+      req.on('error', (err) => reject(err));
+      req.write(payload);
+      req.end();
+    });
   }
 
   private async sendDynamicAuthRequest(

@@ -24,6 +24,7 @@ import {
   buildRadiusUsername,
   DEFAULT_BLOCKED_CIDR,
   formatHuaweiPortId,
+  RADIUS_ACTIVE_SESSION_MAX_STALE_HOURS,
   HUAWEI_INPUT_AVERAGE_RATE,
   HUAWEI_OUTPUT_AVERAGE_RATE,
   RADIUS_ACCT_NOT_STALE_SQL,
@@ -1608,7 +1609,148 @@ export class PppoeService {
           );
         }
       }
+      try {
+        await this.alignRadiusSessionsForProvider(slug);
+      } catch (err: any) {
+        this.logger.error(
+          `${slug}: falha ao alinhar sessao RADIUS — ${err?.message || err}`,
+        );
+      }
     }
+  }
+
+  /**
+   * Contrato active ainda no IP de bloqueio, ou suspenso ainda no IP de navegacao.
+   * O Disconnect sai pelo relay no FreeRADIUS: a NE20 nao responde pacote vindo do pod.
+   */
+  private async alignRadiusSessionsForProvider(slug: string): Promise<void> {
+    if (!/^[a-z0-9-]+$/.test(slug)) return;
+    const s = this.schema(slug);
+    const rows = await this.dataSource.query(
+      `SELECT c.id, c.client_id, c.status, c.pppoe_username,
+              n.host, n.radius_incoming_host, n.radius_secret, n.radius_bloqueio_cidr,
+              r.acctsessionid, r.nasipaddress, r.framedipaddress
+       FROM \`${s}\`.\`contracts\` c
+       INNER JOIN \`${s}\`.\`nas\` n
+         ON n.id = c.nas_id AND n.is_active = 1 AND n.type = 'radius_nas'
+       INNER JOIN (
+         SELECT username, MAX(radacctid) AS radacctid
+         FROM \`provix_radius\`.\`radacct\`
+         WHERE provider_slug = ?
+           AND acctstoptime IS NULL
+           AND COALESCE(acctupdatetime, acctstarttime) > DATE_SUB(NOW(), INTERVAL ? HOUR)
+         GROUP BY username
+       ) last ON last.username = c.pppoe_username
+       INNER JOIN \`provix_radius\`.\`radacct\` r ON r.radacctid = last.radacctid
+       WHERE c.deleted_at IS NULL
+         AND c.status IN ('active', 'suspended')
+         AND c.pppoe_username IS NOT NULL
+         AND TRIM(c.pppoe_username) <> ''`,
+      [slug, RADIUS_ACTIVE_SESSION_MAX_STALE_HOURS],
+    );
+    if (!rows?.length) return;
+
+    const coaPort = await this.radiusService.getProviderCoaPort(slug);
+    const seen = new Set<string>();
+    let acted = 0;
+
+    for (const row of rows) {
+      if (acted >= 40) break;
+      const login = String(row.pppoe_username || '').trim();
+      if (!login || seen.has(login.toLowerCase())) continue;
+      const ip = String(row.framedipaddress || '').trim();
+      if (!this.isIpv4(ip) || ip === '0.0.0.0' || ip === '255.255.255.255') continue;
+      const cidr = String(row.radius_bloqueio_cidr || DEFAULT_BLOCKED_CIDR).trim() || DEFAULT_BLOCKED_CIDR;
+      const onBlock = this.ipInCidr(ip, cidr);
+      const status = String(row.status || '');
+      const shouldDrop = (status === 'active' && onBlock) || (status === 'suspended' && !onBlock);
+      if (!shouldDrop) continue;
+
+      const [fresh] = await this.dataSource.query(
+        `/* maxscale route to master */
+         SELECT status FROM \`${s}\`.\`contracts\` WHERE id = ? AND deleted_at IS NULL LIMIT 1`,
+        [row.id],
+      );
+      const freshStatus = String(fresh?.status || '');
+      const still = (freshStatus === 'active' && onBlock) || (freshStatus === 'suspended' && !onBlock);
+      if (!still) continue;
+
+      seen.add(login.toLowerCase());
+      let secret = '';
+      if (row.radius_secret) {
+        try {
+          secret = this.decryptPassword(String(row.radius_secret));
+        } catch {
+          secret = String(row.radius_secret);
+        }
+      }
+      const coaHost = String(row.radius_incoming_host || row.host || '').trim();
+      const result = await this.radiusService.sendDisconnectRequest(
+        coaHost,
+        secret,
+        login,
+        slug,
+        {
+          acctSessionId: row.acctsessionid,
+          nasIpAddress: row.nasipaddress || row.host,
+        },
+        coaPort,
+      );
+      acted += 1;
+      if (!result.success) {
+        this.logger.warn(
+          `${slug} ${login}: sessao RADIUS ${ip} nao encerrada — ${result.message || result.code || 'sem resposta'}`,
+        );
+        continue;
+      }
+
+      const action = freshStatus === 'active'
+        ? 'Sessao de bloqueio encerrada no RADIUS — cliente deve reconectar no IP do plano'
+        : 'Sessao de navegacao encerrada no RADIUS — cliente deve reconectar no IP de bloqueio';
+      this.logger.warn(`${slug} NAS RADIUS: ${login} ${ip} encerrada (${freshStatus})`);
+      try {
+        await this.activityLogsService.log(slug, {
+          clientId: row.client_id,
+          contractId: row.id,
+          application: 'provix',
+          userName: 'Sistema',
+          relatedObject: `Contrato #${row.id}`,
+          action,
+        });
+      } catch {
+        /* log nao bloqueia a queda da sessao */
+      }
+    }
+  }
+
+  private isIpv4(ip: string): boolean {
+    return this.ipv4ToInt(ip) != null;
+  }
+
+  private ipv4ToInt(ip: string): number | null {
+    const parts = String(ip || '').split('.');
+    if (parts.length !== 4) return null;
+    let value = 0;
+    for (const part of parts) {
+      if (!/^\d{1,3}$/.test(part)) return null;
+      const octet = Number(part);
+      if (octet > 255) return null;
+      value = ((value << 8) + octet) >>> 0;
+    }
+    return value;
+  }
+
+  private ipInCidr(ip: string, cidr: string): boolean {
+    const [base, bitsRaw] = String(cidr || '').split('/');
+    const bits = Number(bitsRaw);
+    const ipNum = this.ipv4ToInt(ip);
+    const baseNum = this.ipv4ToInt(base);
+    if (ipNum == null || baseNum == null || !Number.isInteger(bits) || bits < 0 || bits > 32) {
+      return false;
+    }
+    if (bits === 0) return true;
+    const mask = bits === 32 ? 0xffffffff : ((0xffffffff << (32 - bits)) >>> 0);
+    return (ipNum & mask) === (baseNum & mask);
   }
 
   private async alignMikrotikSuspension(

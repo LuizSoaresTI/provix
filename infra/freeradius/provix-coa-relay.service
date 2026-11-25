@@ -1,0 +1,15 @@
+[Unit]
+Description=Provix CoA relay — Disconnect RADIUS a partir do IP do FreeRADIUS
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/provix/coa-relay.env
+ExecStart=/usr/bin/python3 /usr/local/sbin/provix-coa-relay.py
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target
