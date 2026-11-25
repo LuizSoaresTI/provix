@@ -561,10 +561,8 @@ export class CarneService {
     for (const inv of invoices) {
       if (String(inv.gateway || '').toLowerCase() !== 'lytex') continue;
       try {
-        if (!this.invoiceHasPrintableMedia(inv)) {
-          const pdf = await this.lytexService.ensureBoletoPdf(slug, inv.id);
-          if (pdf) inv.boleto_pdf = pdf;
-        }
+        const pdf = await this.lytexService.ensureBoletoPdf(slug, inv.id);
+        if (pdf) inv.boleto_pdf = pdf;
         if (!String(inv.pix_qrcode || '').trim()) {
           const pix = await this.lytexService.ensureBoletoPix(slug, inv.id);
           if (pix.pix_qrcode) inv.pix_qrcode = pix.pix_qrcode;

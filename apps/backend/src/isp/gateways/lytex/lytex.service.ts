@@ -835,21 +835,62 @@ export class LytexService {
     }
   }
 
-  async downloadPrintPdf(url?: string | null): Promise<string | null> {
-    const link = String(url || '').trim();
-    if (!this.isLytexPrintUrl(link)) return null;
+  /**
+   * O HTML da Lytex as vezes e impresso antes da imagem do codigo de barras carregar.
+   * Nesse PDF o lugar das barras fica um icone de 14x16. O boleto pronto traz a imagem
+   * larga (cerca de 830x120). Sem o icone pequeno, o PDF e aceito: o codigo pode ser vetor.
+   */
+  private pdfLytexSemCodigoBarras(pdf: string | Buffer | null | undefined): boolean {
+    const buf = this.bytesDoPdf(pdf);
+    if (!buf || buf.subarray(0, 4).toString('utf8') !== '%PDF') return false;
+    const texto = buf.toString('latin1');
+    let temIconeQuebrado = false;
+    let temBarras = false;
+    const re =
+      /\/Subtype\s*\/Image[\s\S]{0,240}?\/Width\s+(\d+)[\s\S]{0,40}?\/Height\s+(\d+)/g;
+    let match: RegExpExecArray | null;
+    while ((match = re.exec(texto))) {
+      const largura = Number(match[1]);
+      const altura = Number(match[2]);
+      if (largura >= 400 && altura >= 40 && altura <= 220 && largura / altura >= 4) {
+        temBarras = true;
+      }
+      if (largura > 0 && largura <= 20 && altura > 0 && altura <= 20) {
+        temIconeQuebrado = true;
+      }
+    }
+    return temIconeQuebrado && !temBarras;
+  }
+
+  private bytesDoPdf(pdf: string | Buffer | null | undefined): Buffer | null {
+    if (!pdf) return null;
+    if (Buffer.isBuffer(pdf)) return pdf;
+    const raw = String(pdf).trim();
+    if (!raw || raw.startsWith('http://') || raw.startsWith('https://')) return null;
+    if (raw.startsWith('%PDF')) return Buffer.from(raw, 'latin1');
+    const base64 = raw.startsWith('data:') ? raw.slice(raw.indexOf(',') + 1) : raw;
+    if (!base64) return null;
+    try {
+      const buf = Buffer.from(base64, 'base64');
+      return buf.subarray(0, 4).toString('utf8') === '%PDF' ? buf : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private async baixarPdfLytexUmaVez(link: string): Promise<string | null> {
     try {
       const res = await fetch(link, {
         redirect: 'follow',
         signal: AbortSignal.timeout(20000),
       });
       if (!res.ok) {
-        this.logger.warn(`Lytex print PDF HTTP ${res.status} url=${link.slice(0, 80)}`);
+        this.logger.warn(`Lytex print PDF HTTP ${res.status}`);
         return null;
       }
       const buf = Buffer.from(await res.arrayBuffer());
       if (buf.subarray(0, 4).toString('utf8') !== '%PDF') {
-        this.logger.warn(`Lytex print URL nao retornou PDF url=${link.slice(0, 80)}`);
+        this.logger.warn('Lytex print URL nao retornou PDF');
         return null;
       }
       return `data:application/pdf;base64,${buf.toString('base64')}`;
@@ -857,6 +898,24 @@ export class LytexService {
       this.logger.warn(`Lytex downloadPrintPdf falhou: ${err?.message || err}`);
       return null;
     }
+  }
+
+  async downloadPrintPdf(url?: string | null, tentativas = 4): Promise<string | null> {
+    const link = String(url || '').trim();
+    if (!this.isLytexPrintUrl(link)) return null;
+    const limite = Math.min(4, Math.max(1, tentativas));
+    let ultimo: string | null = null;
+    for (let tentativa = 1; tentativa <= limite; tentativa += 1) {
+      const pdf = await this.baixarPdfLytexUmaVez(link);
+      if (!pdf) return ultimo;
+      ultimo = pdf;
+      if (!this.pdfLytexSemCodigoBarras(pdf)) return pdf;
+      this.logger.warn(`Lytex PDF sem codigo de barras tentativa=${tentativa}`);
+      if (tentativa < limite) {
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+      }
+    }
+    return ultimo;
   }
 
   async ensureBoletoPdf(slug: string, invoiceId: string | number): Promise<string | null> {
@@ -872,12 +931,28 @@ export class LytexService {
     if (!row) return null;
 
     const existing = String(row.boleto_pdf || '').trim();
+    const link = this.isLytexPrintUrl(row.boleto_link)
+      ? String(row.boleto_link).trim()
+      : this.isLytexPrintUrl(existing)
+        ? existing
+        : '';
+
+    let atual: string | null = null;
     if (existing && !this.isLytexPrintUrl(existing)) {
-      return this.boletoPdfResolver.origem(slug, invoiceId, existing);
+      atual = await this.boletoPdfResolver.origem(slug, invoiceId, existing);
+      if (atual && !this.pdfLytexSemCodigoBarras(atual)) return atual;
     }
 
-    const pdf = await this.downloadPrintPdf(row.boleto_link || existing);
-    if (!pdf) return existing || null;
+    if (!link) return atual || existing || null;
+
+    const pdf = await this.downloadPrintPdf(link, 1);
+    if (!pdf) return atual || existing || null;
+    if (this.pdfLytexSemCodigoBarras(pdf)) {
+      this.logger.warn(
+        `Lytex PDF segue sem codigo de barras invoice=${invoiceId} provider=${slug}`,
+      );
+      return atual || pdf;
+    }
 
     await this.dataSource.query(
       `
