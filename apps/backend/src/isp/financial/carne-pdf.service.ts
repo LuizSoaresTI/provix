@@ -23,6 +23,7 @@ type CarneCover = CarnePrintData['cover'];
 type CarneParcela = CarnePrintData['parcelas'][number] & {
   boleto_pdf?: string | null;
   boleto_link?: string | null;
+  boleto_barcode?: string | null;
   gateway?: string | null;
   pix_qrcode?: string | null;
   pix_qrcode_image?: string | null;
@@ -688,6 +689,121 @@ export class CarnePdfService {
         color: rgb(1, 1, 1),
       });
       page.drawImage(img, { x, y, width: size, height: size });
+    }
+
+    return Buffer.from(await doc.save());
+  }
+
+  /** Imagem larga do codigo de barras no PDF da Lytex. O icone quebrado tem 14x16. */
+  private pdfLytexTemBarras(pdf: Buffer): boolean {
+    const texto = pdf.toString('latin1');
+    const re =
+      /\/Subtype\s*\/Image[\s\S]{0,240}?\/Width\s+(\d+)[\s\S]{0,40}?\/Height\s+(\d+)/g;
+    let match: RegExpExecArray | null;
+    while ((match = re.exec(texto))) {
+      const largura = Number(match[1]);
+      const altura = Number(match[2]);
+      if (largura >= 400 && altura >= 40 && altura <= 220 && largura / altura >= 4) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private codigoBarras44(valor?: string | null): string | null {
+    const digitos = String(valor || '').replace(/\D/g, '');
+    if (digitos.length === 44) return digitos;
+    if (digitos.length !== 47) return null;
+    const campoLivre = `${digitos.slice(4, 9)}${digitos.slice(10, 20)}${digitos.slice(21, 31)}`;
+    return `${digitos.slice(0, 4)}${digitos[32]}${digitos.slice(33, 47)}${campoLivre}`;
+  }
+
+  private modulosItf(digitos: string): Array<'N' | 'W'> {
+    const padrao: Record<string, string> = {
+      '0': 'NNWWN',
+      '1': 'WNNNW',
+      '2': 'NWNNW',
+      '3': 'WWNNN',
+      '4': 'NNWNW',
+      '5': 'WNWNN',
+      '6': 'NWWNN',
+      '7': 'NNNWW',
+      '8': 'WNNWN',
+      '9': 'NWNWN',
+    };
+    const mods: Array<'N' | 'W'> = ['N', 'N', 'N', 'N'];
+    for (let i = 0; i < digitos.length; i += 2) {
+      const barras = padrao[digitos[i]];
+      const espacos = padrao[digitos[i + 1]];
+      if (!barras || !espacos) return [];
+      for (let k = 0; k < 5; k += 1) {
+        mods.push(barras[k] as 'N' | 'W', espacos[k] as 'N' | 'W');
+      }
+    }
+    mods.push('W', 'N', 'N');
+    return mods;
+  }
+
+  /**
+   * A Lytex deixa um icone no lugar das barras. Desenha o ITF dos 44 digitos
+   * na faixa em branco abaixo da frase "Use esse codigo de barras".
+   */
+  private async stampLytexCodigoBarras(
+    pdfBuffer: Buffer,
+    parcela: CarneParcela,
+  ): Promise<Buffer> {
+    if (this.pdfLytexTemBarras(pdfBuffer)) return pdfBuffer;
+    const digitos = this.codigoBarras44(parcela.boleto_barcode);
+    const mods = digitos ? this.modulosItf(digitos) : [];
+    if (!digitos || mods.length < 10) {
+      this.logger.warn(`Lytex sem digitos para barras fatura=#${parcela.invoice_id}`);
+      return pdfBuffer;
+    }
+
+    const { PDFDocument, rgb } = await import('pdf-lib');
+    const doc = await PDFDocument.load(pdfBuffer, { ignoreEncryption: true });
+    const preto = rgb(0, 0, 0);
+    const branco = rgb(1, 1, 1);
+    const estreito = 1;
+    const largo = 3;
+    let unidades = 0;
+    for (const mod of mods) unidades += mod === 'W' ? largo : estreito;
+
+    for (const page of doc.getPages()) {
+      const { width, height } = page.getSize();
+      if (height < 600 || width < 400) continue;
+      const sx = width / 612;
+      const sy = height / 792;
+      page.drawRectangle({
+        x: 288 * sx,
+        y: 74 * sy,
+        width: 36 * sx,
+        height: 22 * sy,
+        color: branco,
+      });
+      const faixaX = 32 * sx;
+      const faixaY = 14 * sy;
+      const faixaW = 548 * sx;
+      const faixaH = 54 * sy;
+      page.drawRectangle({
+        x: faixaX,
+        y: faixaY,
+        width: faixaW,
+        height: faixaH,
+        color: branco,
+      });
+      const quiet = 10;
+      const modulo = faixaW / (unidades + quiet * 2);
+      let x = faixaX + quiet * modulo;
+      const y = faixaY + 2 * sy;
+      const barraH = faixaH - 4 * sy;
+      for (let i = 0; i < mods.length; i += 1) {
+        const largura = (mods[i] === 'W' ? largo : estreito) * modulo;
+        if (i % 2 === 0) {
+          page.drawRectangle({ x, y, width: largura, height: barraH, color: preto });
+        }
+        x += largura;
+      }
     }
 
     return Buffer.from(await doc.save());
@@ -1400,6 +1516,9 @@ export class CarnePdfService {
         if (this.partLayout(source, parcelas[0].gateway) === 'sicoob-slip') {
             buffer = await this.stampSicoobPagadorAddress(buffer, data.cover);
         }
+        if (String(parcelas[0].gateway || '').toLowerCase() === 'lytex') {
+          buffer = await this.stampLytexCodigoBarras(buffer, parcelas[0]);
+        }
         return this.stampSystemLogoOnBoletoPages(
           buffer,
           data.cover.provider_logo,
@@ -1443,6 +1562,7 @@ export class CarnePdfService {
           }
           if (String(parcela.gateway || '').toLowerCase() === 'lytex') {
             buffer = await this.stampLytexPixQrOnFicha(buffer, parcela);
+            buffer = await this.stampLytexCodigoBarras(buffer, parcela);
           }
           parts.push({
             buffer,
