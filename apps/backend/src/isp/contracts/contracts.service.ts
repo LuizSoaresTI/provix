@@ -1450,10 +1450,11 @@ export class ContractsService {
         }
       } else {
         const { profile, rateLimit } = await this.getPlanMikrotikInfo(providerSlug, contract.service_plan_id);
+        let sessionCleared = false;
         const result = await this.applyMikrotik(providerSlug, contract, async (mkNas, password) => {
           const vpnOpts = mikrotikVpnOptionsFromNas(mkNas);
           try {
-            await this.mikrotikService.reactivatePppoeSecret(
+            const release = await this.mikrotikService.reactivatePppoeSecret(
               mkNas.host,
               mkNas.port,
               mkNas.username,
@@ -1463,6 +1464,7 @@ export class ContractsService {
               rateLimit,
               vpnOpts,
             );
+            sessionCleared = release.cleared;
           } catch (err: any) {
             const msg = String(err?.message || '');
             if (!msg.includes("nao encontrado no Mikrotik")) {
@@ -1482,7 +1484,7 @@ export class ContractsService {
               vpnOpts,
               this.contractRemoteAddressParam(contract.ip_address),
             );
-            await this.mikrotikService.terminateSession(
+            const release = await this.mikrotikService.dropBlockingSession(
               mkNas.host,
               mkNas.port,
               mkNas.username,
@@ -1490,11 +1492,18 @@ export class ContractsService {
               contract.pppoe_username,
               vpnOpts,
             );
+            sessionCleared = release.cleared;
           }
         });
         if (!result.applied) {
           mikrotikWarning = result.warning;
           await this.dataSource.query(`UPDATE \`${schema}\`.\`contracts\` SET mikrotik_sync_error = ? WHERE id = ?`, [result.warning, contractId]);
+        } else if (!sessionCleared) {
+          mikrotikWarning = 'Contrato ativo, mas a sessao PPPoE ainda esta no IP de bloqueio. Nova tentativa em ate 1 minuto.';
+          await this.dataSource.query(`UPDATE \`${schema}\`.\`contracts\` SET mikrotik_sync_error = ? WHERE id = ?`, [mikrotikWarning, contractId]);
+          this.logger.warn(
+            `${providerSlug}: contrato ${contractId} reativado com sessao ainda no IP de bloqueio`,
+          );
         } else {
           await this.dataSource.query(`UPDATE \`${schema}\`.\`contracts\` SET mikrotik_sync_error = NULL WHERE id = ?`, [contractId]);
           try {

@@ -1573,6 +1573,80 @@ export class PppoeService {
     await this.runMikrotikSuspensionSync(() => this.enforceSuspendedForAllProvidersNow());
   }
 
+  /**
+   * Contratos pagos nos ultimos 20 minutos que ainda estao no IP de bloqueio.
+   * Roda fora da fila da varredura geral: essa fila percorre todos os NAS e
+   * atrasou a troca de IP do Joaquim (contrato 385) em 8 minutos.
+   * Sem pagamento recente, nao abre conexao com roteador.
+   */
+  async releaseRecentlyPaidBlockSessions(): Promise<void> {
+    const providers = await this.dataSource.query(
+      `SELECT slug FROM provix_core.providers WHERE status IN ('active', 'trial')`,
+    );
+    for (const provider of providers) {
+      const slug = String(provider.slug || '');
+      if (!/^[a-z0-9-]+$/.test(slug)) continue;
+      const s = this.schema(slug);
+      let nasIds: Array<{ id: number | string }> = [];
+      try {
+        nasIds = await this.dataSource.query(
+          `SELECT DISTINCT c.nas_id AS id
+           FROM \`${s}\`.\`contracts\` c
+           INNER JOIN \`${s}\`.\`nas\` n
+             ON n.id = c.nas_id AND n.is_active = 1 AND n.type = 'mikrotik_api'
+           INNER JOIN (
+             SELECT s.contract_id
+             FROM \`${s}\`.\`pppoe_sessions\` s
+             WHERE s.disconnected_at IS NULL
+               AND (
+                 LOWER(IFNULL(s.profile, '')) = ?
+                 OR IFNULL(s.ip_address, '') LIKE '10.24.%'
+               )
+             UNION
+             SELECT al.contract_id
+             FROM \`${s}\`.\`activity_logs\` al
+             WHERE al.contract_id IS NOT NULL
+               AND al.created_at >= DATE_SUB(NOW(), INTERVAL 20 MINUTE)
+               AND al.action LIKE 'Contrato reativado%'
+           ) hit ON hit.contract_id = c.id
+           WHERE c.status = 'active'
+             AND c.deleted_at IS NULL`,
+          [MIKROTIK_SUSPENDED_PROFILE],
+        );
+      } catch (err: any) {
+        this.logger.error(
+          `${slug}: falha ao listar contratos pagos ainda bloqueados — ${err?.message || err}`,
+        );
+        continue;
+      }
+      if (!nasIds.length) continue;
+
+      const nasList = await this.dataSource.query(
+        `SELECT id, name, host, port, username, password_encrypted, connection_type, vpn_tunnel_ip
+         FROM \`${s}\`.\`nas\`
+         WHERE id IN (${nasIds.map(() => '?').join(',')})
+           AND is_active = 1
+           AND type = 'mikrotik_api'`,
+        nasIds.map((row) => row.id),
+      );
+      for (const nas of nasList) {
+        if (!nas.password_encrypted) continue;
+        try {
+          await this.releaseActiveContractsStillBlockedOnNas(
+            slug,
+            nas,
+            this.nasCredentials(nas),
+            mikrotikVpnOptionsFromNas(nas),
+          );
+        } catch (err: any) {
+          this.logger.error(
+            `${slug} NAS ${nas.name || nas.id}: falha ao liberar IP apos baixa — ${err?.message || err}`,
+          );
+        }
+      }
+    }
+  }
+
   private runMikrotikSuspensionSync<T>(work: () => Promise<T>): Promise<T> {
     const run = this.mikrotikSuspensionTail.then(work, work);
     this.mikrotikSuspensionTail = run.then(

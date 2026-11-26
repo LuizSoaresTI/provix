@@ -8,6 +8,7 @@ import { PppoeService } from '../pppoe/pppoe.service';
 export class PppoeSessionsSchedulerService {
   private readonly logger = new Logger(PppoeSessionsSchedulerService.name);
   private enforceRunning = false;
+  private releasePaidRunning = false;
 
   constructor(
     @InjectDataSource() private dataSource: DataSource,
@@ -25,6 +26,24 @@ export class PppoeSessionsSchedulerService {
       this.logger.error(`Falha ao reaplicar bloqueio de suspensos — ${err?.message || err}`);
     } finally {
       this.enforceRunning = false;
+    }
+  }
+
+  /**
+   * A cada 1 minuto, separado da varredura geral.
+   * So entra no Mikrotik se houver contrato pago ainda no IP de bloqueio.
+   * Teto pratico: a baixa ja tenta derrubar na hora; esta passagem cobre a falha em ate 1 minuto.
+   */
+  @Cron('* * * * *')
+  async releasePaidBlockSessions(): Promise<void> {
+    if (this.releasePaidRunning) return;
+    this.releasePaidRunning = true;
+    try {
+      await this.pppoeService.releaseRecentlyPaidBlockSessions();
+    } catch (err: any) {
+      this.logger.error(`Falha ao liberar IP apos baixa — ${err?.message || err}`);
+    } finally {
+      this.releasePaidRunning = false;
     }
   }
 

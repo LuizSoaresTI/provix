@@ -695,6 +695,7 @@ export class MikrotikService {
   private async findActivePppSession(
     api: RouterOSAPI,
     pppoeLogin: string,
+    scanAll = false,
   ): Promise<MikrotikRow | null> {
     const login = pppoeLogin.trim();
     if (!login) return null;
@@ -704,7 +705,12 @@ export class MikrotikService {
       const rows = await this.tryWriteAll(api, '/ppp/active/print', [`?name=${name}`]);
       if (rows.length > 0) return rows[0];
     }
-    return null;
+    if (!scanAll) return null;
+    const all = await this.tryWriteAll(api, '/ppp/active/print');
+    const target = login.toLowerCase();
+    return (
+      all.find((row) => String(row.name || '').trim().toLowerCase() === target) || null
+    );
   }
 
   async getActiveSession(
@@ -1433,7 +1439,11 @@ export class MikrotikService {
     );
   }
 
-  /** Reativa: restaura profile do plano e derruba sessao para reconectar. */
+  /**
+   * Reativa: restaura profile do plano e derruba a sessao presa no IP de bloqueio.
+   * Confere na hora. Se o cliente ainda estiver em 10.24, tenta de novo.
+   * cleared=false deixa a sessao aberta no banco para o ciclo de 1 minuto.
+   */
   async reactivatePppoeSecret(
     host: string,
     port: number,
@@ -1443,7 +1453,7 @@ export class MikrotikService {
     originalProfile: string,
     rateLimit?: string,
     vpnOptions?: MikrotikVpnOptions,
-  ) {
+  ): Promise<{ cleared: boolean }> {
     const profile = originalProfile?.trim() || 'default';
     await this.changePppoeProfile(
       host,
@@ -1455,7 +1465,69 @@ export class MikrotikService {
       rateLimit,
       vpnOptions,
     );
-    await this.terminateSession(host, port, username, password, pppoeLogin, vpnOptions);
+    return this.dropBlockingSession(host, port, username, password, pppoeLogin, vpnOptions);
+  }
+
+  /**
+   * Tira o cliente do IP de bloqueio na mesma operacao da baixa.
+   * Ate 3 quedas, com 2s entre elas. Sessao ausente ou ja no IP de internet
+   * encerra na hora. Falha de conexao devolve cleared=false para o ciclo seguinte.
+   */
+  async dropBlockingSession(
+    host: string,
+    port: number,
+    username: string,
+    password: string,
+    pppoeLogin: string,
+    vpnOptions?: MikrotikVpnOptions,
+  ): Promise<{ cleared: boolean }> {
+    const attempts = 3;
+    for (let attempt = 1; attempt <= attempts; attempt++) {
+      let api: RouterOSAPI | undefined;
+      try {
+        api = await this.connect(host, port, username, password, vpnOptions);
+        const session = await this.findActivePppSession(api, pppoeLogin, true);
+        if (!session) return { cleared: true };
+        const address = String(session.address || '').trim();
+        if (!isMikrotikBlockingIp(address)) return { cleared: true };
+        await this.safeApiWrite(api, '/ppp/active/remove', [`=.id=${session['.id']}`]);
+        this.logger.log(
+          `Sessao de '${pppoeLogin}' derrubada em ${host} (tentativa ${attempt}, ip ${address})`,
+        );
+      } catch (error: any) {
+        this.logger.warn(
+          `Aviso ao derrubar sessao de bloqueio de '${pppoeLogin}': ${error?.message || error}`,
+        );
+        return { cleared: false };
+      } finally {
+        await this.closeApi(api);
+      }
+      if (attempt < attempts) {
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+      }
+    }
+
+    let api: RouterOSAPI | undefined;
+    try {
+      api = await this.connect(host, port, username, password, vpnOptions);
+      const session = await this.findActivePppSession(api, pppoeLogin, true);
+      if (!session) return { cleared: true };
+      const address = String(session.address || '').trim();
+      const cleared = !isMikrotikBlockingIp(address);
+      if (!cleared) {
+        this.logger.warn(
+          `Sessao de '${pppoeLogin}' segue no IP de bloqueio ${address} em ${host}`,
+        );
+      }
+      return { cleared };
+    } catch (error: any) {
+      this.logger.warn(
+        `Aviso ao confirmar sessao de '${pppoeLogin}': ${error?.message || error}`,
+      );
+      return { cleared: false };
+    } finally {
+      await this.closeApi(api);
+    }
   }
 
   async createRemoteNatRule(
