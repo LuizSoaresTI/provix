@@ -215,7 +215,8 @@ export class AuthorizedOnusService {
 
     const logs = await this.dataSource.query(
       `
-      SELECT action, user_name, created_at
+      SELECT action, user_name,
+        CONCAT(DATE_FORMAT(CONVERT_TZ(created_at, '+00:00', '-03:00'), '%Y-%m-%dT%H:%i:%s'), '-03:00') AS created_at
       FROM \`provix_isp_${slug}\`.activity_logs
       WHERE related_object LIKE ?
       ORDER BY created_at DESC

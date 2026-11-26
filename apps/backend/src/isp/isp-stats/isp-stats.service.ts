@@ -94,7 +94,7 @@ export class IspStatsService {
         user_name,
         related_object,
         action,
-        created_at,
+        CONCAT(DATE_FORMAT(CONVERT_TZ(created_at, '+00:00', '-03:00'), '%Y-%m-%dT%H:%i:%s'), '-03:00') AS created_at,
         TIMESTAMPDIFF(MINUTE, created_at, NOW()) AS minutes_ago
       FROM \`${schema}\`.\`activity_logs\`
       ORDER BY created_at DESC

@@ -16,7 +16,7 @@ export function formatRelativeTime(minutesAgo: number, createdAt?: string) {
   if (days === 1) return 'ontem';
   if (days < 7) return `${days} dias atras`;
   if (createdAt) {
-    return new Date(createdAt).toLocaleDateString('pt-BR');
+    return new Date(createdAt).toLocaleDateString('pt-BR', { timeZone: 'America/Fortaleza' });
   }
   return `${days} dias atras`;
 }

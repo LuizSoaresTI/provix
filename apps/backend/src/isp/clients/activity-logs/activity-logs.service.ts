@@ -13,6 +13,14 @@ export interface ActivityLogData {
   ipAddress?: string;
 }
 
+/**
+ * activity_logs.created_at e DATETIME preenchido com NOW().
+ * O MariaDB de producao esta em UTC, entao o valor gravado e o relogio UTC.
+ * A tela mostra America/Fortaleza (UTC-3, sem horario de verao).
+ */
+const CREATED_AT_BRASILIA =
+  "CONCAT(DATE_FORMAT(CONVERT_TZ(created_at, '+00:00', '-03:00'), '%Y-%m-%dT%H:%i:%s'), '-03:00')";
+
 @Injectable()
 export class ActivityLogsService {
   constructor(@InjectDataSource() private dataSource: DataSource) {}
@@ -41,7 +49,7 @@ export class ActivityLogsService {
         related_object  AS objeto_relacionado,
         action          AS historico,
         ip_address      AS ip,
-        created_at      AS data_hora
+        ${CREATED_AT_BRASILIA} AS data_hora
       FROM \`${s}\`.activity_logs
       WHERE client_id = ?
       ORDER BY created_at DESC

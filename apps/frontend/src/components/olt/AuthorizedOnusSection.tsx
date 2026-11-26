@@ -48,6 +48,7 @@ type ReportData = {
 function formatDateTime(value?: string | null) {
   if (!value) return '-';
   return new Date(value).toLocaleString('pt-BR', {
+    timeZone: 'America/Fortaleza',
     day: '2-digit',
     month: '2-digit',
     year: 'numeric',

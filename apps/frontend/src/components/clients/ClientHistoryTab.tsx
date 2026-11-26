@@ -44,8 +44,12 @@ export default function ClientHistoryTab({ clientId }: { clientId: string }) {
     return logs.filter((l) => (l.historico || '').toLowerCase().includes(q));
   }, [logs, search]);
 
-  const formatDate = (value: string) =>
-    value ? new Date(value).toLocaleString('pt-BR') : '—';
+  const formatDate = (value: string) => {
+    if (!value) return '—';
+    const parsed = new Date(value);
+    if (Number.isNaN(parsed.getTime())) return '—';
+    return parsed.toLocaleString('pt-BR', { timeZone: 'America/Fortaleza' });
+  };
 
   return (
     <div>
