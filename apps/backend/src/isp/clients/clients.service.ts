@@ -36,6 +36,11 @@ export class ClientsService {
     return digits ? digits.slice(0, 14) : null;
   }
 
+  private normalizeRg(value?: string | null): string | null {
+    const text = String(value || '').trim().replace(/\s+/g, ' ');
+    return text ? text.slice(0, 30) : null;
+  }
+
   private async clientColumnExists(schema: string, column: string): Promise<boolean> {
     const [row] = await this.dataSource.query(
       `
@@ -229,8 +234,9 @@ export class ClientsService {
       const inscricaoEstadual = personType === 'pj'
         ? this.normalizeInscricaoEstadual(dto.inscricaoEstadual)
         : null;
+      const hasRg = await this.clientColumnExists(schema, 'rg');
       const result = await qr.query(
-        `INSERT INTO \`${schema}\`.\`clients\` (name, cpf_cnpj, person_type, email, phone, whatsapp, birth_date, status, address_street, address_number, address_complement, address_neighborhood, address_city, address_state, address_ibge_code, address_zone, address_zip, address_lat, address_lng, notes, inscricao_estadual, ie_indicador, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO \`${schema}\`.\`clients\` (name, cpf_cnpj, person_type, email, phone, whatsapp, birth_date${hasRg ? ', rg' : ''}, status, address_street, address_number, address_complement, address_neighborhood, address_city, address_state, address_ibge_code, address_zone, address_zip, address_lat, address_lng, notes, inscricao_estadual, ie_indicador, created_by) VALUES (?, ?, ?, ?, ?, ?, ?${hasRg ? ', ?' : ''}, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           dto.name,
           dto.cpfCnpj || null,
@@ -239,6 +245,7 @@ export class ClientsService {
           dto.phone || null,
           dto.whatsapp || null,
           dto.birthDate || null,
+          ...(hasRg ? [this.normalizeRg(dto.rg)] : []),
           dto.status || 'active',
           dto.addressStreet || null,
           dto.addressNumber || null,
@@ -296,6 +303,10 @@ export class ClientsService {
     if (dto.phone !== undefined) { fields.push('phone = ?'); values.push(dto.phone); }
     if (dto.whatsapp !== undefined) { fields.push('whatsapp = ?'); values.push(dto.whatsapp); }
     if (dto.birthDate !== undefined) { fields.push('birth_date = ?'); values.push(dto.birthDate); }
+    if (dto.rg !== undefined && (await this.clientColumnExists(schema, 'rg'))) {
+      fields.push('rg = ?');
+      values.push(this.normalizeRg(dto.rg));
+    }
     if (dto.status) { fields.push('status = ?'); values.push(dto.status); }
     if (dto.addressStreet !== undefined) { fields.push('address_street = ?'); values.push(dto.addressStreet); }
     if (dto.addressNumber !== undefined) { fields.push('address_number = ?'); values.push(dto.addressNumber); }

@@ -22,6 +22,7 @@ type ClientForm = {
   cpfCnpj: string;
   personType: PersonType;
   inscricaoEstadual: string;
+  rg: string;
   email: string;
   phone: string;
   whatsapp: string;
@@ -46,6 +47,7 @@ const emptyForm: ClientForm = {
   cpfCnpj: '',
   personType: '',
   inscricaoEstadual: '',
+  rg: '',
   email: '',
   phone: '',
   whatsapp: '',
@@ -81,6 +83,7 @@ export default function EditarClientePage() {
           cpfCnpj: c.cpf_cnpj || '',
           personType: (c.person_type || '') as PersonType,
           inscricaoEstadual: c.inscricao_estadual || '',
+          rg: c.rg || '',
           email: c.email || '',
           phone: c.phone || '',
           whatsapp: c.whatsapp || '',
@@ -232,6 +235,15 @@ export default function EditarClientePage() {
                 />
               </div>
             )}
+            <div>
+              <label className="block text-sm font-medium mb-1">RG</label>
+              <input
+                value={form.rg}
+                onChange={(e) => set('rg', e.target.value)}
+                className={inp}
+                maxLength={30}
+              />
+            </div>
             <div>
               <label className="block text-sm font-medium mb-1">Data nascimento</label>
               <input

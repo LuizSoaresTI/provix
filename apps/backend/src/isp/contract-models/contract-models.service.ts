@@ -69,8 +69,14 @@ export class ContractModelsService {
     const schema = `provix_isp_${providerSlug}`;
 
     // Fetch contract with joins
+    const [rgColumn] = await this.dataSource.query(
+      `SELECT 1 AS ok FROM information_schema.COLUMNS
+       WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'clients' AND COLUMN_NAME = 'rg' LIMIT 1`,
+      [schema],
+    );
+    const rgSql = rgColumn ? 'cl.rg' : "'' AS rg";
     const [contract] = await this.dataSource.query(
-      `SELECT co.*, cl.name as client_name, cl.cpf_cnpj, cl.phone, cl.whatsapp, cl.email as client_email,
+      `SELECT co.*, cl.name as client_name, cl.cpf_cnpj, ${rgSql}, cl.phone, cl.whatsapp, cl.email as client_email,
        cl.address_street, cl.address_number, cl.address_complement, cl.address_neighborhood,
        cl.address_city, cl.address_state, cl.address_zip, cl.address_ibge_code, cl.address_zone,
        cl.address_lat, cl.address_lng,

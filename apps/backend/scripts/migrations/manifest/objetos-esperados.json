@@ -2500,6 +2500,19 @@
         }
       ]
     },
+    "v097": {
+      "file": "v097_clients_rg.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "column",
+          "scope": "isp",
+          "table": "clients",
+          "column": "rg"
+        }
+      ]
+    },
     "vNNN": {
       "example": true,
       "file": "TEMPLATE-vNNN.js",

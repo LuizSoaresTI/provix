@@ -48,6 +48,12 @@ export class TemplatesService {
 
   async getContractData(slug: string, contractId: string) {
     const s = this.schema(slug);
+    const [rgColumn] = await this.dataSource.query(
+      `SELECT 1 AS ok FROM information_schema.COLUMNS
+       WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'clients' AND COLUMN_NAME = 'rg' LIMIT 1`,
+      [s],
+    );
+    const clienteRgSql = rgColumn ? 'cl.rg' : "''";
     const [data] = await this.dataSource.query(
       `SELECT
         ct.id                     AS contrato_numero,
@@ -70,7 +76,7 @@ export class TemplatesService {
 
         cl.name                   AS cliente_nome,
         cl.cpf_cnpj               AS cliente_cpf_cnpj,
-        ''                        AS cliente_rg,
+        ${clienteRgSql}           AS cliente_rg,
         cl.email                  AS cliente_email,
         cl.phone                  AS cliente_telefone,
         cl.address_street         AS cliente_endereco,
