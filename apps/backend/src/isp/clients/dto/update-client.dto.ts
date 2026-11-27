@@ -18,6 +18,7 @@ export class UpdateClientDto {
   @IsOptional() @IsString() phone?: string;
   @IsOptional() @IsString() whatsapp?: string;
   @IsOptional() @Transform(emptyToUndefined) @IsDateString() birthDate?: string;
+  @IsOptional() @IsString() @MaxLength(30) rg?: string;
   @IsOptional() @IsEnum(['active', 'inactive', 'suspended', 'cancelled']) status?: string;
   @IsOptional() @IsString() addressStreet?: string;
   @IsOptional() @IsString() addressNumber?: string;
