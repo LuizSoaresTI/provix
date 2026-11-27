@@ -1,17 +1,17 @@
 /**
- * Provix — Migration v097
+ * Provix — Migration v098
  * RG do cliente. O formulario ja enviava o campo, mas a coluna nao existia
  * e o INSERT descartava o valor. A ficha lia clients.rg e mostrava traco.
  *
  * USO:
- *   node scripts/migrations/v097_clients_rg.js --slug=<slug> | --all [--dry-run]
+ *   node scripts/migrations/v098_clients_rg.js --slug=<slug> | --all [--dry-run]
  */
 const { runIspMigration } = require('./lib/isp-runner');
 const { addColumnIfMissing } = require('./lib/ddl-helpers');
 
-const VERSION = 'v097';
+const VERSION = 'v098';
 const DESCRIPTION = 'Cliente — coluna rg';
-const SCRIPT_PATH = 'scripts/migrations/v097_clients_rg.js';
+const SCRIPT_PATH = 'scripts/migrations/v098_clients_rg.js';
 
 if (require.main === module) {
   runIspMigration({
