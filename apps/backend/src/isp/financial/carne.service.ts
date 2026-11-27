@@ -253,27 +253,6 @@ export class CarneService {
     return resolved;
   }
 
-  private async mapWithConcurrency<T>(
-    items: T[],
-    limit: number,
-    fn: (item: T, index: number) => Promise<void>,
-  ): Promise<void> {
-    if (!items.length) return;
-    let next = 0;
-    const worker = async () => {
-      while (next < items.length) {
-        const index = next;
-        next += 1;
-        await fn(items[index], index);
-      }
-    };
-    const workers = Array.from(
-      { length: Math.min(limit, items.length) },
-      () => worker(),
-    );
-    await Promise.all(workers);
-  }
-
   private async generateCarneCharge(
     slug: string,
     invoiceId: number,
@@ -314,6 +293,12 @@ export class CarneService {
       msg.includes('NÃO FOI POSSÍVEL REALIZAR OPERAÇÃO') ||
       msg.includes('ERRO INTERNO DO SERVIDOR')
     );
+  }
+
+  /** Timeout ou inclusao sem confirmacao. O titulo fica em aberto: o nosso numero pode ja existir no Sisbr. */
+  private isSicoobSlowResponse(message: string): boolean {
+    const msg = String(message || '').toLowerCase();
+    return msg.includes('demorou demais') || msg.includes('nao confirmou a emissao');
   }
 
   private chargeErrorMessage(error: unknown): string {
@@ -1258,7 +1243,9 @@ export class CarneService {
         );
         const needsUnifiedAmount =
           Boolean(contract.unified_parent) && Math.abs(existingAmount - target) >= 0.01;
-        const needsCharge = Boolean(contract.unified_parent) && !hasCharge && !needsUnifiedAmount;
+        const needsCharge =
+          (!hasCharge && account.gateway === 'sicoob') ||
+          (Boolean(contract.unified_parent) && !hasCharge && !needsUnifiedAmount);
 
         if (!needsUnifiedAmount && !needsCharge) {
           skippedDueDates.push(parcela.due_date);
@@ -1277,7 +1264,7 @@ export class CarneService {
           await this.generateCarneCharge(slug, invoiceId, account, target);
           invoiceIds[index] = invoiceId;
           createdCount += 1;
-          updatedCount += 1;
+          if (needsUnifiedAmount) updatedCount += 1;
         } catch (error) {
           const msg = this.chargeErrorMessage(error);
           chargeErrors.push(msg);
@@ -1321,19 +1308,21 @@ export class CarneService {
         const msg = this.chargeErrorMessage(error);
         chargeErrors.push(msg);
         this.logger.warn(`Carne: falha ao gerar cobranca da fatura #${invoiceId}: ${msg}`);
-        await this.discardFailedCarneInvoice(slug, invoiceId);
+        if (this.isSicoobSlowResponse(msg)) {
+          this.logger.warn(
+            `Carne: titulo #${invoiceId} ficou em aberto. O Sicoob pode ter reservado o nosso numero; nao foi criado outro.`,
+          );
+        } else {
+          await this.discardFailedCarneInvoice(slug, invoiceId);
+        }
         if (this.isSicoobSisbrRefusal(msg)) {
           sisbrRefusal = msg;
         }
       }
     };
 
-    if (account.gateway === 'sicoob') {
-      await this.mapWithConcurrency(preview.parcelas, 4, emitParcela);
-    } else {
-      for (let i = 0; i < preview.parcelas.length; i++) {
-        await emitParcela(preview.parcelas[i], i);
-      }
+    for (let i = 0; i < preview.parcelas.length; i++) {
+      await emitParcela(preview.parcelas[i], i);
     }
 
     if (sisbrRefusal) {
@@ -1408,7 +1397,14 @@ export class CarneService {
     if (skippedDueDates.length) {
       messageParts.push(`${skippedDueDates.length} vencimento(s) ja estavam com o valor correto`);
     }
-    if (chargeErrors.length) messageParts.push(`Falhas: ${chargeErrors[0]}`);
+    const slowErrors = chargeErrors.filter((msg) => this.isSicoobSlowResponse(msg));
+    const otherErrors = chargeErrors.filter((msg) => !this.isSicoobSlowResponse(msg));
+    if (slowErrors.length) {
+      messageParts.push(
+        `${slowErrors.length} parcela(s) ficaram sem boleto porque o Sicoob nao respondeu a tempo. O titulo ficou em aberto; abra a fatura e gere o boleto de novo, sem emitir outro carne`,
+      );
+    }
+    if (otherErrors.length) messageParts.push(`Falhas: ${otherErrors[0]}`);
 
     return {
       message: messageParts.length

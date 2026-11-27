@@ -66,6 +66,7 @@ export function CarneModal({
   const [parcelasPix, setParcelasPix] = useState<any[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [resultMessage, setResultMessage] = useState('');
   const [pdfViewer, setPdfViewer] = useState<{
     url: string | null;
     loading: boolean;
@@ -86,6 +87,7 @@ export function CarneModal({
       setInvoiceIds([]);
       setParcelasPix([]);
       setError('');
+      setResultMessage('');
     }
   }, [open]);
 
@@ -126,6 +128,7 @@ export function CarneModal({
   };
 
   const confirmGenerate = async (alsoActivate: boolean) => {
+    if (busy) return;
     setBusy(true);
     setError('');
     try {
@@ -138,6 +141,7 @@ export function CarneModal({
       setCover(data.cover);
       setInvoiceIds(data.invoice_ids || []);
       setParcelasPix(data.parcelas || []);
+      setResultMessage(String(data.message || ''));
       setStep('success');
       onSuccess?.();
     } catch (e: any) {
@@ -319,15 +323,23 @@ export function CarneModal({
 
           {step === 'success' && cover && (
             <div>
-              <p className="text-sm font-medium text-green-700 dark:text-green-400 mb-3">
-                Carne gerado com sucesso!
-              </p>
+              {/ficaram sem boleto|Falhas:/i.test(resultMessage) ? (
+                <p className="text-sm font-medium text-amber-700 dark:text-amber-400 mb-3">
+                  {resultMessage}
+                </p>
+              ) : (
+                <>
+                  <p className="text-sm font-medium text-green-700 dark:text-green-400 mb-3">
+                    Carne gerado com sucesso!
+                  </p>
+                  <p className="text-sm text-center text-gray-500 mb-3">
+                    {cover.months} parcelas geradas · Total: {fmt(cover.total_value)}
+                  </p>
+                </>
+              )}
               <div className="border border-gray-200 rounded-lg overflow-hidden mb-3">
                 <CarneCover data={cover} />
               </div>
-              <p className="text-sm text-center text-gray-500">
-                {cover.months} parcelas geradas · Total: {fmt(cover.total_value)}
-              </p>
             </div>
           )}
         </div>

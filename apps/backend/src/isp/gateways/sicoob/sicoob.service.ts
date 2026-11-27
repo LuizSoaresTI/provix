@@ -62,7 +62,8 @@ export class SicoobService {
   /** txid de PIX ja conciliado ou sem fatura — evita consultar a cobranca a cada ciclo. */
   private pixReconcileSkipUntil = new Map<string, number>();
   private static readonly SICOOB_HTTP_TIMEOUT_MS = 20000;
-  private static readonly SICOOB_BOLETO_CONCURRENCY = 3;
+  /** Uma inclusao por vez. Tres POST /boletos juntos fazem o Sisbr reservar o nosso numero e nao devolver a resposta em 20s. */
+  private static readonly SICOOB_BOLETO_CONCURRENCY = 1;
 
   /** Bearer estatico publico do sandbox Sicoob — documentacao oficial de homologacao. */
   private static readonly SANDBOX_BOLETO_BEARER =
@@ -116,6 +117,16 @@ export class SicoobService {
       );
     }
     return new BadRequestException(`Erro de conexao com Sicoob: ${msg}`);
+  }
+
+  private isSlowResponse(error: unknown): boolean {
+    const msg =
+      error instanceof BadRequestException
+        ? JSON.stringify(error.getResponse())
+        : error instanceof Error
+          ? error.message
+          : String(error || '');
+    return /demorou demais|timeout|ETIMEDOUT|ESOCKETTIMEDOUT/i.test(msg);
   }
 
   private getHttpsAgent(
@@ -1019,6 +1030,35 @@ export class SicoobService {
     return this.persistBoletoPix(slug, invoiceId, emv);
   }
 
+  /**
+   * O POST pode ser cortado aos 20s depois que o Sisbr ja reservou o nosso numero.
+   * Duas consultas pelo seuNumero (id da fatura) importam esse boleto em vez de emitir outro.
+   */
+  private async recuperarAposTimeout(
+    config: SicoobConfig,
+    urls: ReturnType<SicoobService['getUrls']>,
+    auth: { token: string; certPath: string | null; certPassword: string | null },
+    invoice: Record<string, any>,
+  ) {
+    for (const waitMs of [3000, 5000]) {
+      await this.sleep(waitMs);
+      try {
+        const recovered = await this.findBoletoBySeuNumero(config, urls, auth, invoice);
+        if (recovered && this.boletoBelongsToInvoice(recovered, invoice)) {
+          this.logger.log(
+            `Sicoob boleto recuperado apos timeout seuNumero=${invoice.id} nossoNumero=${recovered.nossoNumero || recovered.nosso_numero}`,
+          );
+          return recovered;
+        }
+      } catch (error) {
+        this.logger.warn(
+          `Sicoob consulta apos timeout seuNumero=${invoice.id} falhou: ${error instanceof Error ? error.message : error}`,
+        );
+      }
+    }
+    return null;
+  }
+
   private async incluirBoletoComRecuperacao(
     config: SicoobConfig,
     urls: ReturnType<SicoobService['getUrls']>,
@@ -1026,19 +1066,32 @@ export class SicoobService {
     invoice: Record<string, any>,
     body: Record<string, unknown>,
   ) {
-    const post = async (payload: Record<string, unknown>) =>
-      this.makeRequest(
-        `${urls.boleto}/boletos`,
-        'POST',
-        auth.certPath,
-        auth.certPassword,
-        {
-          token: auth.token,
-          clientId: config.client_id,
-          body: payload,
-          allowNotFound: true,
-        },
-      );
+    const post = async (payload: Record<string, unknown>) => {
+      try {
+        return await this.makeRequest(
+          `${urls.boleto}/boletos`,
+          'POST',
+          auth.certPath,
+          auth.certPassword,
+          {
+            token: auth.token,
+            clientId: config.client_id,
+            body: payload,
+            allowNotFound: true,
+          },
+        );
+      } catch (error) {
+        if (!this.isSlowResponse(error)) throw error;
+        this.logger.warn(
+          `Sicoob POST /boletos timeout invoice=${invoice.id} — o Sisbr pode ter reservado o nosso numero; consultando seuNumero`,
+        );
+        const recovered = await this.recuperarAposTimeout(config, urls, auth, invoice);
+        if (recovered) {
+          return { status: 200, data: recovered };
+        }
+        throw error;
+      }
+    };
 
     const payloads: Record<string, unknown>[] = [body];
     const withoutPix = { ...body };
@@ -1189,6 +1242,19 @@ export class SicoobService {
       }
       if (this.boletoBelongsToInvoice(existing, invoice)) {
         return existing;
+      }
+      try {
+        const jaEmitido = await this.findBoletoBySeuNumero(config, urls, auth, invoice);
+        if (jaEmitido && this.boletoBelongsToInvoice(jaEmitido, invoice)) {
+          this.logger.log(
+            `Sicoob boleto ja existia para seuNumero=${invoice.id} nossoNumero=${jaEmitido.nossoNumero || jaEmitido.nosso_numero}`,
+          );
+          return jaEmitido;
+        }
+      } catch (error) {
+        this.logger.warn(
+          `Sicoob consulta previa seuNumero=${invoice.id} falhou: ${error instanceof Error ? error.message : error}`,
+        );
       }
       return this.incluirBoletoComRecuperacao(
         config,
