@@ -9,6 +9,7 @@ import { AuthModule } from './auth/auth.module';
 import { UsersModule } from './users/users.module';
 import { ProvidersModule } from './providers/providers.module';
 import { ClientsModule } from './isp/clients/clients.module';
+import { PreRegistrationsModule } from './isp/pre-registrations/pre-registrations.module';
 import { ServicePlansModule } from './isp/service-plans/service-plans.module';
 import { ContractsModule } from './isp/contracts/contracts.module';
 import { InvoicesModule } from './isp/invoices/invoices.module';
@@ -81,6 +82,7 @@ import { StorageModule } from './common/storage/storage.module';
     UsersModule,
     ProvidersModule,
     ClientsModule,
+    PreRegistrationsModule,
     ServicePlansModule,
     ContractsModule,
     IspStatsModule,

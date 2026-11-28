@@ -442,6 +442,7 @@ export default function ContractDetailPage() {
                 <ContractPppoeCredentials
                   contractId={contractId as string}
                   username={contract.pppoe_username || ''}
+                  password={contract.pppoe_password || ''}
                   onUpdated={load}
                 />
               </div>
@@ -564,7 +565,11 @@ export default function ContractDetailPage() {
             deviceAccessPort={contract.device_access_port}
             onSaved={load}
           />
-          <ContractPortalPassword contractId={contractId as string} />
+          <ContractPortalPassword
+            contractId={contractId as string}
+            cpf={contract.cpf_cnpj}
+            portalPassword={contract.portal_password}
+          />
         </div>
       )}
 

@@ -18,6 +18,7 @@ type Props = {
 export default function ContractPppoeCredentials({
   contractId,
   username,
+  password,
   onUpdated,
 }: Props) {
   const [loginModal, setLoginModal] = useState(false);
@@ -95,7 +96,7 @@ export default function ContractPppoeCredentials({
         </div>
         <div className="flex items-center gap-1">
           <span className="provix-label">Senha PPPoE</span>
-          <span className="provix-value font-mono">••••••••</span>
+          <span className="provix-value font-mono">{password || '-'}</span>
           {username && (
             <button type="button" onClick={() => setPasswordModal(true)} className={btnClass}>
               Alterar Senha

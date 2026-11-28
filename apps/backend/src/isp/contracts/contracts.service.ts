@@ -535,6 +535,7 @@ export class ContractsService {
     const extras = this.contractSelectExtras(schema);
     const [contract] = await this.dataSource.query(
       `SELECT co.*, ${extras},
+        cl.cpf_cnpj,
         cl.address_street, cl.address_number, cl.address_complement, cl.address_neighborhood,
         cl.address_city, cl.address_state, cl.address_ibge_code, cl.address_zone, cl.address_zip,
         cl.address_lat, cl.address_lng
@@ -556,6 +557,22 @@ export class ContractsService {
       } catch {
         resolved.mac_vendor = null;
       }
+    }
+    resolved.portal_password = null;
+    try {
+      const [access] = await this.dataSource.query(
+        `
+        SELECT portal_password
+        FROM \`${schema}\`.\`client_pre_registrations\`
+        WHERE contract_id = ? OR client_id = ?
+        ORDER BY CASE WHEN contract_id = ? THEN 0 ELSE 1 END, id DESC
+        LIMIT 1
+        `,
+        [id, resolved.client_id, id],
+      );
+      resolved.portal_password = access?.portal_password || null;
+    } catch {
+      resolved.portal_password = null;
     }
     return resolved;
   }

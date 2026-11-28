@@ -4,6 +4,7 @@ export const MODULE_HOME_PATHS: { prefix: string; module: string }[] = [
   { prefix: '/dashboard', module: 'dashboard' },
   { prefix: '/os', module: 'service_orders' },
   { prefix: '/clientes', module: 'clients' },
+  { prefix: '/pre-cadastro', module: 'clients' },
   { prefix: '/contratos', module: 'contracts' },
   { prefix: '/suporte', module: '__super_admin_only__' },
   { prefix: '/financeiro', module: 'financial' },

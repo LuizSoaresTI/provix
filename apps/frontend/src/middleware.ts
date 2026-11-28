@@ -11,6 +11,10 @@ export function middleware(request: NextRequest) {
     return NextResponse.next();
   }
 
+  if (/^\/[^/]+\/pre-cadastro(\/|$)/.test(pathname)) {
+    return NextResponse.next();
+  }
+
   if (pathname.startsWith('/e/')) {
     if (!hasSession) {
       const loginUrl = new URL('/login', request.url);

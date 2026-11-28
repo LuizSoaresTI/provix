@@ -2513,6 +2513,18 @@
         }
       ]
     },
+    "v099": {
+      "file": "v099_client_pre_registrations.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        {
+          "kind": "table",
+          "scope": "isp",
+          "table": "client_pre_registrations"
+        }
+      ]
+    },
     "vNNN": {
       "example": true,
       "file": "TEMPLATE-vNNN.js",

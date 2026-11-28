@@ -30,6 +30,13 @@ const FIELD_LABELS: Record<string, string> = {
   pppoeusername: 'Login PPPoE',
   pppoepassword: 'Senha PPPoE',
   macaddress: 'MAC',
+  persontype: 'Tipo de pessoa',
+  addresszone: 'Zona',
+  reason: 'Motivo',
+  serviceplanid: 'Plano',
+  dueday: 'Vencimento',
+  popid: 'POP',
+  nasid: 'NAS',
 };
 
 const CEP_FIELDS = new Set(['addresszip', 'installaddresszip', 'zipcode']);

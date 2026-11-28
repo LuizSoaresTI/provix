@@ -558,6 +558,19 @@ export class PortalService {
       [hash, contractId, contract.client_id],
     );
 
-    return { message: 'Senha da central atualizada' };
+    try {
+      await this.dataSource.query(
+        `
+        UPDATE \`${s}\`.\`client_pre_registrations\`
+        SET portal_password = ?
+        WHERE client_id = ?
+        `,
+        [normalized, contract.client_id],
+      );
+    } catch {
+      /* ficha antiga sem a coluna continua so com o hash no contrato */
+    }
+
+    return { message: 'Senha da central atualizada', portal_password: normalized };
   }
 }

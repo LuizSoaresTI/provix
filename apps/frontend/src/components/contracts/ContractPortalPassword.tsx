@@ -6,13 +6,20 @@ import { setContractPortalPassword } from '@/lib/portal-api';
 
 type Props = {
   contractId: number | string;
+  cpf?: string | null;
+  portalPassword?: string | null;
 };
 
-export default function ContractPortalPassword({ contractId }: Props) {
+export default function ContractPortalPassword({ contractId, cpf, portalPassword }: Props) {
   const [password, setPassword] = useState('');
+  const [shownPassword, setShownPassword] = useState(portalPassword || '');
   const [loading, setLoading] = useState(false);
   const [ready, setReady] = useState(false);
   const [editable, setEditable] = useState(false);
+
+  useEffect(() => {
+    setShownPassword(portalPassword || '');
+  }, [portalPassword]);
 
   useEffect(() => {
     setReady(true);
@@ -28,6 +35,7 @@ export default function ContractPortalPassword({ contractId }: Props) {
     try {
       await setContractPortalPassword(contractId, value);
       alert('Senha da central definida com sucesso');
+      setShownPassword(value);
       setPassword('');
     } catch (e: any) {
       alert(e.response?.data?.message || 'Erro ao definir senha');
@@ -38,6 +46,10 @@ export default function ContractPortalPassword({ contractId }: Props) {
   return (
     <div className="md:col-span-3 rounded-lg border border-gray-200 p-4 dark:border-gray-700">
       <span className="provix-label block mb-2">Senha da Central do Cliente</span>
+      <div className="mb-3 flex flex-col items-start gap-1 text-sm">
+        <p><span className="provix-label">Usuario:</span> <span className="font-mono">{cpf || '-'}</span></p>
+        <p><span className="provix-label">Senha:</span> <span className="font-mono">{shownPassword || '-'}</span></p>
+      </div>
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
         <input
           type="password"
