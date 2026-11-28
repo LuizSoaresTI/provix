@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  CalendarClock,
   ChevronDown,
   CreditCard,
   Loader2,
@@ -14,7 +15,7 @@ import {
 import { PageHeader } from '@/components/ui/PageHeader';
 import GatewayAccountModal from '@/components/gateways/GatewayAccountModal';
 import SicrediAccountTools from '@/components/gateways/SicrediAccountTools';
-import { getBillingSettings, saveBillingSettings } from '@/lib/api';
+import { getBillingSettings, getPaymentPromiseSettings, saveBillingSettings, savePaymentPromiseSettings } from '@/lib/api';
 import {
   extractApiError,
   GatewayAccountListItem,
@@ -65,6 +66,12 @@ export default function PortadoresPage() {
   const [finePercentage, setFinePercentage] = useState('2');
   const [interestDaily, setInterestDaily] = useState('0.033');
   const [skipWeekendBlocking, setSkipWeekendBlocking] = useState(false);
+  const [promiseLoading, setPromiseLoading] = useState(true);
+  const [promiseSaving, setPromiseSaving] = useState(false);
+  const [promiseError, setPromiseError] = useState('');
+  const [promiseOk, setPromiseOk] = useState('');
+  const [promiseMaxDays, setPromiseMaxDays] = useState('5');
+  const [promiseMaxCount, setPromiseMaxCount] = useState('2');
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -95,10 +102,57 @@ export default function PortadoresPage() {
     }
   }, []);
 
+  const loadPromiseSettings = useCallback(async () => {
+    setPromiseLoading(true);
+    setPromiseError('');
+    try {
+      const { data } = await getPaymentPromiseSettings();
+      setPromiseMaxDays(String(data?.promise_max_days ?? 5));
+      setPromiseMaxCount(String(data?.promise_max_per_month ?? 2));
+    } catch {
+      setPromiseError('Erro ao carregar regras de promessa de pagamento');
+    } finally {
+      setPromiseLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     load();
     loadBilling();
-  }, [load, loadBilling]);
+    loadPromiseSettings();
+  }, [load, loadBilling, loadPromiseSettings]);
+
+  const savePromiseSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPromiseSaving(true);
+    setPromiseError('');
+    setPromiseOk('');
+    const days = parseInt(promiseMaxDays, 10);
+    const quantity = parseInt(promiseMaxCount, 10);
+    if (!Number.isFinite(days) || days < 1 || days > 30) {
+      setPromiseError('Dias totais devem ficar entre 1 e 30.');
+      setPromiseSaving(false);
+      return;
+    }
+    if (!Number.isFinite(quantity) || quantity < 1 || quantity > 12) {
+      setPromiseError('Quantidade de promessas deve ficar entre 1 e 12.');
+      setPromiseSaving(false);
+      return;
+    }
+    try {
+      const { data } = await savePaymentPromiseSettings({
+        promise_max_days: days,
+        promise_max_per_month: quantity,
+      });
+      setPromiseMaxDays(String(data.promise_max_days));
+      setPromiseMaxCount(String(data.promise_max_per_month));
+      setPromiseOk('Regras de promessa salvas.');
+    } catch (err) {
+      setPromiseError(extractApiError(err, 'Erro ao salvar regras de promessa'));
+    } finally {
+      setPromiseSaving(false);
+    }
+  };
 
   const saveBilling = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -315,6 +369,69 @@ export default function PortadoresPage() {
             >
               {billingSaving && <Loader2 size={14} className="animate-spin" />}
               Salvar configuracoes de cobranca
+            </button>
+          </form>
+        )}
+      </section>
+
+      <section className="mb-8 provix-card">
+        <div className="mb-4 flex items-start gap-3">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[#DC2626]/10 text-[#DC2626]">
+            <CalendarClock size={20} />
+          </div>
+          <div>
+            <h2 className="text-base font-semibold">Promessa de pagamento</h2>
+            <p className="mt-1 text-sm text-gray-600 dark:text-gray-400">
+              Regras deste provedor. Valem no painel e na API publica. Os dias contam a partir do
+              vencimento da fatura, e todas as promessas dessa fatura compartilham o mesmo total.
+            </p>
+            <p className="mt-1 text-xs text-gray-500">
+              Exemplo: vencimento 30/10 e 5 dias totais — a promessa so pode ser concedida ate 04/11.
+              A espera do banco antes do bloqueio continua em cada conta, no campo Dias tolerancia bloqueio.
+              Fatura com 30 dias ou mais de atraso, ou mais de uma fatura vencida em aberto, e sempre recusada.
+            </p>
+          </div>
+        </div>
+
+        {promiseLoading ? (
+          <div className="flex justify-center py-6">
+            <Loader2 className="h-6 w-6 animate-spin text-gray-400" />
+          </div>
+        ) : (
+          <form onSubmit={savePromiseSettings} className="max-w-xl space-y-4">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-sm font-medium">Dias totais da promessa</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={30}
+                  className="w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-primary dark:border-gray-700 dark:bg-gray-900"
+                  value={promiseMaxDays}
+                  onChange={(e) => setPromiseMaxDays(e.target.value)}
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-sm font-medium">Quantidade de promessas</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={12}
+                  className="w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-primary dark:border-gray-700 dark:bg-gray-900"
+                  value={promiseMaxCount}
+                  onChange={(e) => setPromiseMaxCount(e.target.value)}
+                />
+              </div>
+            </div>
+            {promiseError && <p className="text-sm text-red-500">{promiseError}</p>}
+            {promiseOk && <p className="text-sm text-green-600 dark:text-green-400">{promiseOk}</p>}
+            <button
+              type="submit"
+              disabled={promiseSaving}
+              className="flex items-center gap-2 rounded-lg bg-[#DC2626] px-4 py-2 text-sm font-medium text-white hover:bg-[#B91C1C] disabled:opacity-50"
+            >
+              {promiseSaving && <Loader2 size={14} className="animate-spin" />}
+              Salvar regras de promessa
             </button>
           </form>
         )}

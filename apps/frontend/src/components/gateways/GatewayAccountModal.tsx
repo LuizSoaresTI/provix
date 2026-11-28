@@ -773,6 +773,11 @@ export default function GatewayAccountModal({
             <div>
               <label className="mb-1 block text-sm font-medium">Dias tolerancia bloqueio</label>
               <input className={inp} value={blockDays} onChange={(e) => setBlockDays(e.target.value)} />
+              <p className="mt-1 text-xs text-gray-500">
+                Dias apos o vencimento em que o sistema espera o cliente pagar e o banco confirmar,
+                antes de bloquear. Depois desse prazo, a liberacao so ocorre por promessa de pagamento,
+                dentro das regras do provedor em Contas Portadoras.
+              </p>
             </div>
 
             {isEdit &&

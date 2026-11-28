@@ -167,7 +167,7 @@ export class PublicPaymentPromisesController {
   @ApiOperation({
     summary: 'Criar promessa de pagamento',
     description:
-      'Usa a mesma regra do painel: fatura em aberto, uma promessa ativa por fatura, limite de dias e de promessas no mes. Contrato suspenso e liberado.',
+      'Usa a mesma regra do painel. A promessa so vale ate os dias configurados no provedor, contados do vencimento da fatura. Recusa fatura com 30 dias ou mais de atraso, mais de uma fatura vencida em aberto, ou quantidade de promessas esgotada. Contrato suspenso e liberado somente quando a promessa e aceita.',
   })
   @ApiResponse({ status: 201, description: 'Promessa criada. contract_released indica se o contrato foi liberado.', content: jsonExample(PAYMENT_PROMISE) })
   async create(

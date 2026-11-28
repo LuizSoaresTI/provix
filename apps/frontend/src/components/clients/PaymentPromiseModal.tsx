@@ -30,6 +30,13 @@ function formatLocalDate(date: Date): string {
   return `${y}-${m}-${d}`;
 }
 
+function addDays(iso: string, days: number): string {
+  const [year, month, day] = iso.split('-').map(Number);
+  const date = new Date(year, (month || 1) - 1, day || 1);
+  date.setDate(date.getDate() + days);
+  return formatLocalDate(date);
+}
+
 export default function PaymentPromiseModal({
   open,
   invoice,
@@ -37,15 +44,13 @@ export default function PaymentPromiseModal({
   onConfirm,
   promiseMaxDays,
 }: Props) {
-  const tomorrow = new Date();
-  tomorrow.setDate(tomorrow.getDate() + 1);
-  const minDate = formatLocalDate(tomorrow);
-
-  const maxDateObj = new Date();
-  maxDateObj.setDate(maxDateObj.getDate() + promiseMaxDays);
-  const maxDate = formatLocalDate(maxDateObj);
-
-  const defaultDate = minDate > maxDate ? maxDate : minDate;
+  const today = formatLocalDate(new Date());
+  const due = (invoice?.due_date || '').slice(0, 10);
+  const totalDays = Math.min(Math.max(promiseMaxDays || 5, 1), 30);
+  const maxDate = due ? addDays(due, totalDays) : addDays(today, totalDays);
+  const minDate = today;
+  const windowClosed = Boolean(due) && today > maxDate;
+  const defaultDate = windowClosed ? maxDate : minDate > maxDate ? maxDate : minDate;
 
   const [promisedDate, setPromisedDate] = useState(defaultDate);
   const [busy, setBusy] = useState(false);
@@ -66,12 +71,20 @@ export default function PaymentPromiseModal({
       setError('Informe a data prometida');
       return;
     }
+    if (windowClosed) {
+      setError(
+        `O prazo para conceder promessa encerrou em ${fmtDate(maxDate)} (${totalDays} dias apos o vencimento).`,
+      );
+      return;
+    }
     if (promisedDate < minDate) {
-      setError('A data prometida deve ser a partir de amanha');
+      setError('A data prometida nao pode ser anterior a hoje');
       return;
     }
     if (promisedDate > maxDate) {
-      setError(`A data prometida nao pode ultrapassar ${promiseMaxDays} dias a partir de hoje`);
+      setError(
+        `A data prometida nao pode passar de ${fmtDate(maxDate)} (${totalDays} dias apos o vencimento).`,
+      );
       return;
     }
     setBusy(true);
@@ -121,15 +134,18 @@ export default function PaymentPromiseModal({
             type="date"
             value={promisedDate}
             min={minDate}
-            max={maxDate}
+            max={windowClosed ? minDate : maxDate}
+            disabled={windowClosed}
             onChange={(e) => {
               setPromisedDate(e.target.value);
               setError('');
             }}
-            className="w-full rounded-lg border border-gray-200 bg-transparent px-3 py-2 text-sm dark:border-gray-700"
+            className="w-full rounded-lg border border-gray-200 bg-transparent px-3 py-2 text-sm disabled:opacity-50 dark:border-gray-700"
           />
           <p className="mt-1 text-xs text-gray-400">
-            Entre {fmtDate(minDate)} e {fmtDate(maxDate)} (max. {promiseMaxDays} dias)
+            {windowClosed
+              ? `Prazo encerrado em ${fmtDate(maxDate)}. O provedor concede no maximo ${totalDays} dias apos o vencimento.`
+              : `Ate ${fmtDate(maxDate)} (${totalDays} dias apos o vencimento). As promessas desta fatura compartilham esse prazo.`}
           </p>
         </div>
 
@@ -147,7 +163,7 @@ export default function PaymentPromiseModal({
           <button
             type="button"
             onClick={handleConfirm}
-            disabled={busy}
+            disabled={busy || windowClosed}
             className="rounded-lg bg-[#DC2626] px-4 py-2 text-sm font-medium text-white hover:bg-[#B91C1C] disabled:opacity-50"
           >
             {busy ? 'Salvando...' : 'Confirmar Promessa'}

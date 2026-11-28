@@ -201,6 +201,13 @@ Em titulos cancelados, use **Desfazer** para restaurar o titulo (pending/overdue
 
 Ao criar uma **promessa de pagamento**, o contrato suspenso e liberado no PPPoE. Se a promessa for cancelada, o bloqueio pode ser reaplicado.
 
+As regras ficam em **Configuracoes → Contas Portadoras**, no bloco Promessa de pagamento, e valem tambem para a API publica:
+
+- **Dias totais** contam a partir do vencimento. Vencimento 30/10 e 5 dias: a promessa so pode ser concedida ate 04/11. Varias promessas da mesma fatura compartilham esse prazo.
+- **Quantidade** e quantas vezes a mesma fatura pode receber promessa. Ao esgotar, o sistema informa que o cliente excedeu a quantidade.
+- Fatura com **30 dias ou mais** de atraso e recusada. Mais de uma fatura vencida em aberto tambem e recusada, com mes e valor de cada uma.
+- **Dias tolerancia bloqueio**, no modal da conta, e so a espera do banco antes do bloqueio automatico. Nao amplia o prazo da promessa.
+
 ### 5.7 Trocar plano com faturas pendentes
 
 1. Acesse o contrato → aba Servico → **Trocar Plano**
@@ -434,7 +441,9 @@ O cliente acessa faturas, boleto e PIX. Faturas canceladas nao aparecem. Senha P
 |-------|------|-----|
 | Multa e Juros (topo) | Padrao do provedor | Calculo diario em faturas vencidas + replicacao nas contas |
 | Multa / Juros (modal da conta) | Por portador | Override para boletos daquela conta |
-| Dias tolerancia bloqueio | Modal da conta | Dias apos vencimento antes da suspensao automatica PPPoE |
+| Dias tolerancia bloqueio | Modal da conta | Dias apos vencimento antes da suspensao automatica PPPoE. Nao amplia a promessa |
+| Dias totais da promessa | Topo da pagina | Prazo unico, contado do vencimento, para conceder promessa |
+| Quantidade de promessas | Topo da pagina | Quantas vezes a mesma fatura pode receber promessa |
 
 ---
 

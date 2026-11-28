@@ -2,6 +2,7 @@ import {
   Controller,
   Get,
   Post,
+  Patch,
   Delete,
   Body,
   Param,
@@ -10,9 +11,11 @@ import {
   ParseIntPipe,
 } from '@nestjs/common';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
+import { Roles, RolesGuard } from '../../auth/roles.guard';
 import { ProviderSlug } from '../../common/decorators/provider-slug.decorator';
 import { PaymentPromisesService } from './payment-promises.service';
 import { CreatePaymentPromiseDto } from './dto/create-payment-promise.dto';
+import { UpdatePaymentPromiseSettingsDto } from './dto/update-payment-promise-settings.dto';
 
 @UseGuards(JwtAuthGuard)
 @Controller('isp/payment-promises')
@@ -48,6 +51,13 @@ export class PaymentPromisesController {
   @Get('settings')
   getSettings(@ProviderSlug() slug: string) {
     return this.paymentPromisesService.getSettings(slug);
+  }
+
+  @Patch('settings')
+  @UseGuards(RolesGuard)
+  @Roles('admin', 'financial')
+  updateSettings(@ProviderSlug() slug: string, @Body() dto: UpdatePaymentPromiseSettingsDto) {
+    return this.paymentPromisesService.updateSettings(slug, dto);
   }
 
   @Delete(':id')

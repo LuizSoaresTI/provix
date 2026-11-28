@@ -232,6 +232,11 @@ export const deleteInvoice = (clientId: string | number, invoiceId: string | num
 
 export const getPaymentPromiseSettings = () => api.get('/isp/payment-promises/settings');
 
+export const savePaymentPromiseSettings = (data: {
+  promise_max_days: number;
+  promise_max_per_month: number;
+}) => api.patch('/isp/payment-promises/settings', data);
+
 export const getActivePaymentPromises = () => api.get('/isp/payment-promises/active');
 
 export const getPaymentPromisesByContract = (contractId: string | number) =>

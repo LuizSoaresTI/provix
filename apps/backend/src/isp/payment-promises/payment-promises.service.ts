@@ -21,6 +21,9 @@ export interface ProviderPromiseSettings {
   promise_max_per_month: number;
 }
 
+/** Fatura vencida ha 30 dias ou mais nao recebe promessa, em qualquer provedor. */
+const PROMISE_MAX_OVERDUE_DAYS = 30;
+
 @Injectable()
 export class PaymentPromisesService {
   private readonly logger = new Logger(PaymentPromisesService.name);
@@ -39,6 +42,52 @@ export class PaymentPromisesService {
     const m = String(date.getMonth() + 1).padStart(2, '0');
     const d = String(date.getDate()).padStart(2, '0');
     return `${y}-${m}-${d}`;
+  }
+
+  private dateOnly(value: unknown): string {
+    if (value instanceof Date && !Number.isNaN(value.getTime())) {
+      return this.formatLocalDate(value);
+    }
+    const match = /^(\d{4}-\d{2}-\d{2})/.exec(String(value || ''));
+    return match ? match[1] : '';
+  }
+
+  private addDays(iso: string, days: number): string {
+    const [year, month, day] = iso.split('-').map(Number);
+    const date = new Date(year, (month || 1) - 1, day || 1);
+    date.setDate(date.getDate() + days);
+    return this.formatLocalDate(date);
+  }
+
+  private daysAfter(fromIso: string, toIso: string): number {
+    const [y1, m1, d1] = fromIso.split('-').map(Number);
+    const [y2, m2, d2] = toIso.split('-').map(Number);
+    const from = Date.UTC(y1, m1 - 1, d1);
+    const to = Date.UTC(y2, m2 - 1, d2);
+    return Math.round((to - from) / 86400000);
+  }
+
+  private formatBrDate(iso: string): string {
+    const [year, month, day] = iso.split('-');
+    return `${day}/${month}/${year}`;
+  }
+
+  private monthLabel(referenceMonth: unknown, dueIso: string): string {
+    const months = [
+      'janeiro', 'fevereiro', 'marco', 'abril', 'maio', 'junho',
+      'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro',
+    ];
+    const source = String(referenceMonth || dueIso || '');
+    const match = /^(\d{4})-(\d{2})/.exec(source);
+    if (!match) return dueIso || 'sem vencimento';
+    const name = months[Number(match[2]) - 1] || match[2];
+    return `${name}/${match[1]}`;
+  }
+
+  private formatBrl(value: unknown): string {
+    return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(
+      Number(value) || 0,
+    );
   }
 
   private async resolveUserName(slug: string, user?: PaymentPromiseUser): Promise<string | null> {
@@ -76,6 +125,123 @@ export class PaymentPromisesService {
     }
   }
 
+  async updateSettings(
+    providerSlug: string,
+    input: { promise_max_days: number; promise_max_per_month: number },
+  ): Promise<ProviderPromiseSettings> {
+    const days = Math.trunc(Number(input.promise_max_days));
+    const quantity = Math.trunc(Number(input.promise_max_per_month));
+    if (!Number.isFinite(days) || days < 1 || days > PROMISE_MAX_OVERDUE_DAYS) {
+      throw new BadRequestException('Dias totais da promessa devem ficar entre 1 e 30');
+    }
+    if (!Number.isFinite(quantity) || quantity < 1 || quantity > 12) {
+      throw new BadRequestException('Quantidade de promessas deve ficar entre 1 e 12');
+    }
+
+    const schema = this.schema(providerSlug);
+    const [row] = await this.dataSource.query(
+      `SELECT id FROM \`${schema}\`.provider_settings LIMIT 1`,
+    );
+    if (!row) {
+      await this.dataSource.query(
+        `
+        INSERT INTO \`${schema}\`.provider_settings
+          (promise_max_days, promise_max_per_month)
+        VALUES (?, ?)
+      `,
+        [days, quantity],
+      );
+    } else {
+      await this.dataSource.query(
+        `
+        UPDATE \`${schema}\`.provider_settings
+        SET promise_max_days = ?, promise_max_per_month = ?
+        WHERE id = ?
+      `,
+        [days, quantity, row.id],
+      );
+    }
+    return this.getSettings(providerSlug);
+  }
+
+  /**
+   * Regras da promessa, iguais no painel e na API publica.
+   * O prazo conta do vencimento da fatura. As promessas da mesma fatura
+   * compartilham esse total de dias e a quantidade configurada no provedor.
+   */
+  private async assertPromiseRules(
+    schema: string,
+    invoice: { id: number; client_id: number | null; contract_id: number; due_date: unknown },
+    promisedDate: string,
+    settings: ProviderPromiseSettings,
+  ) {
+    const today = this.formatLocalDate(new Date());
+    const due = this.dateOnly(invoice.due_date);
+    if (!due) throw new BadRequestException('Fatura sem data de vencimento');
+
+    const ownerClause = invoice.client_id ? 'client_id = ?' : 'contract_id = ?';
+    const ownerId = invoice.client_id || invoice.contract_id;
+    const openRows = await this.dataSource.query(
+      `
+      SELECT id, reference_month, due_date, COALESCE(total, amount) AS total
+      FROM \`${schema}\`.invoices
+      WHERE ${ownerClause}
+        AND status IN ('pending', 'overdue')
+      ORDER BY due_date ASC, id ASC
+    `,
+      [ownerId],
+    );
+
+    const overdue = (openRows as Array<Record<string, unknown>>)
+      .map((row) => {
+        const rowDue = this.dateOnly(row.due_date);
+        return {
+          days: rowDue ? this.daysAfter(rowDue, today) : 0,
+          label: `${this.monthLabel(row.reference_month, rowDue)} — ${this.formatBrl(row.total)}`,
+        };
+      })
+      .filter((row) => row.days >= 1);
+
+    const tooOld = overdue.some((row) => row.days >= PROMISE_MAX_OVERDUE_DAYS);
+    if (tooOld || overdue.length > 1) {
+      const listed = overdue.map((row) => row.label).join('; ');
+      if (overdue.length > 1) {
+        throw new BadRequestException(
+          `O cliente possui mais de uma fatura em aberto: ${listed}.`,
+        );
+      }
+      throw new BadRequestException(`O cliente possui fatura em atraso: ${listed}.`);
+    }
+
+    const limit = this.addDays(due, settings.promise_max_days);
+    if (today > limit) {
+      throw new BadRequestException(
+        `O prazo para conceder promessa de pagamento encerrou em ${this.formatBrDate(limit)} (${settings.promise_max_days} dias apos o vencimento).`,
+      );
+    }
+    if (promisedDate > limit) {
+      throw new BadRequestException(
+        `A data prometida nao pode passar de ${this.formatBrDate(limit)}. O total de dias de promessa desta fatura e ${settings.promise_max_days}, contados a partir do vencimento.`,
+      );
+    }
+    if (promisedDate < today) {
+      throw new BadRequestException('A data prometida nao pode ser anterior a hoje');
+    }
+
+    const [countRow] = await this.dataSource.query(
+      `
+      SELECT COUNT(*) AS cnt
+      FROM \`${schema}\`.payment_promises
+      WHERE invoice_id = ?
+        AND status <> 'cancelled'
+    `,
+      [invoice.id],
+    );
+    if (Number(countRow?.cnt || 0) >= settings.promise_max_per_month) {
+      throw new BadRequestException('O cliente excedeu a quantidade de promessa de pagamento.');
+    }
+  }
+
   private async findOneById(providerSlug: string, id: number) {
     const [row] = await this.dataSource.query(
       `
@@ -110,7 +276,7 @@ export class PaymentPromisesService {
 
       const [invoice] = await this.dataSource.query(
         `
-        SELECT id, contract_id, client_id, status
+        SELECT id, contract_id, client_id, status, due_date
         FROM \`${schema}\`.invoices
         WHERE id = ?
         LIMIT 1
@@ -121,6 +287,10 @@ export class PaymentPromisesService {
       if (!['pending', 'overdue', 'open'].includes(invoice.status)) {
         throw new BadRequestException('Fatura nao esta em aberto');
       }
+
+      const promisedDate = this.dateOnly(dto.promised_date);
+      if (!promisedDate) throw new BadRequestException('Data prometida invalida');
+      await this.assertPromiseRules(schema, invoice, promisedDate, settings);
 
       const [active] = await this.dataSource.query(
         `
@@ -133,35 +303,6 @@ export class PaymentPromisesService {
       );
       if (active) {
         throw new ConflictException('Ja existe promessa ativa para esta fatura');
-      }
-
-      const today = new Date();
-      today.setHours(0, 0, 0, 0);
-      const maxDate = new Date(today);
-      maxDate.setDate(maxDate.getDate() + settings.promise_max_days);
-      const maxDateStr = this.formatLocalDate(maxDate);
-
-      if (dto.promised_date > maxDateStr) {
-        throw new BadRequestException(
-          `Data prometida nao pode ultrapassar ${settings.promise_max_days} dias a partir de hoje`,
-        );
-      }
-
-      const [countRow] = await this.dataSource.query(
-        `
-        SELECT COUNT(*) AS cnt
-        FROM \`${schema}\`.payment_promises
-        WHERE contract_id = ?
-          AND YEAR(created_at) = YEAR(CURDATE())
-          AND MONTH(created_at) = MONTH(CURDATE())
-      `,
-        [invoice.contract_id],
-      );
-      const monthCount = Number(countRow?.cnt || 0);
-      if (monthCount >= settings.promise_max_per_month) {
-        throw new BadRequestException(
-          `Limite de ${settings.promise_max_per_month} promessa(s) por mes atingido para este contrato`,
-        );
       }
 
       const createdByName = await this.resolveUserName(providerSlug, user);
@@ -177,7 +318,7 @@ export class PaymentPromisesService {
           invoice.contract_id,
           dto.invoice_id,
           invoice.client_id,
-          dto.promised_date,
+          promisedDate,
           createdById,
           createdByName,
         ],
@@ -191,7 +332,7 @@ export class PaymentPromisesService {
           userId: user?.id != null ? String(user.id) : undefined,
           userName: createdByName || undefined,
         },
-        `Liberacao por promessa de pagamento ate ${dto.promised_date}`,
+        `Liberacao por promessa de pagamento ate ${promisedDate}`,
       );
 
       return {
