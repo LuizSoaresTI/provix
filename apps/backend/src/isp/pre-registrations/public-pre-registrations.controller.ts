@@ -11,6 +11,11 @@ export class PublicPreRegistrationsController {
     return this.service.options(slug, city);
   }
 
+  @Get(':slug/mapa')
+  map(@Param('slug') slug: string, @Query('q') q?: string) {
+    return this.service.locate(slug, q);
+  }
+
   @Post(':slug')
   submit(@Param('slug') slug: string, @Body() dto: SubmitPreRegistrationDto) {
     return this.service.submit(slug, dto);

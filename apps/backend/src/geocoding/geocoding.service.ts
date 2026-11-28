@@ -1,5 +1,6 @@
+import { lookup } from 'node:dns/promises';
+import { get as httpsGet } from 'node:https';
 import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
 
 export type GeocodingResult = {
   lat: number;
@@ -7,79 +8,115 @@ export type GeocodingResult = {
   displayName: string;
 };
 
+type NominatimItem = {
+  lat?: string;
+  lon?: string;
+  display_name?: string;
+};
+
 /**
  * Proxy de geocodificacao.
  * Trocar de provedor no futuro = alterar SOMENTE este arquivo
  * (nao controllers nem consumidores).
- * Provedor atual: Google Geocoding API.
+ * Provedor atual: Nominatim (OpenStreetMap), sem chave.
+ * O uso publico aceita no maximo uma consulta por segundo.
  */
 @Injectable()
 export class GeocodingService {
   private readonly logger = new Logger(GeocodingService.name);
-
-  constructor(private readonly configService: ConfigService) {}
+  private lastRequestAt = 0;
+  private chain: Promise<void> = Promise.resolve();
 
   async searchAddress(query: string): Promise<GeocodingResult | null> {
     const q = (query || '').trim();
     if (!q) return null;
 
-    const apiKey = this.configService.get<string>('GOOGLE_GEOCODING_API_KEY')?.trim();
-    if (!apiKey) {
-      this.logger.warn('Geocodificacao indisponivel: chave nao configurada');
-      return null;
-    }
+    await this.schedule();
 
-    const url = new URL('https://maps.googleapis.com/maps/api/geocode/json');
-    url.searchParams.set('address', q);
-    url.searchParams.set('region', 'br');
-    url.searchParams.set('language', 'pt-BR');
-    url.searchParams.set('key', apiKey);
+    const params = new URLSearchParams({
+      q,
+      format: 'jsonv2',
+      limit: '1',
+      countrycodes: 'br',
+      addressdetails: '0',
+    });
 
-    let payload: { status?: string; results?: Array<{
-      formatted_address?: string;
-      geometry?: { location?: { lat?: number; lng?: number } };
-    }> };
+    let payload: NominatimItem[];
     try {
-      const response = await fetch(url.toString(), {
-        method: 'GET',
-        signal: AbortSignal.timeout(8000),
-      });
-      if (!response.ok) {
+      const response = await this.requestIpv4(`/search?${params.toString()}`);
+      if (response.status === 429 || response.status < 200 || response.status >= 300) {
         this.logger.warn(`Geocoding HTTP ${response.status}`);
         throw new ServiceUnavailableException('Nao foi possivel consultar o endereco no momento.');
       }
-      payload = await response.json();
+      payload = JSON.parse(response.body) as NominatimItem[];
     } catch (err) {
       if (err instanceof ServiceUnavailableException) throw err;
       this.logger.warn('Falha ao consultar geocodificacao');
       throw new ServiceUnavailableException('Nao foi possivel consultar o endereco no momento.');
     }
 
-    const status = payload?.status || 'UNKNOWN_ERROR';
+    const first = Array.isArray(payload) ? payload[0] : undefined;
+    const lat = Number(first?.lat);
+    const lng = Number(first?.lon);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
 
-    if (status === 'OK') {
-      const first = payload.results?.[0];
-      const lat = first?.geometry?.location?.lat;
-      const lng = first?.geometry?.location?.lng;
-      if (typeof lat !== 'number' || typeof lng !== 'number' || !Number.isFinite(lat) || !Number.isFinite(lng)) {
-        return null;
+    return {
+      lat,
+      lng,
+      displayName: first?.display_name || q,
+    };
+  }
+
+  private requestIpv4(path: string): Promise<{ status: number; body: string }> {
+    const host = 'nominatim.openstreetmap.org';
+    return lookup(host, { family: 4 }).then(
+      ({ address }) =>
+        new Promise((resolve, reject) => {
+          const req = httpsGet(
+            {
+              host: address,
+              servername: host,
+              path,
+              headers: {
+                Host: host,
+                Accept: 'application/json',
+                'Accept-Language': 'pt-BR',
+                'User-Agent': 'ProvixISP/1.0 (https://app.provixisp.com.br)',
+              },
+              timeout: 8000,
+            },
+            (res) => {
+              const chunks: Buffer[] = [];
+              res.on('data', (chunk: Buffer) => chunks.push(chunk));
+              res.on('end', () => {
+                resolve({
+                  status: res.statusCode || 0,
+                  body: Buffer.concat(chunks).toString('utf8'),
+                });
+              });
+            },
+          );
+          req.on('timeout', () => {
+            req.destroy();
+            reject(new Error('timeout'));
+          });
+          req.on('error', reject);
+        }),
+    );
+  }
+
+  private schedule(): Promise<void> {
+    const run = this.chain.then(async () => {
+      const elapsed = Date.now() - this.lastRequestAt;
+      if (elapsed < 1100) {
+        await new Promise((resolve) => setTimeout(resolve, 1100 - elapsed));
       }
-      return {
-        lat,
-        lng,
-        displayName: first.formatted_address || q,
-      };
-    }
-
-    if (status === 'ZERO_RESULTS' || status === 'INVALID_REQUEST') {
-      return null;
-    }
-
-    this.logger.warn(`Geocoding status=${status}`);
-    if (status === 'OVER_QUERY_LIMIT' || status === 'UNKNOWN_ERROR') {
-      throw new ServiceUnavailableException('Nao foi possivel consultar o endereco no momento.');
-    }
-    // REQUEST_DENIED e demais: nao vazar detalhe do provedor
-    throw new ServiceUnavailableException('Geocodificacao indisponivel.');
+      this.lastRequestAt = Date.now();
+    });
+    this.chain = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
   }
 }

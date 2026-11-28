@@ -1,19 +1,20 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { GoogleMap, Marker, useJsApiLoader } from '@react-google-maps/api';
-import { MapPin } from 'lucide-react';
+import dynamic from 'next/dynamic';
+import { LocateFixed, MapPin } from 'lucide-react';
 import { searchGeocode } from '@/lib/isp-api';
+
+const MapCanvas = dynamic(() => import('./MapOsmCanvas'), { ssr: false });
 
 const NATAL_CENTER = { lat: -5.79, lng: -35.21 };
 const DEFAULT_HEIGHT = '320px';
 const GEOCODE_DEBOUNCE_MS = 500;
 
-const MAP_OPTIONS = {
-  streetViewControl: false,
-  mapTypeControl: false,
-  fullscreenControl: true,
-  clickableIcons: false,
+export type MapSearchResult = {
+  lat: number;
+  lng: number;
+  displayName?: string;
 };
 
 export type MapLocationPickerProps = {
@@ -21,15 +22,13 @@ export type MapLocationPickerProps = {
   initialLat?: number;
   initialLng?: number;
   onChange?: (lat: number, lng: number) => void;
+  searchAddress?: (query: string) => Promise<MapSearchResult | null>;
   height?: string;
   readOnly?: boolean;
+  embedded?: boolean;
 };
 
 type LatLng = { lat: number; lng: number };
-
-type MarkerDragEvent = {
-  latLng?: { lat: () => number; lng: () => number } | null;
-};
 
 function parseCoords(lat?: number, lng?: number): LatLng | null {
   if (typeof lat !== 'number' || typeof lng !== 'number') return null;
@@ -41,74 +40,15 @@ function formatCoords(pos: LatLng): string {
   return `${pos.lat.toFixed(6)}, ${pos.lng.toFixed(6)}`;
 }
 
-type MapCanvasProps = {
-  height: string;
-  center: LatLng;
-  marker: LatLng;
-  geocoding: boolean;
-  markerDraggable: boolean;
-  onMarkerDragEnd: (event: MarkerDragEvent) => void;
-};
-
-function MapCanvas({
-  height,
-  center,
-  marker,
-  geocoding,
-  markerDraggable,
-  onMarkerDragEnd,
-}: MapCanvasProps) {
-  const mapsKey = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY || '';
-  const { isLoaded, loadError } = useJsApiLoader({
-    id: 'provix-google-maps',
-    googleMapsApiKey: mapsKey,
-    language: 'pt-BR',
-    region: 'BR',
-  });
-
-  const mapsReady = isLoaded && !!mapsKey && !loadError;
-
-  return (
-    <div
-      className="relative overflow-hidden rounded-lg border border-[var(--border)]"
-      style={{ height, width: '100%' }}
-    >
-      {mapsReady ? (
-        <GoogleMap
-          mapContainerStyle={{ width: '100%', height: '100%' }}
-          center={center}
-          zoom={16}
-          options={MAP_OPTIONS}
-        >
-          <Marker
-            position={marker}
-            draggable={markerDraggable}
-            onDragEnd={onMarkerDragEnd}
-          />
-        </GoogleMap>
-      ) : (
-        <div className="flex h-full items-center justify-center bg-[var(--muted)] text-xs text-[var(--muted-foreground)]">
-          {loadError || !mapsKey
-            ? 'Mapa indisponivel no momento.'
-            : 'Carregando mapa...'}
-        </div>
-      )}
-      {geocoding && mapsReady && (
-        <div className="absolute inset-0 flex items-center justify-center bg-black/20 text-xs font-medium text-white">
-          Buscando endereco...
-        </div>
-      )}
-    </div>
-  );
-}
-
 export default function MapLocationPicker({
   addressQuery,
   initialLat,
   initialLng,
   onChange,
+  searchAddress,
   height = DEFAULT_HEIGHT,
   readOnly = false,
+  embedded = false,
 }: MapLocationPickerProps) {
   const saved = parseCoords(initialLat, initialLng);
   const [mapOpen, setMapOpen] = useState(false);
@@ -117,9 +57,12 @@ export default function MapLocationPicker({
   const [hasCoords, setHasCoords] = useState(!!saved);
   const [geocoding, setGeocoding] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [locating, setLocating] = useState(false);
 
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
+  const searchAddressRef = useRef(searchAddress);
+  searchAddressRef.current = searchAddress;
   const skipFirstQuery = useRef(!!saved);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const requestSeq = useRef(0);
@@ -149,7 +92,8 @@ export default function MapLocationPicker({
       setGeocoding(true);
       setError(null);
       try {
-        const { data } = await searchGeocode(q);
+        const locate = searchAddressRef.current;
+        const data = locate ? await locate(q) : (await searchGeocode(q)).data;
         if (seq !== requestSeq.current) return;
         if (
           data &&
@@ -189,73 +133,100 @@ export default function MapLocationPicker({
     };
   }, [addressQuery, geocodeAddress, readOnly]);
 
-  const onMarkerDragEnd = (event: MarkerDragEvent) => {
-    const lat = event.latLng?.lat();
-    const lng = event.latLng?.lng();
-    if (typeof lat !== 'number' || typeof lng !== 'number') return;
+  const useMyLocation = () => {
+    if (readOnly || locating) return;
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setError('Este navegador nao informa a localizacao.');
+      return;
+    }
+    if (!window.isSecureContext) {
+      setError('A localizacao do aparelho so funciona em pagina HTTPS.');
+      return;
+    }
+    setLocating(true);
+    setError(null);
+    setMapOpen(true);
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        requestSeq.current += 1;
+        applyPosition(position.coords.latitude, position.coords.longitude, true);
+        setLocating(false);
+      },
+      () => {
+        setLocating(false);
+        setError('Nao foi possivel obter a localizacao. Permita o acesso no navegador ou arraste o pino.');
+      },
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 },
+    );
+  };
+
+  const onMarkerDragEnd = (lat: number, lng: number) => {
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
     setMarker({ lat, lng });
     setHasCoords(true);
     setError(null);
     onChangeRef.current?.(lat, lng);
   };
 
+  const shell = embedded
+    ? 'rounded-xl border border-gray-200 bg-gray-50 p-4 text-gray-900'
+    : 'provix-card';
+  const titleClass = embedded
+    ? 'flex items-center gap-2 text-sm font-medium text-gray-900'
+    : 'provix-card-title';
+  const coordsClass = embedded
+    ? 'mt-1 font-mono text-xs text-gray-600'
+    : 'provix-value font-mono text-[13px]';
+  const hintClass = embedded ? 'mb-3 text-xs text-gray-500' : 'mb-3 text-xs text-[var(--muted-foreground)]';
+
   return (
-    <div className="provix-card">
-      <h3 className="provix-card-title">
-        <MapPin size={16} className="provix-card-title-icon" />
-        Localizacao no mapa
-      </h3>
-      <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
+    <div className={shell}>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
-          <p className="provix-label mb-1 text-sm font-medium">Latitude/Longitude</p>
-          <p className="provix-value font-mono text-[13px]">
+          <h3 className={titleClass}>
+            <MapPin size={16} className={embedded ? 'text-[#F97316]' : 'provix-card-title-icon'} />
+            Localizacao no mapa
+          </h3>
+          <p className={coordsClass}>
             {hasCoords ? formatCoords(marker) : 'Nao definido'}
-            {geocoding && (
-              <span className="ml-2 font-sans text-xs text-[var(--muted-foreground)]">
-                Buscando...
-              </span>
-            )}
+            {geocoding && <span className="ml-2 font-sans">Buscando...</span>}
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => setMapOpen((open) => !open)}
-          disabled={readOnly && !hasCoords}
-          aria-expanded={mapOpen}
-          aria-label={mapOpen ? 'Fechar mapa' : 'Abrir mapa'}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-gray-200 px-3 py-1.5 text-xs font-medium hover:bg-gray-50 disabled:opacity-50 dark:border-gray-700 dark:hover:bg-gray-800"
-        >
-          <MapPin size={14} />
-          {mapOpen ? 'Fechar mapa' : 'Ver mapa'}
-        </button>
+        <div className="flex shrink-0 flex-wrap gap-2">
+          {!readOnly && (
+            <button
+              type="button"
+              onClick={useMyLocation}
+              disabled={locating}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-800 hover:bg-gray-50 disabled:opacity-50"
+            >
+              <LocateFixed size={14} />
+              {locating ? 'Localizando...' : 'Minha localizacao'}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setMapOpen((open) => !open)}
+            disabled={readOnly && !hasCoords}
+            aria-expanded={mapOpen}
+            aria-label={mapOpen ? 'Fechar mapa' : 'Abrir mapa'}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-800 hover:bg-gray-50 disabled:opacity-50"
+          >
+            <MapPin size={14} />
+            {mapOpen ? 'Fechar mapa' : 'Ver mapa'}
+          </button>
+        </div>
       </div>
-      {error && (
-        <p className="mb-3 text-xs text-red-600 dark:text-red-400">{error}</p>
-      )}
+      {error && <p className="mb-3 text-xs text-red-600">{error}</p>}
       {mapOpen && (
         <>
           {!readOnly && (
-            <>
-              <p className="mb-3 text-xs text-[var(--muted-foreground)]">
-                O pino segue o endereco digitado. Arraste para ajustar a posicao exata.
-              </p>
-              <div className="mb-3 flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => void geocodeAddress(addressQuery || '')}
-                  disabled={geocoding}
-                  className="rounded-lg border border-gray-200 px-3 py-1.5 text-xs font-medium hover:bg-gray-50 disabled:opacity-50 dark:border-gray-700 dark:hover:bg-gray-800"
-                >
-                  {geocoding ? 'Buscando...' : 'Buscar endereco no mapa'}
-                </button>
-              </div>
-            </>
+            <p className={hintClass}>Arraste o pino ate a casa. No celular, use Minha localizacao para marcar o ponto exato.</p>
           )}
           <MapCanvas
             height={height}
             center={center}
             marker={marker}
-            geocoding={geocoding}
             markerDraggable={!readOnly}
             onMarkerDragEnd={onMarkerDragEnd}
           />

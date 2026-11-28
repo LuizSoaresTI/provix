@@ -16,6 +16,8 @@ import {
   type PersonType,
 } from '@/lib/client-dici';
 import { formatCpfCnpj } from '@/lib/portal-utils';
+import MapLocationPicker from '@/components/common/MapLocationPicker';
+import { buildMapAddressQuery, parseCoord } from '@/lib/map-address-query';
 import ApprovePreRegistrationForm from '@/components/pre-registrations/ApprovePreRegistrationForm';
 import {
   PRE_REGISTRATION_STATUS_LABEL,
@@ -48,6 +50,9 @@ type EditForm = {
   addressIbgeCode: string;
   addressZone: AddressZone;
   addressZip: string;
+  addressLat: number | null;
+  addressLng: number | null;
+  notes: string;
   servicePlanId: string;
   dueDay: string;
 };
@@ -146,6 +151,9 @@ export default function PreCadastroDetalhePage() {
       addressIbgeCode: row.address_ibge_code || '',
       addressZone: (row.address_zone || '') as AddressZone,
       addressZip: row.address_zip || '',
+      addressLat: parseCoord(row.address_lat) ?? null,
+      addressLng: parseCoord(row.address_lng) ?? null,
+      notes: row.notes || '',
       servicePlanId: row.service_plan_id ? String(row.service_plan_id) : '',
       dueDay: row.due_day ? String(row.due_day) : '',
     });
@@ -193,6 +201,9 @@ export default function PreCadastroDetalhePage() {
         addressIbgeCode: form.addressIbgeCode || undefined,
         addressZone: form.addressZone || undefined,
         addressZip: form.addressZip || undefined,
+        addressLat: form.addressLat ?? undefined,
+        addressLng: form.addressLng ?? undefined,
+        notes: form.notes.trim() || undefined,
         servicePlanId: Number(form.servicePlanId),
         dueDay: Number(form.dueDay),
       });
@@ -253,6 +264,7 @@ export default function PreCadastroDetalhePage() {
     ['Estado', text(row.address_state)],
     ['Codigo IBGE', text(row.address_ibge_code)],
     ['Zona', ZONE_LABEL[row.address_zone || ''] || '-'],
+    ['Observacao', text(row.notes)],
     ['Plano', row.service_plan_name ? `${row.service_plan_name}${row.service_plan_price != null ? ` — R$ ${Number(row.service_plan_price).toFixed(2).replace('.', ',')}` : ''}` : '-'],
     ['Vencimento', row.due_day ? `Dia ${row.due_day}` : '-'],
     ['Pagamento', row.payment_method === 'boleto' ? 'Boleto' : 'Carne'],
@@ -296,6 +308,20 @@ export default function PreCadastroDetalhePage() {
               <dd className="text-sm" style={{ color: 'var(--foreground)' }}>{value}</dd>
             </div>
           ))}
+          <div className="md:col-span-2">
+            <MapLocationPicker
+              readOnly
+              addressQuery={buildMapAddressQuery({
+                street: row.address_street,
+                number: row.address_number,
+                neighborhood: row.address_neighborhood,
+                city: row.address_city,
+                state: row.address_state,
+              })}
+              initialLat={parseCoord(row.address_lat)}
+              initialLng={parseCoord(row.address_lng)}
+            />
+          </div>
         </dl>
         )}
       </section>
@@ -406,7 +432,7 @@ function EditFields({
   const [options, setOptions] = useState<PreRegistrationOptions | null>(null);
   const [optionsLoading, setOptionsLoading] = useState(false);
 
-  const set = (key: keyof EditForm, value: string) => {
+  const set = (key: Exclude<keyof EditForm, 'addressLat' | 'addressLng'>, value: string) => {
     setForm((current) => (current ? { ...current, [key]: value } : current));
   };
 
@@ -591,6 +617,32 @@ function EditFields({
             ))}
           </select>
         </div>
+      </div>
+      <div className="mt-4">
+        <MapLocationPicker
+          addressQuery={buildMapAddressQuery({
+            street: form.addressStreet,
+            number: form.addressNumber,
+            neighborhood: form.addressNeighborhood,
+            city: form.addressCity,
+            state: form.addressState,
+          })}
+          initialLat={form.addressLat ?? undefined}
+          initialLng={form.addressLng ?? undefined}
+          onChange={(lat, lng) => setForm((current) => (current ? { ...current, addressLat: lat, addressLng: lng } : current))}
+        />
+      </div>
+      <div>
+        <label className="mb-1 block text-sm font-medium">Observacao</label>
+        <textarea
+          value={form.notes}
+          onChange={(e) => set('notes', e.target.value)}
+          maxLength={2000}
+          rows={3}
+          placeholder="Ex.: cadastro pelo app do cliente, programa de indique e ganhe, indicacao de fulano de tal, 50,00 reais"
+          className={inp}
+          style={fieldStyle}
+        />
       </div>
       {optionsLoading && <p className="text-sm provix-label">Conferindo a cidade...</p>}
       {options && !options.served && options.message && (

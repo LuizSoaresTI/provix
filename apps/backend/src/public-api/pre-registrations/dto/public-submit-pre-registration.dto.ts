@@ -5,6 +5,7 @@ import {
   IsEmail,
   IsEnum,
   IsInt,
+  IsNumber,
   IsOptional,
   IsString,
   Max,
@@ -125,6 +126,41 @@ export class PublicSubmitPreRegistrationDto {
   @MinLength(8)
   @MaxLength(9)
   address_zip: string;
+
+  @ApiPropertyOptional({ description: 'Latitude do endereco, entre -90 e 90.', example: -5.8311562 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(-90)
+  @Max(90)
+  address_lat?: number;
+
+  @ApiPropertyOptional({ description: 'Longitude do endereco, entre -180 e 180.', example: -35.2463506 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(-180)
+  @Max(180)
+  address_lng?: number;
+
+  @ApiPropertyOptional({
+    description: 'Observacao livre. O app do cliente pode enviar texto automatico, como a origem do cadastro ou uma indicacao.',
+    example: 'Cadastro pelo app do cliente. Programa de indique e ganhe. Indicacao de fulano de tal, 50,00 reais.',
+    maxLength: 2000,
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  notes?: string;
+
+  @ApiPropertyOptional({
+    description: 'Alias de notes. O app pode enviar a observacao neste campo.',
+    maxLength: 2000,
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  observacao?: string;
 
   @ApiProperty({ description: 'Id de um plano retornado por GET /api/v1/pre-cadastro/opcoes para esta cidade.', example: 3 })
   @Type(() => Number)

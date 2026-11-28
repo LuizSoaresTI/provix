@@ -25,6 +25,9 @@ export function toSubmitPreRegistrationDto(dto: PublicSubmitPreRegistrationDto):
     addressIbgeCode: dto.address_ibge_code,
     addressZone: dto.address_zone,
     addressZip: dto.address_zip,
+    addressLat: dto.address_lat,
+    addressLng: dto.address_lng,
+    notes: dto.notes || dto.observacao,
     servicePlanId: dto.service_plan_id,
     dueDay: dto.due_day,
   };

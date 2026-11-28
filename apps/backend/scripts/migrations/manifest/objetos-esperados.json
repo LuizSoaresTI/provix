@@ -2525,6 +2525,23 @@
         }
       ]
     },
+        "v100": {
+      "file": "v100_pre_registration_coords.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        { "kind": "column", "scope": "isp", "table": "client_pre_registrations", "column": "address_lat" },
+        { "kind": "column", "scope": "isp", "table": "client_pre_registrations", "column": "address_lng" }
+      ]
+    },
+    "v101": {
+      "file": "v101_pre_registration_notes.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        { "kind": "column", "scope": "isp", "table": "client_pre_registrations", "column": "notes" }
+      ]
+    },
     "vNNN": {
       "example": true,
       "file": "TEMPLATE-vNNN.js",

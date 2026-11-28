@@ -8,6 +8,7 @@ import {
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { cpfCnpjCadastroError, digitsOnly } from '../../common/utils/cpf-cnpj.util';
+import { GeocodingService } from '../../geocoding/geocoding.service';
 import { isValidProviderSlugFormat } from '../../common/provider-slug';
 import { assertAllowedDueDay, getAllowedDueDays } from '../company/due-days.util';
 import { ActivityLogsService } from '../clients/activity-logs/activity-logs.service';
@@ -32,6 +33,7 @@ const DETAIL_COLUMNS = `
   p.email, p.phone, p.whatsapp, p.birth_date,
   p.address_street, p.address_number, p.address_complement, p.address_neighborhood,
   p.address_city, p.address_state, p.address_ibge_code, p.address_zone, p.address_zip,
+  p.address_lat, p.address_lng, p.notes,
   p.service_plan_id, p.due_day, p.payment_method, p.portal_password,
   p.status, p.rejection_reason, p.client_id, p.contract_id, p.reviewed_by, p.reviewed_at,
   p.created_at, p.updated_at, u.name AS reviewed_by_name,
@@ -45,6 +47,7 @@ export class PreRegistrationsService {
     private clientsService: ClientsService,
     private contractsService: ContractsService,
     private activityLogs: ActivityLogsService,
+    private geocoding: GeocodingService,
   ) {}
 
   async submit(slug: string, dto: SubmitPreRegistrationDto) {
@@ -63,8 +66,9 @@ export class PreRegistrationsService {
         (name, cpf_cnpj, person_type, rg, inscricao_estadual, email, phone, whatsapp,
          birth_date, address_street, address_number, address_complement, address_neighborhood,
          address_city, address_state, address_ibge_code, address_zone, address_zip,
+         address_lat, address_lng, notes,
          service_plan_id, due_day, payment_method, portal_password, status)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'carne', ?, 'pending')
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'carne', ?, 'pending')
       `,
       [
         row.name,
@@ -85,6 +89,9 @@ export class PreRegistrationsService {
         row.addressIbgeCode,
         row.addressZone,
         row.addressZip,
+        row.addressLat,
+        row.addressLng,
+        row.notes,
         row.servicePlanId,
         row.dueDay,
         portalPassword,
@@ -99,6 +106,13 @@ export class PreRegistrationsService {
       portalPassword,
       centralPath: `/${slug}/central/login`,
     };
+  }
+
+  async locate(slug: string, query?: string) {
+    await this.assertProvider(slug);
+    const q = String(query || '').trim().slice(0, 200);
+    if (!q) return null;
+    return this.geocoding.searchAddress(q);
   }
 
   async options(slug: string, city?: string) {
@@ -252,8 +266,9 @@ export class PreRegistrationsService {
         installAddressIbgeCode: sameAddress ? undefined : dto.installAddressIbgeCode,
         installAddressZone: sameAddress ? undefined : dto.installAddressZone,
         installAddressZip: sameAddress ? undefined : dto.installAddressZip,
-        installAddressLat: sameAddress ? undefined : dto.installAddressLat,
-        installAddressLng: sameAddress ? undefined : dto.installAddressLng,
+        installAddressLat: dto.installAddressLat ?? this.coordFromRow(current.address_lat, -90, 90) ?? undefined,
+        installAddressLng: dto.installAddressLng ?? this.coordFromRow(current.address_lng, -180, 180) ?? undefined,
+        osNotes: current.notes ? String(current.notes) : undefined,
       }, reviewerId ? String(reviewerId) : undefined);
       contractId = Number(contract.id);
     } catch (error) {
@@ -336,6 +351,7 @@ export class PreRegistrationsService {
           address_street = ?, address_number = ?, address_complement = ?,
           address_neighborhood = ?, address_city = ?, address_state = ?,
           address_ibge_code = ?, address_zone = ?, address_zip = ?,
+          address_lat = ?, address_lng = ?, notes = ?,
           service_plan_id = ?, due_day = ?
       WHERE id = ? AND status = 'pending'
       `,
@@ -358,6 +374,9 @@ export class PreRegistrationsService {
         row.addressIbgeCode,
         row.addressZone,
         row.addressZip,
+        row.addressLat,
+        row.addressLng,
+        row.notes,
         row.servicePlanId,
         row.dueDay,
         id,
@@ -461,6 +480,9 @@ export class PreRegistrationsService {
         ? row.address_zone
         : undefined,
       addressZip: row.address_zip ? String(row.address_zip) : undefined,
+      addressLat: this.coordFromRow(row.address_lat, -90, 90) ?? undefined,
+      addressLng: this.coordFromRow(row.address_lng, -180, 180) ?? undefined,
+      notes: row.notes ? String(row.notes) : undefined,
     };
   }
 
@@ -495,9 +517,28 @@ export class PreRegistrationsService {
       addressIbgeCode: this.clean(dto.addressIbgeCode, 7),
       addressZone: dto.addressZone === 'urbana' || dto.addressZone === 'rural' ? dto.addressZone : null,
       addressZip: this.normalizeAddressZip(dto.addressZip),
+      addressLat: this.coord(dto.addressLat, -90, 90),
+      addressLng: this.coord(dto.addressLng, -180, 180),
+      notes: this.upper(dto.notes)?.slice(0, 2000) || null,
       servicePlanId: Number(dto.servicePlanId),
       dueDay: Number(dto.dueDay),
     };
+  }
+
+  private coord(value: number | undefined, min: number, max: number): number | null {
+    if (value == null) return null;
+    const n = Number(value);
+    if (!Number.isFinite(n) || n < min || n > max) {
+      throw new BadRequestException('Localizacao invalida.');
+    }
+    return Math.round(n * 1e7) / 1e7;
+  }
+
+  private coordFromRow(value: unknown, min: number, max: number): number | null {
+    if (value == null || value === '') return null;
+    const n = Number(value);
+    if (!Number.isFinite(n) || n < min || n > max) return null;
+    return n;
   }
 
   private resolvePersonType(personType: string | undefined, cpfCnpj: string): 'pf' | 'pj' | 'uso_proprio' | null {

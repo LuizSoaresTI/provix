@@ -582,3 +582,8 @@ body {
 .contract-template-editor .ck.ck-editor__editable :is(p, li, h1, h2, h3, h4, td, th, blockquote, span, a, strong, em) {
   color: #000;
 }
+
+.leaflet-container .provix-map-pin {
+  background: transparent !important;
+  border: none !important;
+}

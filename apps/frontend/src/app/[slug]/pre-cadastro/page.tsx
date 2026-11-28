@@ -13,9 +13,12 @@ import {
   type AddressZone,
   type PersonType,
 } from '@/lib/client-dici';
+import MapLocationPicker from '@/components/common/MapLocationPicker';
+import { buildMapAddressQuery } from '@/lib/map-address-query';
 import {
   getPreRegistrationOptions,
   getPreRegistrationProvider,
+  locatePreRegistrationAddress,
   preRegistrationError,
   preRegistrationLogoUrl,
   submitPreRegistration,
@@ -43,6 +46,9 @@ type FormState = {
   addressIbgeCode: string;
   addressZone: AddressZone;
   addressZip: string;
+  addressLat: number | null;
+  addressLng: number | null;
+  notes: string;
   servicePlanId: string;
   dueDay: string;
 };
@@ -66,6 +72,9 @@ const emptyForm: FormState = {
   addressIbgeCode: '',
   addressZone: '',
   addressZip: '',
+  addressLat: null,
+  addressLng: null,
+  notes: '',
   servicePlanId: '',
   dueDay: '',
 };
@@ -123,7 +132,7 @@ export default function PreCadastroPublicoPage() {
     return () => window.clearTimeout(timer);
   }, [slug, form.addressZip, form.addressStreet, form.addressCity]);
 
-  const set = (key: keyof FormState, value: string) => {
+  const set = (key: Exclude<keyof FormState, 'addressLat' | 'addressLng'>, value: string) => {
     setForm((current) => ({ ...current, [key]: value }));
   };
 
@@ -188,6 +197,9 @@ export default function PreCadastroPublicoPage() {
         addressIbgeCode: form.addressIbgeCode || undefined,
         addressZone: form.addressZone || undefined,
         addressZip: form.addressZip || undefined,
+        addressLat: form.addressLat ?? undefined,
+        addressLng: form.addressLng ?? undefined,
+        notes: form.notes.trim() || undefined,
         servicePlanId: Number(form.servicePlanId),
         dueDay: Number(form.dueDay),
       });
@@ -366,6 +378,35 @@ export default function PreCadastroPublicoPage() {
                   ))}
                 </select>
               </div>
+            </div>
+
+            <div className="mt-4">
+              <MapLocationPicker
+                addressQuery={buildMapAddressQuery({
+                  street: form.addressStreet,
+                  number: form.addressNumber,
+                  neighborhood: form.addressNeighborhood,
+                  city: form.addressCity,
+                  state: form.addressState,
+                })}
+                initialLat={form.addressLat ?? undefined}
+                initialLng={form.addressLng ?? undefined}
+                embedded
+                searchAddress={(query) => locatePreRegistrationAddress(slug, query)}
+                onChange={(lat, lng) => setForm((current) => ({ ...current, addressLat: lat, addressLng: lng }))}
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-sm font-medium">Observacao</label>
+              <textarea
+                value={form.notes}
+                onChange={(e) => set('notes', e.target.value)}
+                maxLength={2000}
+                rows={3}
+                placeholder="Ex.: cadastro pelo app do cliente, programa de indique e ganhe, indicacao de fulano de tal, 50,00 reais"
+                className={inp}
+              />
             </div>
 
             {coverageLoading && <p className="text-sm text-gray-500">Conferindo a cidade...</p>}

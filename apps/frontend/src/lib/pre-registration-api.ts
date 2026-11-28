@@ -29,6 +29,9 @@ export type PreRegistrationDetail = PreRegistrationListItem & {
   address_ibge_code?: string | null;
   address_zone?: string | null;
   address_zip?: string | null;
+  address_lat?: string | number | null;
+  address_lng?: string | number | null;
+  notes?: string | null;
   service_plan_id?: number | null;
   service_plan_name?: string | null;
   service_plan_price?: string | number | null;
@@ -62,6 +65,9 @@ export type PreRegistrationPayload = {
   addressIbgeCode?: string;
   addressZone?: string;
   addressZip?: string;
+  addressLat?: number;
+  addressLng?: number;
+  notes?: string;
   servicePlanId: number;
   dueDay: number;
 };
@@ -138,6 +144,14 @@ export async function getPreRegistrationProvider(slug: string) {
 export async function getPreRegistrationOptions(slug: string, city: string) {
   const { data } = await axios.get(`${resolveApiBaseUrl()}/pre-cadastro/${slug}/opcoes`, { params: { city } });
   return data as PreRegistrationOptions;
+}
+
+export async function locatePreRegistrationAddress(slug: string, query: string) {
+  const { data } = await axios.get(`${resolveApiBaseUrl()}/pre-cadastro/${slug}/mapa`, {
+    params: { q: query },
+  });
+  if (!data || typeof data.lat !== 'number' || typeof data.lng !== 'number') return null;
+  return data as { lat: number; lng: number; displayName?: string };
 }
 
 export async function submitPreRegistration(slug: string, payload: PreRegistrationPayload) {
