@@ -25,6 +25,8 @@ import { PublicDocumentsController } from './documents/public-documents.controll
 import { PublicPopsController } from './pops/public-pops.controller';
 import { PublicTr069Controller } from './tr069/public-tr069.controller';
 import { PublicMaintenancesController } from './maintenances/public-maintenances.controller';
+import { PublicPreCadastroController } from './pre-registrations/public-pre-registrations.controller';
+import { PreRegistrationsModule } from '../isp/pre-registrations/pre-registrations.module';
 import {
   PUBLIC_API_IP_LIMIT,
   PUBLIC_API_KEY_ROUTE_LIMIT,
@@ -81,6 +83,7 @@ import {
     PopsModule,
     CpeManagersModule,
     NetworkMaintenancesModule,
+    PreRegistrationsModule,
   ],
   controllers: [
     PublicClientsController,
@@ -96,6 +99,7 @@ import {
     PublicPopsController,
     PublicTr069Controller,
     PublicMaintenancesController,
+    PublicPreCadastroController,
   ],
   exports: [ApiKeysModule],
 })

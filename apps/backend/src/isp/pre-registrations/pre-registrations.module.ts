@@ -9,5 +9,6 @@ import { PublicPreRegistrationsController } from './public-pre-registrations.con
   imports: [ClientsModule, ContractsModule],
   controllers: [PreRegistrationsController, PublicPreRegistrationsController],
   providers: [PreRegistrationsService],
+  exports: [PreRegistrationsService],
 })
 export class PreRegistrationsModule {}

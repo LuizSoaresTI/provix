@@ -396,3 +396,101 @@ export const DOCUMENT_SAVED = {
   id: 33,
   message: 'Documento salvo com sucesso',
 };
+
+export const PRE_CADASTRO_PLAN = {
+  id: 3,
+  name: '200 MEGAS',
+  download_mbps: 200,
+  upload_mbps: 100,
+  price: '79.90',
+};
+
+export const PRE_CADASTRO_OPCOES_ATENDIDA = {
+  served: true,
+  city: 'Joao Camara',
+  message: null,
+  due_days: [5, 10, 15, 20, 30],
+  plans: [PRE_CADASTRO_PLAN],
+};
+
+export const PRE_CADASTRO_OPCOES_FORA = {
+  served: false,
+  city: 'Mossoro',
+  message: 'Infelizmente não atendemos a Mossoro.',
+  due_days: [5, 10, 15, 20, 30],
+  plans: [],
+};
+
+export const PRE_CADASTRO_LIST_ITEM = {
+  id: 15,
+  name: 'MARIA SILVA',
+  cpf_cnpj: '123.456.789-09',
+  phone: '84900000001',
+  whatsapp: '84900000001',
+  email: 'maria@email.com',
+  address_city: 'JOAO CAMARA',
+  address_state: 'RN',
+  status: 'pending',
+  client_id: null,
+  created_at: '2026-11-27T18:00:00.000Z',
+};
+
+export const PRE_CADASTRO_LIST = {
+  data: [PRE_CADASTRO_LIST_ITEM],
+  total: 1,
+  page: 1,
+  limit: 20,
+  totalPages: 1,
+};
+
+export const PRE_CADASTRO_DETAIL = {
+  id: 15,
+  name: 'MARIA SILVA',
+  cpf_cnpj: '123.456.789-09',
+  person_type: 'pf',
+  rg: '1234567',
+  inscricao_estadual: null,
+  email: 'maria@email.com',
+  phone: '84900000001',
+  whatsapp: '84900000001',
+  birth_date: '1990-05-20',
+  address_street: 'RUA DAS FLORES',
+  address_number: '100',
+  address_complement: 'APTO 1',
+  address_neighborhood: 'CENTRO',
+  address_city: 'JOAO CAMARA',
+  address_state: 'RN',
+  address_ibge_code: '2405801',
+  address_zone: 'urbana',
+  address_zip: '59550-000',
+  service_plan_id: 3,
+  service_plan_name: '200 MEGAS',
+  service_plan_price: '79.90',
+  due_day: 10,
+  payment_method: 'carne',
+  portal_password: '873058',
+  status: 'pending',
+  rejection_reason: null,
+  client_id: null,
+  contract_id: null,
+  reviewed_by: null,
+  reviewed_by_name: null,
+  reviewed_at: null,
+  created_at: '2026-11-27T18:00:00.000Z',
+  updated_at: '2026-11-27T18:00:00.000Z',
+};
+
+export const PRE_CADASTRO_CREATED = {
+  id: 15,
+  status: 'pending',
+  username: '123.456.789-09',
+  portal_password: '873058',
+  central_path: '/bflink/central/login',
+};
+
+export const PRE_CADASTRO_APPROVED = {
+  id: 15,
+  status: 'approved',
+  client_id: 120,
+  contract_id: 88,
+};
