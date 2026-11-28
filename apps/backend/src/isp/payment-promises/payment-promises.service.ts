@@ -9,6 +9,7 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { CreatePaymentPromiseDto } from './dto/create-payment-promise.dto';
 import { ContractsService } from '../contracts/contracts.service';
+import { ActivityLogsService } from '../clients/activity-logs/activity-logs.service';
 
 export interface PaymentPromiseUser {
   id?: number | string;
@@ -31,6 +32,7 @@ export class PaymentPromisesService {
   constructor(
     @InjectDataSource() private dataSource: DataSource,
     private contractsService: ContractsService,
+    private activityLogsService: ActivityLogsService,
   ) {}
 
   private schema(slug: string) {
@@ -269,12 +271,52 @@ export class PaymentPromisesService {
     return row;
   }
 
+  private exceptionMessage(err: BadRequestException | ConflictException): string {
+    const response = err.getResponse();
+    if (typeof response === 'string') return response;
+    const message = (response as { message?: string | string[] }).message;
+    if (Array.isArray(message)) return message.filter(Boolean).join(' ');
+    return message || err.message;
+  }
+
+  private async logPromiseDenied(
+    providerSlug: string,
+    invoice: { id: number; client_id: number | null; contract_id: number },
+    reason: string,
+    user?: PaymentPromiseUser,
+  ) {
+    if (!invoice.client_id) return;
+    try {
+      const userName = await this.resolveUserName(providerSlug, user);
+      await this.activityLogsService.log(providerSlug, {
+        clientId: invoice.client_id,
+        contractId: invoice.contract_id,
+        application: 'provix',
+        userId: user?.id != null ? String(user.id) : undefined,
+        userName: userName || user?.email || undefined,
+        relatedObject: `Fatura #${invoice.id}`,
+        action: `Promessa de pagamento recusada — fatura #${invoice.id} — ${reason}`,
+      });
+    } catch (err: any) {
+      this.logger.error(
+        `Falha ao registrar recusa de promessa no historico (${providerSlug}, fatura ${invoice.id}): ${err?.message || err}`,
+      );
+    }
+  }
+
   async create(providerSlug: string, dto: CreatePaymentPromiseDto, user?: PaymentPromiseUser) {
+    let invoice: {
+      id: number;
+      contract_id: number;
+      client_id: number | null;
+      status: string;
+      due_date: unknown;
+    } | null = null;
     try {
       const schema = this.schema(providerSlug);
       const settings = await this.getSettings(providerSlug);
 
-      const [invoice] = await this.dataSource.query(
+      const [loadedInvoice] = await this.dataSource.query(
         `
         SELECT id, contract_id, client_id, status, due_date
         FROM \`${schema}\`.invoices
@@ -283,6 +325,7 @@ export class PaymentPromisesService {
       `,
         [dto.invoice_id],
       );
+      invoice = loadedInvoice || null;
       if (!invoice) throw new NotFoundException('Fatura nao encontrada');
       if (!['pending', 'overdue', 'open'].includes(invoice.status)) {
         throw new BadRequestException('Fatura nao esta em aberto');
@@ -345,6 +388,12 @@ export class PaymentPromisesService {
           : { contract_released: false }),
       };
     } catch (err) {
+      if (
+        invoice &&
+        (err instanceof BadRequestException || err instanceof ConflictException)
+      ) {
+        await this.logPromiseDenied(providerSlug, invoice, this.exceptionMessage(err), user);
+      }
       if (
         err instanceof NotFoundException ||
         err instanceof BadRequestException ||
