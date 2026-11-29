@@ -325,7 +325,7 @@ export class CpeWifiService {
              ct.pppoe_username AS login, cl.name AS client_name,
              COALESCE(p.name, 'Sem POP') AS pop_name
       FROM \`${schema}\`.\`contracts\` ct
-      INNER JOIN \`${schema}\`.\`clients\` cl ON cl.id = ct.client_id AND cl.deleted_at IS NULL
+      INNER JOIN \`${schema}\`.\`clients\` cl ON cl.id = ct.client_id AND cl.status <> 'cancelled'
       LEFT JOIN \`${schema}\`.\`pops\` p ON p.id = ct.pop_id
       WHERE ct.deleted_at IS NULL
         AND ct.status <> 'cancelled'
