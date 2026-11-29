@@ -431,6 +431,7 @@ export const REPORT_MENU = [
       { href: '/relatorios/tecnico/logs-autenticacao', label: 'Logs PPPoE' },
       { href: '/relatorios/tecnico/clientes-conectados', label: 'Conectados por NAS' },
       { href: '/relatorios/tecnico/ip-fixo', label: 'IP Fixo' },
+      { href: '/relatorios/tecnico/tr069', label: 'TR-069' },
     ],
   },
   {

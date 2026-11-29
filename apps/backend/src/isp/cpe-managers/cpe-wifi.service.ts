@@ -31,6 +31,8 @@ const WIFI_PROJECTION = [
   'InternetGatewayDevice.DeviceInfo.ModelName',
   'InternetGatewayDevice.DeviceInfo.SerialNumber',
   'InternetGatewayDevice.LANDevice.1.WLANConfiguration',
+  'InternetGatewayDevice.LANDevice.1.Hosts',
+  'Device.Hosts',
   'Device.DeviceInfo.Manufacturer',
   'Device.DeviceInfo.ModelName',
   'Device.DeviceInfo.SerialNumber',
@@ -45,6 +47,23 @@ const WIFI_PROJECTION = [
 ].join(',');
 
 const ONLINE_WINDOW_MS = 15 * 60 * 1000;
+const REPORT_CACHE_MS = 45 * 1000;
+
+type ReportRow = {
+  contract_id: number;
+  client_id: number;
+  client_name: string;
+  login: string;
+  mac: string | null;
+  wifi_name: string | null;
+  ssids: string[];
+  pop_id: number;
+  pop_name: string;
+  last_inform: string | null;
+  online: boolean;
+};
+
+const reportCache = new Map<string, { at: number; rows: ReportRow[] }>();
 
 @Injectable()
 export class CpeWifiService {
@@ -172,6 +191,7 @@ export class CpeWifiService {
         found: false,
         message: 'Nenhuma integracao TR-069 ativa para este contrato',
         networks: [],
+        devices: [],
       };
     }
     const username = String(contract.pppoe_username || '').trim();
@@ -181,6 +201,7 @@ export class CpeWifiService {
         found: false,
         message: 'Contrato sem login PPPoE',
         networks: [],
+        devices: [],
       };
     }
 
@@ -200,7 +221,232 @@ export class CpeWifiService {
       found: false,
       message: 'Roteador nao encontrado no GenieACS para este login PPPoE',
       networks: [],
+      devices: [],
     };
+  }
+
+  async report(
+    slug: string,
+    filters: { status?: 'online' | 'offline'; popId?: number; q?: string },
+  ) {
+    const schema = this.schema(slug);
+    const managers: Array<{ id: number }> = await this.dataSource.query(
+      `
+      SELECT m.id
+      FROM \`${schema}\`.\`cpe_managers\` m
+      WHERE m.deleted_at IS NULL
+        AND m.is_active = 1
+        AND m.vendor = 'genieacs'
+      LIMIT 1
+    `,
+    );
+    if (!managers.length) {
+      return {
+        configured: false,
+        message: 'Nenhuma integracao TR-069 ativa',
+        totals: { active: 0, online: 0, offline: 0 },
+        pops: [],
+        rows: [],
+      };
+    }
+    const rows = await this.loadReportRows(slug);
+    const pops = new Map<number, { pop_id: number; pop_name: string; active: number; online: number; offline: number }>();
+    for (const row of rows) {
+      const popId = Number(row.pop_id) || 0;
+      const current = pops.get(popId) || {
+        pop_id: popId,
+        pop_name: row.pop_name,
+        active: 0,
+        online: 0,
+        offline: 0,
+      };
+      current.active += 1;
+      if (row.online) current.online += 1;
+      else current.offline += 1;
+      pops.set(popId, current);
+    }
+    const filtered = rows.filter((row) => {
+      if (filters.popId && Number(row.pop_id) !== filters.popId) return false;
+      if (filters.status === 'online' && !row.online) return false;
+      if (filters.status === 'offline' && row.online) return false;
+      if (!filters.q) return true;
+      const query = foldText(filters.q);
+      const macQuery = filters.q.replace(/[^a-fA-F0-9]/g, '').toLowerCase();
+      const mac = (row.mac || '').replace(/[^a-fA-F0-9]/g, '').toLowerCase();
+      return foldText(row.client_name).includes(query)
+        || foldText(row.login).includes(query)
+        || foldText(row.wifi_name || '').includes(query)
+        || row.ssids.some((ssid) => foldText(ssid).includes(query))
+        || (macQuery.length > 0 && mac.includes(macQuery));
+    });
+    const showRows = Boolean(filters.status || filters.q);
+    return {
+      configured: true,
+      totals: {
+        active: rows.length,
+        online: rows.filter((row) => row.online).length,
+        offline: rows.filter((row) => !row.online).length,
+      },
+      pops: [...pops.values()].sort((a, b) => a.pop_name.localeCompare(b.pop_name, 'pt-BR')),
+      rows: showRows
+        ? filtered
+          .sort((a, b) => a.client_name.localeCompare(b.client_name, 'pt-BR'))
+          .map((row) => ({
+            contract_id: row.contract_id,
+            client_id: row.client_id,
+            client_name: row.client_name,
+            login: row.login,
+            mac: row.mac,
+            wifi_name: row.wifi_name,
+            pop_id: row.pop_id,
+            pop_name: row.pop_name,
+            online: row.online,
+            last_inform: row.last_inform,
+            contact_label: contactLabel(row.last_inform, row.online),
+          }))
+        : [],
+    };
+  }
+
+  private async loadReportRows(slug: string) {
+    const cached = reportCache.get(slug);
+    if (cached && Date.now() - cached.at < REPORT_CACHE_MS) return cached.rows;
+    const schema = this.schema(slug);
+    const contracts: Array<{
+      contract_id: number;
+      client_id: number;
+      pop_id: number | null;
+      login: string;
+      client_name: string;
+      pop_name: string;
+    }> = await this.dataSource.query(
+      `
+      SELECT ct.id AS contract_id, ct.client_id, ct.pop_id,
+             ct.pppoe_username AS login, cl.name AS client_name,
+             COALESCE(p.name, 'Sem POP') AS pop_name
+      FROM \`${schema}\`.\`contracts\` ct
+      INNER JOIN \`${schema}\`.\`clients\` cl ON cl.id = ct.client_id AND cl.deleted_at IS NULL
+      LEFT JOIN \`${schema}\`.\`pops\` p ON p.id = ct.pop_id
+      WHERE ct.deleted_at IS NULL
+        AND ct.status <> 'cancelled'
+        AND ct.pppoe_username IS NOT NULL
+        AND TRIM(ct.pppoe_username) <> ''
+    `,
+    );
+    const byLogin = new Map<string, typeof contracts>();
+    for (const contract of contracts) {
+      const key = String(contract.login).trim().toLowerCase();
+      const list = byLogin.get(key) || [];
+      list.push(contract);
+      byLogin.set(key, list);
+    }
+    const managers: Array<ManagerRow & { filter_by_pop: number }> = await this.dataSource.query(
+      `
+      SELECT m.id, m.url, m.token_encrypted, m.username_paths, m.debug, m.show_wifi_password, m.filter_by_pop
+      FROM \`${schema}\`.\`cpe_managers\` m
+      WHERE m.deleted_at IS NULL
+        AND m.is_active = 1
+        AND m.vendor = 'genieacs'
+      ORDER BY m.id ASC
+    `,
+    );
+    const best = new Map<number, ReportRow>();
+    let failedManagers = 0;
+    for (const manager of managers) {
+      const allowedPops = Number(manager.filter_by_pop) === 1
+        ? new Set<number>(
+          (await this.dataSource.query(
+            `SELECT pop_id FROM \`${schema}\`.\`cpe_manager_pops\` WHERE cpe_manager_id = ?`,
+            [manager.id],
+          ) as Array<{ pop_id: number }>).map((item) => Number(item.pop_id)),
+        )
+        : null;
+      let devices: Record<string, unknown>[] = [];
+      try {
+        devices = await this.listManagerDevices(manager);
+      } catch {
+        failedManagers += 1;
+        continue;
+      }
+      const paths = this.pathsOf(manager.username_paths);
+      for (const device of devices) {
+        const lastInform = informDate(device._lastInform);
+        const online = lastInform ? Date.now() - lastInform.getTime() <= ONLINE_WINDOW_MS : false;
+        const networks = extractNetworks(device);
+        const primary = pick24(networks);
+        for (const login of loginsInDevice(device, paths)) {
+          for (const contract of byLogin.get(login) || []) {
+            if (allowedPops && (contract.pop_id == null || !allowedPops.has(Number(contract.pop_id)))) continue;
+            const link = extractLink(device, String(contract.login));
+            const next: ReportRow = {
+              contract_id: Number(contract.contract_id),
+              client_id: Number(contract.client_id),
+              client_name: String(contract.client_name || ''),
+              login: String(contract.login),
+              mac: link.mac,
+              wifi_name: primary?.ssid || networks[0]?.ssid || null,
+              ssids: networks.map((network) => network.ssid),
+              pop_id: contract.pop_id == null ? 0 : Number(contract.pop_id),
+              pop_name: String(contract.pop_name || 'Sem POP'),
+              last_inform: lastInform ? lastInform.toISOString() : null,
+              online,
+            };
+            const previous = best.get(next.contract_id);
+            const previousAt = previous?.last_inform ? new Date(previous.last_inform).getTime() : 0;
+            const nextAt = lastInform ? lastInform.getTime() : 0;
+            if (!previous || nextAt >= previousAt) best.set(next.contract_id, next);
+          }
+        }
+      }
+    }
+    if (managers.length > 0 && failedManagers === managers.length) {
+      throw new BadRequestException('O GenieACS nao respondeu a tempo');
+    }
+    const rows = [...best.values()];
+    reportCache.set(slug, { at: Date.now(), rows });
+    return rows;
+  }
+
+  private async listManagerDevices(manager: ManagerRow) {
+    const base = genieacsBase(manager.url);
+    const token = this.tokenOf(manager);
+    const projection = encodeURIComponent(
+      [
+        '_id',
+        '_lastInform',
+        'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection',
+        'Device.PPP',
+        'Device.Ethernet.Link',
+        'InternetGatewayDevice.LANDevice.1.WLANConfiguration',
+        'Device.WiFi.SSID',
+        'Device.WiFi.Radio',
+        ...this.pathsOf(manager.username_paths),
+      ].filter((path, index, list) => list.indexOf(path) === index).join(','),
+    );
+    const devices: Record<string, unknown>[] = [];
+    const pageSize = 100;
+    for (let skip = 0; skip < 2000; skip += pageSize) {
+      const response = await genieacsRequest(
+        base,
+        token,
+        `/devices/?limit=${pageSize}&skip=${skip}&projection=${projection}`,
+        { timeoutMs: 20000 },
+      );
+      if (response.status === 401 || response.status === 403) break;
+      if (response.status >= 300) break;
+      let data: unknown;
+      try {
+        data = JSON.parse(response.text);
+      } catch {
+        break;
+      }
+      if (!Array.isArray(data) || data.length === 0) break;
+      for (const item of data) {
+        if (item && typeof item === 'object') devices.push(item as Record<string, unknown>);
+      }
+      if (data.length < pageSize) break;
+    }
+    return devices;
   }
 
   async setWifi(
@@ -399,10 +645,12 @@ export class CpeWifiService {
           'Device.Ethernet.VLANTermination',
           'Device.Ethernet.Link',
           'Device.WiFi',
+          'Device.Hosts',
         ]
       : [
           'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection',
           'InternetGatewayDevice.LANDevice.1.WLANConfiguration',
+          'InternetGatewayDevice.LANDevice.1.Hosts',
         ];
     await genieacsRequest(
       base,
@@ -444,6 +692,7 @@ export class CpeWifiService {
         password: showPassword ? network.password : null,
         enabled: network.enabled,
       })),
+      devices: extractHosts(device),
     };
   }
 }
@@ -734,4 +983,144 @@ function opticalLevels(values: Map<string, unknown>) {
     }
   }
   return { rx, tx };
+}
+
+type ConnectedHost = {
+  name: string;
+  ip: string | null;
+  mac: string | null;
+  connection: string;
+  device_type: string;
+};
+
+function extractHosts(device: Record<string, unknown>): ConnectedHost[] {
+  const bands = macBands(device);
+  const hosts = new Map<string, {
+    name: string;
+    ip: string | null;
+    mac: string | null;
+    active: boolean | null;
+    interfaceType: string | null;
+  }>();
+  walk(device, '', (path, value) => {
+    const match = path.match(/^(?:InternetGatewayDevice\.LANDevice\.\d+\.Hosts\.Host\.\d+|Device\.Hosts\.Host\.\d+)\.(HostName|IPAddress|MACAddress|PhysAddress|Active|InterfaceType)$/);
+    if (!match) return;
+    const field = match[1];
+    const parent = path.slice(0, -(field.length + 1));
+    const current = hosts.get(parent) || { name: '', ip: null, mac: null, active: null, interfaceType: null };
+    if (field === 'HostName') current.name = String(value ?? '').trim();
+    if (field === 'IPAddress') current.ip = stringOrNull(value);
+    if (field === 'MACAddress' || field === 'PhysAddress') current.mac = current.mac || stringOrNull(value);
+    if (field === 'Active') current.active = truthy(value);
+    if (field === 'InterfaceType') current.interfaceType = stringOrNull(value);
+    hosts.set(parent, current);
+  });
+  const seen = new Set<string>();
+  const list: ConnectedHost[] = [];
+  for (const host of hosts.values()) {
+    if (host.active === false) continue;
+    if (!host.name && !host.ip && !host.mac) continue;
+    const macKey = normalizeMac(host.mac);
+    if (macKey && seen.has(macKey)) continue;
+    if (macKey) seen.add(macKey);
+    const name = host.name || 'Sem nome';
+    list.push({
+      name,
+      ip: host.ip,
+      mac: host.mac,
+      connection: connectionLabel(host.interfaceType, host.mac, bands),
+      device_type: deviceType(name),
+    });
+  }
+  return list.sort((a, b) => a.device_type.localeCompare(b.device_type, 'pt-BR') || a.name.localeCompare(b.name, 'pt-BR'));
+}
+
+function macBands(device: Record<string, unknown>) {
+  const map = new Map<string, '2.4' | '5' | 'wifi'>();
+  walk(device, '', (path, value) => {
+    const associated = path.endsWith('.AssociatedDeviceMACAddress')
+      || /AssociatedDevice\.\d+\.(MACAddress|PhysAddress)$/.test(path);
+    if (!associated) return;
+    const mac = normalizeMac(value);
+    if (!mac) return;
+    const lan = path.match(/LANDevice\.(\d+)\.WLANConfiguration\.(\d+)/);
+    if (lan) {
+      const ssidPath = `InternetGatewayDevice.LANDevice.${lan[1]}.WLANConfiguration.${lan[2]}.SSID`;
+      const band = bandOf(device, ssidPath, String(valueAt(device, ssidPath) || ''));
+      map.set(mac, band === 'unknown' ? 'wifi' : band);
+      return;
+    }
+    const accessPoint = path.match(/AccessPoint\.(\d+)/);
+    if (!accessPoint) return;
+    const reference = String(valueAt(device, `Device.WiFi.AccessPoint.${accessPoint[1]}.SSIDReference`) || '');
+    const ssidIndex = reference.match(/SSID\.(\d+)/)?.[1] || accessPoint[1];
+    const ssidPath = `Device.WiFi.SSID.${ssidIndex}.SSID`;
+    const band = bandOf(device, ssidPath, String(valueAt(device, ssidPath) || ''));
+    map.set(mac, band === 'unknown' ? 'wifi' : band);
+  });
+  return map;
+}
+
+function connectionLabel(interfaceType: string | null, mac: string | null, bands: Map<string, '2.4' | '5' | 'wifi'>) {
+  const band = bands.get(normalizeMac(mac));
+  if (band === '2.4') return 'Wi-Fi 2,4 GHz';
+  if (band === '5') return 'Wi-Fi 5 GHz';
+  const iface = String(interfaceType || '').toLowerCase();
+  if (band === 'wifi' || iface.includes('802.11') || iface.includes('wi-fi') || iface.includes('wifi')) return 'Wi-Fi';
+  if (iface.includes('ethernet')) return 'Cabo';
+  return '—';
+}
+
+function deviceType(name: string) {
+  const text = name.toLowerCase();
+  if (/chromecast|roku|firestick|fire tv|smarttv|bravia|webos|\btv\b/.test(text)) return 'TV';
+  if (/alexa|echo/.test(text)) return 'Alexa';
+  if (/camera|hikvision|intelbras|tapo|imou|\bdvr\b|\bnvr\b|\bcam\b/.test(text)) return 'Camera';
+  if (/iphone|ipad|android|samsung|motorola|xiaomi|redmi|poco|galaxy|pixel|celular|smartphone/.test(text)) return 'Celular';
+  if (/macbook|imac|windows|desktop|notebook|laptop|dell|lenovo|asus|positivo|computador/.test(text)) return 'Computador';
+  if (/printer|impressora|epson|brother/.test(text)) return 'Impressora';
+  return 'Dispositivo';
+}
+
+function normalizeMac(value: unknown) {
+  return String(value || '').replace(/[^a-fA-F0-9]/g, '').toUpperCase();
+}
+
+function loginsInDevice(device: Record<string, unknown>, paths: string[]) {
+  const found = new Set<string>();
+  for (const path of paths) {
+    const login = stringOrNull(valueAt(device, path));
+    if (login) found.add(login.trim().toLowerCase());
+  }
+  walk(device, '', (path, value) => {
+    if (!path.endsWith('.Username')) return;
+    if (/ManagementServer|ConnectionRequest|UserInterface|Users\./.test(path)) return;
+    const login = String(value ?? '').trim().toLowerCase();
+    if (login) found.add(login);
+  });
+  return found;
+}
+
+function foldText(value: string) {
+  return value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+}
+
+function contactLabel(lastInform: string | null, online: boolean) {
+  if (!lastInform) return 'Sem contato registrado';
+  const elapsed = Date.now() - new Date(lastInform).getTime();
+  const text = relativePt(Number.isFinite(elapsed) ? elapsed : 0);
+  return online ? `Contato ${text}` : `Offline ${text}`;
+}
+
+function relativePt(ms: number) {
+  const minutes = Math.max(0, Math.floor(ms / 60000));
+  if (minutes < 1) return 'há menos de 1 minuto';
+  if (minutes === 1) return 'há 1 minuto';
+  if (minutes < 60) return `há ${minutes} minutos`;
+  const hours = Math.floor(minutes / 60);
+  if (hours === 1) return 'há 1 hora';
+  if (hours < 48) return `há ${hours} horas`;
+  const days = Math.floor(hours / 24);
+  if (days === 1) return 'há 1 dia';
+  return `há ${days} dias`;
 }

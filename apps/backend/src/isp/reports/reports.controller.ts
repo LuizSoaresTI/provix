@@ -1,12 +1,31 @@
 import { Controller, Get, Query, Request, UseGuards } from '@nestjs/common';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { ProviderSlug } from '../../common/decorators/provider-slug.decorator';
+import { CpeWifiService } from '../cpe-managers/cpe-wifi.service';
 import { ReportsService } from './reports.service';
 
 @UseGuards(JwtAuthGuard)
 @Controller('isp/reports')
 export class ReportsController {
-  constructor(private reportsService: ReportsService) {}
+  constructor(
+    private reportsService: ReportsService,
+    private cpeWifiService: CpeWifiService,
+  ) {}
+
+  @Get('tecnico/tr069')
+  tr069(
+    @ProviderSlug() slug: string,
+    @Query('status') status?: string,
+    @Query('pop_id') popId?: string,
+    @Query('q') q?: string,
+  ) {
+    const parsedPop = popId ? parseInt(popId, 10) : undefined;
+    return this.cpeWifiService.report(slug, {
+      status: status === 'online' || status === 'offline' ? status : undefined,
+      popId: parsedPop && parsedPop > 0 ? parsedPop : undefined,
+      q: q?.trim() || undefined,
+    });
+  }
 
   @Get('financeiro/boletos-recebidos')
   boletosRecebidos(

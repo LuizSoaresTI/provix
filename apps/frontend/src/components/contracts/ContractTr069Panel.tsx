@@ -12,6 +12,14 @@ type WifiNetwork = {
   enabled: boolean | null;
 };
 
+type ConnectedDevice = {
+  name: string;
+  ip: string | null;
+  mac: string | null;
+  connection: string;
+  device_type: string;
+};
+
 type CpeLink = {
   pppoe_ip?: string | null;
   pppoe_login?: string | null;
@@ -36,6 +44,7 @@ type Tr069Status = {
   show_password?: boolean;
   link?: CpeLink | null;
   networks: WifiNetwork[];
+  devices?: ConnectedDevice[];
 };
 
 const bandLabel: Record<WifiNetwork['band'], string> = {
@@ -247,34 +256,6 @@ export default function ContractTr069Panel({ contractId }: { contractId: string 
 
       {status.found && (
         <>
-          <div className="provix-card overflow-x-auto p-4">
-            <h3 className="mb-3 text-sm font-semibold">Redes</h3>
-            {status.networks.length === 0 ? (
-              <p className="text-sm text-gray-500">Nenhuma rede gravada no GenieACS.</p>
-            ) : (
-              <table className="provix-table w-full table-fixed text-left text-sm">
-                <thead>
-                  <tr>
-                    <th className="w-32">Faixa</th>
-                    <th>Nome</th>
-                    <th className="w-48">Senha</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {status.networks.map((network) => (
-                    <tr key={`${network.band}-${network.ssid}`}>
-                      <td className="whitespace-nowrap">{bandLabel[network.band]}</td>
-                      <td className="break-all">{network.ssid}</td>
-                      <td className="font-mono text-xs">
-                        {status.show_password ? network.password || '—' : 'Oculta'}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-          </div>
-
           <form onSubmit={save} className="provix-card space-y-3 p-4">
             <h3 className="text-sm font-semibold">Alterar Wi-Fi</h3>
             <div className="grid gap-3 md:grid-cols-2">
@@ -310,6 +291,66 @@ export default function ContractTr069Panel({ contractId }: { contractId: string 
               Aplicar
             </button>
           </form>
+
+          <div className="provix-card overflow-x-auto p-4">
+            <h3 className="mb-3 text-sm font-semibold">Redes</h3>
+            {status.networks.length === 0 ? (
+              <p className="text-sm text-gray-500">Nenhuma rede gravada no GenieACS.</p>
+            ) : (
+              <table className="provix-table w-full table-fixed text-left text-sm">
+                <thead>
+                  <tr>
+                    <th className="w-32">Faixa</th>
+                    <th>Nome</th>
+                    <th className="w-48">Senha</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {status.networks.map((network) => (
+                    <tr key={`${network.band}-${network.ssid}`}>
+                      <td className="whitespace-nowrap">{bandLabel[network.band]}</td>
+                      <td className="break-all">{network.ssid}</td>
+                      <td className="font-mono text-xs">
+                        {status.show_password ? network.password || '—' : 'Oculta'}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+
+          <div className="provix-card overflow-x-auto p-4">
+            <h3 className="mb-3 text-sm font-semibold">Dispositivos conectados</h3>
+            {(status.devices || []).length === 0 ? (
+              <p className="text-sm text-gray-500">
+                Nenhum dispositivo informado pelo roteador. Use Sincronizar para ler a lista atual.
+              </p>
+            ) : (
+              <table className="provix-table w-full text-left text-sm">
+                <thead>
+                  <tr>
+                    <th>Tipo</th>
+                    <th>Nome</th>
+                    <th>IP</th>
+                    <th>MAC</th>
+                    <th>Conexao</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(status.devices || []).map((device) => (
+                    <tr key={`${device.mac || device.ip || device.name}-${device.connection}`}>
+                      <td className="whitespace-nowrap">{device.device_type}</td>
+                      <td className="break-all">{device.name}</td>
+                      <td className="font-mono text-xs">{device.ip || '—'}</td>
+                      <td className="font-mono text-xs">{device.mac || '—'}</td>
+                      <td className="whitespace-nowrap">{device.connection}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
         </>
       )}
     </div>

@@ -401,7 +401,7 @@ Acesse o menu **Relatorios** na sidebar.
 | Financeiro | Boletos, baixas por NAS, cancelados |
 | Contratos | Ativacoes, Cancelamentos |
 | Atendimento | Ocorrencias, Ordens de Servico |
-| Tecnico | Logs PPPoE (com IPv6), Clientes Conectados, IP Fixo |
+| Tecnico | Logs PPPoE (com IPv6), Clientes Conectados, IP Fixo, TR-069 |
 | FTTH | ONU, ONU Sinal |
 | Estoque | Saldo, movimentacoes, pendentes |
 
