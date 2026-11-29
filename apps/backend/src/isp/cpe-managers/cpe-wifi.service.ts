@@ -37,6 +37,8 @@ const WIFI_PROJECTION = [
   'Device.DeviceInfo.ModelName',
   'Device.DeviceInfo.SerialNumber',
   'Device.WiFi',
+  'Device.WiFi.Radio',
+  'Device.WiFi.SSID',
   'Device.PPP',
   'Device.DNS.Client',
   'Device.NAT.InterfaceSetting',
@@ -645,6 +647,8 @@ export class CpeWifiService {
           'Device.Ethernet.VLANTermination',
           'Device.Ethernet.Link',
           'Device.WiFi',
+          'Device.WiFi.Radio',
+          'Device.WiFi.SSID',
           'Device.Hosts',
         ]
       : [
@@ -878,42 +882,138 @@ type WifiRadioView = {
   auto_path: string | null;
 };
 
+const CHANNELS_24 = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13];
+const CHANNELS_5 = [36, 40, 44, 48, 149, 153, 157, 161, 165];
+
+function nodeAt(root: Record<string, unknown>, path: string) {
+  let current: unknown = root;
+  for (const part of path.split('.')) {
+    if (!current || typeof current !== 'object') return undefined;
+    current = (current as Record<string, unknown>)[part];
+  }
+  return current;
+}
+
+function numericKeys(node: unknown) {
+  if (!node || typeof node !== 'object') return [];
+  return Object.keys(node as Record<string, unknown>).filter((key) => /^\d+$/.test(key));
+}
+
 function customerRadios(device: Record<string, unknown>, networks: WifiNetwork[]) {
   const primary = pick24(networks);
   const five = pick5(networks, primary);
-  return [primary, five]
-    .map((network) => (network ? radioOf(device, network) : null))
-    .filter((radio): radio is WifiRadioView => radio != null);
+  const byBand = new Map<'2.4' | '5', WifiRadioView>();
+  const put = (
+    band: '2.4' | '5',
+    network: WifiNetwork | null,
+    channelPath: string,
+    possiblePath: string,
+    autoPath: string,
+  ) => {
+    if (byBand.has(band)) return;
+    byBand.set(band, radioView(
+      device,
+      band,
+      network?.ssid || (band === '5' ? '5 GHz' : '2,4 GHz'),
+      channelPath,
+      possiblePath,
+      autoPath,
+    ));
+  };
+
+  for (const network of [primary, five]) {
+    if (!network) continue;
+    if (network.ssid_path.includes('WLANConfiguration')) {
+      const parent = network.ssid_path.slice(0, -'.SSID'.length);
+      const band = resolvedBand(device, `${parent}.Channel`, network.band);
+      if (!band) continue;
+      put(band, network, `${parent}.Channel`, `${parent}.PossibleChannels`, `${parent}.AutoChannelEnable`);
+    } else if (network.ssid_path.startsWith('Device.WiFi.SSID.')) {
+      const index = network.ssid_path.split('.')[3];
+      const lower = String(valueAt(device, `Device.WiFi.SSID.${index}.LowerLayers`) || '');
+      const radio = lower.match(/Radio\.(\d+)/)?.[1]
+        || (network.band === '5' ? '2' : network.band === '2.4' ? '1' : '');
+      if (!radio) continue;
+      const channelPath = `Device.WiFi.Radio.${radio}.Channel`;
+      const band = resolvedBand(device, channelPath, network.band);
+      if (!band) continue;
+      put(
+        band,
+        network,
+        channelPath,
+        `Device.WiFi.Radio.${radio}.PossibleChannels`,
+        `Device.WiFi.Radio.${radio}.AutoChannelEnable`,
+      );
+    }
+  }
+
+  for (const index of numericKeys(nodeAt(device, 'Device.WiFi.Radio'))) {
+    const channelPath = `Device.WiFi.Radio.${index}.Channel`;
+    const band = resolvedBand(device, channelPath, index === '1' ? '2.4' : index === '2' ? '5' : 'unknown');
+    if (!band) continue;
+    put(
+      band,
+      band === '5' ? five : primary,
+      channelPath,
+      `Device.WiFi.Radio.${index}.PossibleChannels`,
+      `Device.WiFi.Radio.${index}.AutoChannelEnable`,
+    );
+  }
+
+  if (nodeAt(device, 'Device.WiFi') && !byBand.has('2.4')) {
+    put('2.4', primary, 'Device.WiFi.Radio.1.Channel', 'Device.WiFi.Radio.1.PossibleChannels', 'Device.WiFi.Radio.1.AutoChannelEnable');
+  }
+  if (nodeAt(device, 'Device.WiFi') && !byBand.has('5')) {
+    put('5', five, 'Device.WiFi.Radio.2.Channel', 'Device.WiFi.Radio.2.PossibleChannels', 'Device.WiFi.Radio.2.AutoChannelEnable');
+  }
+
+  return (['2.4', '5'] as const).map((band) => byBand.get(band)).filter((radio): radio is WifiRadioView => radio != null);
 }
 
-function radioOf(device: Record<string, unknown>, network: WifiNetwork): WifiRadioView | null {
-  if (network.band !== '2.4' && network.band !== '5') return null;
-  let channelPath = '';
-  let possiblePath = '';
-  let autoPath = '';
-  if (network.ssid_path.includes('WLANConfiguration')) {
-    const parent = network.ssid_path.slice(0, -'.SSID'.length);
-    channelPath = `${parent}.Channel`;
-    possiblePath = `${parent}.PossibleChannels`;
-    autoPath = `${parent}.AutoChannelEnable`;
-  } else if (network.ssid_path.startsWith('Device.WiFi.SSID.')) {
-    const index = network.ssid_path.split('.')[3];
-    const lower = String(valueAt(device, `Device.WiFi.SSID.${index}.LowerLayers`) || '');
-    const radio = lower.match(/Radio\.(\d+)/)?.[1] || index;
-    channelPath = `Device.WiFi.Radio.${radio}.Channel`;
-    possiblePath = `Device.WiFi.Radio.${radio}.PossibleChannels`;
-    autoPath = `Device.WiFi.Radio.${radio}.AutoChannelEnable`;
-  }
-  if (!channelPath) return null;
+function resolvedBand(
+  device: Record<string, unknown>,
+  channelPath: string,
+  hinted: WifiNetwork['band'] | 'unknown',
+): '2.4' | '5' | null {
+  if (hinted === '2.4' || hinted === '5') return hinted;
+  const parent = channelPath.replace(/\.Channel$/, '');
+  const freq = String(
+    valueAt(device, `${parent}.OperatingFrequencyBand`)
+    || valueAt(device, `${parent}.OperatingStandards`)
+    || '',
+  );
+  if (/\b5/.test(freq) && !/2\.?4/.test(freq)) return '5';
+  if (/2\.?4/.test(freq)) return '2.4';
+  const channel = Number(valueAt(device, channelPath));
+  if (channel > 14) return '5';
+  if (channel > 0 && channel <= 14) return '2.4';
+  const radio = parent.match(/Radio\.(\d+)/)?.[1];
+  if (radio === '1') return '2.4';
+  if (radio === '2') return '5';
+  return null;
+}
+
+function radioView(
+  device: Record<string, unknown>,
+  band: '2.4' | '5',
+  ssid: string,
+  channelPath: string,
+  possiblePath: string,
+  autoPath: string,
+): WifiRadioView {
   const channelRaw = Number(valueAt(device, channelPath));
   const channel = Number.isFinite(channelRaw) && channelRaw > 0 ? channelRaw : null;
-  const channels = parseChannels(valueAt(device, possiblePath));
+  const reported = parseChannels(
+    valueAt(device, possiblePath)
+    ?? valueAt(device, possiblePath.replace(/PossibleChannels$/, 'ChannelsInUse')),
+  );
+  const channels = reported.length ? reported : (band === '5' ? [...CHANNELS_5] : [...CHANNELS_24]);
   if (channel && !channels.includes(channel)) channels.push(channel);
   channels.sort((a, b) => a - b);
   const autoValue = valueAt(device, autoPath);
   return {
-    band: network.band,
-    ssid: network.ssid,
+    band,
+    ssid,
     channel,
     channels,
     auto: autoValue === undefined ? false : truthy(autoValue),
