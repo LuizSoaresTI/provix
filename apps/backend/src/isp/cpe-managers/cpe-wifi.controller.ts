@@ -11,6 +11,7 @@ import {
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { ProviderSlug } from '../../common/decorators/provider-slug.decorator';
 import { CpeWifiService } from './cpe-wifi.service';
+import { SetWifiChannelDto } from './dto/set-wifi-channel.dto';
 import { SetWifiDto } from './dto/set-wifi.dto';
 
 @Controller('isp/contracts/:contractId/tr069')
@@ -44,6 +45,16 @@ export class CpeWifiController {
     @Request() req: { user?: { id?: number | string; name?: string; email?: string } },
   ) {
     return this.cpeWifiService.reboot(slug, contractId, this.actor(req));
+  }
+
+  @Post('wifi/canal')
+  setChannel(
+    @ProviderSlug() slug: string,
+    @Param('contractId', ParseIntPipe) contractId: number,
+    @Body() dto: SetWifiChannelDto,
+    @Request() req: { user?: { id?: number | string; name?: string; email?: string } },
+  ) {
+    return this.cpeWifiService.setChannel(slug, contractId, dto.band, dto.channel, this.actor(req));
   }
 
   @Post('wifi')

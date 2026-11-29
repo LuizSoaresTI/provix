@@ -20,6 +20,14 @@ type ConnectedDevice = {
   device_type: string;
 };
 
+type WifiRadio = {
+  band: '2.4' | '5';
+  ssid: string;
+  channel: number | null;
+  channels: number[];
+  auto: boolean;
+};
+
 type CpeLink = {
   pppoe_ip?: string | null;
   pppoe_login?: string | null;
@@ -45,6 +53,7 @@ type Tr069Status = {
   link?: CpeLink | null;
   networks: WifiNetwork[];
   devices?: ConnectedDevice[];
+  radios?: WifiRadio[];
 };
 
 const bandLabel: Record<WifiNetwork['band'], string> = {
@@ -97,6 +106,8 @@ export default function ContractTr069Panel({ contractId }: { contractId: string 
   const [rebooting, setRebooting] = useState(false);
   const [confirmReboot, setConfirmReboot] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [savingChannel, setSavingChannel] = useState(false);
+  const [channelChoice, setChannelChoice] = useState<{ band: '2.4' | '5'; channel: number; ssid: string } | null>(null);
   const [ssid, setSsid] = useState('');
   const [password, setPassword] = useState('');
   const [apply5g, setApply5g] = useState(true);
@@ -144,6 +155,24 @@ export default function ContractTr069Panel({ contractId }: { contractId: string 
       toastError(error.response?.data?.message || 'Nao foi possivel reiniciar o roteador');
     } finally {
       setRebooting(false);
+    }
+  };
+
+  const applyChannel = async () => {
+    if (!channelChoice) return;
+    setSavingChannel(true);
+    try {
+      const { data } = await api.post(`/isp/contracts/${contractId}/tr069/wifi/canal`, {
+        band: channelChoice.band,
+        channel: channelChoice.channel,
+      });
+      setChannelChoice(null);
+      toastSuccess(data.message || 'Canal atualizado');
+      await load();
+    } catch (error: any) {
+      toastError(error.response?.data?.message || 'Erro ao trocar o canal');
+    } finally {
+      setSavingChannel(false);
     }
   };
 
@@ -256,7 +285,8 @@ export default function ContractTr069Panel({ contractId }: { contractId: string 
 
       {status.found && (
         <>
-          <form onSubmit={save} className="provix-card space-y-3 p-4">
+          <div className="provix-card space-y-3 p-4">
+          <form onSubmit={save} className="space-y-3">
             <h3 className="text-sm font-semibold">Alterar Wi-Fi</h3>
             <div className="grid gap-3 md:grid-cols-2">
               <label className="block text-sm">
@@ -291,6 +321,79 @@ export default function ContractTr069Panel({ contractId }: { contractId: string 
               Aplicar
             </button>
           </form>
+
+          <div className="space-y-4 border-t border-gray-200 pt-3 dark:border-gray-700">
+            {(['2.4', '5'] as const).map((band) => {
+              const radio = (status.radios || []).find((item) => item.band === band);
+              const label = band === '2.4' ? '2,4 GHz' : '5 GHz';
+              return (
+                <div key={band}>
+                  <div className="mb-2 text-sm font-medium">
+                    Canais {label}
+                    {radio?.ssid ? <span className="ml-2 font-normal text-gray-500">{radio.ssid}</span> : null}
+                  </div>
+                  {!radio || radio.channels.length === 0 ? (
+                    <p className="text-sm text-gray-500">
+                      O roteador nao informou os canais desta faixa. Use Sincronizar.
+                    </p>
+                  ) : (
+                    <>
+                      {radio.auto && (
+                        <p className="mb-2 text-xs text-gray-500">O roteador esta escolhendo o canal automaticamente.</p>
+                      )}
+                      <div className="flex flex-wrap gap-2">
+                        {radio.channels.map((channel) => {
+                          const current = channel === radio.channel;
+                          return (
+                            <button
+                              key={channel}
+                              type="button"
+                              disabled={savingChannel || current}
+                              onClick={() => setChannelChoice({ band, channel, ssid: radio.ssid })}
+                              className={`min-w-10 rounded-lg border px-2 py-1 text-sm ${
+                                current
+                                  ? 'border-green-600 bg-green-600 text-white'
+                                  : 'border-gray-300 bg-white dark:border-gray-600 dark:bg-gray-900'
+                              }`}
+                            >
+                              {channel}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </>
+                  )}
+                </div>
+              );
+            })}
+            {channelChoice && (
+              <div className="rounded-lg border border-amber-500/60 p-3 text-sm">
+                <p className="font-medium">Deseja trocar o canal do Wi-Fi?</p>
+                <p className="mt-1">Rede: {channelChoice.ssid}</p>
+                <p>Canal novo: {channelChoice.channel}</p>
+                <div className="mt-3 flex gap-2">
+                  <button
+                    type="button"
+                    disabled={savingChannel}
+                    onClick={applyChannel}
+                    className="btn-primary inline-flex items-center gap-2"
+                  >
+                    {savingChannel && <Loader2 size={14} className="animate-spin" />}
+                    Confirmar
+                  </button>
+                  <button
+                    type="button"
+                    disabled={savingChannel}
+                    onClick={() => setChannelChoice(null)}
+                    className="rounded-lg border border-gray-300 px-3 py-1.5 text-sm dark:border-gray-600"
+                  >
+                    Cancelar
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+          </div>
 
           <div className="provix-card overflow-x-auto p-4">
             <h3 className="mb-3 text-sm font-semibold">Redes</h3>

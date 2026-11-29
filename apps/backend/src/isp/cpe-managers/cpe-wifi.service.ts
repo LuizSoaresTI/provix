@@ -693,7 +693,70 @@ export class CpeWifiService {
         enabled: network.enabled,
       })),
       devices: extractHosts(device),
+      radios: customerRadios(device, networks).map((radio) => ({
+        band: radio.band,
+        ssid: radio.ssid,
+        channel: radio.channel,
+        channels: radio.channels,
+        auto: radio.auto,
+      })),
     };
+  }
+
+  async setChannel(
+    slug: string,
+    contractId: number,
+    band: '2.4' | '5',
+    channel: number,
+    actor: { userId?: string; userName?: string },
+  ) {
+    const located = await this.locate(slug, contractId);
+    const radio = customerRadios(located.device, extractNetworks(located.device))
+      .find((item) => item.band === band);
+    if (!radio) {
+      throw new BadRequestException(band === '5'
+        ? 'O roteador nao informou a rede 5 GHz'
+        : 'O roteador nao informou a rede 2,4 GHz');
+    }
+    if (!radio.channels.includes(channel)) {
+      throw new BadRequestException('Esse canal nao esta na lista informada pelo roteador');
+    }
+    const values: Array<[string, string, string]> = [
+      [radio.channel_path, String(channel), 'xsd:unsignedInt'],
+    ];
+    if (radio.auto_path) values.push([radio.auto_path, 'false', 'xsd:boolean']);
+    const deviceId = encodeURIComponent(String(located.device._id));
+    const response = await genieacsRequest(
+      located.base,
+      located.token,
+      `/devices/${deviceId}/tasks?connection_request&timeout=15000`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ name: 'setParameterValues', parameterValues: values }),
+        timeoutMs: 20000,
+      },
+    );
+    const queued = response.status === 202;
+    const ok = response.status === 200 || queued;
+    const bandLabel = band === '5' ? '5 GHz' : '2,4 GHz';
+    const message = queued
+      ? 'O roteador nao respondeu agora. A troca de canal ficou na fila do GenieACS.'
+      : ok
+        ? `Canal ${channel} aplicado na rede ${radio.ssid}.`
+        : response.status === 503
+          ? 'O roteador esta ocupado. Tente de novo em instantes.'
+          : 'O GenieACS nao confirmou a troca de canal.';
+    await this.record(
+      slug,
+      located.contract.client_id,
+      contractId,
+      actor,
+      ok
+        ? `Canal Wi-Fi ${bandLabel} alterado para ${channel} via TR-069${queued ? ' (na fila)' : ''}`
+        : `Falha ao alterar canal Wi-Fi ${bandLabel} via TR-069: ${message}`,
+    );
+    if (!ok) throw new BadRequestException(message);
+    return { success: true, message };
   }
 }
 
@@ -803,6 +866,76 @@ function pick24(networks: WifiNetwork[]) {
     || networks[0]
     || null
   );
+}
+
+type WifiRadioView = {
+  band: '2.4' | '5';
+  ssid: string;
+  channel: number | null;
+  channels: number[];
+  auto: boolean;
+  channel_path: string;
+  auto_path: string | null;
+};
+
+function customerRadios(device: Record<string, unknown>, networks: WifiNetwork[]) {
+  const primary = pick24(networks);
+  const five = pick5(networks, primary);
+  return [primary, five]
+    .map((network) => (network ? radioOf(device, network) : null))
+    .filter((radio): radio is WifiRadioView => radio != null);
+}
+
+function radioOf(device: Record<string, unknown>, network: WifiNetwork): WifiRadioView | null {
+  if (network.band !== '2.4' && network.band !== '5') return null;
+  let channelPath = '';
+  let possiblePath = '';
+  let autoPath = '';
+  if (network.ssid_path.includes('WLANConfiguration')) {
+    const parent = network.ssid_path.slice(0, -'.SSID'.length);
+    channelPath = `${parent}.Channel`;
+    possiblePath = `${parent}.PossibleChannels`;
+    autoPath = `${parent}.AutoChannelEnable`;
+  } else if (network.ssid_path.startsWith('Device.WiFi.SSID.')) {
+    const index = network.ssid_path.split('.')[3];
+    const lower = String(valueAt(device, `Device.WiFi.SSID.${index}.LowerLayers`) || '');
+    const radio = lower.match(/Radio\.(\d+)/)?.[1] || index;
+    channelPath = `Device.WiFi.Radio.${radio}.Channel`;
+    possiblePath = `Device.WiFi.Radio.${radio}.PossibleChannels`;
+    autoPath = `Device.WiFi.Radio.${radio}.AutoChannelEnable`;
+  }
+  if (!channelPath) return null;
+  const channelRaw = Number(valueAt(device, channelPath));
+  const channel = Number.isFinite(channelRaw) && channelRaw > 0 ? channelRaw : null;
+  const channels = parseChannels(valueAt(device, possiblePath));
+  if (channel && !channels.includes(channel)) channels.push(channel);
+  channels.sort((a, b) => a - b);
+  const autoValue = valueAt(device, autoPath);
+  return {
+    band: network.band,
+    ssid: network.ssid,
+    channel,
+    channels,
+    auto: autoValue === undefined ? false : truthy(autoValue),
+    channel_path: channelPath,
+    auto_path: autoValue === undefined ? null : autoPath,
+  };
+}
+
+function parseChannels(value: unknown) {
+  const found = new Set<number>();
+  for (const part of String(value ?? '').split(/[,;\s]+/)) {
+    const range = part.match(/^(\d+)\s*-\s*(\d+)$/);
+    if (range) {
+      const start = Math.min(Number(range[1]), Number(range[2]));
+      const end = Math.max(Number(range[1]), Number(range[2]));
+      if (end - start > 200) continue;
+      for (let number = start; number <= end; number += 1) found.add(number);
+      continue;
+    }
+    if (/^\d+$/.test(part)) found.add(Number(part));
+  }
+  return [...found].filter((number) => number > 0 && number <= 196);
 }
 
 function pick5(networks: WifiNetwork[], primary: WifiNetwork | null) {
