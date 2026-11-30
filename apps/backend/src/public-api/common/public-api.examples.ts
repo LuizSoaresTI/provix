@@ -370,6 +370,21 @@ export const ONU_STATUS = {
   error: null,
 };
 
+export const WIFI_BODY = {
+  novo_ssid: 'Casa',
+  nova_senha: 'senha1234',
+};
+
+export const WIFI_UPDATED = {
+  success: true,
+  message: 'Wi-Fi atualizado no roteador.',
+};
+
+export const WIFI_QUEUED = {
+  success: true,
+  message: 'O roteador nao respondeu agora. A alteracao ficou na fila do GenieACS.',
+};
+
 export const TR069 = {
   found: true,
   manufacturer: 'HUAWEI',

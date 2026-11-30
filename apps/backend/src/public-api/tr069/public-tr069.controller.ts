@@ -1,8 +1,10 @@
 import { Body, Controller, Get, Param, ParseIntPipe, Post, UseGuards } from '@nestjs/common';
 import {
   ApiBearerAuth,
+  ApiBody,
   ApiOperation,
   ApiParam,
+  ApiPropertyOptional,
   ApiResponse,
   ApiTags,
   ApiTooManyRequestsResponse,
@@ -13,14 +15,28 @@ import { IsOptional, IsString, MaxLength } from 'class-validator';
 import { CpeWifiService } from '../../isp/cpe-managers/cpe-wifi.service';
 import { ApiKeyGuard } from '../api-keys/api-key.guard';
 import { ApiProviderSlug } from '../api-keys/api-provider-slug.decorator';
-import { ACTION_OK, jsonExample, TR069 } from '../common/public-api.examples';
+import { ACTION_OK, jsonExample, TR069, WIFI_BODY, WIFI_QUEUED, WIFI_UPDATED } from '../common/public-api.examples';
 
 class PublicWifiDto {
+  @ApiPropertyOptional({
+    description:
+      'Novo nome (SSID) da rede 2,4 GHz. A rede 5 GHz recebe o mesmo nome com sufixo -5G. Opcional quando nova_senha e enviada. De 1 a 29 caracteres.',
+    example: 'Casa',
+    minLength: 1,
+    maxLength: 29,
+  })
   @IsOptional()
   @IsString()
   @MaxLength(29)
   novo_ssid?: string;
 
+  @ApiPropertyOptional({
+    description:
+      'Nova senha do Wi-Fi. Vale para a rede 2,4 GHz e para a 5 GHz. Opcional quando novo_ssid e enviado. De 8 a 63 caracteres. A senha nao volta na resposta.',
+    example: 'senha1234',
+    minLength: 8,
+    maxLength: 63,
+  })
   @IsOptional()
   @IsString()
   @MaxLength(63)
@@ -88,10 +104,77 @@ export class PublicTr069Controller {
   @ApiOperation({
     summary: 'Alterar Wi-Fi do contrato',
     description:
-      'Localiza o roteador no GenieACS pelo login PPPoE. A rede 5 GHz recebe o mesmo nome com sufixo -5G e a mesma senha.',
+      'Troca o nome (SSID) e/ou a senha do Wi-Fi no roteador do contrato. O roteador e localizado no GenieACS pelo login PPPoE. Envie JSON com novo_ssid, nova_senha ou os dois. Pelo menos um e obrigatorio. A rede 2,4 GHz recebe o nome enviado. A rede 5 GHz recebe a mesma senha e o nome com sufixo -5G (Casa vira Casa-5G). Se o nome ja terminar em -5G, a rede 5 GHz usa o mesmo texto. A senha nao volta na resposta.',
   })
-  @ApiParam({ name: 'contractId' })
-  @ApiResponse({ status: 201, description: 'Wi-Fi atualizado. A senha nao volta na resposta.', content: jsonExample({ ...ACTION_OK, message: 'Wi-Fi atualizado no roteador.' }) })
+  @ApiParam({
+    name: 'contractId',
+    description: 'ID do contrato. O roteador e o do login PPPoE deste contrato.',
+    example: 40,
+    schema: { type: 'integer' },
+  })
+  @ApiBody({
+    type: PublicWifiDto,
+    description: 'Informe novo_ssid, nova_senha ou os dois. Pelo menos um e obrigatorio.',
+    examples: {
+      nomeESenha: {
+        summary: 'Nome e senha',
+        description: 'A rede 2,4 GHz fica Casa. A 5 GHz fica Casa-5G. As duas usam a mesma senha.',
+        value: WIFI_BODY,
+      },
+      somenteNome: {
+        summary: 'Somente o nome',
+        description: 'A senha atual do roteador permanece.',
+        value: { novo_ssid: 'Casa' },
+      },
+      somenteSenha: {
+        summary: 'Somente a senha',
+        description: 'O nome atual do roteador permanece. A nova senha vale para 2,4 GHz e 5 GHz.',
+        value: { nova_senha: 'senha1234' },
+      },
+    },
+  })
+  @ApiResponse({
+    status: 201,
+    description: 'GenieACS aceitou a troca. A senha nao volta na resposta. Se o roteador nao responder na hora, a alteracao fica na fila.',
+    content: {
+      'application/json': {
+        examples: {
+          aplicado: { summary: 'Aplicado no roteador', value: WIFI_UPDATED },
+          fila: { summary: 'Ficou na fila do GenieACS', value: WIFI_QUEUED },
+        },
+      },
+    },
+  })
+  @ApiResponse({
+    status: 400,
+    description: 'Corpo invalido, contrato sem PPPoE, roteador ausente no GenieACS ou o GenieACS nao confirmou a troca.',
+    content: {
+      'application/json': {
+        examples: {
+          semCampo: {
+            summary: 'Sem nome e sem senha',
+            value: { statusCode: 400, message: 'Informe o nome ou a senha da rede', error: 'Bad Request' },
+          },
+          senhaCurta: {
+            summary: 'Senha fora do tamanho',
+            value: { statusCode: 400, message: 'A senha da rede deve ter de 8 a 63 caracteres', error: 'Bad Request' },
+          },
+          nomeLongo: {
+            summary: 'Nome longo demais',
+            value: { statusCode: 400, message: 'O nome da rede deve ter no maximo 29 caracteres', error: 'Bad Request' },
+          },
+          semRoteador: {
+            summary: 'Roteador nao encontrado',
+            value: {
+              statusCode: 400,
+              message: 'Roteador nao encontrado no GenieACS para este login PPPoE',
+              error: 'Bad Request',
+            },
+          },
+        },
+      },
+    },
+  })
   setWifi(
     @ApiProviderSlug() slug: string,
     @Param('contractId', ParseIntPipe) contractId: number,
