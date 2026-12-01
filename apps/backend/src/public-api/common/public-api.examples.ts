@@ -402,8 +402,8 @@ export const TR069 = {
   vlan: '100',
   message: 'Roteador encontrado no GenieACS.',
   networks: [
-    { band: '2.4', ssid: 'CASA-WIFI', enabled: true },
-    { band: '5', ssid: 'CASA-WIFI-5G', enabled: true },
+    { band: '2.4', ssid: 'CASA-WIFI', enabled: true, password: 'senha1234' },
+    { band: '5', ssid: 'CASA-WIFI-5G', enabled: true, password: 'senha1234' },
   ],
 };
 

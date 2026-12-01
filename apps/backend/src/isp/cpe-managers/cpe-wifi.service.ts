@@ -671,7 +671,6 @@ export class CpeWifiService {
   private present(manager: ManagerRow, device: Record<string, unknown>, refreshed: boolean, username: string) {
     const networks = extractNetworks(device);
     const link = extractLink(device, username);
-    const showPassword = manager.show_wifi_password === 1;
     const lastInform = informDate(device._lastInform);
     const info = deviceInfo(device);
     return {
@@ -684,7 +683,7 @@ export class CpeWifiService {
       serial_number: info.serial,
       last_inform: lastInform ? lastInform.toISOString() : null,
       online: lastInform ? Date.now() - lastInform.getTime() <= ONLINE_WINDOW_MS : false,
-      show_password: showPassword,
+      show_password: networks.some((network) => Boolean(network.password)),
       link,
       refreshed,
       message: networks.length
@@ -693,7 +692,7 @@ export class CpeWifiService {
       networks: networks.map((network) => ({
         band: network.band,
         ssid: network.ssid,
-        password: showPassword ? network.password : null,
+        password: network.password,
         enabled: network.enabled,
       })),
       devices: extractHosts(device),

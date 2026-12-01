@@ -62,6 +62,13 @@ const bandLabel: Record<WifiNetwork['band'], string> = {
   unknown: 'Wi-Fi',
 };
 
+function storedPassword(networks: WifiNetwork[]) {
+  const primary = preferredNetwork(networks);
+  const value = primary?.password?.trim();
+  if (value) return value;
+  return networks.find((network) => network.password?.trim())?.password?.trim() || '';
+}
+
 function preferredNetwork(networks: WifiNetwork[]) {
   const usable = (network: WifiNetwork) =>
     network.enabled !== false
@@ -117,8 +124,9 @@ export default function ContractTr069Panel({ contractId }: { contractId: string 
     try {
       const { data } = await api.get<Tr069Status>(`/isp/contracts/${contractId}/tr069`);
       setStatus(data);
-      const primary = preferredNetwork(data.networks || []);
-      setSsid(primary?.ssid || '');
+      const networks = data.networks || [];
+      setSsid(preferredNetwork(networks)?.ssid || '');
+      setPassword(storedPassword(networks));
     } catch (error: any) {
       setStatus(null);
       toastError(error.response?.data?.message || 'Erro ao consultar o TR-069');
@@ -136,7 +144,9 @@ export default function ContractTr069Panel({ contractId }: { contractId: string 
     try {
       const { data } = await api.post<Tr069Status>(`/isp/contracts/${contractId}/tr069/sincronizar`);
       setStatus(data);
-      setSsid(preferredNetwork(data.networks || [])?.ssid || '');
+      const networks = data.networks || [];
+      setSsid(preferredNetwork(networks)?.ssid || '');
+      setPassword(storedPassword(networks));
       toastSuccess(data.message || 'Consulta ao roteador concluida');
     } catch (error: any) {
       toastError(error.response?.data?.message || 'O roteador nao respondeu');
@@ -180,13 +190,14 @@ export default function ContractTr069Panel({ contractId }: { contractId: string 
     event.preventDefault();
     setSaving(true);
     try {
+      const current = storedPassword(status?.networks || []);
+      const typed = password.trim();
       const { data } = await api.post(`/isp/contracts/${contractId}/tr069/wifi`, {
         ssid: ssid.trim() || undefined,
-        password: password.trim() || undefined,
+        password: typed && typed !== current ? typed : undefined,
         apply_5g: apply5g,
       });
       toastSuccess(data.message || 'Wi-Fi atualizado');
-      setPassword('');
       await load();
     } catch (error: any) {
       toastError(error.response?.data?.message || 'Erro ao alterar o Wi-Fi');
@@ -299,13 +310,12 @@ export default function ContractTr069Panel({ contractId }: { contractId: string 
                 />
               </label>
               <label className="block text-sm">
-                Nova senha
+                Senha
                 <input
-                  type="password"
-                  autoComplete="new-password"
+                  type="text"
+                  autoComplete="off"
                   className="mt-1 w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm dark:border-gray-700 dark:bg-gray-900"
                   value={password}
-                  minLength={8}
                   maxLength={63}
                   onChange={(event) => setPassword(event.target.value)}
                   placeholder="8 a 63 caracteres"
@@ -414,7 +424,7 @@ export default function ContractTr069Panel({ contractId }: { contractId: string 
                       <td className="whitespace-nowrap">{bandLabel[network.band]}</td>
                       <td className="break-all">{network.ssid}</td>
                       <td className="font-mono text-xs">
-                        {status.show_password ? network.password || '—' : 'Oculta'}
+                        {network.password?.trim() || '—'}
                       </td>
                     </tr>
                   ))}

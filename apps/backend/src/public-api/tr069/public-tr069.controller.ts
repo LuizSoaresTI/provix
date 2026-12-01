@@ -57,10 +57,10 @@ export class PublicTr069Controller {
   @ApiOperation({
     summary: 'Dados do roteador TR-069',
     description:
-      'Le o que o GenieACS ja tem do roteador do contrato: fabricante, IP, login PPPoE, DNS, MAC, NAT, sinal optico, VLAN e redes Wi-Fi. Nao devolve senha de PPPoE nem senha de Wi-Fi. Para buscar de novo no equipamento, use a sincronizacao.',
+      'Le o que o GenieACS ja tem do roteador do contrato: fabricante, IP, login PPPoE, DNS, MAC, NAT, sinal optico, VLAN e redes Wi-Fi. Cada rede inclui password somente quando o GenieACS ja gravou a senha em claro, o que acontece depois que a senha e alterada por aqui. Sem esse valor, o campo nao vem na rede. Nao devolve senha de PPPoE. Para buscar de novo no equipamento, use a sincronizacao.',
   })
   @ApiParam({ name: 'contractId' })
-  @ApiResponse({ status: 200, description: 'Dados do roteador. Nao devolve senha de PPPoE nem de Wi-Fi.', content: jsonExample(TR069) })
+  @ApiResponse({ status: 200, description: 'Dados do roteador. A senha do Wi-Fi vem em password de cada rede apenas quando o GenieACS ja tem esse valor. Nao devolve senha de PPPoE.', content: jsonExample(TR069) })
   async show(
     @ApiProviderSlug() slug: string,
     @Param('contractId', ParseIntPipe) contractId: number,
@@ -208,15 +208,20 @@ type Tr069StatusView = {
     optical_tx_dbm?: number | null;
     vlan?: string | null;
   } | null;
-  networks?: Array<{ band: string; ssid: string; enabled: boolean | null }>;
+  networks?: Array<{ band: string; ssid: string; enabled: boolean | null; password?: string | null }>;
 };
 
 function publicTr069View(status: Tr069StatusView) {
-  const networks = (status.networks || []).map((network) => ({
-    band: network.band,
-    ssid: network.ssid,
-    enabled: network.enabled,
-  }));
+  const networks = (status.networks || []).map((network) => {
+    const item: { band: string; ssid: string; enabled: boolean | null; password?: string } = {
+      band: network.band,
+      ssid: network.ssid,
+      enabled: network.enabled,
+    };
+    const password = typeof network.password === 'string' ? network.password.trim() : '';
+    if (password) item.password = password;
+    return item;
+  });
   if (!status.found) {
     return {
       found: false,
