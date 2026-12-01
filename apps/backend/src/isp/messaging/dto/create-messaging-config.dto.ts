@@ -31,7 +31,7 @@ export class CreateMessagingConfigDto {
   @MaxLength(100)
   apelido?: string;
 
-  /** Parametros do driver. Para http_generic: url, method, set_to, set_msg, set_contrato, headers. */
+  /** Parametros do driver. http_generic: url, method, set_to, set_msg, set_contrato. rd_nexus: url. */
   @IsObject()
   config: Record<string, any>;
 

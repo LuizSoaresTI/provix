@@ -141,6 +141,13 @@ export default function MessagingConfigModal({
     }
   };
 
+  const handleDriverChange = (nextDriver: MessagingDriver) => {
+    setDriver(nextDriver);
+    if (nextDriver === 'rd_nexus') {
+      setNormalizeMessage(false);
+    }
+  };
+
   if (!open) return null;
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -159,16 +166,19 @@ export default function MessagingConfigModal({
       return;
     }
 
-    const config = {
-      url: trimmedUrl,
-      method,
-      set_to: setTo.trim() || 'to',
-      set_msg: setMsg.trim() || 'msg',
-      set_contrato: setContrato.trim() || undefined,
-      set_link: setLink.trim() || undefined,
-      set_pdf: setPdf.trim() || undefined,
-      set_invoice_id: setInvoiceId.trim() || undefined,
-    };
+    const config =
+      driver === 'rd_nexus'
+        ? { url: trimmedUrl }
+        : {
+            url: trimmedUrl,
+            method,
+            set_to: setTo.trim() || 'to',
+            set_msg: setMsg.trim() || 'msg',
+            set_contrato: setContrato.trim() || undefined,
+            set_link: setLink.trim() || undefined,
+            set_pdf: setPdf.trim() || undefined,
+            set_invoice_id: setInvoiceId.trim() || undefined,
+          };
 
     const payload = {
       apelido: apelido.trim() || undefined,
@@ -178,7 +188,7 @@ export default function MessagingConfigModal({
       purpose_billing: purposeBilling,
       purpose_occurrence: purposeOccurrence,
       purpose_password_recovery: purposePasswordRecovery,
-      normalize_message: normalizeMessage,
+      normalize_message: driver === 'rd_nexus' ? false : normalizeMessage,
     };
 
     setBusy(true);
@@ -243,7 +253,7 @@ export default function MessagingConfigModal({
               <select
                 className={inp}
                 value={driver}
-                onChange={(e) => setDriver(e.target.value as MessagingDriver)}
+                onChange={(e) => handleDriverChange(e.target.value as MessagingDriver)}
                 disabled={mode === 'edit'}
               >
                 {availableDrivers.map((d) => (
@@ -254,23 +264,39 @@ export default function MessagingConfigModal({
               </select>
             </div>
 
-            {driver === 'http_generic' && (
+            {(driver === 'http_generic' || driver === 'rd_nexus') && (
               <div className="space-y-3 rounded-lg border border-gray-200 p-3 dark:border-gray-700">
                 <p className="text-xs text-gray-500">
-                  URL para onde a mensagem sera enviada via POST/GET. Compativel com automacoes
-                  como n8n, Make, Zapier ou qualquer webhook que aceite os campos abaixo.
+                  {driver === 'rd_nexus'
+                    ? 'URL do chat deste provedor. O envio e um GET com numero (telefone), mensagem (modelo preenchido) e cliente (numero do contrato). O link do boleto vai dentro da mensagem.'
+                    : 'URL para onde a mensagem sera enviada via POST/GET. Compativel com automacoes como n8n, Make, Zapier ou qualquer webhook que aceite os campos abaixo.'}
                 </p>
                 <div>
-                  <label className="mb-1 block text-sm font-medium">URL do webhook</label>
+                  <label className="mb-1 block text-sm font-medium">
+                    {driver === 'rd_nexus' ? 'URL do chat' : 'URL do webhook'}
+                  </label>
                   <input
                     type="url"
                     className={inp}
                     value={url}
                     onChange={(e) => setUrl(e.target.value)}
-                    placeholder="https://exemplo.com/webhook"
+                    placeholder={
+                      driver === 'rd_nexus'
+                        ? 'https://chat.eryx.com.br/eryx/g/...'
+                        : 'https://exemplo.com/webhook'
+                    }
                     required
                   />
                 </div>
+                {driver === 'rd_nexus' && (
+                  <p className="text-xs text-gray-500">
+                    Exemplo de modelo na regra de aviso:{' '}
+                    #alerta_de_cobranca|{'{cliente1}'}|{'{idcontrato}'}|{'{valor_desc}'}|
+                    {'{vencimento_original}'}|{'{link_cobranca}'}
+                  </p>
+                )}
+                {driver === 'http_generic' && (
+                <>
                 <div>
                   <label className="mb-1 block text-sm font-medium">Metodo HTTP</label>
                   <select
@@ -351,6 +377,8 @@ export default function MessagingConfigModal({
                   Nomes dos campos enviados ao endpoint de destino. Link e PDF do boleto sao
                   preenchidos automaticamente nos avisos de cobranca.
                 </p>
+                </>
+                )}
               </div>
             )}
 
@@ -403,14 +431,16 @@ export default function MessagingConfigModal({
               <input
                 type="checkbox"
                 className="mt-1"
-                checked={normalizeMessage}
+                checked={driver === 'rd_nexus' ? false : normalizeMessage}
+                disabled={driver === 'rd_nexus'}
                 onChange={(e) => setNormalizeMessage(e.target.checked)}
               />
               <span>
                 Normalizar mensagem (remove acentos)
                 <span className="mt-0.5 block text-xs text-gray-500">
-                  Recomendado apenas para SMS (limite de caracteres do padrao GSM). Para WhatsApp,
-                  geralmente deve ficar desmarcado.
+                  {driver === 'rd_nexus'
+                    ? 'O Chat RD-Nexus precisa da barra | do modelo. A normalizacao fica desligada.'
+                    : 'Recomendado apenas para SMS (limite de caracteres do padrao GSM). Para WhatsApp, geralmente deve ficar desmarcado.'}
                 </span>
               </span>
             </label>

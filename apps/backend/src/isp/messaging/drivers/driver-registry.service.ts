@@ -1,17 +1,22 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { MessagingDriver } from './messaging-driver.interface';
 import { HttpGenericDriver } from './http-generic.driver';
+import { RdNexusDriver } from './rd-nexus.driver';
 
-export const MESSAGING_DRIVERS = ['http_generic'] as const;
+export const MESSAGING_DRIVERS = ['http_generic', 'rd_nexus'] as const;
 export type MessagingDriverName = (typeof MESSAGING_DRIVERS)[number];
 
 @Injectable()
 export class DriverRegistryService {
   private readonly drivers: Record<string, MessagingDriver>;
 
-  constructor(private httpGenericDriver: HttpGenericDriver) {
+  constructor(
+    private httpGenericDriver: HttpGenericDriver,
+    private rdNexusDriver: RdNexusDriver,
+  ) {
     this.drivers = {
       http_generic: this.httpGenericDriver,
+      rd_nexus: this.rdNexusDriver,
     };
   }
 

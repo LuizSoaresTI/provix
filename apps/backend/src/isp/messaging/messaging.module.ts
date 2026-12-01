@@ -10,6 +10,7 @@ import { MessagingController } from './messaging.controller';
 import { MessagingAlertsController } from './messaging-alerts.controller';
 import { MessagingLogsController } from './messaging-logs.controller';
 import { HttpGenericDriver } from './drivers/http-generic.driver';
+import { RdNexusDriver } from './drivers/rd-nexus.driver';
 import { DriverRegistryService } from './drivers/driver-registry.service';
 import { MessagingAlertRulesService } from './messaging-alert-rules.service';
 import { MessagingAlertSchedulerService } from './messaging-alert-scheduler.service';
@@ -52,6 +53,7 @@ import { MessagingBulkController } from './messaging-bulk.controller';
     MessagingBulkCampaignsService,
     MessagingBulkSchedulerService,
     HttpGenericDriver,
+    RdNexusDriver,
     DriverRegistryService,
   ],
   exports: [

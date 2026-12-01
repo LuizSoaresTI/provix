@@ -460,7 +460,7 @@ export default function MensageriaPage() {
               <MessageSquare className="mx-auto mb-3 h-10 w-10 text-gray-400" />
               <p className="text-sm provix-label">Nenhuma conta cadastrada.</p>
               <p className="mt-1 text-xs text-gray-500">
-                Use Nova conta para configurar um gateway HTTP (SMS ou WhatsApp).
+                Use Nova conta para configurar um gateway HTTP ou o Chat RD-Nexus.
               </p>
             </div>
           ) : (

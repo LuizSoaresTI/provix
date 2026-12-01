@@ -3,13 +3,12 @@ import { Cron } from '@nestjs/schedule';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { MessagingSenderService } from './messaging-sender.service';
-import { fillMessageTemplate } from './messaging-template.util';
+import { fillMessageTemplate, splitClientName } from './messaging-template.util';
 import { messagingTablesReady } from './messaging-schema.util';
 
 /**
- * Envio em lote — unica variavel de template suportada: {{cliente}}.
- * {{valor}} / {{vencimento}} / {{contrato_id}} / {{link}} / {{pdf}} NAO sao
- * preenchidos neste fluxo (nao ha fatura associada).
+ * Envio em lote. Preenche nome ({cliente}, {cliente1}, {cliente2}) e ids
+ * ({idcontrato}, {idcliente}). Valor, vencimento e link ficam nas regras de aviso.
  */
 const BATCH_SIZE = 20;
 
@@ -275,12 +274,15 @@ export class MessagingBulkSchedulerService {
       }
 
       /**
-       * Template de lote: apenas {{cliente}}.
-       * Demais variaveis do modulo (valor, vencimento, link, pdf, contrato_id)
-       * nao sao preenchidas — nao ha fatura neste fluxo.
+       * Lote nao tem fatura: preenche nome e ids.
+       * Valor, vencimento e link ficam nas regras de aviso.
        */
+      const names = splitClientName(recipient.client_name || '');
       const message = fillMessageTemplate(campaign.message_template, {
-        cliente: recipient.client_name || '',
+        ...names,
+        idcontrato: String(recipient.contract_id ?? ''),
+        contrato_id: String(recipient.contract_id ?? ''),
+        idcliente: String(recipient.client_id ?? ''),
       });
 
       try {

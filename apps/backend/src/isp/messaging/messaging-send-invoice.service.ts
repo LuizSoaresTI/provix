@@ -28,6 +28,7 @@ type InvoiceSendRow = {
 type DefaultMessagingConfig = {
   id: number;
   channel: string;
+  driver: string;
   apelido: string | null;
 };
 
@@ -90,6 +91,12 @@ export class MessagingSendInvoiceService {
     if (!config) {
       throw new BadRequestException(
         'Nenhuma conta de mensageria padrao ativa com proposito de cobranca',
+      );
+    }
+
+    if (config.driver === 'rd_nexus') {
+      throw new BadRequestException(
+        'A conta padrao e Chat RD-Nexus. O boleto segue pelo link dentro do modelo do aviso ({link_cobranca}). Essa conta nao recebe o arquivo PDF.',
       );
     }
 
@@ -199,7 +206,7 @@ export class MessagingSendInvoiceService {
   ): Promise<DefaultMessagingConfig | null> {
     const [row] = await this.dataSource.query(
       `
-      SELECT id, channel, apelido
+      SELECT id, channel, driver, apelido
       FROM \`${this.schema(slug)}\`.messaging_configs
       WHERE active = 1
         AND deleted_at IS NULL

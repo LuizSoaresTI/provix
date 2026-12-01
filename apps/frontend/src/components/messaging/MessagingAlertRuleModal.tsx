@@ -12,6 +12,7 @@ import {
   joinCsv,
   listMessagingConfigs,
   MessagingConfig,
+  RD_NEXUS_TEMPLATE_EXAMPLE,
   splitCsv,
   toDaysOffset,
   updateAlertRule,
@@ -30,6 +31,9 @@ type Props = {
 
 const inp =
   'w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-primary dark:border-gray-700 dark:bg-gray-900';
+
+const DEFAULT_ALERT_TEMPLATE =
+  'Ola {{cliente}}, sua fatura de {{valor}} vence em {{vencimento}}. Contrato {{contrato_id}}.';
 
 export default function MessagingAlertRuleModal({
   open,
@@ -70,9 +74,7 @@ export default function MessagingAlertRuleModal({
       setMessagingConfigId('');
       setAbsDays('0');
       setDirection('before');
-      setMessageTemplate(
-        'Ola {{cliente}}, sua fatura de {{valor}} vence em {{vencimento}}. Contrato {{contrato_id}}.',
-      );
+      setMessageTemplate(DEFAULT_ALERT_TEMPLATE);
       setContractStatuses(['active']);
       setWeekdays([]);
       setPopIds([]);
@@ -103,8 +105,26 @@ export default function MessagingAlertRuleModal({
 
   if (!open) return null;
 
+  const selectedConfig = configs.find((cfg) => String(cfg.id) === messagingConfigId);
+  const isRdNexus = selectedConfig?.driver === 'rd_nexus';
+
   const toggleMulti = (current: string[], value: string): string[] =>
     current.includes(value) ? current.filter((v) => v !== value) : [...current, value];
+
+  const handleConfigChange = (nextId: string) => {
+    const next = configs.find((cfg) => String(cfg.id) === nextId);
+    const nextIsRd = next?.driver === 'rd_nexus';
+    if (mode === 'create') {
+      const untouched =
+        messageTemplate === DEFAULT_ALERT_TEMPLATE ||
+        messageTemplate === RD_NEXUS_TEMPLATE_EXAMPLE;
+      if (untouched) {
+        setMessageTemplate(nextIsRd ? RD_NEXUS_TEMPLATE_EXAMPLE : DEFAULT_ALERT_TEMPLATE);
+      }
+    }
+    if (nextIsRd) setAttachBoleto(false);
+    setMessagingConfigId(nextId);
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -141,7 +161,7 @@ export default function MessagingAlertRuleModal({
       contract_statuses: joinCsv(contractStatuses) || 'active',
       weekdays: joinCsv(weekdays),
       pop_ids: joinCsv(popIds),
-      attach_boleto: attachBoleto,
+      attach_boleto: isRdNexus ? false : attachBoleto,
       active,
     };
 
@@ -191,7 +211,7 @@ export default function MessagingAlertRuleModal({
               <select
                 className={inp}
                 value={messagingConfigId}
-                onChange={(e) => setMessagingConfigId(e.target.value)}
+                onChange={(e) => handleConfigChange(e.target.value)}
                 required
               >
                 <option value="">Selecione...</option>
@@ -237,11 +257,20 @@ export default function MessagingAlertRuleModal({
                 required
               />
               <p className="mt-1 text-xs text-gray-500">
-                Variaveis disponiveis: {'{{cliente}}'}, {'{{valor}}'}, {'{{vencimento}}'},{' '}
-                {'{{link}}'}, {'{{pdf}}'}, {'{{contrato_id}}'}
+                {isRdNexus
+                  ? 'O texto e o codigo do modelo no chat, com os dados separados por |. O cliente abre o boleto pelo link em {link_cobranca}.'
+                  : 'Use chaves simples ou duplas. O Chat RD-Nexus usa o formato #modelo|{variavel}|{variavel}.'}
+              </p>
+              <p className="mt-1 text-xs text-gray-500">
+                {'{cliente}'} nome completo, {'{cliente1}'} primeiro nome, {'{cliente2}'} segundo nome,{' '}
+                {'{idcontrato}'} contrato, {'{idcliente}'} cliente, {'{titulo}'} fatura, {'{valor}'}{' '}
+                total da fatura, {'{valor_desc}'} com desconto ou corrigido se estiver em atraso,{' '}
+                {'{vencimento}'} e {'{vencimento_original}'}, {'{link_cobranca}'} link do boleto,{' '}
+                {'{linhadigitavel}'}, {'{codigopix}'}, {'{provedor}'}.
               </p>
             </div>
 
+            {!isRdNexus && (
             <label className="flex items-start gap-2 text-sm">
               <input
                 type="checkbox"
@@ -257,6 +286,7 @@ export default function MessagingAlertRuleModal({
                 </span>
               </span>
             </label>
+            )}
 
             <div>
               <p className="mb-2 text-sm font-medium">Status de contrato</p>

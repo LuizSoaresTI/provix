@@ -323,10 +323,9 @@ export default function MessagingBulkCampaignModal({ open, onClose, onSaved }: P
                 required
               />
               <p className="mt-1 text-xs font-medium text-amber-700 dark:text-amber-400">
-                Em envio em lote, a unica variavel disponivel e {'{{cliente}}'}. As variaveis{' '}
-                {'{{valor}}'}, {'{{vencimento}}'}, {'{{link}}'}, {'{{pdf}}'} e{' '}
-                {'{{contrato_id}}'} das regras de aviso NAO funcionam aqui (nao ha fatura
-                associada).
+                Em envio em lote estao disponiveis {'{cliente}'}, {'{cliente1}'}, {'{cliente2}'},{' '}
+                {'{idcontrato}'} e {'{idcliente}'}. Valor, vencimento e link da cobranca ficam
+                nas regras de aviso.
               </p>
             </div>
 

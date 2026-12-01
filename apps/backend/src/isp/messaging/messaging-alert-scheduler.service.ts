@@ -4,7 +4,8 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { MessagingSenderService } from './messaging-sender.service';
 import { MessagingInvoiceBoletoService } from './messaging-invoice-boleto.service';
-import { fillMessageTemplate } from './messaging-template.util';
+import { buildBillingTemplateVars, fillMessageTemplate } from './messaging-template.util';
+import { messagingChargeLink } from './messaging-app-url.util';
 import { messagingTablesReady } from './messaging-schema.util';
 
 type ActiveAlertRule = {
@@ -18,6 +19,7 @@ type ActiveAlertRule = {
   pop_ids: string | null;
   attach_boleto: number;
   interval_seconds: number;
+  driver: string;
 };
 
 type EligibleInvoice = {
@@ -26,8 +28,12 @@ type EligibleInvoice = {
   client_id: number;
   due_date: string | Date;
   total: string | number;
+  amount: string | number;
+  discount: string | number;
   boleto_link: string | null;
   boleto_pdf: string | null;
+  boleto_barcode: string | null;
+  pix_qrcode: string | null;
   gateway: string | null;
   client_name: string;
   phone: string | null;
@@ -139,6 +145,7 @@ export class MessagingAlertSchedulerService {
 
   async runAlertsForProvider(slug: string): Promise<MessagingAlertRunSummary> {
     const summary = this.emptySummary();
+    const billing = await this.loadBillingContext(slug);
     const rules = await this.loadActiveRules(slug);
 
     for (const rule of rules) {
@@ -176,34 +183,44 @@ export class MessagingAlertSchedulerService {
           await this.sleep(rule.interval_seconds * 1000);
         }
 
-        let link: string;
+        const isRdNexus = rule.driver === 'rd_nexus';
+        let link = messagingChargeLink(slug, invoice.boleto_link);
         let pdf: string | undefined;
+        let pdfTemplate = '';
         let fileName: string | undefined;
         let mimetype: string | undefined;
 
-        if (Number(rule.attach_boleto) === 1) {
+        if (!isRdNexus && Number(rule.attach_boleto) === 1) {
           const media = await this.messagingInvoiceBoletoService.resolveForInvoice(
             slug,
             invoice,
           );
-          link = media.link;
+          if (media.link) link = media.link;
           pdf = media.pdf?.trim() || undefined;
+          pdfTemplate = media.pdfTemplate || '';
           fileName = media.fileName?.trim() || undefined;
           mimetype = media.mimetype?.trim() || undefined;
-        } else {
-          link = String(invoice.boleto_link ?? '').trim();
-          pdf = undefined;
-          fileName = undefined;
-          mimetype = undefined;
         }
 
-        const message = fillMessageTemplate(rule.message_template, {
-          cliente: invoice.client_name || '',
-          valor: this.formatCurrency(invoice.total),
-          vencimento: this.formatDateBr(invoice.due_date),
+        const templateVars = buildBillingTemplateVars({
+          clientName: invoice.client_name || '',
+          contractId: invoice.contract_id,
+          clientId: invoice.client_id,
+          invoiceId: invoice.invoice_id,
+          amount: invoice.amount,
+          discount: invoice.discount,
+          total: invoice.total,
+          dueDate: invoice.due_date,
           link,
-          contrato_id: String(invoice.contract_id),
+          linhaDigitavel: invoice.boleto_barcode,
+          pixCode: invoice.pix_qrcode,
+          providerName: billing.providerName,
+          finePercentage: billing.finePercentage,
+          interestDaily: billing.interestDaily,
         });
+        if (pdfTemplate) templateVars.pdf = pdfTemplate;
+
+        const message = fillMessageTemplate(rule.message_template, templateVars);
 
         try {
           const result = await this.messagingSenderService.sendMessage(
@@ -215,10 +232,10 @@ export class MessagingAlertSchedulerService {
               contractId: invoice.contract_id,
               invoiceId: invoice.invoice_id,
               clientId: invoice.client_id,
-              link,
-              pdf,
-              fileName,
-              mimetype,
+              link: isRdNexus ? undefined : link,
+              pdf: isRdNexus ? undefined : pdf,
+              fileName: isRdNexus ? undefined : fileName,
+              mimetype: isRdNexus ? undefined : mimetype,
               purpose: 'billing',
             },
           );
@@ -284,7 +301,7 @@ export class MessagingAlertSchedulerService {
       `
       SELECT mar.id, mar.messaging_config_id, mar.description, mar.days_offset,
              mar.message_template, mar.contract_statuses, mar.weekdays, mar.pop_ids,
-             mar.attach_boleto, mc.interval_seconds
+             mar.attach_boleto, mc.interval_seconds, mc.driver
       FROM \`${this.schema(slug)}\`.messaging_alert_rules mar
       JOIN \`${this.schema(slug)}\`.messaging_configs mc ON mc.id = mar.messaging_config_id
       WHERE mar.active = 1
@@ -350,9 +367,13 @@ export class MessagingAlertSchedulerService {
         i.contract_id,
         i.client_id,
         i.due_date,
+        i.amount,
+        i.discount,
         i.total,
         i.boleto_link,
         i.boleto_pdf,
+        i.boleto_barcode,
+        i.pix_qrcode,
         i.gateway,
         cl.name AS client_name,
         cl.phone,
@@ -406,6 +427,33 @@ export class MessagingAlertSchedulerService {
     return !!row;
   }
 
+  private async loadBillingContext(slug: string): Promise<{
+    providerName: string;
+    finePercentage: number;
+    interestDaily: number;
+  }> {
+    const [provider] = await this.dataSource.query(
+      `SELECT name FROM provix_core.providers WHERE slug = ? LIMIT 1`,
+      [slug],
+    );
+    const rows: Array<{ key: string; value: string }> = await this.dataSource.query(
+      `
+      SELECT \`key\`, value
+      FROM \`${this.schema(slug)}\`.isp_settings
+      WHERE \`key\` IN ('fine_percentage', 'interest_daily')
+    `,
+    );
+    const settings: Record<string, string> = {};
+    for (const row of rows) {
+      settings[row.key] = row.value;
+    }
+    return {
+      providerName: String(provider?.name ?? ''),
+      finePercentage: Number(settings.fine_percentage || '2'),
+      interestDaily: Number(settings.interest_daily || '0.033'),
+    };
+  }
+
   private resolveDestination(invoice: EligibleInvoice): string | null {
     const phone = String(invoice.phone ?? '').trim();
     if (phone) {
@@ -413,29 +461,6 @@ export class MessagingAlertSchedulerService {
     }
     const whatsapp = String(invoice.whatsapp ?? '').trim();
     return whatsapp || null;
-  }
-
-  private formatCurrency(value: string | number): string {
-    const num = Number(value ?? 0);
-    return `R$ ${num.toFixed(2).replace('.', ',')}`;
-  }
-
-  private formatDateBr(value: string | Date): string {
-    if (!value) {
-      return '';
-    }
-    if (value instanceof Date) {
-      const d = String(value.getDate()).padStart(2, '0');
-      const m = String(value.getMonth() + 1).padStart(2, '0');
-      const y = value.getFullYear();
-      return `${d}/${m}/${y}`;
-    }
-    const raw = String(value).slice(0, 10);
-    const [y, m, d] = raw.split('-');
-    if (!y || !m || !d) {
-      return raw;
-    }
-    return `${d}/${m}/${y}`;
   }
 
   private async attachAlertRuleId(

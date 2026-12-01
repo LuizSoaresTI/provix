@@ -5,6 +5,16 @@ export function messagingAppBaseUrl(): string {
     .replace(/\/api$/, '');
 }
 
+/** Link que o cliente abre para ver a cobranca. Cai na central quando a fatura ainda nao tem boleto_link. */
+export function messagingChargeLink(
+  slug: string,
+  boletoLink: string | null | undefined,
+): string {
+  const resolved = resolvePublicAssetUrl(boletoLink);
+  if (resolved) return resolved;
+  return `${messagingAppBaseUrl()}/${slug}/central/faturas`;
+}
+
 /** Converte caminho relativo (/uploads/...) em URL absoluta HTTPS. */
 export function resolvePublicAssetUrl(value: string | null | undefined): string {
   const raw = String(value ?? '').trim();

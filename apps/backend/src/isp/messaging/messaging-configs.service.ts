@@ -57,6 +57,18 @@ export class MessagingConfigsService {
         }
         break;
       }
+      case 'rd_nexus': {
+        const url = String(config?.url ?? '').trim();
+        if (!url) {
+          throw new BadRequestException('config.url e obrigatoria para o Chat RD-Nexus');
+        }
+        if (!/^https:\/\//i.test(url)) {
+          throw new BadRequestException(
+            'config.url do Chat RD-Nexus deve comecar com https://',
+          );
+        }
+        break;
+      }
       default:
         throw new BadRequestException(
           `Driver de mensageria nao suportado: ${driver}. Disponiveis: ${this.driverRegistry
@@ -163,6 +175,11 @@ export class MessagingConfigsService {
 
     const schema = this.schema(slug);
     const channel: MessagingChannel = dto.channel ?? 'sms';
+    if (driver === 'rd_nexus' && channel !== 'whatsapp') {
+      throw new BadRequestException(
+        'Chat RD-Nexus so pode ser usado no canal WhatsApp',
+      );
+    }
     const active = dto.active === undefined ? 1 : dto.active ? 1 : 0;
 
     // Primeira config do canal ja entra como padrao e fallback do disparo automatico.
@@ -197,13 +214,15 @@ export class MessagingConfigsService {
         dto.purpose_billing === undefined ? 1 : dto.purpose_billing ? 1 : 0,
         dto.purpose_occurrence ? 1 : 0,
         dto.purpose_password_recovery ? 1 : 0,
-        dto.normalize_message === undefined
-          ? channel === 'whatsapp'
-            ? 0
-            : 1
-          : dto.normalize_message
-            ? 1
-            : 0,
+        driver === 'rd_nexus'
+          ? 0
+          : dto.normalize_message === undefined
+            ? channel === 'whatsapp'
+              ? 0
+              : 1
+            : dto.normalize_message
+              ? 1
+              : 0,
       ],
     );
 
@@ -246,7 +265,10 @@ export class MessagingConfigsService {
       updates.push('purpose_password_recovery = ?');
       params.push(dto.purpose_password_recovery ? 1 : 0);
     }
-    if (dto.normalize_message !== undefined) {
+    if (existing.driver === 'rd_nexus') {
+      updates.push('normalize_message = ?');
+      params.push(0);
+    } else if (dto.normalize_message !== undefined) {
       updates.push('normalize_message = ?');
       params.push(dto.normalize_message ? 1 : 0);
     }

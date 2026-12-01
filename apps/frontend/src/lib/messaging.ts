@@ -2,7 +2,7 @@ import api from './api';
 
 export type MessagingChannel = 'sms' | 'whatsapp';
 
-export type MessagingDriver = 'http_generic';
+export type MessagingDriver = 'http_generic' | 'rd_nexus';
 
 export type HttpGenericConfig = {
   url: string;
@@ -78,12 +78,12 @@ export type MessagingTestSendResult = {
 
 export const MESSAGING_CHANNELS: MessagingChannel[] = ['sms', 'whatsapp'];
 
-export const MESSAGING_DRIVERS: MessagingDriver[] = ['http_generic'];
+export const MESSAGING_DRIVERS: MessagingDriver[] = ['http_generic', 'rd_nexus'];
 
 /** Drivers disponiveis por canal — extensivel quando houver drivers especificos. */
 export const MESSAGING_DRIVERS_BY_CHANNEL: Record<MessagingChannel, MessagingDriver[]> = {
   sms: ['http_generic'],
-  whatsapp: ['http_generic'],
+  whatsapp: ['http_generic', 'rd_nexus'],
 };
 
 export function getDriversForChannel(channel: MessagingChannel): MessagingDriver[] {
@@ -92,7 +92,11 @@ export function getDriversForChannel(channel: MessagingChannel): MessagingDriver
 
 export const MESSAGING_DRIVER_LABELS: Record<string, string> = {
   http_generic: 'HTTP Generico',
+  rd_nexus: 'Chat RD-Nexus',
 };
+
+export const RD_NEXUS_TEMPLATE_EXAMPLE =
+  '#alerta_de_cobranca|{cliente1}|{idcontrato}|{valor_desc}|{vencimento_original}|{link_cobranca}';
 
 export const MESSAGING_CHANNEL_LABELS: Record<MessagingChannel, string> = {
   sms: 'SMS',
