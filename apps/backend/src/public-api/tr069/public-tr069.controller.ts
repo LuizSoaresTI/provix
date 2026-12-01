@@ -57,10 +57,10 @@ export class PublicTr069Controller {
   @ApiOperation({
     summary: 'Dados do roteador TR-069',
     description:
-      'Le o que o GenieACS ja tem do roteador do contrato: fabricante, IP, login PPPoE, DNS, MAC, NAT, sinal optico, VLAN e redes Wi-Fi. Cada rede inclui password somente quando o GenieACS ja gravou a senha em claro, o que acontece depois que a senha e alterada por aqui. Sem esse valor, o campo nao vem na rede. Nao devolve senha de PPPoE. Para buscar de novo no equipamento, use a sincronizacao.',
+      'Le o que o GenieACS ja tem do roteador do contrato: fabricante, IP, login PPPoE, DNS, MAC, NAT, sinal optico, VLAN e redes Wi-Fi. Cada rede traz password. O valor e a senha gravada em claro no GenieACS, o que acontece depois que a senha e alterada por aqui. Se o roteador ainda nao devolveu a senha, password vem null. Nao devolve senha de PPPoE. Para buscar de novo no equipamento, use a sincronizacao.',
   })
   @ApiParam({ name: 'contractId' })
-  @ApiResponse({ status: 200, description: 'Dados do roteador. A senha do Wi-Fi vem em password de cada rede apenas quando o GenieACS ja tem esse valor. Nao devolve senha de PPPoE.', content: jsonExample(TR069) })
+  @ApiResponse({ status: 200, description: 'Dados do roteador. Cada rede traz password com a senha gravada no GenieACS, ou null quando esse valor ainda nao existe. Nao devolve senha de PPPoE.', content: jsonExample(TR069) })
   async show(
     @ApiProviderSlug() slug: string,
     @Param('contractId', ParseIntPipe) contractId: number,
@@ -213,13 +213,14 @@ type Tr069StatusView = {
 
 function publicTr069View(status: Tr069StatusView) {
   const networks = (status.networks || []).map((network) => {
-    const item: { band: string; ssid: string; enabled: boolean | null; password?: string } = {
+    const item: { band: string; ssid: string; enabled: boolean | null; password: string | null } = {
       band: network.band,
       ssid: network.ssid,
       enabled: network.enabled,
+      password: null,
     };
     const password = typeof network.password === 'string' ? network.password.trim() : '';
-    if (password) item.password = password;
+    item.password = password || null;
     return item;
   });
   if (!status.found) {
