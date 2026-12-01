@@ -451,7 +451,9 @@ export class PortalService {
       `SELECT boleto_pdf FROM \`${s}\`.invoices WHERE id = ? LIMIT 1`,
       [invoiceId],
     );
-    const pdf = await this.boletoPdfResolver.origem(slug, invoiceId, this.asText(pdfRow?.boleto_pdf));
+    const pdfColuna = this.asText(pdfRow?.boleto_pdf);
+    await this.boletoPdfResolver.prepararCopia(slug, invoiceId, pdfColuna);
+    const pdf = await this.boletoPdfResolver.origem(slug, invoiceId, pdfColuna);
     data.boleto_pdf = pdf;
     data.has_boleto_pdf = Boolean(data.has_boleto_pdf || data.boleto_pdf);
 

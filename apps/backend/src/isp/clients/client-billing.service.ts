@@ -177,6 +177,7 @@ export class ClientBillingService {
         /* PIX opcional: boleto/PDF continua disponivel */
       }
     }
+    await this.boletoPdfResolver.prepararCopia(slug, invoice.id, invoice.boleto_pdf);
     invoice.boleto_pdf = await this.boletoPdfResolver.origem(slug, invoice.id, invoice.boleto_pdf);
     return invoice;
   }

@@ -4,6 +4,7 @@ import { InvoiceColumnCache } from './invoice-column-cache';
 import { BoletoStorageWriter } from './boleto-storage-writer';
 import { BoletoPdfResolver } from './boleto-pdf-resolver';
 import { BoletoStorageResendService } from './boleto-storage-resend';
+import { BoletoUrlArchiver } from './boleto-url-archive';
 
 /** Storage do Garage. A emissao segue se o upload falhar. */
 @Global()
@@ -12,6 +13,7 @@ import { BoletoStorageResendService } from './boleto-storage-resend';
     StorageService,
     InvoiceColumnCache,
     BoletoStorageWriter,
+    BoletoUrlArchiver,
     BoletoPdfResolver,
     BoletoStorageResendService,
   ],

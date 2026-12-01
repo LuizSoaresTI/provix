@@ -6,6 +6,7 @@ const { filtrarCandidatas, sqlCandidatas } = require('../../dist/common/storage/
 const { BoletoStorageWriter } = require('../../dist/common/storage/boleto-storage-writer');
 const { BoletoPdfResolver } = require('../../dist/common/storage/boleto-pdf-resolver');
 const { BoletoStorageResendService } = require('../../dist/common/storage/boleto-storage-resend');
+const { candidatosPdfOficial } = require('../../dist/common/storage/boleto-url-archive');
 const { InvoiceColumnCache } = require('../../dist/common/storage/invoice-column-cache');
 const { StorageService } = require('../../dist/common/storage/storage.service');
 
@@ -24,6 +25,17 @@ function lerEnv() {
 function configDe(valores) {
   return { get: (chave) => valores[chave] };
 }
+
+test('url da efi vira o pdf direto', () => {
+  const urls = candidatosPdfOficial(
+    'https://download.sejaefi.com.br/v1/756292_2874_TAHI8/756292-21240-CAMEH0',
+  );
+  assert.equal(
+    urls[0],
+    'https://download.sejaefi.com.br/756292_2874_TAHI8/756292-21240-CAMEH0.pdf',
+  );
+  assert.equal(candidatosPdfOficial('data:application/pdf;base64,QQ==').length, 0);
+});
 
 test('sql de candidatas nao filtra pdf nem storage nem data', () => {
   const sql = sqlCandidatas('provix_isp_bflink');

@@ -1,9 +1,10 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { Cron } from '@nestjs/schedule';
 import { ConfigService } from '@nestjs/config';
 import { DataSource } from 'typeorm';
 import { BoletoStorageWriter } from './boleto-storage-writer';
+import { BoletoUrlArchiver } from './boleto-url-archive';
 import { InvoiceColumnCache } from './invoice-column-cache';
 import { StorageService } from './storage.service';
 import { validarSlug } from './storage-key';
@@ -43,6 +44,7 @@ export class BoletoStorageResendService {
     private readonly storage: StorageService,
     private readonly colunas: InvoiceColumnCache,
     private readonly writer: BoletoStorageWriter,
+    @Optional() private readonly archiver?: BoletoUrlArchiver,
   ) {}
 
   @Cron('*/15 * * * *')
@@ -105,6 +107,13 @@ export class BoletoStorageResendService {
         );
         const pdf = linha?.boleto_pdf;
         const texto = Buffer.isBuffer(pdf) ? pdf.toString('utf8') : String(pdf || '');
+        if (/^https?:\/\//i.test(texto.trim()) && this.archiver) {
+          const antes = await this.chave(schema, id);
+          const ok = await this.archiver.guardar(slug, id, texto);
+          const depois = await this.chave(schema, id);
+          if (ok && depois && depois !== antes) enviados += 1;
+          continue;
+        }
         if (!texto.trim().startsWith('data:')) continue;
         const antes = await this.chave(schema, id);
         await this.writer.gravarDataUri(slug, id, texto);

@@ -1,7 +1,8 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { lerBoletoPdf } from './boleto-pdf';
+import { BoletoUrlArchiver } from './boleto-url-archive';
 import { InvoiceColumnCache } from './invoice-column-cache';
 import { StorageService } from './storage.service';
 
@@ -31,7 +32,16 @@ export class BoletoPdfResolver {
     @InjectDataSource() private readonly dataSource: DataSource,
     private readonly storage: StorageService,
     private readonly colunas: InvoiceColumnCache,
+    @Optional() private readonly archiver?: BoletoUrlArchiver,
   ) {}
+
+  /** Baixa a URL oficial uma vez e guarda no Garage. A leitura segue em origem(). */
+  async prepararCopia(slug: string, invoiceId: number | string, atual?: string | null): Promise<void> {
+    if (!this.archiver) return;
+    const texto = String(atual || '').trim();
+    if (!/^https?:\/\//i.test(texto)) return;
+    await this.archiver.guardar(slug, invoiceId, texto);
+  }
 
   /**
    * Devolve o PDF no mesmo formato ja gravado (data URI ou URL).

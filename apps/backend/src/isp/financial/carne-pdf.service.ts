@@ -17,6 +17,7 @@ import {
 } from '../gateways/internal/print-logo.util';
 import { extractPixEmvFromPdf } from '../gateways/lytex/lytex-pix-from-pdf.util';
 import { BoletoPdfResolver } from '../../common/storage/boleto-pdf-resolver';
+import { BoletoStorageWriter } from '../../common/storage/boleto-storage-writer';
 
 type CarnePrintData = Awaited<ReturnType<CarneService['getCarnePrintData']>>;
 type CarneCover = CarnePrintData['cover'];
@@ -45,6 +46,7 @@ export class CarnePdfService {
     private readonly carneService: CarneService,
     private readonly pdfService: PdfService,
     private readonly boletoPdfResolver: BoletoPdfResolver,
+    private readonly boletoStorageWriter: BoletoStorageWriter,
   ) {}
 
   private formatMonthYear(d?: string): string {
@@ -809,6 +811,16 @@ export class CarnePdfService {
     return Buffer.from(await doc.save());
   }
 
+  private async guardarOficial(
+    slug: string,
+    invoiceId: number | undefined,
+    source: string,
+    buffer: Buffer,
+  ): Promise<void> {
+    if (!invoiceId || !/^https?:\/\//i.test(String(source || ''))) return;
+    await this.boletoStorageWriter.gravarArquivo(slug, invoiceId, buffer);
+  }
+
   private async loadBoletoPdfBuffer(source: string, label: string): Promise<Buffer> {
     const raw = String(source || '').trim();
     if (!raw) {
@@ -1513,6 +1525,7 @@ export class CarnePdfService {
       const label = `Fatura #${parcelas[0].invoice_id}`;
       try {
         let buffer = await this.loadBoletoPdfBuffer(source, label);
+        await this.guardarOficial(slug, parcelas[0].invoice_id, source, buffer);
         if (this.partLayout(source, parcelas[0].gateway) === 'sicoob-slip') {
             buffer = await this.stampSicoobPagadorAddress(buffer, data.cover);
         }
@@ -1556,6 +1569,7 @@ export class CarnePdfService {
         const label = `Parcela ${parcela.numero} (fatura #${parcela.invoice_id})`;
         try {
           let buffer = await this.loadBoletoPdfBuffer(source, label);
+          await this.guardarOficial(slug, parcela.invoice_id, source, buffer);
           const layout = this.partLayout(source, parcela.gateway);
           if (layout === 'sicoob-slip') {
             buffer = await this.stampSicoobPagadorAddress(buffer, data.cover);

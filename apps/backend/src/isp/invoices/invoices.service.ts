@@ -377,6 +377,7 @@ export class InvoicesService {
       if (!row) throw new NotFoundException('Fatura não encontrada');
       const raw = row.boleto_pdf;
       const atual = Buffer.isBuffer(raw) ? raw.toString('utf8') : raw == null ? '' : String(raw);
+      await this.boletoPdfResolver.prepararCopia(providerSlug, id, atual);
       const pdf = await this.boletoPdfResolver.origem(providerSlug, id, atual);
       if (!String(pdf || '').trim()) throw new NotFoundException('PDF do boleto não encontrado');
       return { boleto_pdf: pdf };
