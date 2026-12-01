@@ -20,6 +20,8 @@ export interface PaymentPromiseUser {
 export interface ProviderPromiseSettings {
   promise_max_days: number;
   promise_max_per_month: number;
+  /** Mesma tolerancia do bloqueio automatico: primeira conta portadora ativa. */
+  block_days_after_due: number;
 }
 
 /** Fatura vencida ha 30 dias ou mais nao recebe promessa, em qualquer provedor. */
@@ -107,6 +109,7 @@ export class PaymentPromisesService {
   }
 
   async getSettings(providerSlug: string): Promise<ProviderPromiseSettings> {
+    const block_days_after_due = await this.blockToleranceDays(providerSlug);
     try {
       const [row] = await this.dataSource.query(
         `
@@ -116,14 +119,45 @@ export class PaymentPromisesService {
       `,
       );
       if (!row) {
-        return { promise_max_days: 5, promise_max_per_month: 2 };
+        return { promise_max_days: 5, promise_max_per_month: 2, block_days_after_due };
       }
       return {
         promise_max_days: Number(row.promise_max_days) || 5,
         promise_max_per_month: Number(row.promise_max_per_month) || 2,
+        block_days_after_due,
       };
     } catch {
-      return { promise_max_days: 5, promise_max_per_month: 2 };
+      return { promise_max_days: 5, promise_max_per_month: 2, block_days_after_due };
+    }
+  }
+
+  private toleranceDays(settings: ProviderPromiseSettings): number {
+    const days = Number(settings.block_days_after_due);
+    if (!Number.isFinite(days) || days < 0) return 1;
+    return Math.trunc(days);
+  }
+
+  /**
+   * Tolerancia usada pelo bloqueio automatico: a primeira conta portadora ativa.
+   * 0 e valido. Sem conta, o scheduler tambem usa 1.
+   */
+  private async blockToleranceDays(providerSlug: string): Promise<number> {
+    try {
+      const [row] = await this.dataSource.query(
+        `
+        SELECT block_days_after_due
+        FROM \`${this.schema(providerSlug)}\`.gateway_configs
+        WHERE active = 1
+        ORDER BY id
+        LIMIT 1
+      `,
+      );
+      if (row?.block_days_after_due === null || row?.block_days_after_due === undefined) return 1;
+      const days = Number(row.block_days_after_due);
+      if (!Number.isFinite(days) || days < 0) return 1;
+      return Math.trunc(days);
+    } catch {
+      return 1;
     }
   }
 
@@ -168,8 +202,9 @@ export class PaymentPromisesService {
 
   /**
    * Regras da promessa, iguais no painel e na API publica.
-   * O prazo conta do vencimento da fatura. As promessas da mesma fatura
-   * compartilham esse total de dias e a quantidade configurada no provedor.
+   * A tolerancia de bloqueio e a espera do banco, com o cliente ainda conectado.
+   * Os dias da promessa comecam depois dessa espera. As promessas da mesma
+   * fatura compartilham essa data limite e a quantidade configurada no provedor.
    */
   private async assertPromiseRules(
     schema: string,
@@ -215,15 +250,16 @@ export class PaymentPromisesService {
       throw new BadRequestException(`O cliente possui fatura em atraso: ${listed}.`);
     }
 
-    const limit = this.addDays(due, settings.promise_max_days);
+    const tolerance = this.toleranceDays(settings);
+    const limit = this.addDays(due, tolerance + settings.promise_max_days);
     if (today > limit) {
       throw new BadRequestException(
-        `O prazo para conceder promessa de pagamento encerrou em ${this.formatBrDate(limit)} (${settings.promise_max_days} dias apos o vencimento).`,
+        `O prazo para conceder promessa de pagamento encerrou em ${this.formatBrDate(limit)} (${settings.promise_max_days} dias de promessa depois de ${tolerance} dias de tolerancia).`,
       );
     }
     if (promisedDate > limit) {
       throw new BadRequestException(
-        `A data prometida nao pode passar de ${this.formatBrDate(limit)}. O total de dias de promessa desta fatura e ${settings.promise_max_days}, contados a partir do vencimento.`,
+        `A data prometida nao pode passar de ${this.formatBrDate(limit)}. Esta fatura aceita promessa por ${settings.promise_max_days} dias depois da tolerancia de bloqueio de ${tolerance} dias.`,
       );
     }
     if (promisedDate < today) {

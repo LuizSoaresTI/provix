@@ -186,6 +186,7 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
   const [promiseTarget, setPromiseTarget] = useState<Invoice | null>(null);
   const [activePromises, setActivePromises] = useState<Record<string, ActivePromise>>({});
   const [promiseMaxDays, setPromiseMaxDays] = useState(5);
+  const [blockDaysAfterDue, setBlockDaysAfterDue] = useState(1);
   const [selectedInvoiceId, setSelectedInvoiceId] = useState<string | number | null>(null);
   const [checkedIds, setCheckedIds] = useState<Set<string>>(new Set());
   const [nfcomStatus, setNfcomStatus] = useState<Record<number, NfcomInvoiceRow | null>>({});
@@ -271,8 +272,15 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
 
   useEffect(() => {
     getPaymentPromiseSettings()
-      .then((r) => setPromiseMaxDays(Number(r.data?.promise_max_days) || 5))
-      .catch(() => setPromiseMaxDays(5));
+      .then((r) => {
+        setPromiseMaxDays(Number(r.data?.promise_max_days) || 5);
+        const tolerance = Number(r.data?.block_days_after_due);
+        setBlockDaysAfterDue(Number.isFinite(tolerance) && tolerance >= 0 ? tolerance : 1);
+      })
+      .catch(() => {
+        setPromiseMaxDays(5);
+        setBlockDaysAfterDue(1);
+      });
   }, []);
 
   useEffect(() => {
@@ -1589,6 +1597,7 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
         open={Boolean(promiseTarget)}
         invoice={promiseTarget}
         promiseMaxDays={promiseMaxDays}
+        blockDaysAfterDue={blockDaysAfterDue}
         onClose={() => setPromiseTarget(null)}
         onConfirm={handleCreatePromise}
       />

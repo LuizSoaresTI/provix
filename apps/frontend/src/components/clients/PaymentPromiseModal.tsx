@@ -16,6 +16,7 @@ type Props = {
   onClose: () => void;
   onConfirm: (promisedDate: string) => Promise<void>;
   promiseMaxDays: number;
+  blockDaysAfterDue: number;
 };
 
 const fmt = (v: number | string) =>
@@ -43,11 +44,13 @@ export default function PaymentPromiseModal({
   onClose,
   onConfirm,
   promiseMaxDays,
+  blockDaysAfterDue,
 }: Props) {
   const today = formatLocalDate(new Date());
   const due = (invoice?.due_date || '').slice(0, 10);
   const totalDays = Math.min(Math.max(promiseMaxDays || 5, 1), 30);
-  const maxDate = due ? addDays(due, totalDays) : addDays(today, totalDays);
+  const blockDays = Math.max(0, Math.trunc(Number.isFinite(blockDaysAfterDue) ? blockDaysAfterDue : 1));
+  const maxDate = due ? addDays(due, totalDays + blockDays) : addDays(today, totalDays);
   const minDate = today;
   const windowClosed = Boolean(due) && today > maxDate;
   const defaultDate = windowClosed ? maxDate : minDate > maxDate ? maxDate : minDate;
@@ -73,7 +76,7 @@ export default function PaymentPromiseModal({
     }
     if (windowClosed) {
       setError(
-        `O prazo para conceder promessa encerrou em ${fmtDate(maxDate)} (${totalDays} dias apos o vencimento).`,
+        `O prazo para conceder promessa encerrou em ${fmtDate(maxDate)} (${totalDays} dias de promessa depois de ${blockDays} dias de tolerancia).`,
       );
       return;
     }
@@ -83,7 +86,7 @@ export default function PaymentPromiseModal({
     }
     if (promisedDate > maxDate) {
       setError(
-        `A data prometida nao pode passar de ${fmtDate(maxDate)} (${totalDays} dias apos o vencimento).`,
+        `A data prometida nao pode passar de ${fmtDate(maxDate)} (${totalDays} dias de promessa depois de ${blockDays} dias de tolerancia).`,
       );
       return;
     }
@@ -144,8 +147,8 @@ export default function PaymentPromiseModal({
           />
           <p className="mt-1 text-xs text-gray-400">
             {windowClosed
-              ? `Prazo encerrado em ${fmtDate(maxDate)}. O provedor concede no maximo ${totalDays} dias apos o vencimento.`
-              : `Ate ${fmtDate(maxDate)} (${totalDays} dias apos o vencimento). As promessas desta fatura compartilham esse prazo.`}
+              ? `Prazo encerrado em ${fmtDate(maxDate)}. A promessa vale ${totalDays} dias depois da tolerancia de bloqueio de ${blockDays} dias.`
+              : `Ate ${fmtDate(maxDate)} (${totalDays} dias de promessa depois dos ${blockDays} dias de tolerancia). As promessas desta fatura compartilham esse prazo.`}
           </p>
         </div>
 

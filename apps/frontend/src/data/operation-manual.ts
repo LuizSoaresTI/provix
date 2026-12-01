@@ -203,10 +203,10 @@ Ao criar uma **promessa de pagamento**, o contrato suspenso e liberado no PPPoE.
 
 As regras ficam em **Configuracoes → Contas Portadoras**, no bloco Promessa de pagamento, e valem tambem para a API publica:
 
-- **Dias totais** contam a partir do vencimento. Vencimento 30/10 e 5 dias: a promessa so pode ser concedida ate 04/11. Varias promessas da mesma fatura compartilham esse prazo.
+- **Dias totais** contam depois da tolerancia de bloqueio. Vencimento 25/11, tolerancia de 5 dias e 5 dias de promessa: o bloqueio cai em 01/12 e a promessa pode ser concedida ate 05/12. Varias promessas da mesma fatura compartilham esse prazo.
 - **Quantidade** e quantas vezes a mesma fatura pode receber promessa. Ao esgotar, o sistema informa que o cliente excedeu a quantidade.
 - Fatura com **30 dias ou mais** de atraso e recusada. Mais de uma fatura vencida em aberto tambem e recusada, com mes e valor de cada uma.
-- **Dias tolerancia bloqueio**, no modal da conta, e so a espera do banco antes do bloqueio automatico. Nao amplia o prazo da promessa.
+- **Dias tolerancia bloqueio**, no modal da conta, e a espera do banco antes do bloqueio automatico. A promessa so entra depois dessa espera.
 
 ### 5.7 Trocar plano com faturas pendentes
 

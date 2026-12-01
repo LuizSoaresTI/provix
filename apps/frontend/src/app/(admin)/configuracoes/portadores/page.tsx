@@ -382,13 +382,14 @@ export default function PortadoresPage() {
           <div>
             <h2 className="text-base font-semibold">Promessa de pagamento</h2>
             <p className="mt-1 text-sm text-gray-600 dark:text-gray-400">
-              Regras deste provedor. Valem no painel e na API publica. Os dias contam a partir do
-              vencimento da fatura, e todas as promessas dessa fatura compartilham o mesmo total.
+              Regras deste provedor. Valem no painel e na API publica. Os dias da promessa contam
+              depois da tolerancia de bloqueio, e todas as promessas dessa fatura compartilham o mesmo total.
             </p>
             <p className="mt-1 text-xs text-gray-500">
-              Exemplo: vencimento 30/10 e 5 dias totais — a promessa so pode ser concedida ate 04/11.
-              A espera do banco antes do bloqueio continua em cada conta, no campo Dias tolerancia bloqueio.
-              Fatura com 30 dias ou mais de atraso, ou mais de uma fatura vencida em aberto, e sempre recusada.
+              Exemplo: vencimento 25/11, tolerancia de 5 dias e 5 dias de promessa. O bloqueio cai em
+              01/12 e a promessa pode ser concedida ate 05/12. A tolerancia fica em cada conta, no campo
+              Dias tolerancia bloqueio. Fatura com 30 dias ou mais de atraso, ou mais de uma fatura
+              vencida em aberto, continua recusada.
             </p>
           </div>
         </div>
