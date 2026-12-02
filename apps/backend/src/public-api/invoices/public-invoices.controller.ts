@@ -442,7 +442,7 @@ export class PublicInvoicesController {
     @Param('id') id: string,
     @Res() res: Response,
   ) {
-    const { buffer, filename } = await this.clientBillingService.generateHybridBoletoPdf(
+    const { buffer, filename } = await this.clientBillingService.downloadPublicBoletoPdf(
       providerSlug,
       id,
     );

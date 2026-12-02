@@ -1031,6 +1031,49 @@ export class SicoobService {
   }
 
   /**
+   * Segunda via do boleto ja emitido. Nao inclui titulo novo.
+   * Devolve data URI ou null quando o Sisbr nao manda o PDF.
+   */
+  async recuperarPdfBoletoEmitido(slug: string, invoiceId: string | number): Promise<string | null> {
+    const [invoice] = await this.dataSource.query(
+      `
+      SELECT id, gateway, gateway_charge_id, payment_account_id
+      FROM \`provix_isp_${slug}\`.invoices
+      WHERE id = ?
+      LIMIT 1
+    `,
+      [invoiceId],
+    );
+    if (!invoice || String(invoice.gateway || '').toLowerCase() !== 'sicoob') return null;
+
+    const chargeId = String(invoice.gateway_charge_id || '').trim();
+    if (!/^\d+$/.test(chargeId)) return null;
+
+    const accountId = invoice.payment_account_id ? Number(invoice.payment_account_id) : undefined;
+    const config = await this.resolveConfig(slug, accountId);
+    const auth = await this.resolveSandboxAuth(slug, config, accountId ?? config.id);
+    const urls = this.getUrls(config.sandbox === 1);
+    const segundaVia = await this.fetchBoletoPdf(config, urls, auth, chargeId);
+    const pdfRaw = segundaVia?.pdfBoleto || segundaVia?.pdf || null;
+    if (!pdfRaw) return null;
+
+    const pdfStored = String(pdfRaw).startsWith('data:')
+      ? String(pdfRaw)
+      : `data:application/pdf;base64,${String(pdfRaw).replace(/\s+/g, '')}`;
+
+    await this.dataSource.query(
+      `
+      UPDATE \`provix_isp_${slug}\`.invoices
+      SET boleto_pdf = ?, updated_at = NOW()
+      WHERE id = ?
+    `,
+      [pdfStored, invoiceId],
+    );
+    await this.boletoStorage.gravarDataUri(slug, invoiceId, pdfStored);
+    return pdfStored;
+  }
+
+  /**
    * O POST pode ser cortado aos 20s depois que o Sisbr ja reservou o nosso numero.
    * Duas consultas pelo seuNumero (id da fatura) importam esse boleto em vez de emitir outro.
    */

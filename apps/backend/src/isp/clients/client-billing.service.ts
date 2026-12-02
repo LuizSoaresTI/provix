@@ -562,6 +562,148 @@ export class ClientBillingService {
     return this.hybridBoletoPdfService.generatePdf(slug, invoiceId);
   }
 
+  /**
+   * PDF da API publica: boleto ja emitido no portador da fatura.
+   * So a cobranca interna monta o boleto hibrido. Nao emite titulo novo.
+   */
+  async downloadPublicBoletoPdf(
+    slug: string,
+    invoiceId: string,
+  ): Promise<{ buffer: Buffer; filename: string }> {
+    const [invoice] = await this.dataSource.query(
+      `
+      SELECT
+        i.id, i.gateway, i.payment_account_id, i.boleto_pdf, i.boleto_link,
+        ct.gateway AS contract_gateway
+      FROM \`provix_isp_${slug}\`.invoices i
+      JOIN \`provix_isp_${slug}\`.contracts ct ON ct.id = i.contract_id
+      WHERE i.id = ?
+      LIMIT 1
+    `,
+      [invoiceId],
+    );
+    if (!invoice) throw new NotFoundException('Fatura nao encontrada');
+
+    const gateway = String(invoice.gateway || invoice.contract_gateway || '').toLowerCase();
+    let source = await this.fonteBoletoOficial(slug, invoice);
+
+    if (!this.temPdfUtil(source) && gateway === 'sicoob') {
+      source = await this.sicoobService.recuperarPdfBoletoEmitido(slug, invoiceId);
+    } else if (!this.temPdfUtil(source) && gateway === 'lytex') {
+      source = await this.lytexService.ensureBoletoPdf(slug, invoiceId);
+    } else if (!this.temPdfUtil(source) && gateway === 'sicredi' && invoice.payment_account_id) {
+      try {
+        source = await this.sicrediService.obterPdf(
+          slug,
+          String(invoiceId),
+          Number(invoice.payment_account_id),
+        );
+      } catch {
+        source = source || null;
+      }
+    }
+
+    if (this.temPdfUtil(source)) {
+      const buffer = await this.bytesDoBoleto(String(source));
+      return { buffer, filename: `boleto-${invoiceId}.pdf` };
+    }
+
+    if (!gateway || gateway === 'internal') {
+      return this.generateHybridBoletoPdf(slug, invoiceId);
+    }
+
+    throw new BadRequestException('PDF do boleto nao disponivel para esta fatura');
+  }
+
+  private async fonteBoletoOficial(
+    slug: string,
+    invoice: { id: number | string; boleto_pdf?: string | null; boleto_link?: string | null },
+  ): Promise<string | null> {
+    const coluna = invoice.boleto_pdf == null ? '' : String(invoice.boleto_pdf);
+    await this.boletoPdfResolver.prepararCopia(slug, invoice.id, coluna);
+    const pdf = await this.boletoPdfResolver.origem(slug, invoice.id, coluna);
+    const texto = String(pdf || '').trim();
+    if (texto) return texto;
+    const link = String(invoice.boleto_link || '').trim();
+    return /^https?:\/\//i.test(link) ? link : null;
+  }
+
+  private temPdfUtil(source: string | null | undefined): boolean {
+    return Boolean(String(source || '').trim());
+  }
+
+  private urlsPdfBoleto(source: string): string[] {
+    const raw = String(source || '').trim();
+    const urls: string[] = [];
+    const push = (value: string) => {
+      if (value && !urls.includes(value)) urls.push(value);
+    };
+    try {
+      const parsed = new URL(raw);
+      const host = parsed.hostname.toLowerCase();
+      const path = parsed.pathname.replace(/\/+$/, '');
+      if (host === 'download.sejaefi.com.br' || host === 'download.gerencianet.com.br') {
+        const withoutV1 = path.replace(/^\/v1(?=\/)/, '');
+        const withPdf = withoutV1.toLowerCase().endsWith('.pdf') ? withoutV1 : `${withoutV1}.pdf`;
+        push(`https://download.sejaefi.com.br${withPdf}`);
+      }
+      if (host === 'visualizacao.gerencianet.com.br' || host === 'visualizacao.sejaefi.com.br') {
+        const parts = path.split('/').filter(Boolean);
+        const emissao = parts.indexOf('emissao');
+        if (emissao >= 0 && parts[emissao + 1] && parts[emissao + 2]) {
+          const carnet = parts[emissao + 1];
+          const middle = parts[emissao + 2].replace(/^A4CL-/i, '');
+          const charge = parts[emissao + 3];
+          push(
+            charge
+              ? `https://download.sejaefi.com.br/${carnet}/${middle}/${charge}.pdf`
+              : `https://download.sejaefi.com.br/${carnet}/${middle}.pdf`,
+          );
+        }
+      }
+    } catch {
+      /* URL invalida */
+    }
+    push(raw);
+    return urls;
+  }
+
+  private async bytesDoBoleto(source: string): Promise<Buffer> {
+    const raw = String(source || '').trim();
+    if (/^https?:\/\//i.test(raw)) {
+      let ultimo = 'download falhou';
+      for (const url of this.urlsPdfBoleto(raw)) {
+        try {
+          const res = await fetch(url, {
+            redirect: 'follow',
+            signal: AbortSignal.timeout(20000),
+            headers: {
+              Accept: 'application/pdf,*/*',
+              'User-Agent': 'Provix-ISP/boleto-pdf',
+            },
+          });
+          if (!res.ok) {
+            ultimo = `HTTP ${res.status}`;
+            continue;
+          }
+          const buf = Buffer.from(await res.arrayBuffer());
+          if (buf.subarray(0, 5).toString() === '%PDF-') return buf;
+          ultimo = 'resposta sem PDF';
+        } catch (err) {
+          ultimo = err instanceof Error ? err.message : 'download falhou';
+        }
+      }
+      throw new BadRequestException(`Nao foi possivel baixar o PDF do boleto (${ultimo})`);
+    }
+
+    const b64 = raw.startsWith('data:') ? raw.slice(raw.indexOf(',') + 1) : raw;
+    const buf = Buffer.from(b64.replace(/\s+/g, ''), 'base64');
+    if (buf.subarray(0, 5).toString() !== '%PDF-') {
+      throw new BadRequestException('PDF do boleto em formato invalido');
+    }
+    return buf;
+  }
+
   async getReceiptData(slug: string, invoiceId: string) {
     const [data] = await this.dataSource.query(
       `
