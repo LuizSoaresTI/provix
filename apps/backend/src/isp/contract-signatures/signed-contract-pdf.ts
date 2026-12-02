@@ -1,5 +1,5 @@
 import { createHash } from 'crypto';
-import { PDFDocument, StandardFonts, degrees, rgb } from 'pdf-lib';
+import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 
 export type SignedPhoto = {
   label: string;
@@ -160,17 +160,20 @@ export async function buildSignedContractPdf(input: SignedContractInput): Promis
       `Por: ${input.providerName}`,
       input.providerCnpj ? `CNPJ: ${input.providerCnpj}` : '',
     ].filter(Boolean);
-    let stampY = 132;
-    for (const row of stamp) {
+    const stampSize = 11;
+    const stampWidth = 280;
+    const rows = stamp.flatMap((row) => wrap(bold, row, stampSize, stampWidth));
+    let stampY = 48 + rows.length * 16;
+    for (const row of rows) {
+      const textWidth = bold.widthOfTextAtSize(row, stampSize);
       page.drawText(row, {
-        x: 300,
+        x: width - left - textWidth,
         y: stampY,
-        size: 11,
+        size: stampSize,
         font: bold,
         color: RED,
-        rotate: degrees(-12),
       });
-      stampY -= 28;
+      stampY -= 16;
     }
   }
 
