@@ -15,6 +15,10 @@ export function middleware(request: NextRequest) {
     return NextResponse.next();
   }
 
+  if (/^\/[^/]+\/assinatura\/[a-f0-9]{64}(\/|$)/.test(pathname)) {
+    return NextResponse.next();
+  }
+
   if (pathname.startsWith('/e/')) {
     if (!hasSession) {
       const loginUrl = new URL('/login', request.url);

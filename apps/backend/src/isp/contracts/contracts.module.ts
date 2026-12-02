@@ -26,6 +26,6 @@ import { NfcomModule } from '../nfcom/nfcom.module';
   imports: [AuthModule, TypeOrmModule.forFeature([Contract]), ServiceOrdersModule, NasModule, PppoeModule, RadiusModule, ClientsModule, ContractModelsModule, GatewaysModule, OltModule, OccurrencesModule, PortalModule, FinancialModule, StockModule, NfcomModule],
   providers: [ContractsService, TemplatesService, RemoteAccessService],
   controllers: [ContractsController, TemplatesController, RemoteAccessController],
-  exports: [ContractsService],
+  exports: [ContractsService, TemplatesService],
 })
 export class ContractsModule {}

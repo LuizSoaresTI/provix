@@ -126,6 +126,31 @@ async function createSchema(conn, slug) {
       KEY \`idx_client_pre_registrations_client\` (\`client_id\`)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 
+    `CREATE TABLE IF NOT EXISTS \`${schema}\`.\`contract_signatures\` (
+      \`id\` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+      \`contract_id\` INT UNSIGNED NOT NULL,
+      \`token\` CHAR(64) NOT NULL,
+      \`status\` ENUM('pending','submitted','signed','rejected') NOT NULL DEFAULT 'pending',
+      \`include_comodato\` TINYINT(1) NOT NULL DEFAULT 0,
+      \`channel\` ENUM('whatsapp','email') NULL,
+      \`destination\` VARCHAR(180) NULL,
+      \`photo_key\` VARCHAR(255) NULL,
+      \`photo_sha256\` CHAR(64) NULL,
+      \`photo_mime\` VARCHAR(40) NULL,
+      \`photo_bytes\` INT UNSIGNED NULL,
+      \`sent_at\` DATETIME NULL,
+      \`submitted_at\` DATETIME NULL,
+      \`reviewed_by\` INT UNSIGNED NULL,
+      \`reviewed_at\` DATETIME NULL,
+      \`rejection_reason\` VARCHAR(300) NULL,
+      \`created_at\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      \`updated_at\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      \`deleted_at\` DATETIME NULL,
+      PRIMARY KEY (\`id\`),
+      UNIQUE KEY \`uq_contract_signatures_token\` (\`token\`),
+      KEY \`idx_contract_signatures_contract\` (\`contract_id\`, \`deleted_at\`, \`id\`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
     `CREATE TABLE IF NOT EXISTS \`${schema}\`.\`service_plans\` (
       \`id\` INT UNSIGNED NOT NULL AUTO_INCREMENT,
       \`name\` VARCHAR(100) NOT NULL,

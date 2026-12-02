@@ -12,6 +12,7 @@ import { ClientsModule } from './isp/clients/clients.module';
 import { PreRegistrationsModule } from './isp/pre-registrations/pre-registrations.module';
 import { ServicePlansModule } from './isp/service-plans/service-plans.module';
 import { ContractsModule } from './isp/contracts/contracts.module';
+import { ContractSignaturesModule } from './isp/contract-signatures/contract-signatures.module';
 import { InvoicesModule } from './isp/invoices/invoices.module';
 import { IspStatsModule } from './isp/isp-stats/isp-stats.module';
 import { SaasInvoicesModule } from './saas/saas-invoices/saas-invoices.module';
@@ -85,6 +86,7 @@ import { StorageModule } from './common/storage/storage.module';
     PreRegistrationsModule,
     ServicePlansModule,
     ContractsModule,
+    ContractSignaturesModule,
     IspStatsModule,
     InvoicesModule,
     SaasInvoicesModule,

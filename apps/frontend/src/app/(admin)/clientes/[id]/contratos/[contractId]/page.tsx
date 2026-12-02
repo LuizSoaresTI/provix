@@ -40,6 +40,7 @@ import { getInternalConfig, getPaymentPromisesByContract } from '@/lib/api';
 import PaymentPromiseBadge from '@/components/clients/PaymentPromiseBadge';
 import { formatContractInstallAddress } from '@/lib/contract-install-address';
 import { CLIENT_FICHA_TABS, clientFichaPath } from '@/lib/client-ficha-tabs';
+import ContractSignatureCard from '@/components/contracts/ContractSignatureCard';
 
 const PAYMENT_TYPE_LABELS: Record<string, string> = {
   boleto: 'Boleto',
@@ -391,6 +392,7 @@ export default function ContractDetailPage() {
 
       {tab === 'servico' && (
         <div className="flex flex-col gap-6 text-sm">
+          <ContractSignatureCard contractId={contractId as string} />
           <div className="provix-card">
             <h3 className="provix-card-title">
               <Wifi size={16} className="provix-card-title-icon" />

@@ -2542,6 +2542,14 @@
         { "kind": "column", "scope": "isp", "table": "client_pre_registrations", "column": "notes" }
       ]
     },
+    "v102": {
+      "file": "v102_contract_signatures.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        { "kind": "table", "scope": "isp", "table": "contract_signatures" }
+      ]
+    },
     "vNNN": {
       "example": true,
       "file": "TEMPLATE-vNNN.js",
