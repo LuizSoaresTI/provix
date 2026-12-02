@@ -18,6 +18,7 @@ import { TemplatesService } from '../contracts/templates/templates.service';
 import { messagingAppBaseUrl } from '../messaging/messaging-app-url.util';
 import { MessagingSenderService } from '../messaging/messaging-sender.service';
 import { emailDeliveryAvailable, sendPlainEmail } from './contract-signature-mailer';
+import { buildSignedContractPdf, SignedPhoto } from './signed-contract-pdf';
 
 type SignatureStatus = 'pending' | 'submitted' | 'signed' | 'rejected';
 type SignatureChannel = 'whatsapp' | 'email';
@@ -29,9 +30,11 @@ type ContractRow = {
   client_email: string | null;
   client_phone: string | null;
   client_whatsapp: string | null;
+  client_document: string | null;
   plan_template: string | null;
   provider_name: string;
   provider_email: string | null;
+  provider_cnpj: string | null;
 };
 
 type SignatureRow = {
@@ -46,6 +49,12 @@ type SignatureRow = {
   photo_sha256: string | null;
   photo_mime: string | null;
   photo_bytes: number | null;
+  document_photo_key: string | null;
+  document_photo_sha256: string | null;
+  document_photo_mime: string | null;
+  document_photo_bytes: number | null;
+  signer_ip: string | null;
+  signer_user_agent: string | null;
   sent_at: Date | string | null;
   submitted_at: Date | string | null;
   reviewed_at: Date | string | null;
@@ -54,7 +63,12 @@ type SignatureRow = {
 
 const MAX_PHOTO_BYTES = 8 * 1024 * 1024;
 const TOKEN_RE = /^[a-f0-9]{64}$/;
-const LOCAL_NAME_RE = /^[1-9]\d{0,9}\.(jpg|png|webp)$/;
+const LOCAL_NAME_RE = /^[1-9]\d{0,9}(?:-rosto|-documento)?\.(jpg|png|webp)$/;
+const SIGNATURE_COLUMNS = `id, contract_id, token, status, include_comodato, channel, destination,
+              photo_key, photo_sha256, photo_mime, photo_bytes,
+              document_photo_key, document_photo_sha256, document_photo_mime, document_photo_bytes,
+              signer_ip, signer_user_agent,
+              sent_at, submitted_at, reviewed_at, rejection_reason`;
 
 @Injectable()
 export class ContractSignaturesService {
@@ -103,7 +117,7 @@ export class ContractSignaturesService {
       throw new BadRequestException('Este contrato ja esta assinado.');
     }
     if (current?.status === 'submitted') {
-      throw new BadRequestException('A foto ja foi enviada e aguarda conferencia.');
+      throw new BadRequestException('As fotos ja foram enviadas e aguardam conferencia.');
     }
 
     const hasComodatoEquipment = await this.hasComodatoEquipment(slug, contractId);
@@ -265,6 +279,19 @@ export class ContractSignaturesService {
     return this.readPhoto(slug, signature);
   }
 
+  async signedPdfForContract(slug: string, contractId: number): Promise<Buffer> {
+    await this.assertProvider(slug);
+    const contract = await this.loadContract(slug, contractId);
+    const signature = await this.requireLatest(slug, contractId);
+    return this.signedPdf(slug, contract, signature);
+  }
+
+  async publicSignedPdf(slug: string, token: string): Promise<Buffer> {
+    const signature = await this.byToken(slug, token);
+    const contract = await this.loadContract(slug, signature.contract_id);
+    return this.signedPdf(slug, contract, signature);
+  }
+
   async publicSummary(slug: string, token: string) {
     const signature = await this.byToken(slug, token);
     const contract = await this.loadContract(slug, signature.contract_id);
@@ -293,18 +320,27 @@ export class ContractSignaturesService {
     throw new NotFoundException('Documento nao encontrado.');
   }
 
-  async publicUpload(slug: string, token: string, file: Express.Multer.File | undefined, ipAddress?: string) {
+  async publicUpload(
+    slug: string,
+    token: string,
+    faceFile: Express.Multer.File | undefined,
+    documentFile: Express.Multer.File | undefined,
+    ipAddress?: string,
+    userAgent?: string,
+  ) {
     const signature = await this.byToken(slug, token);
     if (signature.status !== 'pending' && signature.status !== 'rejected') {
       throw new BadRequestException(
         signature.status === 'signed'
           ? 'Este contrato ja foi assinado.'
-          : 'A foto ja foi enviada e aguarda conferencia.',
+          : 'As fotos ja foram enviadas e aguardam conferencia.',
       );
     }
 
-    const photo = this.acceptedPhoto(file);
-    const stored = await this.storePhoto(slug, signature, photo.buffer, photo.mime, photo.ext);
+    const face = this.acceptedPhoto(faceFile, 'Envie a foto do rosto.');
+    const document = this.acceptedPhoto(documentFile, 'Envie a foto do rosto segurando o documento.');
+    const storedFace = await this.storePhoto(slug, signature, face.buffer, face.mime, face.ext, 'rosto');
+    const storedDocument = await this.storePhoto(slug, signature, document.buffer, document.mime, document.ext, 'documento');
     const updated = await this.dataSource.query(
       `UPDATE \`${this.schema(slug)}\`.\`contract_signatures\`
        SET status = 'submitted',
@@ -312,25 +348,42 @@ export class ContractSignaturesService {
            photo_sha256 = ?,
            photo_mime = ?,
            photo_bytes = ?,
+           document_photo_key = ?,
+           document_photo_sha256 = ?,
+           document_photo_mime = ?,
+           document_photo_bytes = ?,
+           signer_ip = ?,
+           signer_user_agent = ?,
            submitted_at = NOW(),
            rejection_reason = NULL
        WHERE id = ? AND status IN ('pending', 'rejected') AND deleted_at IS NULL`,
-      [stored.key, stored.sha256, photo.mime, photo.buffer.length, signature.id],
+      [
+        storedFace.key,
+        storedFace.sha256,
+        face.mime,
+        face.buffer.length,
+        storedDocument.key,
+        storedDocument.sha256,
+        document.mime,
+        document.buffer.length,
+        this.cleanMeta(ipAddress, 80),
+        this.cleanMeta(userAgent, 400),
+        signature.id,
+      ],
     );
     if (!this.affected(updated)) {
-      throw new BadRequestException('A foto ja foi enviada e aguarda conferencia.');
+      throw new BadRequestException('As fotos ja foram enviadas e aguardam conferencia.');
     }
 
-    if (signature.photo_key && signature.photo_key.startsWith('local:') && signature.photo_key !== stored.key) {
-      await this.removeLocal(slug, signature.photo_key);
-    }
+    await this.removeReplacedLocal(slug, signature.photo_key, storedFace.key);
+    await this.removeReplacedLocal(slug, signature.document_photo_key, storedDocument.key);
 
     const contract = await this.loadContract(slug, signature.contract_id);
     await this.logSafe(slug, {
       clientId: contract.client_id,
       contractId: contract.id,
       ipAddress,
-      action: 'Foto da assinatura recebida',
+      action: 'Fotos da assinatura recebidas',
     });
 
     return this.publicSummary(slug, token);
@@ -364,9 +417,11 @@ export class ContractSignaturesService {
       `SELECT ct.id, ct.client_id,
               cl.name AS client_name, cl.email AS client_email,
               cl.phone AS client_phone, cl.whatsapp AS client_whatsapp,
+              cl.cpf_cnpj AS client_document,
               sp.contract_template AS plan_template,
               COALESCE(NULLIF(p.trade_name, ''), p.company_name) AS provider_name,
-              p.email AS provider_email
+              p.email AS provider_email,
+              p.cnpj AS provider_cnpj
        FROM \`${schema}\`.\`contracts\` ct
        INNER JOIN \`${schema}\`.\`clients\` cl ON cl.id = ct.client_id
        LEFT JOIN \`${schema}\`.\`service_plans\` sp ON sp.id = ct.service_plan_id
@@ -381,9 +436,7 @@ export class ContractSignaturesService {
 
   private async latest(slug: string, contractId: number): Promise<SignatureRow | null> {
     const [row] = await this.dataSource.query(
-      `SELECT id, contract_id, token, status, include_comodato, channel, destination,
-              photo_key, photo_sha256, photo_mime, photo_bytes,
-              sent_at, submitted_at, reviewed_at, rejection_reason
+      `SELECT ${SIGNATURE_COLUMNS}
        FROM \`${this.schema(slug)}\`.\`contract_signatures\`
        WHERE contract_id = ? AND deleted_at IS NULL
        ORDER BY id DESC
@@ -404,9 +457,7 @@ export class ContractSignaturesService {
     const clean = String(token || '').trim().toLowerCase();
     if (!TOKEN_RE.test(clean)) throw new NotFoundException('Link de assinatura invalido.');
     const [row] = await this.dataSource.query(
-      `SELECT id, contract_id, token, status, include_comodato, channel, destination,
-              photo_key, photo_sha256, photo_mime, photo_bytes,
-              sent_at, submitted_at, reviewed_at, rejection_reason
+      `SELECT ${SIGNATURE_COLUMNS}
        FROM \`${this.schema(slug)}\`.\`contract_signatures\`
        WHERE token = ? AND deleted_at IS NULL
        LIMIT 1`,
@@ -522,7 +573,7 @@ export class ContractSignaturesService {
       `Assine o contrato ${contract.id} da ${contract.provider_name} neste link:`,
       link,
       '',
-      'A assinatura e uma foto do seu rosto segurando a identidade ou a habilitacao.',
+      'A assinatura sao duas fotos: o rosto e o rosto segurando a identidade ou a habilitacao.',
     ].join('\n');
   }
 
@@ -562,6 +613,7 @@ export class ContractSignaturesService {
             reviewedAt: this.asIso(signature.reviewed_at),
             rejectionReason: signature.rejection_reason,
             hasPhoto: Boolean(signature.photo_key),
+            hasDocumentPhoto: Boolean(signature.document_photo_key),
             documents: this.documents(signature.include_comodato === 1),
             link: this.linkFor(slug, signature.token, requestHost),
           }
@@ -569,8 +621,11 @@ export class ContractSignaturesService {
     };
   }
 
-  private acceptedPhoto(file: Express.Multer.File | undefined): { buffer: Buffer; mime: string; ext: string } {
-    if (!file?.buffer?.length) throw new BadRequestException('Envie a foto do rosto com o documento.');
+  private acceptedPhoto(
+    file: Express.Multer.File | undefined,
+    missingMessage: string,
+  ): { buffer: Buffer; mime: string; ext: string } {
+    if (!file?.buffer?.length) throw new BadRequestException(missingMessage);
     if (file.size > MAX_PHOTO_BYTES || file.buffer.length > MAX_PHOTO_BYTES) {
       throw new BadRequestException('A foto passa de 8 MB.');
     }
@@ -608,16 +663,17 @@ export class ContractSignaturesService {
     buffer: Buffer,
     mime: string,
     ext: string,
+    kind: 'rosto' | 'documento',
   ): Promise<{ key: string; sha256: string }> {
     const sha256 = createHash('sha256').update(buffer).digest('hex');
     if (this.storage.isEnabledFor(slug)) {
       try {
-        const key = this.storage.buildKey(slug, 'documentos', signature.id, new Date(), ext);
+        const key = this.storage.buildKey(slug, 'documentos', signature.id, new Date(), ext, kind);
         const put = await this.storage.put(key, buffer, mime);
         return { key: put.key, sha256: put.sha256 };
       } catch (error) {
         this.logger.error(
-          `Garage recusou a foto da assinatura (slug=${slug}, id=${signature.id}): ${
+          `Garage recusou a foto da assinatura (slug=${slug}, id=${signature.id}, kind=${kind}): ${
             error instanceof Error ? error.message : String(error)
           }`,
         );
@@ -625,20 +681,24 @@ export class ContractSignaturesService {
     }
 
     const dir = ensureDir('private', 'assinaturas', slug);
-    const name = `${signature.id}.${ext}`;
+    const name = `${signature.id}-${kind}.${ext}`;
     await fs.writeFile(join(dir, name), buffer);
     return { key: `local:${slug}/${name}`, sha256 };
   }
 
   private async readPhoto(slug: string, signature: SignatureRow): Promise<{ buffer: Buffer; mime: string }> {
     if (!signature.photo_key) throw new NotFoundException('Foto ainda nao enviada.');
-    const mime = signature.photo_mime || 'image/jpeg';
-    if (signature.photo_key.startsWith('local:')) {
-      const buffer = await fs.readFile(this.localFile(slug, signature.photo_key));
-      return { buffer, mime };
+    return this.readStored(slug, signature.photo_key, signature.photo_mime);
+  }
+
+  private async readStored(slug: string, key: string, mime: string | null): Promise<{ buffer: Buffer; mime: string }> {
+    const type = mime || 'image/jpeg';
+    if (key.startsWith('local:')) {
+      const buffer = await fs.readFile(this.localFile(slug, key));
+      return { buffer, mime: type };
     }
-    const buffer = await this.storage.get(signature.photo_key);
-    return { buffer, mime };
+    const buffer = await this.storage.get(key);
+    return { buffer, mime: type };
   }
 
   private localFile(slug: string, key: string): string {
@@ -647,6 +707,63 @@ export class ContractSignaturesService {
     const name = key.slice(prefix.length);
     if (!LOCAL_NAME_RE.test(name)) throw new NotFoundException('Foto nao encontrada.');
     return join(ensureDir('private', 'assinaturas', slug), name);
+  }
+
+  private async removeReplacedLocal(slug: string, previous: string | null, next: string) {
+    if (previous && previous.startsWith('local:') && previous !== next) {
+      await this.removeLocal(slug, previous);
+    }
+  }
+
+  private cleanMeta(value: string | undefined, max: number): string | null {
+    const clean = String(value || '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
+    return clean ? clean.slice(0, max) : null;
+  }
+
+  private async signedPdf(slug: string, contract: ContractRow, signature: SignatureRow): Promise<Buffer> {
+    if (!signature.photo_key && !signature.document_photo_key) {
+      throw new BadRequestException('Ainda nao ha foto para anexar ao contrato.');
+    }
+    const contractPdf = await this.templatesService.generatePdf(slug, String(signature.contract_id));
+    const comodatoPdf = signature.include_comodato === 1
+      ? await this.comodatoService.generatePdf(slug, signature.contract_id)
+      : null;
+    const photos: SignedPhoto[] = [];
+    if (signature.photo_key && signature.photo_sha256) {
+      const face = await this.readStored(slug, signature.photo_key, signature.photo_mime);
+      photos.push({
+        label: signature.document_photo_key ? 'Foto do rosto' : 'Foto do rosto com o documento',
+        hash: signature.photo_sha256,
+        buffer: face.buffer,
+        mime: face.mime,
+      });
+    }
+    if (signature.document_photo_key && signature.document_photo_sha256) {
+      const document = await this.readStored(slug, signature.document_photo_key, signature.document_photo_mime);
+      photos.push({
+        label: 'Foto do documento',
+        hash: signature.document_photo_sha256,
+        buffer: document.buffer,
+        mime: document.mime,
+      });
+    }
+    return buildSignedContractPdf({
+      contractPdf,
+      comodatoPdf,
+      providerName: contract.provider_name,
+      providerCnpj: contract.provider_cnpj,
+      clientName: contract.client_name,
+      clientDocument: contract.client_document,
+      contractId: contract.id,
+      token: signature.token,
+      status: signature.status,
+      channel: signature.channel,
+      destination: signature.destination,
+      signedAt: signature.status === 'signed' ? signature.reviewed_at : signature.submitted_at,
+      signerIp: signature.signer_ip,
+      signerUserAgent: signature.signer_user_agent,
+      photos,
+    });
   }
 
   private async removeLocal(slug: string, key: string) {

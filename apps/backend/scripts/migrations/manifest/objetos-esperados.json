@@ -2550,6 +2550,19 @@
         { "kind": "table", "scope": "isp", "table": "contract_signatures" }
       ]
     },
+    "v103": {
+      "file": "v103_contract_signature_photos.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        { "kind": "column", "scope": "isp", "table": "contract_signatures", "column": "document_photo_key" },
+        { "kind": "column", "scope": "isp", "table": "contract_signatures", "column": "document_photo_sha256" },
+        { "kind": "column", "scope": "isp", "table": "contract_signatures", "column": "document_photo_mime" },
+        { "kind": "column", "scope": "isp", "table": "contract_signatures", "column": "document_photo_bytes" },
+        { "kind": "column", "scope": "isp", "table": "contract_signatures", "column": "signer_ip" },
+        { "kind": "column", "scope": "isp", "table": "contract_signatures", "column": "signer_user_agent" }
+      ]
+    },
     "vNNN": {
       "example": true,
       "file": "TEMPLATE-vNNN.js",

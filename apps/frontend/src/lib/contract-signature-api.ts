@@ -28,6 +28,7 @@ export type ContractSignatureState = {
     reviewedAt: string | null;
     rejectionReason: string | null;
     hasPhoto: boolean;
+    hasDocumentPhoto: boolean;
     documents: SignatureDocument[];
     link: string;
   } | null;
@@ -85,9 +86,14 @@ export function publicSignatureDocumentUrl(slug: string, token: string, kind: st
   return `${resolveApiBaseUrl()}/assinatura/${slug}/${token}/documentos/${kind}`;
 }
 
-export async function uploadPublicSignaturePhoto(slug: string, token: string, foto: Blob) {
+export function publicSignedDocumentUrl(slug: string, token: string) {
+  return `${resolveApiBaseUrl()}/assinatura/${slug}/${token}/assinado`;
+}
+
+export async function uploadPublicSignaturePhotos(slug: string, token: string, rosto: Blob, documento: Blob) {
   const body = new FormData();
-  body.append('foto', foto, 'assinatura.jpg');
+  body.append('rosto', rosto, 'rosto.jpg');
+  body.append('documento', documento, 'documento.jpg');
   const { data } = await axios.post<PublicSignature>(
     `${resolveApiBaseUrl()}/assinatura/${slug}/${token}/foto`,
     body,

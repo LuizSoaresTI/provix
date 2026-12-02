@@ -6,23 +6,26 @@ import { Loader2 } from 'lucide-react';
 import {
   getPublicSignature,
   publicSignatureDocumentUrl,
+  publicSignedDocumentUrl,
   signatureError,
-  uploadPublicSignaturePhoto,
+  uploadPublicSignaturePhotos,
   type PublicSignature,
 } from '@/lib/contract-signature-api';
 
 type FacingMode = 'environment' | 'user';
 
 function SignatureCamera({
+  title,
   busy,
-  onSubmit,
+  onUse,
 }: {
+  title: string;
   busy: boolean;
-  onSubmit: (photo: Blob) => Promise<void>;
+  onUse: (photo: Blob) => void;
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
-  const [facing, setFacing] = useState<FacingMode>('environment');
+  const [facing, setFacing] = useState<FacingMode>('user');
   const [cameraError, setCameraError] = useState('');
   const [ready, setReady] = useState(false);
   const [shotUrl, setShotUrl] = useState('');
@@ -125,7 +128,7 @@ function SignatureCamera({
 
   return (
     <div className="space-y-3">
-      <p className="text-sm font-medium">Foto do rosto segurando a identidade ou a habilitacao</p>
+      <p className="text-sm font-medium">{title}</p>
       {shotUrl ? (
         <img src={shotUrl} alt="Foto tirada agora" className="max-h-[70vh] w-full rounded-lg bg-black object-contain" />
       ) : (
@@ -147,11 +150,11 @@ function SignatureCamera({
           </button>
           <button
             type="button"
-            onClick={() => onSubmit(shot)}
+            onClick={() => onUse(shot)}
             disabled={busy}
             className="rounded-lg bg-[#DC2626] px-4 py-3 text-sm font-medium text-white disabled:opacity-50"
           >
-            {busy ? 'Enviando...' : 'Enviar foto'}
+            Usar esta foto
           </button>
         </div>
       ) : (
@@ -186,6 +189,11 @@ export default function PublicSignaturePage() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
+  const [step, setStep] = useState<'rosto' | 'documento'>('rosto');
+  const [face, setFace] = useState<Blob | null>(null);
+  const [faceUrl, setFaceUrl] = useState('');
+  const [documentPhoto, setDocumentPhoto] = useState<Blob | null>(null);
+  const [documentUrl, setDocumentUrl] = useState('');
 
   useEffect(() => {
     if (!slug || !token) return;
@@ -199,14 +207,32 @@ export default function PublicSignaturePage() {
       .finally(() => setLoading(false));
   }, [slug, token]);
 
-  const submitPhoto = async (photo: Blob) => {
+  const keepFace = (photo: Blob) => {
+    setFace(photo);
+    setFaceUrl((current) => {
+      if (current) URL.revokeObjectURL(current);
+      return URL.createObjectURL(photo);
+    });
+    setStep('documento');
+  };
+
+  const keepDocument = (photo: Blob) => {
+    setDocumentPhoto(photo);
+    setDocumentUrl((current) => {
+      if (current) URL.revokeObjectURL(current);
+      return URL.createObjectURL(photo);
+    });
+  };
+
+  const submitPhotos = async () => {
+    if (!face || !documentPhoto) return;
     setSending(true);
     setError('');
     try {
-      const summary = await uploadPublicSignaturePhoto(slug, token, photo);
+      const summary = await uploadPublicSignaturePhotos(slug, token, face, documentPhoto);
       setData(summary);
     } catch (err) {
-      setError(signatureError(err, 'Nao foi possivel enviar a foto.'));
+      setError(signatureError(err, 'Nao foi possivel enviar as fotos.'));
     } finally {
       setSending(false);
     }
@@ -233,8 +259,9 @@ export default function PublicSignaturePage() {
         ) : data ? (
           <div className="space-y-4">
             <p className="text-sm text-gray-600">
-              {data.clientName}, contrato {data.contractId}. Leia os documentos e envie uma foto do seu rosto
-              segurando a identidade ou a habilitacao. A foto precisa mostrar o rosto e o documento com nitidez.
+              {data.clientName}, contrato {data.contractId}. Leia o contrato. Depois tire duas fotos:
+              primeiro so o rosto, depois o rosto segurando a identidade ou a habilitacao.
+              As duas entram no PDF do contrato.
             </p>
 
             <div className="space-y-2">
@@ -257,21 +284,73 @@ export default function PublicSignaturePage() {
               </p>
             )}
 
+            {(data.status === 'submitted' || data.status === 'signed') && (
+              <a
+                href={publicSignedDocumentUrl(slug, token)}
+                target="_blank"
+                rel="noreferrer"
+                className="block rounded-lg border border-gray-200 px-3 py-2 text-sm font-medium text-[#DC2626]"
+              >
+                Ver contrato com as fotos
+              </a>
+            )}
+
             {data.status === 'submitted' && (
               <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-3 text-sm text-amber-800">
-                Foto recebida. Um atendente vai conferir.
+                Fotos recebidas. Um atendente vai conferir.
               </p>
             )}
 
             {data.status === 'rejected' && (
               <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-3 text-sm text-amber-800">
-                A foto anterior nao foi aceita{data.rejectionReason ? `: ${data.rejectionReason}` : ''}. Envie outra.
+                As fotos anteriores nao foram aceitas{data.rejectionReason ? `: ${data.rejectionReason}` : ''}. Envie outras.
               </p>
             )}
 
             {data.canUpload && (
               <>
-                <SignatureCamera busy={sending} onSubmit={submitPhoto} />
+                {faceUrl && (
+                  <img src={faceUrl} alt="Foto do rosto" className="max-h-40 rounded-lg bg-black object-contain" />
+                )}
+                {step === 'rosto' && (
+                  <SignatureCamera title="1. Foto do rosto, sem o documento" busy={sending} onUse={keepFace} />
+                )}
+                {step === 'documento' && !documentPhoto && (
+                  <SignatureCamera
+                    title="2. Segure a identidade ou a habilitacao ao lado do rosto"
+                    busy={sending}
+                    onUse={keepDocument}
+                  />
+                )}
+                {documentUrl && documentPhoto && (
+                  <div className="space-y-3">
+                    <img src={documentUrl} alt="Foto com o documento" className="max-h-40 rounded-lg bg-black object-contain" />
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDocumentPhoto(null);
+                          setDocumentUrl((current) => {
+                            if (current) URL.revokeObjectURL(current);
+                            return '';
+                          });
+                        }}
+                        disabled={sending}
+                        className="rounded-lg border border-gray-300 px-4 py-3 text-sm font-medium disabled:opacity-50"
+                      >
+                        Tirar outra
+                      </button>
+                      <button
+                        type="button"
+                        onClick={submitPhotos}
+                        disabled={sending}
+                        className="rounded-lg bg-[#DC2626] px-4 py-3 text-sm font-medium text-white disabled:opacity-50"
+                      >
+                        {sending ? 'Enviando...' : 'Enviar fotos'}
+                      </button>
+                    </div>
+                  </div>
+                )}
                 {error && <p className="text-sm text-[#DC2626]">{error}</p>}
               </>
             )}

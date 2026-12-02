@@ -51,8 +51,15 @@ export class StorageService implements OnModuleInit {
     return this.provedores.has(providerSlug);
   }
 
-  buildKey(providerSlug: string, tipo: string, id: number | string, data: Date, extensao: string): string {
-    return buildStorageKey(providerSlug, tipo, id, data, extensao);
+  buildKey(
+    providerSlug: string,
+    tipo: string,
+    id: number | string,
+    data: Date,
+    extensao: string,
+    sufixo?: string,
+  ): string {
+    return buildStorageKey(providerSlug, tipo, id, data, extensao, sufixo);
   }
 
   lerBoletoPdf(valor: string | null | undefined): BoletoPdfLido {

@@ -91,6 +91,22 @@ export class ContractSignaturesController {
     );
   }
 
+  @Get('document')
+  async document(
+    @ProviderSlug() slug: string,
+    @Param('contractId', ParseIntPipe) contractId: number,
+    @Res() res: Response,
+  ) {
+    const pdf = await this.service.signedPdfForContract(slug, contractId);
+    res.set({
+      'Content-Type': 'application/pdf',
+      'Content-Disposition': `inline; filename="contrato-${contractId}-assinado.pdf"`,
+      'Content-Length': pdf.length,
+      'Cache-Control': 'private, no-store',
+    });
+    res.end(pdf);
+  }
+
   @Get('photo')
   async photo(
     @ProviderSlug() slug: string,

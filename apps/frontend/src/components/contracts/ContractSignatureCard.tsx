@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { Check, Copy, Loader2, Send } from 'lucide-react';
+import { Check, Copy, FileText, Loader2, Send } from 'lucide-react';
 import {
   confirmContractSignature,
   getContractSignature,
@@ -26,8 +26,8 @@ export default function ContractSignatureCard({ contractId }: Props) {
   const [notice, setNotice] = useState('');
   const [rejectOpen, setRejectOpen] = useState(false);
   const [reason, setReason] = useState('');
-  const [photoUrl, setPhotoUrl] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [opening, setOpening] = useState(false);
 
   const load = useCallback(() => {
     setLoading(true);
@@ -40,29 +40,6 @@ export default function ContractSignatureCard({ contractId }: Props) {
   useEffect(() => {
     load();
   }, [load]);
-
-  useEffect(() => {
-    if (!state?.signature?.hasPhoto) {
-      setPhotoUrl(null);
-      return;
-    }
-    let active = true;
-    let objectUrl = '';
-    api
-      .get(`/isp/contracts/${contractId}/signature/photo`, { responseType: 'blob' })
-      .then((response) => {
-        if (!active) return;
-        objectUrl = URL.createObjectURL(response.data);
-        setPhotoUrl(objectUrl);
-      })
-      .catch(() => {
-        if (active) setPhotoUrl(null);
-      });
-    return () => {
-      active = false;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    };
-  }, [contractId, state?.signature?.id, state?.signature?.submittedAt, state?.signature?.hasPhoto]);
 
   const send = async () => {
     setBusy(true);
@@ -126,6 +103,21 @@ export default function ContractSignatureCard({ contractId }: Props) {
     }
   };
 
+  const openDocument = async () => {
+    setOpening(true);
+    setNotice('');
+    try {
+      const response = await api.get(`/isp/contracts/${contractId}/signature/document`, { responseType: 'blob' });
+      const url = URL.createObjectURL(response.data);
+      window.open(url, '_blank', 'noopener');
+      window.setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch (error) {
+      setNotice(signatureError(error, 'Nao foi possivel abrir o documento assinado.'));
+    } finally {
+      setOpening(false);
+    }
+  };
+
   const status = state?.status ?? 'none';
   const canSend = status === 'none' || status === 'pending' || status === 'rejected';
   const whatsapp = state?.client.whatsapp || '';
@@ -147,7 +139,8 @@ export default function ContractSignatureCard({ contractId }: Props) {
       ) : (
         <div className="space-y-3 text-sm">
           <p className="text-gray-600 dark:text-gray-400">
-            O cliente abre o link e envia uma foto do rosto segurando a identidade ou a habilitacao.
+            O cliente tira duas fotos no link: o rosto e o rosto segurando a identidade ou a habilitacao.
+            As fotos entram no PDF do contrato, junto com o relatorio da assinatura.
             A assinatura so vale depois da conferencia.
           </p>
 
@@ -178,12 +171,11 @@ export default function ContractSignatureCard({ contractId }: Props) {
             </p>
           )}
 
-          {photoUrl && (
-            <img
-              src={photoUrl}
-              alt="Foto enviada pelo cliente"
-              className="max-h-80 rounded-lg border border-gray-200 object-contain dark:border-gray-700"
-            />
+          {(state.signature?.hasPhoto || state.signature?.hasDocumentPhoto) && (
+            <button type="button" onClick={openDocument} className="btn-neutral" disabled={opening}>
+              {opening ? <Loader2 size={14} className="animate-spin" /> : <FileText size={14} />}
+              {status === 'signed' ? 'Ver documento assinado' : 'Ver contrato com as fotos'}
+            </button>
           )}
 
           {notice && <p className="text-sm text-gray-700 dark:text-gray-200">{notice}</p>}
@@ -236,7 +228,7 @@ export default function ContractSignatureCard({ contractId }: Props) {
             <p className="mb-4 text-sm text-gray-600 dark:text-gray-300">
               O link leva o contrato de internet
               {state.hasComodatoEquipment ? ' e o termo de comodato' : ''}.
-              A foto vale para os dois quando o comodato entra.
+              As duas fotos valem para os dois quando o comodato entra.
             </p>
             <div className="mb-4 space-y-2 text-sm">
               <label className="flex items-start gap-2">

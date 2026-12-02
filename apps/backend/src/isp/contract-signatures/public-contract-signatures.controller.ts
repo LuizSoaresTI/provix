@@ -5,10 +5,10 @@ import {
   Post,
   Req,
   Res,
-  UploadedFile,
+  UploadedFiles,
   UseInterceptors,
 } from '@nestjs/common';
-import { FileInterceptor } from '@nestjs/platform-express';
+import { FileFieldsInterceptor } from '@nestjs/platform-express';
 import { memoryStorage } from 'multer';
 import { Request, Response } from 'express';
 import { getClientIp } from '../../common/client-ip';
@@ -41,6 +41,22 @@ export class PublicContractSignaturesController {
     res.end(pdf);
   }
 
+  @Get(':slug/:token/assinado')
+  async signed(
+    @Param('slug') slug: string,
+    @Param('token') token: string,
+    @Res() res: Response,
+  ) {
+    const pdf = await this.service.publicSignedPdf(slug, token);
+    res.set({
+      'Content-Type': 'application/pdf',
+      'Content-Disposition': 'inline; filename="contrato-assinado.pdf"',
+      'Content-Length': pdf.length,
+      'Cache-Control': 'private, no-store',
+    });
+    res.end(pdf);
+  }
+
   @Get(':slug/:token/foto')
   async photo(
     @Param('slug') slug: string,
@@ -58,17 +74,31 @@ export class PublicContractSignaturesController {
 
   @Post(':slug/:token/foto')
   @UseInterceptors(
-    FileInterceptor('foto', {
-      storage: memoryStorage(),
-      limits: { fileSize: 8 * 1024 * 1024 },
-    }),
+    FileFieldsInterceptor(
+      [
+        { name: 'rosto', maxCount: 1 },
+        { name: 'documento', maxCount: 1 },
+      ],
+      {
+        storage: memoryStorage(),
+        limits: { fileSize: 8 * 1024 * 1024 },
+      },
+    ),
   )
   upload(
     @Param('slug') slug: string,
     @Param('token') token: string,
-    @UploadedFile() file: Express.Multer.File,
+    @UploadedFiles() files: { rosto?: Express.Multer.File[]; documento?: Express.Multer.File[] },
     @Req() req: Request,
   ) {
-    return this.service.publicUpload(slug, token, file, getClientIp(req) || undefined);
+    const agent = req.headers['user-agent'];
+    return this.service.publicUpload(
+      slug,
+      token,
+      files?.rosto?.[0],
+      files?.documento?.[0],
+      getClientIp(req) || undefined,
+      Array.isArray(agent) ? agent[0] : agent,
+    );
   }
 }
