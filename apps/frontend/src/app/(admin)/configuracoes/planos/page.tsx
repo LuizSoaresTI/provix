@@ -2,8 +2,7 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Plus, Search, Wifi } from 'lucide-react';
-import api from '@/lib/api';
-import { deleteServicePlan, getServicePlans } from '@/lib/isp-api';
+import { deleteServicePlan, getServicePlans, toggleServicePlan } from '@/lib/isp-api';
 import PromoBadge from '@/components/service-plans/PromoBadge';
 import { planMatchesQuery } from '@/components/service-plans/PlanSearchSelect';
 
@@ -22,9 +21,29 @@ export default function PlanosServicoPage() {
   };
   useEffect(fetch, []);
 
+  const planIsActive = (plan: { is_active?: unknown }) =>
+    plan.is_active === true || plan.is_active === 1 || plan.is_active === '1';
+
   const handleToggle = async (id: string) => {
-    await api.patch(`/isp/service-plans/${id}/toggle`);
-    fetch();
+    try {
+      await toggleServicePlan(id);
+      fetch();
+    } catch (err: unknown) {
+      const apiErr = err as { response?: { data?: { message?: string | string[] } } };
+      const msg = apiErr.response?.data?.message;
+      alert(Array.isArray(msg) ? msg.join(', ') : msg || 'Erro ao alterar status do plano');
+    }
+  };
+
+  const handleActivate = async (plan: { id: string | number; name: string }) => {
+    if (
+      !confirm(
+        `Ativar o plano "${plan.name}"?\n\nEle volta a ficar disponivel para novos contratos.`,
+      )
+    ) {
+      return;
+    }
+    await handleToggle(String(plan.id));
   };
 
   const handleDeactivate = async (plan: { id: string | number; name: string }) => {
@@ -88,7 +107,7 @@ export default function PlanosServicoPage() {
             <div key={plan.id} className="provix-card">
               <div className="flex items-center justify-between mb-3">
                 <h3 className="font-semibold">{plan.name}</h3>
-                <button onClick={() => handleToggle(plan.id)} className={`px-2 py-0.5 rounded text-xs font-medium ${plan.is_active ? 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-300' : 'bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-400'}`}>{plan.is_active ? 'Ativo' : 'Inativo'}</button>
+                <span className={`px-2 py-0.5 rounded text-xs font-medium ${planIsActive(plan) ? 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-300' : 'bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-400'}`}>{planIsActive(plan) ? 'Ativo' : 'Inativo'}</span>
               </div>
               {plan.description && <p className="text-xs text-gray-500 mb-2">{plan.description}</p>}
               <div className="space-y-1 text-sm text-gray-600 dark:text-gray-400 mb-3">
@@ -111,7 +130,7 @@ export default function PlanosServicoPage() {
                 >
                   Editar
                 </button>
-                {plan.is_active ? (
+                {planIsActive(plan) ? (
                   <button
                     type="button"
                     onClick={() => handleDeactivate(plan)}
@@ -119,7 +138,15 @@ export default function PlanosServicoPage() {
                   >
                     Desativar
                   </button>
-                ) : null}
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => handleActivate(plan)}
+                    className="text-xs text-green-700 hover:underline dark:text-green-400"
+                  >
+                    Ativar
+                  </button>
+                )}
               </div>
             </div>
           ))}
