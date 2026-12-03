@@ -1052,7 +1052,8 @@ export class EfiService {
 
   /**
    * Cancela cobranca na Efí ao cancelar titulo no Provix.
-   * Boleto (API Cobranças): PUT /charge/:id/cancel — gateway_charge_id numerico.
+   * Boleto avulso: PUT /charge/:id/cancel — gateway_charge_id numerico.
+   * Parcela de carnê: PUT /carnet/:id/parcel/:parcel/cancel.
    * PIX: pixUpdateCharge com status REMOVIDA_PELO_USUARIO_RECEBEDOR — charge_id = txid.
    */
   async cancelarTituloGateway(
@@ -1090,8 +1091,56 @@ export class EfiService {
       return result;
     }
 
-    await this.efiCall(() => efi.cancelCharge({ id: Number(chargeId) }, {}));
+    try {
+      await this.efiCall(() => efi.cancelCharge({ id: Number(chargeId) }, {}));
+    } catch (err) {
+      const text = this.efiErrorText(err);
+      if (this.isEfiAlreadyCancelled(text)) {
+        result.boleto = true;
+        return result;
+      }
+      if (!this.isEfiCarnetParcelError(text)) throw err;
+      await this.cancelarParcelaCarne(efi, Number(chargeId));
+    }
     result.boleto = true;
     return result;
+  }
+
+  private efiErrorText(err: unknown): string {
+    if (err instanceof BadRequestException) {
+      const res = err.getResponse();
+      if (typeof res === 'string') return res;
+      if (res && typeof res === 'object' && 'message' in res) {
+        const msg = (res as { message: string | string[] }).message;
+        return Array.isArray(msg) ? msg.join(' ') : String(msg);
+      }
+    }
+    return err instanceof Error ? err.message : String(err);
+  }
+
+  private isEfiAlreadyCancelled(text: string): boolean {
+    return /j[aá] cancelad|already cancel|status.*(canceled|cancelled)/i.test(text);
+  }
+
+  private isEfiCarnetParcelError(text: string): boolean {
+    return /carnet/i.test(text) && /parcel/i.test(text);
+  }
+
+  private async cancelarParcelaCarne(efi: any, chargeId: number): Promise<void> {
+    const detail = await this.efiCall(() => efi.detailCharge({ id: chargeId }, {}));
+    const data = detail?.data || detail || {};
+    const carnetId = Number(data?.carnet?.carnet_id || data?.payment?.carnet?.carnet_id);
+    const parcel = Number(data?.payment?.carnet?.parcel || data?.carnet?.parcel);
+    if (!Number.isInteger(carnetId) || carnetId <= 0 || !Number.isInteger(parcel) || parcel <= 0) {
+      throw new BadRequestException(
+        'Erro Efí: cobranca pertence a um carne, mas a parcela nao foi identificada para cancelamento.',
+      );
+    }
+    try {
+      await this.efiCall(() => efi.cancelCarnetParcel({ id: carnetId, parcel }, {}));
+    } catch (err) {
+      if (this.isEfiAlreadyCancelled(this.efiErrorText(err))) return;
+      throw err;
+    }
   }
 }

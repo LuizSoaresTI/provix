@@ -862,8 +862,8 @@ export class CarneService {
   }
 
   /**
-   * Carnê nativo da Efí aceita um único valor. A primeira parcela proporcional
-   * sai como boleto avulso; as demais, iguais, seguem no carnê.
+   * Carnê nativo da Efí aceita um único valor. Com parcela proporcional,
+   * cada mês sai como boleto avulso para aparecer em Boletos no Gerencianet.
    */
   private async generateEfiMixedCarne(
     slug: string,
@@ -883,19 +883,11 @@ export class CarneService {
       ...row,
       amount: Math.round(Number(row.amount) * 100) / 100,
     }));
-    const tailAmount = normalized[normalized.length - 1].amount;
-    const splitAt = normalized.findIndex((row) => Math.abs(row.amount - tailAmount) < 0.01);
-    const head = splitAt > 0 ? normalized.slice(0, splitAt) : normalized;
-    const tail = splitAt > 0 ? normalized.slice(splitAt) : [];
-    const tailUniform =
-      tail.length >= 2 && tail.every((row) => Math.abs(row.amount - tailAmount) < 0.01);
-    const singleRows = tailUniform ? head : normalized;
-    const carnetRows = tailUniform ? tail : [];
 
     const invoiceIds: number[] = [];
     const issued: Array<{ row: (typeof normalized)[number]; invoiceId: number; dueDate: string }> = [];
 
-    for (const row of singleRows) {
+    for (const row of normalized) {
       const open = row.id
         ? null
         : await this.findOpenInvoiceByDueDate(slug, contractId, row.due_date);
@@ -904,6 +896,7 @@ export class CarneService {
         issued.push({ row, invoiceId: open.id, dueDate: row.due_date });
         continue;
       }
+      const createdNow = !row.id && !open;
       const invoiceId = await this.ensureEfiInvoice(
         slug,
         contractId,
@@ -911,71 +904,19 @@ export class CarneService {
         account.accountId,
         open ? { ...row, id: open.id } : row,
       );
-      await this.efiService.generateBoleto(slug, String(invoiceId), account.accountId);
-      invoiceIds.push(invoiceId);
-      issued.push({ row, invoiceId, dueDate: row.due_date });
-    }
-
-    let carnetId: number | null = null;
-    if (carnetRows.length) {
-      const carnet = await this.efiService.generateCarnet(slug, {
-        accountId: account.accountId,
-        expireAt: carnetRows[0].due_date,
-        repeats: carnetRows.length,
-        amount: tailAmount,
-        planName: contract.plan_name,
-        contractId,
-        client: {
-          name: contract.client_name,
-          document: contract.client_document,
-          email: contract.client_email,
-          phone: contract.client_phone,
-          whatsapp: contract.client_whatsapp,
-          address: contract.client_address,
-          number: contract.client_number,
-          complement: contract.client_complement,
-          neighborhood: contract.client_neighborhood,
-          city: contract.client_city,
-          state: contract.client_state,
-          zip: contract.client_zip,
-        },
-      });
-      if (carnet.charges.length !== carnetRows.length) {
+      try {
+        await this.efiService.generateBoleto(slug, String(invoiceId), account.accountId);
+      } catch (error) {
+        if (createdNow) await this.discardFailedCarneInvoice(slug, invoiceId);
+        const msg = this.chargeErrorMessage(error);
         throw new BadRequestException(
-          `Carne Efi gerado com ${carnet.charges.length} parcelas, esperado ${carnetRows.length}`,
+          invoiceIds.length
+            ? `Efí emitiu ${invoiceIds.length} boleto(s) e parou na parcela ${row.due_date}. ${msg}`
+            : msg,
         );
       }
-      carnetId = carnet.carnet_id;
-      for (let i = 0; i < carnet.charges.length; i++) {
-        const charge = carnet.charges[i];
-        const row = carnetRows[i];
-        const dueDate = charge.expire_at || row.due_date;
-        const amount = Math.round((charge.value / 100) * 100) / 100;
-        let invoiceId = row.id;
-        if (!invoiceId) {
-          const result = await this.dataSource.query(
-            `
-            INSERT INTO \`provix_isp_${slug}\`.invoices
-              (contract_id, client_id, reference_month, amount, discount, fine, interest,
-               total, status, due_date, gateway, payment_account_id, payment_method)
-            VALUES (?, ?, ?, ?, 0, 0, 0, ?, 'pending', ?, 'efi', ?, 'boleto')
-          `,
-            [
-              contractId,
-              contract.client_id,
-              this.referenceMonth(new Date(dueDate + 'T12:00:00')),
-              amount,
-              amount,
-              dueDate,
-              account.accountId,
-            ],
-          );
-          invoiceId = result.insertId;
-        }
-        await this.applyEfiCarnetCharge(slug, invoiceId, account.accountId, charge);
-        invoiceIds.push(invoiceId);
-        issued.push({ row, invoiceId, dueDate });
-      }
+      invoiceIds.push(invoiceId);
+      issued.push({ row, invoiceId, dueDate: row.due_date });
     }
 
     const cover = await this.buildCoverData(slug, preview);
@@ -1001,14 +942,11 @@ export class CarneService {
     }
 
     const fineConfig = await this.resolveCarneFineConfig(slug, account.accountId);
-    const message = carnetId
-      ? `Carne Efi gerado — ${singleRows.length} parcela proporcional e carnê ${carnetId} com ${carnetRows.length} parcelas`
-      : `Carne Efi gerado — ${invoiceIds.length} boletos`;
 
     return {
-      message,
+      message: `Carne Efi gerado — ${invoiceIds.length} boletos`,
       invoice_ids: invoiceIds,
-      carnet_id: carnetId,
+      carnet_id: null,
       total_value: preview.total_value,
       is_proportional: preview.is_proportional,
       cover: {
