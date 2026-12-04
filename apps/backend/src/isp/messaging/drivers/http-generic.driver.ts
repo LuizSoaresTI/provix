@@ -37,6 +37,7 @@ export class HttpGenericDriver implements MessagingDriver {
     const setInvoiceId = String(config?.set_invoice_id ?? 'invoice_id').trim();
     const setFileName = String(config?.set_file_name ?? 'fileName').trim();
     const setMimetype = String(config?.set_mimetype ?? 'mimetype').trim();
+    const preservePipeInQuery = !!config?.preserve_pipe_in_query;
 
     const payload: Record<string, any> = {
       [setTo]: params.to,
@@ -72,9 +73,13 @@ export class HttpGenericDriver implements MessagingDriver {
     let body: string | undefined;
     if (method === 'GET' || method === 'HEAD') {
       const separator = url.includes('?') ? '&' : '?';
-      const query = new URLSearchParams(
+      let query = new URLSearchParams(
         Object.entries(payload).map(([key, value]) => [key, String(value)]),
       ).toString();
+      if (preservePipeInQuery) {
+        // Alguns provedores esperam o separador "|" literal no template.
+        query = query.replace(/%7C/gi, '|');
+      }
       requestUrl = `${url}${separator}${query}`;
     } else {
       body = JSON.stringify(payload);

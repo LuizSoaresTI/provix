@@ -27,6 +27,7 @@ export class RdNexusDriver implements MessagingDriver {
         set_to: 'numero',
         set_msg: 'mensagem',
         set_contrato: 'cliente',
+        preserve_pipe_in_query: true,
         set_link: '',
         set_pdf: '',
         set_invoice_id: '',
