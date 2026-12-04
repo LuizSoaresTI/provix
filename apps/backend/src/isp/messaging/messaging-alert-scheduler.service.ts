@@ -433,7 +433,7 @@ export class MessagingAlertSchedulerService {
     interestDaily: number;
   }> {
     const [provider] = await this.dataSource.query(
-      `SELECT name FROM provix_core.providers WHERE slug = ? LIMIT 1`,
+      `SELECT trade_name, company_name FROM provix_core.providers WHERE slug = ? LIMIT 1`,
       [slug],
     );
     const rows: Array<{ key: string; value: string }> = await this.dataSource.query(
@@ -448,7 +448,7 @@ export class MessagingAlertSchedulerService {
       settings[row.key] = row.value;
     }
     return {
-      providerName: String(provider?.name ?? ''),
+      providerName: String(provider?.trade_name || provider?.company_name || slug),
       finePercentage: Number(settings.fine_percentage || '2'),
       interestDaily: Number(settings.interest_daily || '0.033'),
     };
