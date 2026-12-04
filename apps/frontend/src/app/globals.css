@@ -568,19 +568,22 @@ body {
   text-transform: uppercase;
 }
 
-/* O editor classico herda a cor do body. No tema escuro o texto fica branco
-   sobre o fundo branco do CKEditor. */
-.contract-template-editor .ck.ck-editor__editable,
-.contract-template-editor .ck.ck-editor__editable.ck-focused,
-.contract-template-editor .ck.ck-editor__editable.ck-blurred {
-  color-scheme: light;
-  background: #fff;
-  color: #000;
-  caret-color: #000;
+/* CKEditor 4 — barra e dialogos ficam fora do iframe e o preflight do Tailwind
+   zera borda, fundo e altura dos campos. O conteudo editavel usa o iframe. */
+.contract-template-editor .cke {
+  border-radius: 0.5rem;
 }
 
-.contract-template-editor .ck.ck-editor__editable :is(p, li, h1, h2, h3, h4, td, th, blockquote, span, a, strong, em) {
+.cke_dialog_ui_input_text input,
+.cke_dialog_ui_input_password input,
+.cke_dialog_ui_input_textarea textarea,
+.cke_dialog_ui_input_select select {
+  border: 1px solid #bcbcbc;
+  background: #fff;
   color: #000;
+  padding: 2px 4px;
+  height: auto;
+  box-shadow: none;
 }
 
 .leaflet-container .provix-map-pin {
