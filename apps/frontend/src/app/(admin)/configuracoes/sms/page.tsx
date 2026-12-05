@@ -405,7 +405,7 @@ export default function MensageriaPage() {
     <div>
       <PageHeader
         title="SMS e WhatsApp"
-        subtitle="Configure contas de envio (SMS e WhatsApp) e regras de aviso automatico de cobranca."
+        subtitle="Configure contas de envio (SMS e WhatsApp) e regras de aviso automatico de cobranca (disparo diario as 09:00)."
         actions={
           tab === 'configs' ? (
             <button type="button" onClick={openCreateConfig} className="btn-primary">

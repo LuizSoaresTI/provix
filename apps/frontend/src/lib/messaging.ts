@@ -96,6 +96,9 @@ export const MESSAGING_DRIVER_LABELS: Record<string, string> = {
 };
 
 export const RD_NEXUS_TEMPLATE_EXAMPLE =
+  '#fatura_vencimento|{cliente}|{idcontrato}';
+
+export const RD_NEXUS_BILLING_TEMPLATE_EXAMPLE =
   '#alerta_de_cobranca|{cliente1}|{idcontrato}|{valor_desc}|{vencimento_original}|{link_cobranca}';
 
 export const MESSAGING_CHANNEL_LABELS: Record<MessagingChannel, string> = {

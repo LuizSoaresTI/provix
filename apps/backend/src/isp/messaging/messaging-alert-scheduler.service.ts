@@ -72,8 +72,12 @@ export class MessagingAlertSchedulerService {
     return `provix_isp_${slug}`;
   }
 
-  /** 08:10 diario — mesmo horario-padrao do SGP para avisos automaticos. */
-  @Cron('10 8 * * *')
+  /**
+   * 09:00 America/Sao_Paulo — aviso automatico no dia do vencimento (e demais
+   * regras por days_offset). Qualquer provedor com conta ativa + regra ativa
+   * entra no loop; quem nao tem chat/SMS configurado e ignorado.
+   */
+  @Cron('0 9 * * *', { timeZone: 'America/Sao_Paulo' })
   async runScheduled(): Promise<void> {
     await this.runAlerts('cron');
   }

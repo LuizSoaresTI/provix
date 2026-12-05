@@ -290,9 +290,9 @@ export default function MessagingConfigModal({
                 </div>
                 {driver === 'rd_nexus' && (
                   <p className="text-xs text-gray-500">
-                    Exemplo de modelo na regra de aviso:{' '}
-                    #alerta_de_cobranca|{'{cliente1}'}|{'{idcontrato}'}|{'{valor_desc}'}|
-                    {'{vencimento_original}'}|{'{link_cobranca}'}
+                    Exemplo no dia do vencimento:{' '}
+                    #fatura_vencimento|{'{cliente}'}|{'{idcontrato}'}. Outros modelos
+                    (cobranca com valor/link) tambem podem ser usados na regra.
                   </p>
                 )}
                 {driver === 'http_generic' && (
