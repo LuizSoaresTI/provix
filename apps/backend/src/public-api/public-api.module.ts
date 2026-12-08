@@ -26,7 +26,9 @@ import { PublicPopsController } from './pops/public-pops.controller';
 import { PublicTr069Controller } from './tr069/public-tr069.controller';
 import { PublicMaintenancesController } from './maintenances/public-maintenances.controller';
 import { PublicPreCadastroController } from './pre-registrations/public-pre-registrations.controller';
+import { PublicConsultaController } from './consulta/public-consulta.controller';
 import { PreRegistrationsModule } from '../isp/pre-registrations/pre-registrations.module';
+import { ConsultaModule } from '../isp/consulta/consulta.module';
 import {
   PUBLIC_API_IP_LIMIT,
   PUBLIC_API_KEY_ROUTE_LIMIT,
@@ -84,6 +86,7 @@ import {
     CpeManagersModule,
     NetworkMaintenancesModule,
     PreRegistrationsModule,
+    ConsultaModule,
   ],
   controllers: [
     PublicClientsController,
@@ -100,6 +103,7 @@ import {
     PublicTr069Controller,
     PublicMaintenancesController,
     PublicPreCadastroController,
+    PublicConsultaController,
   ],
   exports: [ApiKeysModule],
 })

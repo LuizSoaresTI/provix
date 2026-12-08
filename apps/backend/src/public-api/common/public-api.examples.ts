@@ -512,3 +512,48 @@ export const PRE_CADASTRO_APPROVED = {
   client_id: 120,
   contract_id: 88,
 };
+
+export const CONSULTA = {
+  total_clients: 1,
+  total_contracts: 2,
+  rows: [
+    {
+      client_id: 12,
+      name: 'MARIA SILVA DOS SANTOS',
+      cpf_cnpj: '123.456.789-09',
+      contact: '(84)99999-0000',
+      address: 'RUA DAS FLORES, 10, CASA, CENTRO',
+      city: 'SAO JOSE DO CAMPESTRE',
+      contracts: [
+        {
+          id: 450,
+          plan_name: '150 MEGA',
+          status: 'active',
+          status_label: 'Ativo',
+          connection: 'online',
+          connection_label: 'Online',
+          pop_name: 'CAMPESTRE',
+          nas_name: 'BNG-CAMPESTRE',
+          olt_name: '-',
+          slot_pon: '-',
+          portador: 'GERENCIANET_PF',
+          created_at: '08/10/2026',
+        },
+        {
+          id: 451,
+          plan_name: '50 MEGA',
+          status: 'suspended',
+          status_label: 'Suspenso',
+          connection: 'offline',
+          connection_label: 'Offline',
+          pop_name: 'CAMPESTRE',
+          nas_name: 'BNG-CAMPESTRE',
+          olt_name: 'OLT-HUAWEI',
+          slot_pon: '1/1',
+          portador: 'GERENCIANET_PF',
+          created_at: '10/10/2026',
+        },
+      ],
+    },
+  ],
+};

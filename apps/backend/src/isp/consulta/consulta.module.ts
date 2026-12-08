@@ -5,5 +5,6 @@ import { ConsultaService } from './consulta.service';
 @Module({
   controllers: [ConsultaController],
   providers: [ConsultaService],
+  exports: [ConsultaService],
 })
 export class ConsultaModule {}
