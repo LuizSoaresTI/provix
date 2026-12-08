@@ -109,7 +109,7 @@ O nome busca pelo comeco: MARIA encontra MARIA SILVA DOS SANTOS. SILVA nao encon
 
 Online e Online com IPv6 sao filtros separados. Status do contrato aceita mais de um ao mesmo tempo. Slot e PON so aparecem depois da OLT. O clique no nome abre o cliente. O clique no numero do contrato abre aquele contrato. A lista exporta PDF, Excel e impressao.
 
-A mesma consulta esta na API publica: `GET /api/v1/consulta`, autenticada com a chave de Configuracoes > Chaves de API. Filtros, resposta e erros estao em `https://app.provixisp.com.br/api/v1/docs`, tag Consulta.
+A mesma consulta esta na API publica: GET /api/v1/consulta, autenticada com a chave de Configuracoes > Chaves de API. Filtros, resposta e erros estao em https://app.provixisp.com.br/api/v1/docs, tag Consulta.
 
 ### 3.4 Pesquisa rapida
 
