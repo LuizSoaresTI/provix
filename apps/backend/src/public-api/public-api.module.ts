@@ -89,6 +89,7 @@ import {
     ConsultaModule,
   ],
   controllers: [
+    PublicConsultaController,
     PublicClientsController,
     PublicContractsController,
     PublicInvoicesController,
@@ -103,7 +104,6 @@ import {
     PublicTr069Controller,
     PublicMaintenancesController,
     PublicPreCadastroController,
-    PublicConsultaController,
   ],
   exports: [ApiKeysModule],
 })
