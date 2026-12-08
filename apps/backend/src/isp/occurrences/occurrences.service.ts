@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, ForbiddenException } from '@nestjs/common';
+import { Injectable, NotFoundException, ForbiddenException, BadRequestException } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { CreateOccurrenceDto } from './dto/create-occurrence.dto';
@@ -144,11 +144,13 @@ export class OccurrencesService {
         o.*,
         u.name AS opened_by_name,
         uc.name AS closed_by_name,
+        ur.name AS responsible_user_name,
         (SELECT COUNT(*) FROM \`${s}\`.occurrence_service_orders oso
          WHERE oso.occurrence_id = o.id) AS service_orders_count
       FROM \`${s}\`.occurrences o
       LEFT JOIN \`${s}\`.isp_users u ON u.id = o.opened_by
       LEFT JOIN \`${s}\`.isp_users uc ON uc.id = o.closed_by
+      LEFT JOIN \`${s}\`.isp_users ur ON ur.id = o.responsible_user_id
       WHERE o.contract_id = ?${assigned.sql}
       ORDER BY o.created_at DESC`,
       [contractId, ...assigned.params],
@@ -163,6 +165,7 @@ export class OccurrencesService {
         o.*,
         u.name          AS opened_by_name,
         uc.name         AS closed_by_name,
+        ur.name         AS responsible_user_name,
         sp.name         AS plan_name,
         ct.status       AS contract_status,
         (SELECT COUNT(*) FROM \`${s}\`.occurrence_service_orders
@@ -172,6 +175,7 @@ export class OccurrencesService {
       JOIN \`${s}\`.service_plans sp ON sp.id = ct.service_plan_id
       LEFT JOIN \`${s}\`.isp_users u ON u.id = o.opened_by
       LEFT JOIN \`${s}\`.isp_users uc ON uc.id = o.closed_by
+      LEFT JOIN \`${s}\`.isp_users ur ON ur.id = o.responsible_user_id
       WHERE ct.client_id = ?${assigned.sql}
       ORDER BY o.created_at DESC`,
       [clientId, ...assigned.params],
@@ -181,10 +185,11 @@ export class OccurrencesService {
   async findOne(slug: string, id: number, user?: RequestUserLike) {
     const s = this.schema(slug);
     const [occ] = await this.dataSource.query(
-      `SELECT o.*, u.name AS opened_by_name, uc.name AS closed_by_name
+      `SELECT o.*, u.name AS opened_by_name, uc.name AS closed_by_name, ur.name AS responsible_user_name
        FROM \`${s}\`.occurrences o
        LEFT JOIN \`${s}\`.isp_users u ON u.id = o.opened_by
        LEFT JOIN \`${s}\`.isp_users uc ON uc.id = o.closed_by
+       LEFT JOIN \`${s}\`.isp_users ur ON ur.id = o.responsible_user_id
        WHERE o.id = ?`,
       [id],
     );
@@ -197,11 +202,22 @@ export class OccurrencesService {
     const s = this.schema(slug);
     const number = this.generateNumber();
     const contractData = await this.getContractData(slug, contractId);
+    const responsibleUserId = await this.assertResponsibleUser(s, dto.responsibleUserId);
     const result = await this.dataSource.query(
       `INSERT INTO \`${s}\`.occurrences
-        (contract_id, number, type, title, description, status, opened_by)
-       VALUES (?, ?, ?, ?, ?, 'open', ?)`,
-      [contractId, number, dto.type, dto.title, dto.description, userId || null],
+        (contract_id, number, type, occurrence_category, sector, responsible_user_id, title, description, status, opened_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', ?)`,
+      [
+        contractId,
+        number,
+        dto.type,
+        dto.category || null,
+        dto.sector || null,
+        responsibleUserId,
+        dto.title,
+        dto.description,
+        userId || null,
+      ],
     );
 
     await this.activityLogsService.log(slug, {
@@ -319,7 +335,27 @@ export class OccurrencesService {
       }
     }
 
-    return { message: 'Ocorrência atualizada' };
+    if (closeOccurrence) {
+      return { message: 'Ocorrencia encerrada. As ordens de servico abertas tambem foram encerradas.' };
+    }
+    if (dto.status === 'closed') {
+      return { message: 'As ordens de servico atribuidas a voce foram encerradas. A ocorrencia continua aberta porque ha outra OS em aberto.' };
+    }
+    return { message: 'Ocorrencia atualizada' };
+  }
+
+  private async assertResponsibleUser(schema: string, userId?: number | null) {
+    if (userId == null) return null;
+    const id = Number(userId);
+    if (!Number.isInteger(id) || id <= 0) {
+      throw new BadRequestException('Usuario responsavel invalido');
+    }
+    const [row] = await this.dataSource.query(
+      `SELECT id FROM \`${schema}\`.\`isp_users\` WHERE id = ? AND COALESCE(active, is_active) = 1 LIMIT 1`,
+      [id],
+    );
+    if (!row) throw new BadRequestException('Usuario responsavel invalido');
+    return id;
   }
 
   async findAllPublic(
@@ -339,7 +375,8 @@ export class OccurrencesService {
 
     /** API Publica v1 — allow-list (lista). Revisao: 2026-07-05 */
     const columns = `
-      o.id, o.number, o.contract_id, o.type, o.title, o.description,
+      o.id, o.number, o.contract_id, o.type, o.occurrence_category, o.sector,
+      o.responsible_user_id, o.title, o.description,
       o.status, o.opened_by, o.opened_at, o.closed_at, o.resolution,
       (
         SELECT MIN(oso.scheduled_at)
@@ -388,7 +425,8 @@ export class OccurrencesService {
     const [occ] = await this.dataSource.query(
       `
       SELECT
-        o.id, o.number, o.contract_id, o.type, o.title, o.description,
+        o.id, o.number, o.contract_id, o.type, o.occurrence_category, o.sector,
+        o.responsible_user_id, o.title, o.description,
         o.status, o.opened_by, o.opened_at, o.closed_at, o.resolution
       FROM \`${s}\`.\`occurrences\` o
       WHERE o.id = ?

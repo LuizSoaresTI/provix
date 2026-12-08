@@ -2563,6 +2563,59 @@
         { "kind": "column", "scope": "isp", "table": "contract_signatures", "column": "signer_user_agent" }
       ]
     },
+    "v104": {
+      "file": "v104_contract_signature_geolocation.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        { "kind": "column", "scope": "isp", "table": "contract_signatures", "column": "signer_latitude" },
+        { "kind": "column", "scope": "isp", "table": "contract_signatures", "column": "signer_longitude" },
+        { "kind": "column", "scope": "isp", "table": "contract_signatures", "column": "signer_accuracy_m" }
+      ]
+    },
+    "v105": {
+      "file": "v105_contract_signature_drawing.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        { "kind": "column", "scope": "isp", "table": "contract_signatures", "column": "signature_image_key" },
+        { "kind": "column", "scope": "isp", "table": "contract_signatures", "column": "signature_image_sha256" },
+        { "kind": "column", "scope": "isp", "table": "contract_signatures", "column": "signature_image_mime" },
+        { "kind": "column", "scope": "isp", "table": "contract_signatures", "column": "signature_image_bytes" }
+      ]
+    },
+    "v106": {
+      "file": "v106_signature_a1.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        { "kind": "column", "scope": "isp", "table": "company_settings", "column": "signature_module_enabled" },
+        { "kind": "column", "scope": "isp", "table": "company_settings", "column": "signature_cert_path" },
+        { "kind": "column", "scope": "isp", "table": "company_settings", "column": "signature_cert_password" },
+        { "kind": "column", "scope": "isp", "table": "company_settings", "column": "signature_cert_subject" },
+        { "kind": "column", "scope": "isp", "table": "company_settings", "column": "signature_cert_not_after" },
+        { "kind": "column", "scope": "isp", "table": "contract_signatures", "column": "sent_by" },
+        { "kind": "table", "scope": "isp", "table": "signature_notifications" }
+      ]
+    },
+    "v107": {
+      "file": "v107_signature_a1_pfx.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        { "kind": "column", "scope": "isp", "table": "company_settings", "column": "signature_cert_pfx" }
+      ]
+    },
+    "v108": {
+      "file": "v108_occurrence_category_sector.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        { "kind": "column", "scope": "isp", "table": "occurrences", "column": "occurrence_category" },
+        { "kind": "column", "scope": "isp", "table": "occurrences", "column": "sector" },
+        { "kind": "column", "scope": "isp", "table": "occurrences", "column": "responsible_user_id" }
+      ]
+    },
     "vNNN": {
       "example": true,
       "file": "TEMPLATE-vNNN.js",

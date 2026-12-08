@@ -1,4 +1,5 @@
-import { IsEnum, IsString, MinLength } from 'class-validator';
+import { IsEnum, IsIn, IsInt, IsOptional, IsString, Min, MinLength } from 'class-validator';
+import { OCCURRENCE_CATEGORIES, OCCURRENCE_SECTORS, OccurrenceCategory, OccurrenceSector } from '../occurrence-options';
 
 export class CreateOccurrenceDto {
   @IsString()
@@ -11,4 +12,17 @@ export class CreateOccurrenceDto {
 
   @IsEnum(['remote', 'presential'])
   type: 'remote' | 'presential';
+
+  @IsOptional()
+  @IsIn(OCCURRENCE_CATEGORIES)
+  category?: OccurrenceCategory;
+
+  @IsOptional()
+  @IsIn(OCCURRENCE_SECTORS)
+  sector?: OccurrenceSector;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  responsibleUserId?: number;
 }

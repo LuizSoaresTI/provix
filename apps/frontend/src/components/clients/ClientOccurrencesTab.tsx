@@ -20,6 +20,13 @@ import { toDatetimeLocalInput } from '@/lib/format-date';
 import OccurrenceStatusBadge from '../contracts/OccurrenceStatusBadge';
 import { openServiceOrderPrint, DEFAULT_SERVICES_DONE } from '../contracts/ServiceOrderPrint';
 import { OS_REASONS, resolveOsReason } from '@/lib/os-reasons';
+import { getUserOptions } from '@/lib/users-api';
+import {
+  OCCURRENCE_CATEGORIES,
+  OCCURRENCE_SECTORS,
+  occurrenceCategoryLabel,
+  occurrenceSectorLabel,
+} from '@/lib/occurrence-options';
 import { useAuth } from '@/hooks/useAuth';
 import { hasModulePermission } from '@/lib/permissions';
 
@@ -57,18 +64,23 @@ export default function ClientOccurrencesTab({
   const [selectedSo, setSelectedSo] = useState<any>(null);
   const [occSubTab, setOccSubTab] = useState<'occurrence' | 'os'>('occurrence');
   const [technicians, setTechnicians] = useState<any[]>([]);
+  const [users, setUsers] = useState<Array<{ id: number; name: string }>>([]);
 
   const [showNewOcc, setShowNewOcc] = useState(false);
   const [showNewOs, setShowNewOs] = useState(false);
   const [saving, setSaving] = useState(false);
   const [printingId, setPrintingId] = useState<number | null>(null);
 
-  const [newOcc, setNewOcc] = useState({
+  const emptyOcc = {
     contractId: '',
     title: '',
     description: '',
     type: 'remote' as 'remote' | 'presential',
-  });
+    category: '',
+    sector: '',
+    responsibleUserId: '',
+  };
+  const [newOcc, setNewOcc] = useState(emptyOcc);
   const [resolution, setResolution] = useState('');
   const [newOs, setNewOs] = useState({
     reason: 'Corretiva',
@@ -105,6 +117,7 @@ export default function ClientOccurrencesTab({
   useEffect(() => {
     loadList();
     api.get('/isp/users/technicians').then((r) => setTechnicians(r.data || [])).catch(() => {});
+    getUserOptions().then((r) => setUsers(r.data || [])).catch(() => {});
   }, [clientId, loadList]);
 
   const openOccurrence = async (occ: { id: number; contract_id: string }) => {
@@ -161,6 +174,9 @@ export default function ClientOccurrencesTab({
 
   const handleCreateOccurrence = async () => {
     if (!newOcc.contractId) return alert('Selecione o contrato');
+    if (!newOcc.category) return alert('Selecione o tipo de ocorrência');
+    if (!newOcc.sector) return alert('Selecione o setor');
+    if (!newOcc.responsibleUserId) return alert('Selecione o usuário responsável');
     if (!newOcc.title.trim() || !newOcc.description.trim()) return alert('Preencha título e relato');
     setSaving(true);
     try {
@@ -168,13 +184,14 @@ export default function ClientOccurrencesTab({
         title: newOcc.title,
         description: newOcc.description,
         type: newOcc.type,
+        category: newOcc.category,
+        sector: newOcc.sector,
+        responsibleUserId: Number(newOcc.responsibleUserId),
       });
       setShowNewOcc(false);
       setNewOcc({
+        ...emptyOcc,
         contractId: contracts[0]?.id || '',
-        title: '',
-        description: '',
-        type: 'remote',
       });
       await loadList();
     } catch (e: any) {
@@ -187,10 +204,11 @@ export default function ClientOccurrencesTab({
     if (!selectedOcc || !activeContractId) return;
     setSaving(true);
     try {
-      await updateOccurrence(activeContractId, selectedOcc.id, {
+      const saved = await updateOccurrence(activeContractId, selectedOcc.id, {
         status: 'closed',
         resolution,
       });
+      alert(saved.data?.message || 'Ocorrência encerrada. As ordens de serviço abertas também foram encerradas.');
       await openOccurrence({ id: selectedOcc.id, contract_id: activeContractId });
       await loadList();
     } catch (e: any) {
@@ -307,7 +325,7 @@ export default function ClientOccurrencesTab({
 
   const newOccurrenceModal = showNewOcc ? (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-      <div className="bg-white dark:bg-[#111111] rounded-xl p-6 max-w-lg w-full border shadow-xl">
+      <div className="bg-white dark:bg-[#111111] rounded-xl p-6 max-w-lg w-full border shadow-xl max-h-[90vh] overflow-y-auto">
         <h3 className="text-lg font-semibold mb-1">Nova Ocorrência</h3>
         {clientName && <p className="text-sm text-gray-500 mb-4">{clientName}</p>}
         <div className="space-y-4">
@@ -330,6 +348,27 @@ export default function ClientOccurrencesTab({
             <p className="text-sm font-medium mb-2">Tipo</p>
             <label className="flex items-center gap-2 mb-1"><input type="radio" checked={newOcc.type === 'remote'} onChange={() => setNewOcc({ ...newOcc, type: 'remote' })} /> Remota (sem visita)</label>
             <label className="flex items-center gap-2"><input type="radio" checked={newOcc.type === 'presential'} onChange={() => setNewOcc({ ...newOcc, type: 'presential' })} /> Presencial (pode abrir OS)</label>
+          </div>
+          <div>
+            <label className="block text-sm mb-1">Tipo de ocorrência *</label>
+            <select value={newOcc.category} onChange={(e) => setNewOcc({ ...newOcc, category: e.target.value })} className={inp}>
+              <option value="">Selecionar</option>
+              {OCCURRENCE_CATEGORIES.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
+            </select>
+          </div>
+          <div>
+            <label className="block text-sm mb-1">Setor *</label>
+            <select value={newOcc.sector} onChange={(e) => setNewOcc({ ...newOcc, sector: e.target.value })} className={inp}>
+              <option value="">Selecionar</option>
+              {OCCURRENCE_SECTORS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
+            </select>
+          </div>
+          <div>
+            <label className="block text-sm mb-1">Usuário responsável *</label>
+            <select value={newOcc.responsibleUserId} onChange={(e) => setNewOcc({ ...newOcc, responsibleUserId: e.target.value })} className={inp}>
+              <option value="">Selecionar</option>
+              {users.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+            </select>
           </div>
           <div><label className="block text-sm mb-1">Título *</label><input value={newOcc.title} onChange={(e) => setNewOcc({ ...newOcc, title: e.target.value })} className={inp} /></div>
           <div><label className="block text-sm mb-1">Relato *</label><textarea value={newOcc.description} onChange={(e) => setNewOcc({ ...newOcc, description: e.target.value })} rows={4} className={inp} /></div>
@@ -511,13 +550,19 @@ export default function ClientOccurrencesTab({
                 <p><span className="text-gray-500">NAS:</span> {contractData.nas_name || '—'}</p>
               </div>
             )}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <p><span className="text-gray-500 block">Tipo de ocorrência</span>{occurrenceCategoryLabel(selectedOcc.occurrence_category) || '—'}</p>
+              <p><span className="text-gray-500 block">Setor</span>{occurrenceSectorLabel(selectedOcc.sector) || '—'}</p>
+              <p><span className="text-gray-500 block">Usuário responsável</span>{selectedOcc.responsible_user_name || '—'}</p>
+            </div>
             <div><span className="text-gray-500 block">Título</span><p className="font-medium">{selectedOcc.title}</p></div>
             <div><span className="text-gray-500 block">Relato</span><p className="whitespace-pre-wrap">{selectedOcc.description}</p></div>
             {selectedOcc.status !== 'closed' && canEditOs && (
               <>
                 <div><label className="text-gray-500 block mb-1">Resolução</label>
                   <textarea value={resolution} onChange={(e) => setResolution(e.target.value)} rows={3} className={inp} /></div>
-                <button type="button" onClick={handleCloseOccurrence} disabled={saving} className="px-4 py-2 bg-green-600 text-white rounded-lg text-sm disabled:opacity-50">Fechar ocorrência</button>
+                <p className="text-xs text-gray-500">Encerrar a ocorrência também encerra as OS abertas desta ocorrência.</p>
+                <button type="button" onClick={handleCloseOccurrence} disabled={saving} className="px-4 py-2 bg-green-600 text-white rounded-lg text-sm disabled:opacity-50">Fechar ocorrência e OS</button>
               </>
             )}
             {selectedOcc.resolution && <div><span className="text-gray-500 block">Resolução registrada</span><p>{selectedOcc.resolution}</p></div>}
@@ -572,10 +617,8 @@ export default function ClientOccurrencesTab({
           type="button"
           onClick={() => {
             setNewOcc({
+              ...emptyOcc,
               contractId: contracts[0]?.id || '',
-              title: '',
-              description: '',
-              type: 'remote',
             });
             setShowNewOcc(true);
           }}
@@ -622,7 +665,10 @@ export default function ClientOccurrencesTab({
                       {o.description || '—'}
                     </p>
                   </td>
-                  <td className="p-3 capitalize">{o.type === 'remote' ? 'Remota' : 'Presencial'}</td>
+                  <td className="p-3">
+                    <p>{occurrenceCategoryLabel(o.occurrence_category) || '—'}</p>
+                    <p className="text-xs text-gray-500">{o.type === 'remote' ? 'Remota' : 'Presencial'}</p>
+                  </td>
                   <td className="p-3"><OccurrenceStatusBadge status={o.status} /></td>
                   <td className="p-3">{o.service_orders_count ?? 0}</td>
                   <td className="p-3 whitespace-nowrap text-xs">

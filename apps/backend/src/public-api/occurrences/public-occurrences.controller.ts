@@ -217,6 +217,9 @@ export class PublicOccurrencesController {
         title: body.title,
         description: body.description,
         type: body.type || 'remote',
+        category: body.occurrence_category,
+        sector: body.sector,
+        responsibleUserId: body.responsible_user_id,
       };
 
       const result = await this.occurrencesService.create(

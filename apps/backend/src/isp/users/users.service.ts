@@ -134,6 +134,15 @@ export class UsersService {
     return user;
   }
 
+  async findActiveOptions(slug: string) {
+    return this.dataSource.query(`
+      SELECT id, name
+      FROM \`${this.schema(slug)}\`.isp_users
+      WHERE ${ACTIVE_WHERE}
+      ORDER BY name ASC
+    `);
+  }
+
   async findTechnicians(slug: string) {
     return this.dataSource.query(`
       SELECT id, name, job_title, phone

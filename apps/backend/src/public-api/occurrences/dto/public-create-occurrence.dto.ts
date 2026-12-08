@@ -2,10 +2,14 @@ import {
   IsString,
   IsOptional,
   IsEnum,
+  IsIn,
+  IsInt,
+  Min,
   MinLength,
   MaxLength,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { OCCURRENCE_CATEGORIES, OCCURRENCE_SECTORS } from '../../../isp/occurrences/occurrence-options';
 
 export class PublicCreateOccurrenceDto {
   @ApiProperty({
@@ -43,4 +47,28 @@ export class PublicCreateOccurrenceDto {
   @IsOptional()
   @IsEnum(['remote', 'presential'])
   type?: 'remote' | 'presential';
+
+  @ApiPropertyOptional({
+    description: 'Tipo da ocorrencia',
+    enum: OCCURRENCE_CATEGORIES,
+    example: 'sem_acesso',
+  })
+  @IsOptional()
+  @IsIn(OCCURRENCE_CATEGORIES)
+  occurrence_category?: (typeof OCCURRENCE_CATEGORIES)[number];
+
+  @ApiPropertyOptional({
+    description: 'Setor',
+    enum: OCCURRENCE_SECTORS,
+    example: 'suporte',
+  })
+  @IsOptional()
+  @IsIn(OCCURRENCE_SECTORS)
+  sector?: (typeof OCCURRENCE_SECTORS)[number];
+
+  @ApiPropertyOptional({ description: 'ID do usuario responsavel', example: 4 })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  responsible_user_id?: number;
 }

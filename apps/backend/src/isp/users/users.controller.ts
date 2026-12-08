@@ -29,6 +29,11 @@ export class UsersController {
     return this.usersService.findTechnicians(slug);
   }
 
+  @Get('options')
+  findOptions(@ProviderSlug() slug: string) {
+    return this.usersService.findActiveOptions(slug);
+  }
+
   @Get(':id/permissions')
   getPermissions(@ProviderSlug() slug: string, @Param('id') id: string) {
     return this.usersService.getEffectivePermissions(slug, id);
