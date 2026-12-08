@@ -7,6 +7,7 @@ import { canAccessModule } from '@/lib/permissions';
 import { useStockPermission } from '@/hooks/useStockPermission';
 import {
   LayoutDashboard,
+  Search,
   UserPlus,
   Users,
   Receipt,
@@ -191,6 +192,15 @@ export default function ProviderSidebar({ onNavigate }: Props) {
           <div className={itemClass('/pre-cadastro')}>
             <UserPlus size={18} className="flex-shrink-0" />
             <span>Pre-cadastro</span>
+          </div>
+        </Link>
+        )}
+
+        {canClients && (
+        <Link href="/consulta" onClick={onNavigate}>
+          <div className={itemClass('/consulta', true)}>
+            <Search size={18} className="flex-shrink-0" />
+            <span>Consulta</span>
           </div>
         </Link>
         )}
