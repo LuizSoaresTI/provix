@@ -105,7 +105,7 @@ Menu **Consulta**, abaixo de Pre-cadastro. Os filtros de cliente e de servico va
 
 O resultado e uma linha por cliente. Se mais de um contrato de internet passar no filtro, eles aparecem na mesma linha, na mesma ordem. Contrato que nao passou no filtro fica de fora.
 
-O nome busca pelo comeco: MARIA encontra MARIA SILVA DOS SANTOS. SILVA nao encontra. CPF, contato, endereco, bairro, cidade e complemento aceitam parte do texto. Contato olha telefone e WhatsApp. O endereco e o do cadastro do cliente.
+O nome busca pelo comeco: MARIA encontra MARIA SILVA DOS SANTOS. SILVA nao encontra. CPF, contato, endereco, bairro, cidade e complemento aceitam parte do texto. Contato olha telefone e WhatsApp. A lista mostra o endereco do cadastro: rua, numero, complemento e bairro.
 
 Online e Online com IPv6 sao filtros separados. Status do contrato aceita mais de um ao mesmo tempo. Slot e PON so aparecem depois da OLT. O clique no nome abre o cliente. O clique no numero do contrato abre aquele contrato. A lista exporta PDF, Excel e impressao.
 

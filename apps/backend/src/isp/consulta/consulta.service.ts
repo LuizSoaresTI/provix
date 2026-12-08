@@ -328,6 +328,10 @@ export class ConsultaService {
         cl.cpf_cnpj,
         cl.phone,
         cl.whatsapp,
+        cl.address_street,
+        cl.address_number,
+        cl.address_complement,
+        cl.address_neighborhood,
         cl.address_city,
         ct.id AS contract_id,
         ct.status AS contract_status,
@@ -477,6 +481,7 @@ export class ConsultaService {
           name: textOrDash(row.client_name),
           cpf_cnpj: textOrDash(row.cpf_cnpj),
           contact: contactLabel(row.phone, row.whatsapp),
+          address: addressLabel(row),
           city: textOrDash(row.address_city),
           contracts: [],
         };
@@ -563,6 +568,16 @@ function dateOrEmpty(value: string | undefined, message: string): string | undef
 function textOrDash(value: unknown): string {
   const text = String(value ?? '').trim();
   return text || '-';
+}
+
+function addressLabel(row: Record<string, unknown>): string {
+  const street = String(row.address_street ?? '').trim();
+  const number = String(row.address_number ?? '').trim();
+  const complement = String(row.address_complement ?? '').trim();
+  const neighborhood = String(row.address_neighborhood ?? '').trim();
+  const line = [street, number].filter(Boolean).join(', ');
+  const parts = [line, complement, neighborhood].filter(Boolean);
+  return parts.length ? parts.join(', ') : '-';
 }
 
 function contactLabel(phone: unknown, whatsapp: unknown): string {

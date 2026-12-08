@@ -8,20 +8,21 @@ const FONT_SIZE = 6.5;
 const LINE = 8;
 
 const COLUMNS: Array<{ title: string; width: number; value: (row: ConsultaClientRow, index: number) => string }> = [
-  { title: 'Contrato', width: 42, value: (row, index) => String(row.contracts[index]?.id ?? '-') },
-  { title: 'Cliente', width: 100, value: (row) => row.name },
-  { title: 'CPF/CNPJ', width: 68, value: (row) => row.cpf_cnpj },
-  { title: 'Contato', width: 78, value: (row) => row.contact },
-  { title: 'Cidade', width: 52, value: (row) => row.city },
-  { title: 'Plano', width: 64, value: (row, index) => row.contracts[index]?.plan_name || '-' },
-  { title: 'Status', width: 46, value: (row, index) => row.contracts[index]?.status_label || '-' },
-  { title: 'Conexao', width: 62, value: (row, index) => row.contracts[index]?.connection_label || '-' },
-  { title: 'POP', width: 48, value: (row, index) => row.contracts[index]?.pop_name || '-' },
-  { title: 'NAS', width: 48, value: (row, index) => row.contracts[index]?.nas_name || '-' },
-  { title: 'OLT', width: 48, value: (row, index) => row.contracts[index]?.olt_name || '-' },
-  { title: 'Slot/PON', width: 40, value: (row, index) => row.contracts[index]?.slot_pon || '-' },
-  { title: 'Portador', width: 58, value: (row, index) => row.contracts[index]?.portador || '-' },
-  { title: 'Cadastro', width: 46, value: (row, index) => row.contracts[index]?.created_at || '-' },
+  { title: 'Contrato', width: 40, value: (row, index) => String(row.contracts[index]?.id ?? '-') },
+  { title: 'Cliente', width: 86, value: (row) => row.name },
+  { title: 'CPF/CNPJ', width: 64, value: (row) => row.cpf_cnpj },
+  { title: 'Contato', width: 68, value: (row) => row.contact },
+  { title: 'Endereco', width: 90, value: (row) => row.address },
+  { title: 'Cidade', width: 48, value: (row) => row.city },
+  { title: 'Plano', width: 56, value: (row, index) => row.contracts[index]?.plan_name || '-' },
+  { title: 'Status', width: 42, value: (row, index) => row.contracts[index]?.status_label || '-' },
+  { title: 'Conexao', width: 54, value: (row, index) => row.contracts[index]?.connection_label || '-' },
+  { title: 'POP', width: 42, value: (row, index) => row.contracts[index]?.pop_name || '-' },
+  { title: 'NAS', width: 42, value: (row, index) => row.contracts[index]?.nas_name || '-' },
+  { title: 'OLT', width: 40, value: (row, index) => row.contracts[index]?.olt_name || '-' },
+  { title: 'Slot/PON', width: 36, value: (row, index) => row.contracts[index]?.slot_pon || '-' },
+  { title: 'Portador', width: 52, value: (row, index) => row.contracts[index]?.portador || '-' },
+  { title: 'Cadastro', width: 42, value: (row, index) => row.contracts[index]?.created_at || '-' },
 ];
 
 export async function renderConsultaPdf(result: ConsultaResult): Promise<Buffer> {
@@ -69,7 +70,7 @@ export async function renderConsultaPdf(result: ConsultaResult): Promise<Buffer>
     }
     let x = MARGIN;
     for (const column of COLUMNS) {
-      const clientColumn = column.title === 'Cliente' || column.title === 'CPF/CNPJ' || column.title === 'Contato' || column.title === 'Cidade';
+      const clientColumn = column.title === 'Cliente' || column.title === 'CPF/CNPJ' || column.title === 'Contato' || column.title === 'Endereco' || column.title === 'Cidade';
       const count = clientColumn ? 1 : lines;
       for (let index = 0; index < count; index += 1) {
         const text = fit(column.value(row, index), font, FONT_SIZE, column.width - 4);

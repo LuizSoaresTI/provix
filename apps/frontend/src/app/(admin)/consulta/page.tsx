@@ -442,7 +442,7 @@ export default function ConsultaPage() {
           <table className="provix-table min-w-[1400px]">
             <thead>
               <tr>
-                {['Contrato', 'Cliente', 'CPF/CNPJ', 'Contato', 'Cidade', 'Plano', 'Status', 'Conexao', 'POP', 'NAS', 'OLT', 'Slot/PON', 'Portador', 'Cadastro'].map((title) => (
+                {['Contrato', 'Cliente', 'CPF/CNPJ', 'Contato', 'Endereco', 'Cidade', 'Plano', 'Status', 'Conexao', 'POP', 'NAS', 'OLT', 'Slot/PON', 'Portador', 'Cadastro'].map((title) => (
                   <th key={title}>{title}</th>
                 ))}
               </tr>
@@ -450,15 +450,15 @@ export default function ConsultaPage() {
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan={14} className="p-6 text-center provix-label">Consultando...</td>
+                  <td colSpan={15} className="p-6 text-center provix-label">Consultando...</td>
                 </tr>
               ) : !searched ? (
                 <tr>
-                  <td colSpan={14} className="p-8 text-center provix-label">Preencha um filtro para consultar.</td>
+                  <td colSpan={15} className="p-8 text-center provix-label">Preencha um filtro para consultar.</td>
                 </tr>
               ) : !result?.rows.length ? (
                 <tr>
-                  <td colSpan={14} className="p-8 text-center provix-label">Nenhum cliente encontrado.</td>
+                  <td colSpan={15} className="p-8 text-center provix-label">Nenhum cliente encontrado.</td>
                 </tr>
               ) : (
                 result.rows.map((row) => (
@@ -490,6 +490,7 @@ export default function ConsultaPage() {
                     </td>
                     <td className="provix-label">{row.cpf_cnpj}</td>
                     <td className="provix-label">{row.contact}</td>
+                    <td className="provix-label">{row.address}</td>
                     <td className="provix-label">{row.city}</td>
                     <td><ContractLines row={row} pick={(contract) => contract.plan_name} /></td>
                     <td><ContractLines row={row} pick={(contract) => contract.status_label} /></td>
@@ -590,6 +591,7 @@ function excelRow(row: ConsultaClientRow) {
     Cliente: row.name,
     'CPF/CNPJ': row.cpf_cnpj,
     Contato: row.contact,
+    Endereco: row.address,
     Cidade: row.city,
     Plano: join(row.contracts.map((contract) => contract.plan_name)),
     Status: join(row.contracts.map((contract) => contract.status_label)),

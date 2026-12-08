@@ -20,6 +20,7 @@ export type ConsultaClientRow = {
   name: string;
   cpf_cnpj: string;
   contact: string;
+  address: string;
   city: string;
   contracts: ConsultaContract[];
 };
