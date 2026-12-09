@@ -2,7 +2,7 @@ import { BadRequestException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 
 export const DEFAULT_DUE_DAYS = [5, 10, 15, 20, 30];
-export const MAX_DUE_DAY = 30;
+export const MAX_DUE_DAY = 31;
 
 export function parseDueDays(raw: unknown): number[] {
   if (raw == null || raw === '') return [...DEFAULT_DUE_DAYS];

@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { getCompanySettings } from '@/lib/api';
 
 export const DEFAULT_DUE_DAYS = [5, 10, 15, 20, 30];
-export const MAX_DUE_DAY = 30;
+export const MAX_DUE_DAY = 31;
 
 export function normalizeDueDays(value: unknown): number[] {
   if (!Array.isArray(value)) return [...DEFAULT_DUE_DAYS];

@@ -18,6 +18,6 @@ export class SaveCompanySettingsDto {
   @IsOptional() @IsString() boletoFooterMessage?: string;
   @IsOptional() @IsString() boletoAddress?: string;
   @IsOptional() @IsString() osDefaultNote?: string;
-  @IsOptional() @IsArray() @ArrayMinSize(1) @IsInt({ each: true }) @Min(1, { each: true }) @Max(30, { each: true })
+  @IsOptional() @IsArray() @ArrayMinSize(1) @IsInt({ each: true }) @Min(1, { each: true }) @Max(31, { each: true })
   allowedDueDays?: number[];
 }
