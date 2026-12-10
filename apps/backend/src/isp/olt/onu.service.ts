@@ -16,6 +16,9 @@ import {
   isRemoveFromOltOk,
   isResetFromOltOk,
   isServicePortCommandOk,
+  isSnAlreadyExistsOutput,
+  parseOntInfoBySn,
+  parseProvisionedOntId,
   maskPppoePassword,
   parseTemplateGemport,
   trimOltSessionLog,
@@ -297,12 +300,12 @@ export class OnuService {
     const maskWan = (text: string | undefined) =>
       maskPppoePassword(text || '', provisionData.pppoe_password);
 
-    const fallbackOntId = provisionData.ont_id;
-
     const existingOnu = await this.findByContract(slug, contractId);
-    const knownOntId =
-      fallbackOntId ??
-      (existingOnu?.ont_id != null ? Number(existingOnu.ont_id) : undefined);
+    const recordOntId =
+      existingOnu?.status !== 'removed' && existingOnu?.ont_id != null
+        ? Number(existingOnu.ont_id)
+        : undefined;
+    const knownOntId = provisionData.ont_id ?? recordOntId;
 
     const sshOpts = {
       enablePassword: (olt.enable_password as string) || undefined,
@@ -310,11 +313,7 @@ export class OnuService {
       protocol: huaweiAccessProtocol(olt.access_protocol),
     };
 
-    const usePhase2Only =
-      knownOntId != null &&
-      knownOntId > 0 &&
-      existingOnu?.status === 'error';
-
+    let locationNote = '';
     let sshResult: {
       success: boolean;
       output: string;
@@ -322,34 +321,30 @@ export class OnuService {
       ontId?: number;
       wanRejected?: boolean;
       wanErrorLine?: string;
-    };
+    } = await this.sshExecutor.executeProvision(
+      olt.ip_address,
+      olt.ssh_port,
+      olt.username,
+      olt.password,
+      provisionData,
+      sshOpts,
+    );
 
-    if (usePhase2Only) {
-      sshResult = await this.sshExecutor.executeProvisionPhase2Only(
-        olt.ip_address,
-        olt.ssh_port,
-        olt.username,
-        olt.password,
+    if (isSnAlreadyExistsOutput(sshResult.output || '')) {
+      sshResult = await this.finishProvisionWhenSerialExists(
+        olt,
         provisionData,
-        knownOntId,
-        sshOpts.enablePassword,
-        sshOpts.protocol,
-      );
-    } else {
-      sshResult = await this.sshExecutor.executeProvision(
-        olt.ip_address,
-        olt.ssh_port,
-        olt.username,
-        olt.password,
-        provisionData,
+        serial,
         sshOpts,
+        sshResult,
+        (note) => {
+          locationNote = note;
+        },
       );
-
+    } else if (!sshResult.wanRejected) {
       const phase2Ran = isServicePortCommandOk(sshResult.output || '');
-      const ontIdMatch = (sshResult.output || '').match(/ONTID\s*:\s*(\d+)/i);
-      const ontIdForRetry =
-        ontIdMatch != null ? parseInt(ontIdMatch[1], 10) : knownOntId;
-      if (!sshResult.wanRejected && ontIdForRetry != null && ontIdForRetry > 0 && !phase2Ran) {
+      const ontIdForRetry = parseProvisionedOntId(sshResult.output || '');
+      if (ontIdForRetry != null && !phase2Ran) {
         const phase2Result = await this.sshExecutor.executeProvisionPhase2Only(
           olt.ip_address,
           olt.ssh_port,
@@ -362,7 +357,7 @@ export class OnuService {
         );
         sshResult = {
           success: phase2Result.success,
-          output: `${sshResult.output || ''}\n\n--- fase 2 (ONU ja na OLT, ONTID ${ontIdForRetry}) ---\n${phase2Result.output || ''}`,
+          output: `${sshResult.output || ''}\n\n--- fase 2 (ONTID ${ontIdForRetry}) ---\n${phase2Result.output || ''}`,
           error: phase2Result.error,
           ontId: ontIdForRetry,
           wanRejected: phase2Result.wanRejected,
@@ -381,7 +376,7 @@ export class OnuService {
         : fullOutput.match(/ONTID\s*:\s*(\d+)/i)?.[1];
     if (ontIdFromOlt) {
       workingOnuData.ont_id = parseInt(ontIdFromOlt, 10);
-    } else if (knownOntId != null) {
+    } else if (knownOntId != null && !isSnAlreadyExistsOutput(fullOutput)) {
       workingOnuData.ont_id = knownOntId;
     }
 
@@ -491,7 +486,7 @@ export class OnuService {
       userId,
       relatedObject: `ONU ${resolvedOnuData.serial_number}`,
       action: maskWan(provisionSucceeded
-          ? `ONU ${resolvedOnuData.serial_number} provisionada via template ${template.name}${ontIdFromOlt ? ` (ONTID ${ontIdFromOlt})` : ''}`
+          ? `ONU ${resolvedOnuData.serial_number} provisionada via template ${template.name}${ontIdFromOlt ? ` (ONTID ${ontIdFromOlt})` : ''}${locationNote}`
           : `Erro ao provisionar ONU ${resolvedOnuData.serial_number}: ${lastError || 'comandos incompletos na OLT'}`),
       ipAddress,
     });
@@ -516,13 +511,116 @@ export class OnuService {
       success: provisionSucceeded,
       status: newStatus,
       message: provisionSucceeded
-        ? `ONU ${serial} liberada com sucesso na OLT (ONTID ${parsedOntId}, VLAN ${provisionData.vlan}).`
+        ? `ONU ${serial} liberada com sucesso na OLT (ONTID ${parsedOntId}, VLAN ${provisionData.vlan}).${locationNote}`
         : `Falha ao liberar ONU ${serial} na OLT. ${lastError || 'Verifique o log da operacao.'}`,
       ont_id: parsedOntId != null ? Number(parsedOntId) : null,
       template_used: template.name,
       script_executed: maskWan(scriptPreview),
       output: result.output,
       error: provisionSucceeded ? undefined : maskWan(lastError),
+    };
+  }
+
+  private async finishProvisionWhenSerialExists(
+    olt: Record<string, any>,
+    provisionData: HuaweiProvisionData,
+    serial: string,
+    sshOpts: SshScriptOptions,
+    sshResult: {
+      success: boolean;
+      output: string;
+      error?: string;
+      ontId?: number;
+      wanRejected?: boolean;
+      wanErrorLine?: string;
+    },
+    setLocationNote: (note: string) => void,
+  ) {
+    const lookup = await this.sshExecutor.executeDisplayOntBySn(
+      olt.ip_address,
+      olt.ssh_port,
+      olt.username,
+      olt.password,
+      serial,
+      sshOpts.enablePassword,
+      sshOpts.protocol,
+    );
+    const located = parseOntInfoBySn(lookup.output || '');
+    const lookupLog = `\n\n--- consulta por serial ---\n${lookup.output || ''}`;
+    const baseOutput = `${sshResult.output || ''}${lookupLog}`;
+
+    if (!located) {
+      return {
+        ...sshResult,
+        success: false,
+        output: baseOutput,
+        error: `A OLT informou que o serial ${serial} ja existe, mas a consulta por serial nao devolveu a porta.`,
+      };
+    }
+
+    if (located.slot === provisionData.slot && located.port === provisionData.port) {
+      provisionData.ont_id = located.ont_id;
+      const phase2Result = await this.sshExecutor.executeProvisionPhase2Only(
+        olt.ip_address,
+        olt.ssh_port,
+        olt.username,
+        olt.password,
+        provisionData,
+        located.ont_id,
+        sshOpts.enablePassword,
+        sshOpts.protocol,
+      );
+      return {
+        success: phase2Result.success,
+        output: `${baseOutput}\n\n--- fase 2 (serial ja na porta 0/${located.slot}/${located.port}, ONTID ${located.ont_id}) ---\n${phase2Result.output || ''}`,
+        error: phase2Result.error,
+        ontId: located.ont_id,
+        wanRejected: phase2Result.wanRejected,
+        wanErrorLine: phase2Result.wanErrorLine,
+      };
+    }
+
+    const removed = await this.sshExecutor.executeRemove(
+      olt.ip_address,
+      olt.ssh_port,
+      olt.username,
+      olt.password,
+      { slot: located.slot, port: located.port, ont_id: located.ont_id },
+      sshOpts.enablePassword,
+      sshOpts.protocol,
+    );
+    const removeLog = `\n\n--- remocao da porta anterior 0/${located.slot}/${located.port} ONT ${located.ont_id} ---\n${removed.output || ''}`;
+    if (!isRemoveFromOltOk(removed.output || '', removed.success)) {
+      return {
+        success: false,
+        output: `${baseOutput}${removeLog}`,
+        error: `O serial ${serial} ja esta em 0/${located.slot}/${located.port} ONT ${located.ont_id} e nao foi possivel remover de la.`,
+      };
+    }
+
+    const again = await this.sshExecutor.executeProvision(
+      olt.ip_address,
+      olt.ssh_port,
+      olt.username,
+      olt.password,
+      provisionData,
+      { ...sshOpts, fallbackOntId: undefined },
+    );
+    const addedId = again.ontId ?? parseProvisionedOntId(again.output || '');
+    if (addedId != null) {
+      setLocationNote(
+        ` O serial estava em 0/${located.slot}/${located.port} ONT ${located.ont_id} e foi liberado em 0/${provisionData.slot}/${provisionData.port}.`,
+      );
+    }
+    return {
+      success: again.success,
+      output: `${baseOutput}${removeLog}\n\n--- nova liberacao ---\n${again.output || ''}`,
+      error: again.success
+        ? again.error
+        : `O serial foi removido de 0/${located.slot}/${located.port} ONT ${located.ont_id}, mas a nova liberacao em 0/${provisionData.slot}/${provisionData.port} falhou. ${again.error || ''}`.trim(),
+      ontId: addedId ?? undefined,
+      wanRejected: again.wanRejected,
+      wanErrorLine: again.wanErrorLine,
     };
   }
 

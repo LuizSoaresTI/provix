@@ -230,6 +230,52 @@ export function isOntAddFailureOutput(output: string): boolean {
   );
 }
 
+/** ont add recusado porque esse serial ja esta autorizado em alguma porta. */
+export function isSnAlreadyExistsOutput(output: string): boolean {
+  return /\bSN already exists\b/i.test(String(output || ''));
+}
+
+/** ONTID devolvido por um ont add com success: 1. Nao usa ID antigo do contrato. */
+export function parseProvisionedOntId(output: string): number | null {
+  const text = String(output || '');
+  if (!/success\s*:\s*1/i.test(text)) return null;
+  const match = text.match(/ONTID\s*:\s*(\d+)/i);
+  if (!match) return null;
+  const ontId = parseInt(match[1], 10);
+  return Number.isNaN(ontId) ? null : ontId;
+}
+
+export interface HuaweiOntLocation {
+  slot: number;
+  port: number;
+  ont_id: number;
+}
+
+export function buildDisplayOntBySnCommand(serial: string): string {
+  const sn = String(serial || '').replace(/[^A-Za-z0-9]/g, '');
+  return `display ont info by-sn ${sn}`;
+}
+
+/** Porta e ONT ID reais a partir de display ont info by-sn. */
+export function parseOntInfoBySn(output: string): HuaweiOntLocation | null {
+  const text = String(output || '');
+  const fsp = /F\/S\/P\s*:\s*\d+\s*\/\s*(\d+)\s*\/\s*(\d+)/i.exec(text);
+  if (!fsp) return null;
+  const ont = /ONT-ID\s*:\s*(\d+)/i.exec(text.slice(fsp.index));
+  if (!ont) return null;
+  const slot = parseInt(fsp[1], 10);
+  const port = parseInt(fsp[2], 10);
+  const ontId = parseInt(ont[1], 10);
+  if ([slot, port, ontId].some((n) => Number.isNaN(n))) return null;
+  return { slot, port, ont_id: ontId };
+}
+
+export function isDisplayOntBySnComplete(output: string, script: string): boolean {
+  if (!/\bdisplay ont info by-sn\b/i.test(script)) return false;
+  if (parseOntInfoBySn(output)) return true;
+  return /Failure\s*:/i.test(output);
+}
+
 /** ont reset executado sem Failure imediato */
 export function isOntResetOutputOk(output: string): boolean {
   const idx = output.toLowerCase().lastIndexOf('ont reset');

@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { Client, Algorithms } from 'ssh2';
 import { HuaweiAccessProtocol, openHuaweiTelnet } from './huawei-telnet';
 import {
+  buildDisplayOntBySnCommand,
   buildDisplayServicePortCommand,
   buildProvisionPhase1,
   buildProvisionPhase2,
@@ -18,9 +19,11 @@ import {
   isDisplayServicePortEmpty,
   detectHuaweiWanCommandFailure,
   isBenignMissingServicePortFailure,
+  isDisplayOntBySnComplete,
   isHuaweiWanCommandLine,
   isOntAbsentOnOlt,
   isOntAddFailureOutput,
+  isSnAlreadyExistsOutput,
   maskPppoePassword,
   parseServicePortIndexes,
   stripAnsiEscapes,
@@ -410,6 +413,7 @@ export class SshExecutorService {
       const isDisplayOutputComplete = () =>
         isDisplayVersionComplete() ||
         isDisplayAutofindComplete(output, script) ||
+        isDisplayOntBySnComplete(output, script) ||
         (/display ont optical-info/i.test(script) &&
           /Rx optical power\(dBm\)\s*:\s*-?\d/i.test(output)) ||
         isDisplayServicePortReady();
@@ -463,6 +467,8 @@ export class SshExecutorService {
       const canInjectProvisionPhase2 = () => {
         if (!isProvisionScript()) return true;
         if (isProvisionOutputComplete()) return true;
+        // SN em outra porta: o ID do formulario nao e o desta ONU.
+        if (isSnAlreadyExistsOutput(output)) return false;
         return isOntAddFailureOutput(output) && options.fallbackOntId != null;
       };
 
@@ -1091,6 +1097,26 @@ export class SshExecutorService {
         if (ontId == null) return null;
         return buildProvisionPhase2(data, ontId, output);
       },
+    });
+  }
+
+  /** Localiza a ONU ja autorizada pelo serial (F/S/P e ONT-ID). */
+  async executeDisplayOntBySn(
+    host: string,
+    port: number,
+    username: string,
+    password: string,
+    serial: string,
+    enablePassword?: string,
+    protocol?: HuaweiAccessProtocol,
+  ): Promise<{ success: boolean; output: string; error?: string }> {
+    return this.executeScript(host, port, username, password, buildDisplayOntBySnCommand(serial), {
+      enablePassword,
+      protocol,
+      needEnable: true,
+      needConfig: true,
+      timeoutMs: 60000,
+      saveOnComplete: false,
     });
   }
 
