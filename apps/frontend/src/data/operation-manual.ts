@@ -367,15 +367,14 @@ O Provix suporta **Huawei** (SSH), **Parks**, **ZTE** e **2Flex** (Telnet via mi
 ### 8.3 Atualizar sinal
 
 Apos provisionar, use **Atualizar Sinal**:
-- **Sinal Rx (ONU)** — potencia recebida pela ONU
-- **Sinal Rx (OLT)** — retorno visto pela OLT
+- **Sinal Rx** — potencia que a ONU recebe
+- **Sinal Tx** — potencia que a ONU transmite
 
-Alertas (todas as OLTs):
+Alertas do Rx (todas as OLTs):
 | Condicao | Alerta |
 |----------|--------|
-| Rx ONU <= -25 dBm | **Sinal Alto** (vermelho) |
-| Rx ONU entre -25 e -23 dBm | **Sinal Alterado** (amarelo) |
-| Diferenca |ONU - OLT| >= 4 dBm | **Retorno alterado** (amarelo) |
+| Rx <= -25 dBm | **Sinal Alto** (vermelho) |
+| Rx entre -25 e -23 dBm | **Sinal Alterado** (amarelo) |
 
 ### 8.4 ONUs Autorizadas
 

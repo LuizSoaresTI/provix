@@ -19,10 +19,8 @@ import {
   resetOnu,
 } from '@/lib/olt-api';
 import {
-  oltRxValueClass,
   onuRxAlert,
   onuRxValueClass,
-  rxReturnAlert,
 } from '@/lib/optical-signal';
 
 const STATUS_LABEL: Record<string, string> = {
@@ -524,9 +522,8 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
 
   const online = statusData?.online;
   const signal = statusData?.signal ?? onu?.last_signal;
-  const oltRxSignal = statusData?.olt_rx_signal ?? null;
+  const txSignal = statusData?.tx_signal ?? statusData?.onu_tx_dbm ?? null;
   const onuSignalAlert = onuRxAlert(signal);
-  const returnSignalAlert = rxReturnAlert(signal, oltRxSignal);
   const hasProvisioned = onu && onu.status === 'provisioned';
   const hasOnuRecord = onu && onu.status !== 'removed';
   const linkedOlt = onu?.olt_id ? olts.find((olt) => olt.id === onu.olt_id) : null;
@@ -591,7 +588,7 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
                 )}
               </div>
               <div>
-                <span className="text-gray-500 block">Sinal Rx (ONU)</span>
+                <span className="text-gray-500 block">Sinal Rx</span>
                 <span className={`font-semibold ${onuRxValueClass(signal)}`}>
                   {signal != null ? `${signal} dBm` : '—'}
                   {onuSignalAlert && (
@@ -601,19 +598,12 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
                   )}
                 </span>
               </div>
-              {oltRxSignal != null && (
-                <div>
-                  <span className="text-gray-500 block">Sinal Rx (OLT)</span>
-                  <span className={`font-semibold ${oltRxValueClass(signal, oltRxSignal)}`}>
-                    {oltRxSignal} dBm
-                    {returnSignalAlert && (
-                      <span className={`ml-2 font-semibold ${returnSignalAlert.className}`}>
-                        {returnSignalAlert.label}
-                      </span>
-                    )}
-                  </span>
-                </div>
-              )}
+              <div>
+                <span className="text-gray-500 block">Sinal Tx</span>
+                <span className={`font-semibold ${txSignal != null ? 'text-green-500' : 'text-gray-500'}`}>
+                  {txSignal != null ? `${txSignal} dBm` : '—'}
+                </span>
+              </div>
             </div>
             <div className="flex flex-wrap gap-2 pt-2">
               {canRemoveOnu && isParksOlt && (

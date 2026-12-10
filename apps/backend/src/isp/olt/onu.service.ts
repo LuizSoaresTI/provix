@@ -1653,10 +1653,13 @@ export class OnuService {
       };
     }
 
-    const signalMatch = result.output?.match(/Rx optical power\(dBm\)\s*:\s*(-?\d+\.?\d*)/i);
+    const signalMatch = result.output?.match(/^\s*Rx optical power\(dBm\)\s*:\s*(-?\d+(?:\.\d+)?)/im);
     const signal = signalMatch ? parseFloat(signalMatch[1]) : null;
 
-    const oltRxMatch = result.output?.match(/OLT Rx ONT optical power\(dBm\)\s*:\s*(-?\d+\.?\d*)/i);
+    const txMatch = result.output?.match(/^\s*Tx optical power\(dBm\)\s*:\s*(-?\d+(?:\.\d+)?)/im);
+    const tx_signal = txMatch ? parseFloat(txMatch[1]) : null;
+
+    const oltRxMatch = result.output?.match(/^\s*OLT Rx ONT optical power\(dBm\)\s*:\s*(-?\d+(?:\.\d+)?)/im);
     const olt_rx_signal = oltRxMatch ? parseFloat(oltRxMatch[1]) : null;
 
     const online = signal !== null;
@@ -1678,6 +1681,7 @@ export class OnuService {
       provisioned: onu.status === 'provisioned',
       online,
       signal,
+      tx_signal,
       olt_rx_signal,
       raw_output: result.output?.substring(0, 1000),
       onu,
