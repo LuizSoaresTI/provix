@@ -536,7 +536,11 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
     hasOnuRecord &&
     (isParksOlt ? true : onu.ont_id != null) &&
     ['provisioned', 'error', 'pending'].includes(onu.status);
-  const canResetOnu = hasProvisioned && onu.ont_id != null && isHuaweiOlt;
+  const canResetOnu =
+    hasOnuRecord &&
+    onu.ont_id != null &&
+    isHuaweiOlt &&
+    (onu.status === 'provisioned' || onu.status === 'error');
   const parksRemoveReady = !isParksOlt || fiberDisconnectedConfirmed;
   const canCheckSignal = onu && onu.ont_id != null;
 
