@@ -108,11 +108,18 @@ export function detectHuaweiWanCommandFailure(text: string): string | null {
   return null;
 }
 
-/** undo service-port sem service-port na OLT: nao e falha fatal, o ont delete segue. */
+/** Huawei confirmou que a ONT informada nao esta cadastrada. */
+export function isOntAbsentOnOlt(output: string): boolean {
+  return /\bONT does not exist\b/i.test(String(output || ''));
+}
+
+/** undo service-port sem service-port, ou ONT ja ausente: nao e falha fatal. */
 export function isBenignMissingServicePortFailure(output: string): boolean {
   const failures = String(output || '').match(/Failure\s*:[^\n]*/gi) || [];
   if (!failures.length) return false;
-  return failures.every((line) => /service virtual port/i.test(line));
+  return failures.every(
+    (line) => /service virtual port/i.test(line) || isOntAbsentOnOlt(line),
+  );
 }
 
 export const DEFAULT_HUAWEI_GEMPORT = 1;
@@ -236,21 +243,30 @@ export function isResetFromOltOk(output: string, success: boolean): boolean {
   return isOntResetOutputOk(output);
 }
 
-/** ont delete executado sem Failure imediato */
+/** ont delete executado sem Failure, ou OLT respondeu que a ONT nao existe */
 export function isOntDeleteOutputOk(output: string): boolean {
   const idx = output.toLowerCase().lastIndexOf('ont delete');
   if (idx < 0) return false;
   const tail = output.slice(idx, idx + 500);
-  return /\bont delete\b/i.test(tail) && !/Failure\s*:/i.test(tail);
+  if (!/\bont delete\b/i.test(tail)) return false;
+  if (!/Failure\s*:/i.test(tail)) return true;
+  return isOntAbsentOnOlt(tail);
 }
 
-/** Remocao OK na OLT — ont delete ou undo service-port sem falha */
+/**
+ * Remocao OK na OLT.
+ * "The ONT does not exist" no undo service-port ou no ont delete tambem e sucesso:
+ * a ONU ja saiu da OLT e o cadastro do contrato deve ser removido.
+ */
 export function isRemoveFromOltOk(output: string, success: boolean): boolean {
+  const text = String(output || '');
+  const removeAttempted = /\bont delete\b/i.test(text) || /\bundo service-port\b/i.test(text);
+  if (removeAttempted && isOntAbsentOnOlt(text)) return true;
   if (!success) return false;
-  if (isOntDeleteOutputOk(output)) return true;
-  const idx = output.toLowerCase().lastIndexOf('undo service-port');
+  if (isOntDeleteOutputOk(text)) return true;
+  const idx = text.toLowerCase().lastIndexOf('undo service-port');
   if (idx < 0) return false;
-  const tail = output.slice(idx, idx + 400);
+  const tail = text.slice(idx, idx + 400);
   return /\bundo service-port\b/i.test(tail) && !/Failure\s*:/i.test(tail);
 }
 

@@ -11,6 +11,7 @@ import {
   buildProvisionScriptPreview,
   huaweiConfigureWanBlockReason,
   HuaweiProvisionData,
+  isOntAbsentOnOlt,
   isProvisionFromOltOk,
   isRemoveFromOltOk,
   isResetFromOltOk,
@@ -29,8 +30,9 @@ display ont optical-info {port} {ont_id}`;
 
 const OLT_SERVICE_URL = process.env.OLT_SERVICE_URL || 'http://127.0.0.1:5000';
 
-// Serial ZTE: 4 letras + 8 hexadecimais (ex: ZTEGD1AC84C0). Mesma regra do microservico.
-const ZTE_SERIAL_RE = /^[A-Za-z]{4}[0-9A-Fa-f]{8}$/;
+// Serial ZTE: 4 caracteres (letras ou numeros) + 8 hexadecimais.
+// Ex: ZTEGD1AC84C0 ou DD72E66F7D68 (prefixo de fabricante com digito). Mesma regra do microservico.
+const ZTE_SERIAL_RE = /^[A-Za-z0-9]{4}[0-9A-Fa-f]{8}$/;
 
 @Injectable()
 export class OnuService {
@@ -715,7 +717,7 @@ export class OnuService {
     const serial = String(resolvedOnuData.serial_number || resolvedOnuData.serial_display || '').trim();
     if (!ZTE_SERIAL_RE.test(serial)) {
       throw new BadRequestException(
-        `Serial ZTE invalido: "${serial}". Formato esperado: 4 letras + 8 hexadecimais (ex: ZTEGD1AC84C0).`,
+        `Serial ZTE invalido: "${serial}". Formato esperado: 4 caracteres (letras ou numeros) + 8 hexadecimais (ex: ZTEGD1AC84C0 ou DD72E66F7D68).`,
       );
     }
 
@@ -1365,7 +1367,9 @@ export class OnuService {
       huaweiAccessProtocol(olt.access_protocol),
     );
 
-    const removedFromOlt = isRemoveFromOltOk(result.output || '', result.success);
+    const removeOutput = result.output || '';
+    const alreadyAbsent = isOntAbsentOnOlt(removeOutput);
+    const removedFromOlt = isRemoveFromOltOk(removeOutput, result.success);
 
     const newStatus = removedFromOlt ? 'removed' : 'error';
     await this.dataSource.query(
@@ -1374,7 +1378,7 @@ export class OnuService {
         status = ?, provision_log = ?, updated_at = NOW()
       WHERE contract_id = ?
     `,
-      [newStatus, trimOltSessionLog(result.output || ''), contractId],
+      [newStatus, trimOltSessionLog(removeOutput), contractId],
     );
 
     await this.activityLogsService.log(slug, {
@@ -1384,7 +1388,9 @@ export class OnuService {
       userId,
       relatedObject: `ONU ${onu.serial_number}`,
       action: removedFromOlt
-        ? `ONU ${onu.serial_number} removida da OLT ${olt.name}`
+        ? alreadyAbsent
+          ? `ONU ${onu.serial_number} ja nao estava na OLT ${olt.name}. Cadastro removido do sistema.`
+          : `ONU ${onu.serial_number} removida da OLT ${olt.name}`
         : `Erro ao remover ONU ${onu.serial_number}: ${result.error || 'falha SSH'}`,
       ipAddress,
     });
@@ -1407,8 +1413,11 @@ export class OnuService {
       success: removedFromOlt,
       status: newStatus,
       removed_from_olt: removedFromOlt,
+      already_absent: alreadyAbsent,
       message: removedFromOlt
-        ? `ONU ${onu.serial_number} removida com sucesso da OLT ${olt.name}.`
+        ? alreadyAbsent
+          ? `ONU ${onu.serial_number} nao existe na OLT ${olt.name}. O cadastro foi removido do sistema.`
+          : `ONU ${onu.serial_number} removida com sucesso da OLT ${olt.name}.`
         : `Falha ao remover ONU ${onu.serial_number} da OLT. ${result.error || 'Verifique o log.'}`,
       output: result.output,
       error: removedFromOlt ? undefined : result.error,

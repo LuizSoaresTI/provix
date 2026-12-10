@@ -19,6 +19,7 @@ import {
   detectHuaweiWanCommandFailure,
   isBenignMissingServicePortFailure,
   isHuaweiWanCommandLine,
+  isOntAbsentOnOlt,
   isOntAddFailureOutput,
   maskPppoePassword,
   parseServicePortIndexes,
@@ -298,8 +299,9 @@ export class SshExecutorService {
       const hasCommandError = () => {
         if (isHuaweiWanCommandLine(lastScriptLine())) return false;
         if (
-          /\bundo service-port\b/i.test(lastScriptLine()) &&
-          isBenignMissingServicePortFailure(tail)
+          (/\bundo service-port\b/i.test(lastScriptLine()) ||
+            /\bont delete\b/i.test(lastScriptLine())) &&
+          (isBenignMissingServicePortFailure(tail) || isOntAbsentOnOlt(tail))
         ) {
           return false;
         }
@@ -616,16 +618,19 @@ export class SshExecutorService {
               sendPendingCommands(activeStream);
               return;
             }
-            if (isRemoveScript && isBenignMissingServicePortFailure(output)) {
-              /* undo sem service-port: ont delete e save seguem */
+            if (
+              isRemoveScript &&
+              (isBenignMissingServicePortFailure(output) || isOntAbsentOnOlt(output))
+            ) {
+              /* sem service-port ou ONT ja ausente: ont delete e save seguem */
             } else {
-            const oltOnt = output.match(/ONTID\s*:\s*(\d+)/i)?.[1];
-            const hint =
-              oltOnt && parsedOntId != null && String(parsedOntId) !== oltOnt
-                ? ` OLT retornou ONTID ${oltOnt}.`
-                : '';
-            finish(false, `Falha ao configurar VLAN ou service-port na OLT.${hint}`);
-            return;
+              const oltOnt = output.match(/ONTID\s*:\s*(\d+)/i)?.[1];
+              const hint =
+                oltOnt && parsedOntId != null && String(parsedOntId) !== oltOnt
+                  ? ` OLT retornou ONTID ${oltOnt}.`
+                  : '';
+              finish(false, `Falha ao configurar VLAN ou service-port na OLT.${hint}`);
+              return;
             }
           }
           if (!phase2Injected && options.phase2Builder && canInjectProvisionPhase2()) {
