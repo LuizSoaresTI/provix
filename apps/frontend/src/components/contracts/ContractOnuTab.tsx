@@ -590,8 +590,10 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
                   </>
                 )}
               </div>
+            </div>
+            <div className="space-y-3">
               <div>
-                <span className="text-gray-500 block">Rx</span>
+                <span className="text-gray-500 block">ONT Rx</span>
                 <span className={`font-semibold ${onuRxValueClass(signal)}`}>
                   {signal != null ? `${Number(signal).toFixed(2)} dBm` : '—'}
                   {onuSignalAlert && (
