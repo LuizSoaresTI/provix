@@ -2,14 +2,13 @@
  * Regras de alerta de sinal optico — validas para qualquer vendor
  * (Huawei, Parks, ZTE, 2Flex) quando houver leitura Rx.
  *
- * Sinal Rx: potencia que a ONU recebe.
+ * Rx: Rx optical power, a potencia que a ONU recebe.
  *   <= -25 dBm          → Sinal Alto (vermelho)
  *   > -25 e <= -23 dBm  → Sinal Alterado (amarelo)
  *   > -23 dBm           → normal (verde)
  *
- * Sinal Tx: potencia que a ONU transmite. Nao usa esta escala.
- *
- * Diferenca |Rx da ONU - Rx na OLT| >= 4 dBm → Retorno alterado (amarelo)
+ * OLT Rx ONT: OLT Rx ONT optical power, a potencia que a OLT recebe da ONU.
+ * Diferenca |Rx - OLT Rx ONT| >= 4 dBm → Retorno alterado (amarelo)
  */
 
 export type OpticalAlert = {
