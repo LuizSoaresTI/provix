@@ -105,7 +105,7 @@ export class SnmpClient {
   }
 }
 
-export function tcpReachable(host: string, port: number, timeoutMs = 4000): Promise<boolean> {
+function tcpReachableOnce(host: string, port: number, timeoutMs: number): Promise<boolean> {
   return new Promise((resolve) => {
     const socket = net.connect({ host, port });
     const finish = (ok: boolean) => {
@@ -118,4 +118,11 @@ export function tcpReachable(host: string, port: number, timeoutMs = 4000): Prom
     socket.once('timeout', () => finish(false));
     socket.once('error', () => finish(false));
   });
+}
+
+export async function tcpReachable(host: string, port: number, timeoutMs = 4000): Promise<boolean> {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    if (await tcpReachableOnce(host, port, timeoutMs)) return true;
+  }
+  return false;
 }

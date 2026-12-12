@@ -42,7 +42,7 @@ export class MonitorService {
              o.monitor_enabled, o.snmp_port, o.snmp_version, o.pon_standard,
              CASE WHEN o.snmp_community IS NULL OR o.snmp_community = '' THEN 0 ELSE 1 END AS snmp_configured,
              m.reachable, m.driver, m.sys_name, m.onu_total, m.onu_online,
-             m.last_error, m.last_polled_at, m.duration_ms
+             m.last_error, DATE_FORMAT(m.last_polled_at, '%Y-%m-%dT%H:%i:%s+00:00') AS last_polled_at, m.duration_ms
       FROM \`${schema}\`.\`olts\` o
       LEFT JOIN \`${schema}\`.\`olt_monitor_olts\` m ON m.olt_id = o.id
       WHERE o.active = 1
@@ -52,7 +52,8 @@ export class MonitorService {
     const alarms = await this.dataSource.query(
       `
       SELECT a.id, a.olt_id, o.name AS olt_name, a.alarm_type, a.serial_number,
-             a.slot, a.port, a.onu_id, a.message, a.raised_at
+             a.slot, a.port, a.onu_id, a.message,
+             DATE_FORMAT(a.raised_at, '%Y-%m-%dT%H:%i:%s+00:00') AS raised_at
       FROM \`${schema}\`.\`olt_alarms\` a
       JOIN \`${schema}\`.\`olts\` o ON o.id = a.olt_id
       WHERE a.status = 'open'
@@ -89,7 +90,8 @@ export class MonitorService {
     return this.dataSource.query(
       `
       SELECT m.id, m.olt_id, o.name AS olt_name, o.vendor, m.slot, m.port, m.onu_id,
-             m.serial_number, m.name, m.run_state, m.rx_dbm, m.down_cause, m.last_polled_at,
+             m.serial_number, m.name, m.run_state, m.rx_dbm, m.down_cause,
+             DATE_FORMAT(m.last_polled_at, '%Y-%m-%dT%H:%i:%s+00:00') AS last_polled_at,
              (
                SELECT cl.name
                FROM \`${schema}\`.\`contract_onus\` co
@@ -127,7 +129,7 @@ export class MonitorService {
     if (!onu) throw new NotFoundException('ONU nao encontrada no monitoramento');
     const samples = await this.dataSource.query(
       `
-      SELECT rx_dbm, sampled_at
+      SELECT rx_dbm, DATE_FORMAT(sampled_at, '%Y-%m-%dT%H:%i:%s+00:00') AS sampled_at
       FROM \`${schema}\`.\`olt_rx_samples\`
       WHERE monitor_onu_id = ?
       ORDER BY sampled_at DESC
@@ -137,7 +139,7 @@ export class MonitorService {
     );
     const hourly = await this.dataSource.query(
       `
-      SELECT hour_start, rx_min, rx_max,
+      SELECT DATE_FORMAT(hour_start, '%Y-%m-%dT%H:%i:%s+00:00') AS hour_start, rx_min, rx_max,
              ROUND(rx_sum / samples, 2) AS rx_avg, samples
       FROM \`${schema}\`.\`olt_rx_hourly\`
       WHERE monitor_onu_id = ?

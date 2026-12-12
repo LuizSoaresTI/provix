@@ -80,9 +80,11 @@ const VENDOR_LABEL: Record<string, string> = {
 
 function formatWhen(value: string | null) {
   if (!value) return '—';
-  const date = new Date(value);
+  const hasZone = /(?:Z|[+-]\d{2}:\d{2})$/i.test(value);
+  const normalized = hasZone ? value : `${value.replace(' ', 'T')}+00:00`;
+  const date = new Date(normalized);
   if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString('pt-BR');
+  return date.toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' });
 }
 
 function rxText(value: number | string | null) {
