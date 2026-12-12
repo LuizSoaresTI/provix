@@ -1,6 +1,7 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
+import { isValidProviderSlugFormat } from '../../../common/provider-slug';
 import { CollectedOnu, OnuRunState } from './monitor-decode';
 import { collectOlt, OltPollTarget, PollSnapshot } from './monitor-collect';
 
@@ -235,8 +236,8 @@ export class MonitorService {
       `SELECT slug FROM provix_core.providers WHERE status IN ('active', 'trial')`,
     );
     for (const provider of providers) {
-      const schema = this.schema(String(provider.slug));
       try {
+        const schema = this.schema(String(provider.slug));
         await this.dataSource.query(
           `DELETE FROM \`${schema}\`.\`olt_rx_samples\` WHERE sampled_at < DATE_SUB(NOW(), INTERVAL 24 HOUR)`,
         );
@@ -579,7 +580,7 @@ export class MonitorService {
   }
 
   private schema(slug: string) {
-    if (!/^[a-z0-9_]+$/.test(slug)) {
+    if (!isValidProviderSlugFormat(slug)) {
       throw new NotFoundException('Provedor invalido');
     }
     return `provix_isp_${slug}`;
