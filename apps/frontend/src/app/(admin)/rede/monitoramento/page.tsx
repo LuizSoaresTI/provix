@@ -87,6 +87,17 @@ function formatWhen(value: string | null) {
   return date.toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' });
 }
 
+function emptyOnuMessage(olts: OltCard[]) {
+  const inventory = olts.filter((olt) => olt.vendor === 'zte' || olt.vendor === 'cdata' || olt.vendor === 'hioso');
+  if (!inventory.length) {
+    return 'Huawei, Parks e 2Flex mostram se a OLT esta alcancavel. A lista de ONUs e o sinal ficam na consulta do contrato. A leitura de ONUs por SNMP vale para ZTE, C-Data e HiOSO.';
+  }
+  if (inventory.some((olt) => !Number(olt.snmp_configured))) {
+    return 'Nenhuma ONU lida por SNMP. Preencha a comunidade na OLT ZTE, C-Data ou HiOSO e use Ler agora.';
+  }
+  return 'A leitura SNMP nao encontrou ONUs. Confira a comunidade e use Ler agora.';
+}
+
 function rxText(value: number | string | null) {
   if (value == null || value === '') return '—';
   const number = Number(value);
@@ -327,9 +338,7 @@ export default function MonitoramentoPage() {
           </label>
         </div>
         {onus.length === 0 ? (
-          <p className="text-sm text-gray-500">
-            Nenhuma ONU lida por SNMP. Preencha a comunidade na OLT ZTE, C-Data ou HiOSO e use Ler agora.
-          </p>
+          <p className="text-sm text-gray-500">{emptyOnuMessage(olts)}</p>
         ) : (
           <div className="overflow-x-auto">
             <table className="provix-table">
