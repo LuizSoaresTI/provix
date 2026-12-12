@@ -143,13 +143,16 @@ export async function collectOlt(target: OltPollTarget): Promise<PollSnapshot> {
       onus,
       ports,
     };
-  } catch (err) {
+  } catch {
+    const snmpDown = tcpOk
+      ? 'A porta de gerencia respondeu, mas o SNMP nao respondeu.'
+      : 'SNMP sem resposta e porta de gerencia fechada.';
     return {
       reachable: tcpOk,
       snmpOk: false,
       driver: vendor,
       sysName: '',
-      error: (err as Error).message || 'Falha na leitura SNMP',
+      error: tcpOk && !INVENTORY_VENDORS.has(vendor) ? null : snmpDown,
       onus: null,
       ports: null,
     };
