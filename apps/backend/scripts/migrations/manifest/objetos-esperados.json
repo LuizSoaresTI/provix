@@ -2633,6 +2633,15 @@
         { "kind": "table", "scope": "isp", "table": "olt_alarms" }
       ]
     },
+    "v111": {
+      "file": "v111_olt_monitor_pons.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        { "kind": "table", "scope": "isp", "table": "olt_monitor_boards" },
+        { "kind": "table", "scope": "isp", "table": "olt_monitor_pons" }
+      ]
+    },
     "vNNN": {
       "example": true,
       "file": "TEMPLATE-vNNN.js",
