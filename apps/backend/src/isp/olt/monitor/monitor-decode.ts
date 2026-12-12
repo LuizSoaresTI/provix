@@ -3,6 +3,8 @@
  * OIDs e as tabelas de fase ZTE, C-Data e HiOSO foram conferidas no equipamento
  * pelo KusumaVision NMS (MIT), PT Berkah Media Kusuma Vision:
  * https://github.com/Masamune21-dev/KusumaVisionNMS
+ * As tabelas GPON Huawei (serial, nome, run status e RX) foram lidas numa MA5800
+ * em producao: run status 1 online e 2 offline; RX em centesimos de dBm.
  */
 
 export type OnuRunState = 'online' | 'los' | 'power_off' | 'offline' | 'unknown';
@@ -38,6 +40,21 @@ export function zteC300RunState(phase: number | null): OnuRunState {
   if (phase === 4) return 'power_off';
   if (phase === 6) return 'offline';
   return 'unknown';
+}
+
+/** hwGponDeviceOntControlRunStatus na MA5800: 1 online, 2 offline. */
+export function huaweiRunState(code: number | null): OnuRunState {
+  if (code === 1) return 'online';
+  if (code === 2) return 'offline';
+  return 'unknown';
+}
+
+/** Indice de porta GPON Huawei. Conferido: 0xFA002000 = frame 0, slot 1, porta 0. */
+export function huaweiGponPosition(index: number): { slot: number; port: number } {
+  return {
+    slot: (index >> 13) & 0x3f,
+    port: (index >> 8) & 0x1f,
+  };
 }
 
 export function zteC600RunState(phase: number | null): OnuRunState {

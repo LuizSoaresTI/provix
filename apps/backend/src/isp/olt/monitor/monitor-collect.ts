@@ -7,6 +7,8 @@ import {
   decodeZteSerial,
   eponIndexPosition,
   hiosoRxDbm,
+  huaweiGponPosition,
+  huaweiRunState,
   intFromSnmp,
   isC600,
   parseEponOnuName,
@@ -50,6 +52,11 @@ const CDATA_EPON_STATUS = '1.3.6.1.4.1.17409.2.3.4.1.1.8';
 const CDATA_EPON_SN = '1.3.6.1.4.1.17409.2.3.4.1.1.28';
 const CDATA_EPON_RX = '1.3.6.1.4.1.17409.2.3.4.2.1.4';
 
+const HW_SN = '1.3.6.1.4.1.2011.6.128.1.1.2.43.1.3';
+const HW_NAME = '1.3.6.1.4.1.2011.6.128.1.1.2.43.1.9';
+const HW_RUN = '1.3.6.1.4.1.2011.6.128.1.1.2.46.1.15';
+const HW_RX = '1.3.6.1.4.1.2011.6.128.1.1.2.51.1.4';
+
 const HIOSO_NAME = '1.3.6.1.4.1.25355.3.2.6.3.2.1.37.1';
 const HIOSO_MAC = '1.3.6.1.4.1.25355.3.2.6.3.2.1.11.1';
 const HIOSO_RX = '1.3.6.1.4.1.25355.3.2.6.14.2.1.8.1';
@@ -77,7 +84,7 @@ export type PollSnapshot = {
   ports: CollectedPort[] | null;
 };
 
-const INVENTORY_VENDORS = new Set(['zte', 'cdata', 'hioso']);
+const INVENTORY_VENDORS = new Set(['zte', 'cdata', 'hioso', 'huawei']);
 
 export async function collectOlt(target: OltPollTarget): Promise<PollSnapshot> {
   const vendor = target.vendor || 'huawei';
@@ -132,7 +139,7 @@ export async function collectOlt(target: OltPollTarget): Promise<PollSnapshot> {
         ports: null,
       };
     }
-    const ports = await collectPorts(client);
+    const ports = vendor === 'huawei' ? [] : await collectPorts(client);
     const onus = await collectOnus(client, vendor, target, sysDescr, sysObject);
     return {
       reachable: true,
@@ -200,6 +207,7 @@ async function collectOnus(
       ? collectZteC600(client)
       : collectZteC300(client);
   }
+  if (vendor === 'huawei') return collectHuawei(client);
   if (vendor === 'hioso') return collectHioso(client);
   if (target.pon_standard === 'epon') return collectCdataEpon(client);
   return collectCdataGpon(client);
@@ -225,6 +233,33 @@ async function optionalWalk(client: SnmpClient, oid: string): Promise<Map<string
   } catch {
     return new Map();
   }
+}
+
+async function collectHuawei(client: SnmpClient): Promise<CollectedOnu[]> {
+  const serials = await client.walk(HW_SN);
+  if (!serials.size) return [];
+  const runs = await client.walk(HW_RUN);
+  if (!runs.size) return [];
+  const names = await optionalWalk(client, HW_NAME);
+  const rx = await optionalWalk(client, HW_RX);
+  const onus: CollectedOnu[] = [];
+  for (const [index, serialRaw] of serials) {
+    const pair = twoPart(index);
+    if (!pair) continue;
+    const position = huaweiGponPosition(Number(pair[0]));
+    const runState = huaweiRunState(intFromSnmp(runs.get(index)));
+    onus.push({
+      slot: position.slot,
+      port: position.port,
+      onuId: Number(pair[1]),
+      serial: decodeZteSerial(serialRaw),
+      name: names.get(index) || '',
+      runState,
+      rxDbm: centiRxDbm(intFromSnmp(rx.get(index))),
+      downCause: '',
+    });
+  }
+  return onus;
 }
 
 async function collectZteC300(client: SnmpClient): Promise<CollectedOnu[]> {

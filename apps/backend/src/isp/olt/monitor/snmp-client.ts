@@ -49,7 +49,7 @@ export class SnmpClient {
     this.session = snmp.createSession(host, community, {
       port,
       version: version === '1' ? snmp.Version1 : snmp.Version2c,
-      timeout: 6000,
+      timeout: 8000,
       retries: 1,
     });
   }
@@ -87,7 +87,7 @@ export class SnmpClient {
     return new Promise((resolve, reject) => {
       this.session.subtree(
         base,
-        10,
+        20,
         (varbinds) => {
           for (const row of varbinds || []) {
             if (snmp.isVarbindError(row)) continue;
