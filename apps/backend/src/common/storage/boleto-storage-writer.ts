@@ -105,7 +105,8 @@ export class BoletoStorageWriter {
          \`storage_sha256\` = ?,
          \`storage_size_bytes\` = ?,
          \`storage_content_type\` = ?,
-         \`storage_uploaded_at\` = NOW()
+         \`storage_uploaded_at\` = NOW(),
+         \`boleto_pdf\` = IF(\`boleto_pdf\` LIKE 'data:%', NULL, \`boleto_pdf\`)
        WHERE \`id\` = ?`,
       [gravado.key, gravado.sha256, gravado.sizeBytes, contentType.slice(0, 100), id],
     );

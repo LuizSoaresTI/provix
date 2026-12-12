@@ -1392,6 +1392,7 @@ export class ReportsService {
     const chargeFilter = `
       (
         (i.boleto_pdf IS NOT NULL AND i.boleto_pdf != '')
+        OR (i.storage_key IS NOT NULL AND i.storage_key != '')
         OR (i.pix_qrcode IS NOT NULL AND i.pix_qrcode != '')
         OR (i.gateway_charge_id IS NOT NULL AND i.gateway_charge_id != '')
       )
@@ -1522,6 +1523,7 @@ export class ReportsService {
             WHEN i.status IN ('pending', 'overdue', 'open')
               AND (i.gateway_charge_id IS NULL OR i.gateway_charge_id = '')
               AND (i.boleto_pdf IS NULL OR i.boleto_pdf = '')
+              AND (i.storage_key IS NULL OR i.storage_key = '')
               AND (i.pix_qrcode IS NULL OR i.pix_qrcode = '')
             THEN 1 ELSE 0 END) AS open_without_boleto,
           SUM(CASE
@@ -1529,6 +1531,7 @@ export class ReportsService {
               AND (
                 (i.gateway_charge_id IS NOT NULL AND i.gateway_charge_id != '')
                 OR (i.boleto_pdf IS NOT NULL AND i.boleto_pdf != '')
+                OR (i.storage_key IS NOT NULL AND i.storage_key != '')
                 OR (i.pix_qrcode IS NOT NULL AND i.pix_qrcode != '')
               )
             THEN 1 ELSE 0 END) AS open_with_boleto,
@@ -1537,6 +1540,7 @@ export class ReportsService {
             WHEN i.status IN ('pending', 'overdue', 'open')
               AND (i.gateway_charge_id IS NULL OR i.gateway_charge_id = '')
               AND (i.boleto_pdf IS NULL OR i.boleto_pdf = '')
+              AND (i.storage_key IS NULL OR i.storage_key = '')
               AND (i.pix_qrcode IS NULL OR i.pix_qrcode = '')
             THEN COALESCE(i.total, i.amount) ELSE 0 END) AS open_without_amount
         FROM \`${schema}\`.invoices i

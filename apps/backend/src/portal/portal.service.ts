@@ -126,7 +126,8 @@ export class PortalService {
       ${p}pix_qrcode,
       ${p}boleto_barcode, ${p}boleto_link,
       ((${p}boleto_barcode IS NOT NULL AND ${p}boleto_barcode != '')
-        OR (${p}boleto_link IS NOT NULL AND ${p}boleto_link != '')) AS has_boleto_pdf
+        OR (${p}boleto_link IS NOT NULL AND ${p}boleto_link != '')
+        OR (${p}storage_key IS NOT NULL AND ${p}storage_key != '')) AS has_boleto_pdf
     `;
   }
 

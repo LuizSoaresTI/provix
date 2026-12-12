@@ -122,10 +122,12 @@ export function invoiceColumnSql(columns: readonly string[], alias = 'i'): strin
   return columns.map((column) => `${alias}.\`${column}\``).join(', ');
 }
 
-export function hasBoletoPdfSql(hasBoletoPdf: boolean, alias = 'i'): string {
-  return hasBoletoPdf
-    ? `(${alias}.\`boleto_pdf\` IS NOT NULL) AS has_boleto_pdf`
-    : '0 AS has_boleto_pdf';
+export function hasBoletoPdfSql(hasBoletoPdf: boolean, alias = 'i', hasStorage = false): string {
+  const parts: string[] = [];
+  if (hasBoletoPdf) parts.push(`(${alias}.\`boleto_pdf\` IS NOT NULL AND ${alias}.\`boleto_pdf\` != '')`);
+  if (hasStorage) parts.push(`(${alias}.\`storage_key\` IS NOT NULL AND ${alias}.\`storage_key\` != '')`);
+  if (!parts.length) return '0 AS has_boleto_pdf';
+  return `(${parts.join(' OR ')}) AS has_boleto_pdf`;
 }
 
 function invoiceFromSql(schema: string): string {
@@ -138,12 +140,14 @@ export function buildFindAllInvoiceSql(
   where = 'WHERE 1=1',
 ): string {
   const resolved = resolveInvoiceColumns(existing);
-  return `SELECT ${invoiceColumnSql(resolved.columns)}, ${hasBoletoPdfSql(resolved.hasBoletoPdf)}, c.name as client_name, c.cpf_cnpj as client_cpf_cnpj, ct.pppoe_username, sp.name as service_plan_name ${invoiceFromSql(schema)} ${where} ORDER BY i.due_date ASC, i.id ASC`;
+  const hasStorage = Boolean(existing?.has('storage_key'));
+  return `SELECT ${invoiceColumnSql(resolved.columns)}, ${hasBoletoPdfSql(resolved.hasBoletoPdf, 'i', hasStorage)}, c.name as client_name, c.cpf_cnpj as client_cpf_cnpj, ct.pppoe_username, sp.name as service_plan_name ${invoiceFromSql(schema)} ${where} ORDER BY i.due_date ASC, i.id ASC`;
 }
 
 export function buildFindOneInvoiceSql(schema: string, existing: ReadonlySet<string> | null): string {
   const resolved = resolveInvoiceColumns(existing);
-  return `SELECT ${invoiceColumnSql(resolved.columns)}, ${hasBoletoPdfSql(resolved.hasBoletoPdf)}, c.name as client_name, c.cpf_cnpj as client_cpf_cnpj, ct.pppoe_username, ct.gateway AS contract_gateway, sp.name as service_plan_name ${invoiceFromSql(schema)} WHERE i.id = ?`;
+  const hasStorage = Boolean(existing?.has('storage_key'));
+  return `SELECT ${invoiceColumnSql(resolved.columns)}, ${hasBoletoPdfSql(resolved.hasBoletoPdf, 'i', hasStorage)}, c.name as client_name, c.cpf_cnpj as client_cpf_cnpj, ct.pppoe_username, ct.gateway AS contract_gateway, sp.name as service_plan_name ${invoiceFromSql(schema)} WHERE i.id = ?`;
 }
 
 @Injectable()
@@ -320,7 +324,7 @@ export class InvoicesService {
     const resolved = resolveInvoiceColumns(existing);
     return {
       columnList: invoiceColumnSql(resolved.columns, alias),
-      hasBoletoPdfSql: hasBoletoPdfSql(resolved.hasBoletoPdf, alias),
+      hasBoletoPdfSql: hasBoletoPdfSql(resolved.hasBoletoPdf, alias, Boolean(existing?.has('storage_key'))),
       existing,
     };
   }
