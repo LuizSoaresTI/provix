@@ -72,7 +72,24 @@ export class MonitorService {
       FROM \`${schema}\`.\`olt_monitor_onus\`
     `,
     );
-    return { olts, alarms, counts: counts || { online: 0, los: 0, power_off: 0, offline: 0, total: 0 } };
+    const boards = await this.optionalRows(
+      schema,
+      `SELECT olt_id, frame_id, slot, board_name, work_mode, oper_status FROM \`${schema}\`.\`olt_monitor_boards\` ORDER BY olt_id, slot`,
+    );
+    const pons = await this.optionalRows(
+      schema,
+      `SELECT olt_id, slot, port, link_status, oper_status, tx_dbm FROM \`${schema}\`.\`olt_monitor_pons\` ORDER BY olt_id, slot, port`,
+    );
+    return { olts, alarms, counts: counts || { online: 0, los: 0, power_off: 0, offline: 0, total: 0 }, boards, pons };
+  }
+
+  private async optionalRows(schema: string, sql: string) {
+    try {
+      return await this.dataSource.query(sql);
+    } catch (err) {
+      this.logger.warn(`${schema}: ${(err as Error).message || err}`);
+      return [];
+    }
   }
 
   async listOnus(slug: string, oltId?: number, state?: string) {
@@ -291,8 +308,68 @@ export class MonitorService {
     const snapshot = await collectOlt(target);
     if (snapshot.onus) snapshot.onus = dedupeOnus(snapshot.onus);
     const kept = await this.persistInventory(schema, Number(olt.id), snapshot);
+    await this.persistBoards(schema, Number(olt.id), snapshot);
+    await this.persistPons(schema, Number(olt.id), snapshot);
     await this.persistStatus(schema, Number(olt.id), snapshot, kept, Date.now() - started);
     await this.reconcileAlarms(schema, Number(olt.id), String(olt.name || ''), snapshot, kept);
+  }
+
+  private async persistBoards(schema: string, oltId: number, snapshot: PollSnapshot) {
+    if (!snapshot.boards || snapshot.boards.length === 0) return;
+    const pollAt = new Date();
+    pollAt.setMilliseconds(0);
+    const placeholders = snapshot.boards.map(() => '(?, ?, ?, ?, ?, ?, ?)').join(', ');
+    const params: unknown[] = [];
+    for (const board of snapshot.boards) {
+      params.push(oltId, board.frame, board.slot, board.name.slice(0, 40), board.role, board.oper, pollAt);
+    }
+    await this.dataSource.query(
+      `
+      INSERT INTO \`${schema}\`.\`olt_monitor_boards\`
+        (olt_id, frame_id, slot, board_name, work_mode, oper_status, last_polled_at)
+      VALUES ${placeholders}
+      ON DUPLICATE KEY UPDATE
+        board_name = VALUES(board_name),
+        work_mode = VALUES(work_mode),
+        oper_status = VALUES(oper_status),
+        last_polled_at = VALUES(last_polled_at)
+    `,
+      params,
+    );
+    await this.dataSource.query(
+      `DELETE FROM \`${schema}\`.\`olt_monitor_boards\` WHERE olt_id = ? AND (last_polled_at IS NULL OR last_polled_at < ?)`,
+      [oltId, pollAt],
+    );
+  }
+
+  private async persistPons(schema: string, oltId: number, snapshot: PollSnapshot) {
+    if (!snapshot.ports) return;
+    const optical = snapshot.ports.filter((port) => port.link != null || port.txDbm !== undefined);
+    if (!optical.length) return;
+    const pollAt = new Date();
+    pollAt.setMilliseconds(0);
+    const placeholders = optical.map(() => '(?, ?, ?, ?, ?, ?, ?)').join(', ');
+    const params: unknown[] = [];
+    for (const port of optical) {
+      params.push(oltId, port.slot, port.port, port.link || 'unknown', port.oper, port.txDbm ?? null, pollAt);
+    }
+    await this.dataSource.query(
+      `
+      INSERT INTO \`${schema}\`.\`olt_monitor_pons\`
+        (olt_id, slot, port, link_status, oper_status, tx_dbm, last_polled_at)
+      VALUES ${placeholders}
+      ON DUPLICATE KEY UPDATE
+        link_status = VALUES(link_status),
+        oper_status = VALUES(oper_status),
+        tx_dbm = VALUES(tx_dbm),
+        last_polled_at = VALUES(last_polled_at)
+    `,
+      params,
+    );
+    await this.dataSource.query(
+      `DELETE FROM \`${schema}\`.\`olt_monitor_pons\` WHERE olt_id = ? AND (last_polled_at IS NULL OR last_polled_at < ?)`,
+      [oltId, pollAt],
+    );
   }
 
   private async persistInventory(schema: string, oltId: number, snapshot: PollSnapshot): Promise<boolean> {

@@ -1,14 +1,18 @@
 import {
   cdataDownState,
   centiRxDbm,
+  CollectedBoard,
   CollectedOnu,
   CollectedPort,
   decodeCdataSerial,
   decodeZteSerial,
   eponIndexPosition,
   hiosoRxDbm,
+  huaweiBoardOper,
+  huaweiBoardRole,
   huaweiGponPosition,
   huaweiRunState,
+  huaweiTxDbm,
   intFromSnmp,
   isC600,
   parseEponOnuName,
@@ -52,6 +56,14 @@ const CDATA_EPON_STATUS = '1.3.6.1.4.1.17409.2.3.4.1.1.8';
 const CDATA_EPON_SN = '1.3.6.1.4.1.17409.2.3.4.1.1.28';
 const CDATA_EPON_RX = '1.3.6.1.4.1.17409.2.3.4.2.1.4';
 
+const HW_BOARD_NAME = '1.3.6.1.4.1.2011.6.3.3.2.1.3';
+const HW_BOARD_ROLE = '1.3.6.1.4.1.2011.6.3.3.2.1.6';
+const HW_BOARD_OPER = '1.3.6.1.4.1.2011.6.3.3.2.1.8';
+const HW_PON_LASER = '1.3.6.1.4.1.2011.6.128.1.1.2.21.1.9';
+const HW_PON_STATUS = '1.3.6.1.4.1.2011.6.128.1.1.2.21.1.10';
+const HW_PON_MODULE = '1.3.6.1.4.1.2011.6.128.1.1.2.21.1.13';
+const HW_PON_TX = '1.3.6.1.4.1.2011.6.128.1.1.2.23.1.4';
+
 const HW_SN = '1.3.6.1.4.1.2011.6.128.1.1.2.43.1.3';
 const HW_NAME = '1.3.6.1.4.1.2011.6.128.1.1.2.43.1.9';
 const HW_RUN = '1.3.6.1.4.1.2011.6.128.1.1.2.46.1.15';
@@ -82,6 +94,8 @@ export type PollSnapshot = {
   /** null = nao mexer no inventario nem nos alarmes de ONU/porta. */
   onus: CollectedOnu[] | null;
   ports: CollectedPort[] | null;
+  /** null = nao mexer nas placas. */
+  boards: CollectedBoard[] | null;
 };
 
 const INVENTORY_VENDORS = new Set(['zte', 'cdata', 'hioso', 'huawei']);
@@ -101,6 +115,7 @@ export async function collectOlt(target: OltPollTarget): Promise<PollSnapshot> {
         : 'OLT sem resposta na porta de gerencia e sem comunidade SNMP.',
       onus: null,
       ports: null,
+      boards: null,
     };
   }
 
@@ -123,6 +138,7 @@ export async function collectOlt(target: OltPollTarget): Promise<PollSnapshot> {
           : 'SNMP sem resposta e porta de gerencia fechada.',
         onus: null,
         ports: null,
+        boards: null,
       };
     }
     const sysName = (await client.get(SYS_NAME)) || '';
@@ -137,10 +153,23 @@ export async function collectOlt(target: OltPollTarget): Promise<PollSnapshot> {
         error: null,
         onus: null,
         ports: null,
+        boards: null,
       };
     }
-    const ports = vendor === 'huawei' ? [] : await collectPorts(client);
     const onus = await collectOnus(client, vendor, target, sysDescr, sysObject);
+    let ports: CollectedPort[] | null = [];
+    let boards: CollectedBoard[] | null = null;
+    if (vendor === 'huawei') {
+      try {
+        boards = await collectHuaweiBoards(client);
+        ports = await collectHuaweiPons(client);
+      } catch {
+        boards = null;
+        ports = null;
+      }
+    } else {
+      ports = await collectPorts(client);
+    }
     return {
       reachable: true,
       snmpOk: true,
@@ -149,6 +178,7 @@ export async function collectOlt(target: OltPollTarget): Promise<PollSnapshot> {
       error: null,
       onus,
       ports,
+      boards,
     };
   } catch {
     const snmpDown = tcpOk
@@ -162,6 +192,7 @@ export async function collectOlt(target: OltPollTarget): Promise<PollSnapshot> {
       error: tcpOk && !INVENTORY_VENDORS.has(vendor) ? null : snmpDown,
       onus: null,
       ports: null,
+      boards: null,
     };
   } finally {
     client.close();
@@ -233,6 +264,54 @@ async function optionalWalk(client: SnmpClient, oid: string): Promise<Map<string
   } catch {
     return new Map();
   }
+}
+
+async function collectHuaweiBoards(client: SnmpClient): Promise<CollectedBoard[]> {
+  const names = await client.walk(HW_BOARD_NAME);
+  if (!names.size) return [];
+  const roles = await optionalWalk(client, HW_BOARD_ROLE);
+  const status = await client.walk(HW_BOARD_OPER);
+  const boards: CollectedBoard[] = [];
+  for (const [index, rawName] of names) {
+    const parts = index.split('.');
+    if (parts.length < 2) continue;
+    const name = String(rawName || '').replace(/_\d+_\d+$/, '').trim();
+    boards.push({
+      frame: Number(parts[0]),
+      slot: Number(parts[1]),
+      name: name || String(rawName || ''),
+      role: huaweiBoardRole(intFromSnmp(roles.get(index))),
+      oper: huaweiBoardOper(intFromSnmp(status.get(index))),
+    });
+  }
+  return boards;
+}
+
+async function collectHuaweiPons(client: SnmpClient): Promise<CollectedPort[]> {
+  const status = await client.walk(HW_PON_STATUS);
+  const tx = await client.walk(HW_PON_TX);
+  if (!status.size && !tx.size) return [];
+  const lasers = await optionalWalk(client, HW_PON_LASER);
+  const modules = await optionalWalk(client, HW_PON_MODULE);
+  const indexes = new Set<string>([...status.keys(), ...tx.keys()]);
+  const ports: CollectedPort[] = [];
+  for (const index of indexes) {
+    const position = huaweiGponPosition(Number(index));
+    const linkCode = intFromSnmp(status.get(index));
+    const moduleCode = intFromSnmp(modules.get(index));
+    const laserCode = intFromSnmp(lasers.get(index));
+    const txDbm = huaweiTxDbm(intFromSnmp(tx.get(index)));
+    const link = linkCode === 1 ? 'up' : linkCode === 2 ? 'down' : 'unknown';
+    const opticsDown = moduleCode === 2 || laserCode === 2 || txDbm == null;
+    ports.push({
+      slot: position.slot,
+      port: position.port,
+      link,
+      txDbm,
+      oper: opticsDown ? 'down' : 'up',
+    });
+  }
+  return ports;
 }
 
 async function collectHuawei(client: SnmpClient): Promise<CollectedOnu[]> {

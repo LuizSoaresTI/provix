@@ -24,6 +24,18 @@ export type CollectedPort = {
   slot: number;
   port: number;
   oper: 'up' | 'down' | 'unknown';
+  /** up = PON com link. down = sem ONU, com o GBIC ainda podendo transmitir. */
+  link?: 'up' | 'down' | 'unknown';
+  /** Potencia de saida do transceiver da PON, em dBm. */
+  txDbm?: number | null;
+};
+
+export type CollectedBoard = {
+  frame: number;
+  slot: number;
+  name: string;
+  role: 'principal' | 'reserva' | 'servico';
+  oper: 'online' | 'fault' | 'offline' | 'other';
 };
 
 export function intFromSnmp(value: string | undefined | null): number | null {
@@ -50,11 +62,35 @@ export function huaweiRunState(code: number | null): OnuRunState {
 }
 
 /** Indice de porta GPON Huawei. Conferido: 0xFA002000 = frame 0, slot 1, porta 0. */
-export function huaweiGponPosition(index: number): { slot: number; port: number } {
+export function huaweiGponPosition(index: number): { frame: number; slot: number; port: number } {
   return {
+    frame: (index >> 19) & 0x3f,
     slot: (index >> 13) & 0x3f,
     port: (index >> 8) & 0x1f,
   };
+}
+
+/** hwSlotOperStatus: 2 normal. Lido na MA5800 com as placas em normal(2). */
+export function huaweiBoardOper(code: number | null): CollectedBoard['oper'] {
+  if (code === 2) return 'online';
+  if (code === 3 || code === 8 || code === 9) return 'fault';
+  if (code === 4 || code === 7 || code === 11 || (code != null && code >= 13 && code <= 20)) return 'offline';
+  return 'other';
+}
+
+/** hwSlotWorkMode: 1 principal, 2 reserva, 255 placa de servico. */
+export function huaweiBoardRole(code: number | null): CollectedBoard['role'] {
+  if (code === 1) return 'principal';
+  if (code === 2) return 'reserva';
+  return 'servico';
+}
+
+/** hwGponOltOpticsDdmInfoTxPower em 0,01 dBm. 703 = 7,03 dBm na Campestre. */
+export function huaweiTxDbm(raw: number | null): number | null {
+  if (raw == null || raw === 2147483647 || raw <= -100000) return null;
+  const dbm = Math.round(raw) / 100;
+  if (dbm < -5 || dbm > 12) return null;
+  return Math.round(dbm * 100) / 100;
 }
 
 export function zteC600RunState(phase: number | null): OnuRunState {

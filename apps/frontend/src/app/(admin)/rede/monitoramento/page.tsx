@@ -32,6 +32,24 @@ type AlarmRow = {
   raised_at: string | null;
 };
 
+type BoardRow = {
+  olt_id: number;
+  frame_id: number;
+  slot: number;
+  board_name: string;
+  work_mode: string;
+  oper_status: string;
+};
+
+type PonRow = {
+  olt_id: number;
+  slot: number;
+  port: number;
+  link_status: string;
+  oper_status: string;
+  tx_dbm: number | string | null;
+};
+
 type OnuRow = {
   id: number;
   olt_name: string;
@@ -144,6 +162,25 @@ const RX_BAR = {
   none: 'bg-gray-600',
 };
 
+function txTone(value: number | string | null): 'good' | 'warn' | 'bad' {
+  const number = rxNumber(value);
+  if (number == null) return 'bad';
+  if (number >= 1.5 && number <= 9) return 'good';
+  return 'warn';
+}
+
+const BOARD_LABEL: Record<string, string> = {
+  online: 'No ar',
+  fault: 'Falha',
+  offline: 'Fora',
+  other: 'Outro',
+};
+
+const ROLE_LABEL: Record<string, string> = {
+  principal: 'ativa',
+  reserva: 'reserva',
+};
+
 function rxWidth(value: number | string | null) {
   const number = rxNumber(value);
   if (number == null) return 0;
@@ -190,6 +227,8 @@ export default function MonitoramentoPage() {
   const [olts, setOlts] = useState<OltCard[]>([]);
   const [alarms, setAlarms] = useState<AlarmRow[]>([]);
   const [counts, setCounts] = useState({ online: 0, los: 0, power_off: 0, offline: 0, total: 0 });
+  const [boards, setBoards] = useState<BoardRow[]>([]);
+  const [pons, setPons] = useState<PonRow[]>([]);
   const [onus, setOnus] = useState<OnuRow[]>([]);
   const [oltId, setOltId] = useState('');
   const [state, setState] = useState('');
@@ -213,6 +252,8 @@ export default function MonitoramentoPage() {
       setOlts(Array.isArray(summary.data?.olts) ? summary.data.olts : []);
       setAlarms(Array.isArray(summary.data?.alarms) ? summary.data.alarms : []);
       setCounts(summary.data?.counts || { online: 0, los: 0, power_off: 0, offline: 0, total: 0 });
+      setBoards(Array.isArray(summary.data?.boards) ? summary.data.boards : []);
+      setPons(Array.isArray(summary.data?.pons) ? summary.data.pons : []);
       setOnus(Array.isArray(onuList.data) ? onuList.data : []);
     } catch (error: any) {
       if (!silent) setNotice(error?.response?.data?.message || 'Nao foi possivel carregar o monitoramento.');
@@ -396,13 +437,17 @@ export default function MonitoramentoPage() {
 
       <section className="mb-6">
         <h2 className="mb-3 text-lg font-semibold">OLTs</h2>
-        <div className="grid gap-3 md:grid-cols-2">
+        <div className="grid gap-3">
           {olts.map((olt) => {
             const up = olt.last_polled_at != null && Number(olt.reachable) === 1;
             const waiting = olt.last_polled_at == null;
             const total = olt.onu_total == null ? null : Number(olt.onu_total);
             const online = Number(olt.onu_online ?? 0);
             const percent = total ? Math.round((online / total) * 100) : 0;
+            const oltBoards = boards.filter((board) => Number(board.olt_id) === Number(olt.id));
+            const oltPons = pons
+              .filter((pon) => Number(pon.olt_id) === Number(olt.id))
+              .sort((a, b) => a.slot - b.slot || a.port - b.port);
             return (
               <article key={olt.id} className="provix-card">
                 <div className="flex items-start justify-between gap-3">
@@ -440,6 +485,42 @@ export default function MonitoramentoPage() {
                         <div className="h-full rounded-full bg-green-500" style={{ width: `${percent}%` }} />
                       </div>
                     </>
+                  )}
+                  {oltBoards.length > 0 && (
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      {oltBoards.map((board) => (
+                        <span
+                          key={`${board.frame_id}-${board.slot}`}
+                          className={`rounded-full px-2 py-1 text-xs ${board.oper_status === 'online' ? 'bg-green-500/15 text-green-500' : 'bg-[#DC2626]/15 text-[#DC2626]'}`}
+                        >
+                          Slot {board.slot} {board.board_name} · {BOARD_LABEL[board.oper_status] || board.oper_status}
+                          {ROLE_LABEL[board.work_mode] ? ` · ${ROLE_LABEL[board.work_mode]}` : ''}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  {oltPons.length > 0 && (
+                    <div className="mt-3">
+                      <p className="mb-2 text-xs text-gray-500">Sinal saindo do GBIC de cada PON</p>
+                      <div className="grid grid-cols-4 gap-2 sm:grid-cols-8">
+                        {oltPons.map((pon) => {
+                          const tone = txTone(pon.tx_dbm);
+                          const active = pon.link_status === 'up';
+                          return (
+                            <div
+                              key={`${pon.slot}-${pon.port}`}
+                              className={`rounded-lg border px-2 py-1.5 ${active ? 'border-green-500/50' : pon.oper_status === 'down' ? 'border-[#DC2626]/50' : 'border-gray-700'}`}
+                            >
+                              <div className="text-[11px] text-gray-500">0/{pon.slot}/{pon.port}</div>
+                              <div className={`text-sm font-semibold ${RX_CLASS[tone]}`}>
+                                {rxNumber(pon.tx_dbm) == null ? '—' : `${rxNumber(pon.tx_dbm)!.toFixed(2)}`}
+                              </div>
+                              <div className="text-[10px] text-gray-500">{active ? 'Com link' : pon.oper_status === 'down' ? 'GBIC fora' : 'Sem ONU'}</div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
                   )}
                   {olt.last_error && <p className="mt-2 text-xs text-[#DC2626]">{olt.last_error}</p>}
                   <p className="mt-2 text-[11px] text-gray-500">Ultima leitura {formatWhen(olt.last_polled_at)}</p>
