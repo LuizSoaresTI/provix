@@ -97,7 +97,7 @@ export class MonitorService {
                JOIN \`${schema}\`.\`clients\` cl ON cl.id = ct.client_id
                WHERE co.olt_id = m.olt_id
                  AND m.serial_number <> ''
-                 AND co.serial_number = m.serial_number
+                 AND co.serial_number COLLATE utf8mb4_unicode_ci = m.serial_number COLLATE utf8mb4_unicode_ci
                ORDER BY co.id DESC
                LIMIT 1
              ) AS client_name
