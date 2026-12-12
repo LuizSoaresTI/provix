@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Cable, FileCode, Radio, Server, Wifi, Wrench } from 'lucide-react';
+import { Activity, Cable, FileCode, Radio, Server, Wifi, Wrench } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import { canAccessModule } from '@/lib/permissions';
 import { getPops, getNasList } from '@/lib/network-api';
@@ -45,6 +45,7 @@ export default function RedePage() {
     canNetwork && { title: 'POPs', value: popsCount, hint: 'cadastrados', href: '/rede/pops', icon: Radio },
     canNetwork && { title: 'NAS', value: nasCount, hint: 'cadastrados', href: '/rede/nas', icon: Server },
     canEquipment && { title: 'OLTs Cadastradas', value: oltCount, hint: 'cadastradas', href: '/rede/olts', icon: Server },
+    canEquipment && { title: 'Monitoramento', value: oltCount, hint: 'OLTs na leitura SNMP', href: '/rede/monitoramento', icon: Activity },
     canEquipment && { title: 'ONU Autorizadas', value: onuCount, hint: 'autorizadas', href: '/rede/olts?tab=onus', icon: Cable },
     canEquipment && { title: 'Templates OLT', value: templateCount, hint: 'cadastrados', href: '/rede/olts/templates', icon: FileCode },
     canEquipment && { title: 'TR-069', value: tr069Count, hint: 'servidores ACS', href: '/rede/tr069', icon: Wifi },

@@ -185,6 +185,7 @@ export class OnuService {
       [template.olt_id],
     );
     if (!olt) throw new BadRequestException('OLT nao encontrada');
+    this.rejectMonitorOnlyVendor(olt.vendor);
 
     const resolvedOnuData = this.resolveOnuDataWithOltDefaults(onuData, olt);
 
@@ -1415,6 +1416,7 @@ export class OnuService {
       [onu.olt_id],
     );
     if (!olt) throw new BadRequestException('OLT nao encontrada');
+    this.rejectMonitorOnlyVendor(olt.vendor);
 
     const [contract] = await this.dataSource.query(
       `
@@ -1616,6 +1618,14 @@ export class OnuService {
     );
     if (!olt) {
       return { provisioned: onu.status === 'provisioned', onu };
+    }
+
+    if (olt.vendor === 'cdata' || olt.vendor === 'hioso') {
+      return {
+        provisioned: onu.status === 'provisioned',
+        onu,
+        error: 'Consulta de sinal por CLI nao se aplica a C-Data e HiOSO. O sinal entra pelo monitoramento SNMP.',
+      };
     }
 
     if ((olt.vendor || 'huawei') === 'zte') {
@@ -1823,5 +1833,13 @@ export class OnuService {
       raw_output: (serviceResult.output || '').substring(0, 1000),
       onu,
     };
+  }
+
+  private rejectMonitorOnlyVendor(vendor: string | null | undefined) {
+    if (vendor === 'cdata' || vendor === 'hioso') {
+      throw new BadRequestException(
+        'Provisionamento de C-Data e HiOSO ainda nao esta neste modulo. Estas OLTs entram apenas no monitoramento SNMP.',
+      );
+    }
   }
 }

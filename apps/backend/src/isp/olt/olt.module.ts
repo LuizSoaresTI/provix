@@ -11,6 +11,9 @@ import { OnuService } from './onu.service';
 import { OltTemplatesController } from './olt-templates.controller';
 import { OltTemplatesService } from './olt-templates.service';
 import { SshExecutorService } from './ssh-executor.service';
+import { MonitorController } from './monitor/monitor.controller';
+import { MonitorScheduler } from './monitor/monitor.scheduler';
+import { MonitorService } from './monitor/monitor.service';
 
 @Module({
   imports: [ClientsModule, HttpModule],
@@ -19,6 +22,7 @@ import { SshExecutorService } from './ssh-executor.service';
     OnuController,
     OltTemplatesController,
     AuthorizedOnusController,
+    MonitorController,
   ],
   providers: [
     OltService,
@@ -27,6 +31,8 @@ import { SshExecutorService } from './ssh-executor.service';
     SshExecutorService,
     OltTemplatesService,
     AuthorizedOnusService,
+    MonitorService,
+    MonitorScheduler,
   ],
   exports: [OltService, OnuService, OltTemplatesService, AuthorizedOnusService, OltParksProfilesService],
 })

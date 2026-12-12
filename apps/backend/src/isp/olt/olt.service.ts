@@ -7,7 +7,7 @@ import { CreateOltDto } from './dto/create-olt.dto';
 import { UpdateOltDto } from './dto/update-olt.dto';
 import { SshExecutorService } from './ssh-executor.service';
 import { huaweiAccessProtocol } from './huawei-telnet';
-import { oltAccessColumnFlags, oltAccessSelect, oltWanColumnFlags, oltWanSelectList } from './olt-columns';
+import { oltAccessColumnFlags, oltAccessSelect, oltMonitorColumnFlags, oltMonitorSelect, oltWanColumnFlags, oltWanSelectList } from './olt-columns';
 
 const OLT_SERVICE_URL = process.env.OLT_SERVICE_URL || 'http://127.0.0.1:5000';
 
@@ -39,11 +39,13 @@ export class OltService {
     const schema = `provix_isp_${slug}`;
     const flags = await oltWanColumnFlags(this.dataSource, schema);
     const access = await oltAccessColumnFlags(this.dataSource, schema);
+    const monitor = await oltMonitorColumnFlags(this.dataSource, schema);
     const [olt] = await this.dataSource.query(
       `SELECT id, name, model, ip_address, ssh_port, username, password, enable_password, active,
               vendor, default_vlan, default_lineprofile, default_srvprofile, created_at, updated_at,
               ${oltAccessSelect(access.access)},
-              ${oltWanSelectList(flags)}
+              ${oltWanSelectList(flags)},
+              ${oltMonitorSelect(monitor)}
        FROM \`${schema}\`.olts WHERE id = ?`,
       [id],
     );
@@ -55,6 +57,7 @@ export class OltService {
     const schema = `provix_isp_${slug}`;
     const flags = await oltWanColumnFlags(this.dataSource, schema);
     const access = await oltAccessColumnFlags(this.dataSource, schema);
+    const monitor = await oltMonitorColumnFlags(this.dataSource, schema);
     const columns = [
       'name', 'model', 'ip_address', 'ssh_port', 'username', 'password', 'enable_password',
       'default_vlan', 'default_lineprofile', 'default_srvprofile', 'vendor',
@@ -90,6 +93,7 @@ export class OltService {
       columns.push('wan_profile_id');
       values.push(dto.wan_profile_id);
     }
+    this.pushMonitorColumns(monitor, columns, values, dto);
     const result = await this.dataSource.query(
       `
       INSERT INTO \`${schema}\`.olts
@@ -108,6 +112,7 @@ export class OltService {
 
     const flags = await oltWanColumnFlags(this.dataSource, `provix_isp_${slug}`);
     const access = await oltAccessColumnFlags(this.dataSource, `provix_isp_${slug}`);
+    const monitor = await oltMonitorColumnFlags(this.dataSource, `provix_isp_${slug}`);
     const fields: (keyof UpdateOltDto)[] = [
       'name',
       'model',
@@ -126,13 +131,16 @@ export class OltService {
     if (flags.tr069) fields.push('tr069_profile_id');
     if (flags.wanProfile) fields.push('wan_profile_id');
     if (access.access) fields.push('access_protocol');
+    if (monitor.community) fields.push('snmp_community');
+    if (monitor.port) fields.push('snmp_port');
+    if (monitor.version) fields.push('snmp_version');
+    if (monitor.monitor) fields.push('monitor_enabled');
+    if (monitor.pon) fields.push('pon_standard');
 
     for (const field of fields) {
       if (dto[field] !== undefined) {
         sets.push(`${field} = ?`);
-        params.push(
-          field === 'access_protocol' && dto.vendor && dto.vendor !== 'huawei' ? 'ssh' : dto[field],
-        );
+        params.push(this.monitorFieldValue(field, dto));
       }
     }
 
@@ -142,6 +150,44 @@ export class OltService {
       params,
     );
     return { message: 'OLT atualizada' };
+  }
+
+  private pushMonitorColumns(
+    monitor: { community: boolean; port: boolean; version: boolean; monitor: boolean; pon: boolean },
+    columns: string[],
+    values: unknown[],
+    dto: CreateOltDto,
+  ) {
+    if (monitor.community) {
+      columns.push('snmp_community');
+      values.push(dto.snmp_community?.trim() || null);
+    }
+    if (monitor.port) {
+      columns.push('snmp_port');
+      values.push(dto.snmp_port || 161);
+    }
+    if (monitor.version) {
+      columns.push('snmp_version');
+      values.push(dto.snmp_version === '1' ? '1' : '2c');
+    }
+    if (monitor.monitor) {
+      columns.push('monitor_enabled');
+      values.push(dto.monitor_enabled === false ? 0 : 1);
+    }
+    if (monitor.pon) {
+      columns.push('pon_standard');
+      values.push(dto.pon_standard === 'epon' ? 'epon' : 'gpon');
+    }
+  }
+
+  private monitorFieldValue(field: keyof UpdateOltDto, dto: UpdateOltDto) {
+    if (field === 'access_protocol' && dto.vendor && dto.vendor !== 'huawei') return 'ssh';
+    if (field === 'snmp_community') return dto.snmp_community?.trim() || null;
+    if (field === 'snmp_port') return dto.snmp_port || 161;
+    if (field === 'snmp_version') return dto.snmp_version === '1' ? '1' : '2c';
+    if (field === 'monitor_enabled') return dto.monitor_enabled ? 1 : 0;
+    if (field === 'pon_standard') return dto.pon_standard === 'epon' ? 'epon' : 'gpon';
+    return dto[field];
   }
 
   async remove(slug: string, id: number) {

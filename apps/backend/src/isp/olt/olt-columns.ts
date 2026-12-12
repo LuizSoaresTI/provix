@@ -37,6 +37,30 @@ export function oltWanSelectList(
   return `${gemport}, ${tr069}, ${wanProfile}`;
 }
 
+export async function oltMonitorColumnFlags(dataSource: DataSource, schema: string) {
+  const [community, port, version, monitor, pon] = await Promise.all([
+    oltColumnExists(dataSource, schema, 'snmp_community'),
+    oltColumnExists(dataSource, schema, 'snmp_port'),
+    oltColumnExists(dataSource, schema, 'snmp_version'),
+    oltColumnExists(dataSource, schema, 'monitor_enabled'),
+    oltColumnExists(dataSource, schema, 'pon_standard'),
+  ]);
+  return { community, port, version, monitor, pon, ready: community && port && version && monitor && pon };
+}
+
+export function oltMonitorSelect(
+  flags: { community: boolean; port: boolean; version: boolean; monitor: boolean; pon: boolean },
+  alias = '',
+): string {
+  const prefix = alias ? `${alias}.` : '';
+  const community = flags.community ? `${prefix}snmp_community` : 'NULL AS snmp_community';
+  const port = flags.port ? `${prefix}snmp_port` : '161 AS snmp_port';
+  const version = flags.version ? `${prefix}snmp_version` : "'2c' AS snmp_version";
+  const monitor = flags.monitor ? `${prefix}monitor_enabled` : '1 AS monitor_enabled';
+  const pon = flags.pon ? `${prefix}pon_standard` : "'gpon' AS pon_standard";
+  return `${community}, ${port}, ${version}, ${monitor}, ${pon}`;
+}
+
 export async function oltAccessColumnFlags(
   dataSource: DataSource,
   schema: string,

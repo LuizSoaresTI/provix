@@ -39,6 +39,7 @@ export function canAccessPath(
     pathname === '/rede' ||
     pathname === '/rede/' ||
     pathname.startsWith('/rede/olts') ||
+    pathname.startsWith('/rede/monitoramento') ||
     pathname.startsWith('/rede/tr069') ||
     pathname.startsWith('/configuracoes/olts') ||
     pathname.startsWith('/configuracoes/tr069')

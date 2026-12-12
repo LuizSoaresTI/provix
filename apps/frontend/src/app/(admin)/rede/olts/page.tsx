@@ -16,7 +16,7 @@ type OltRow = {
   access_protocol?: 'ssh' | 'telnet';
   username: string;
   active: number;
-  vendor?: 'huawei' | 'parks' | 'zte' | '2flex';
+  vendor?: 'huawei' | 'parks' | 'zte' | '2flex' | 'cdata' | 'hioso';
   template_count?: number;
   default_vlan?: number | null;
   default_lineprofile?: string | null;
@@ -54,7 +54,7 @@ function OltsPageContent() {
   const [form, setForm] = useState({
     name: '',
     model: '',
-    vendor: 'huawei' as 'huawei' | 'parks' | 'zte' | '2flex',
+    vendor: 'huawei' as 'huawei' | 'parks' | 'zte' | '2flex' | 'cdata' | 'hioso',
     ip_address: '',
     ssh_port: 22,
     access_protocol: 'ssh' as 'ssh' | 'telnet',
@@ -67,6 +67,11 @@ function OltsPageContent() {
     default_gemport: '' as number | '',
     tr069_profile_id: '' as number | '',
     wan_profile_id: '' as number | '',
+    snmp_community: '',
+    snmp_port: 161,
+    snmp_version: '2c' as '1' | '2c',
+    monitor_enabled: true,
+    pon_standard: 'gpon' as 'gpon' | 'epon',
   });
 
   const [parksProfiles, setParksProfiles] = useState<ParksPortProfile[]>([]);
@@ -144,6 +149,11 @@ function OltsPageContent() {
       default_gemport: '',
       tr069_profile_id: '',
       wan_profile_id: '',
+      snmp_community: '',
+      snmp_port: 161,
+      snmp_version: '2c',
+      monitor_enabled: true,
+      pon_standard: 'gpon',
     });
     setParksProfiles([]);
     setTestResult('');
@@ -158,13 +168,13 @@ function OltsPageContent() {
         name: data.name || '',
         model: data.model || '',
         vendor:
-          data.vendor === 'parks'
-            ? 'parks'
-            : data.vendor === 'zte'
-              ? 'zte'
-              : data.vendor === '2flex'
-                ? '2flex'
-                : 'huawei',
+          data.vendor === 'parks' ||
+          data.vendor === 'zte' ||
+          data.vendor === '2flex' ||
+          data.vendor === 'cdata' ||
+          data.vendor === 'hioso'
+            ? data.vendor
+            : 'huawei',
         ip_address: data.ip_address || '',
         ssh_port: data.ssh_port || 22,
         access_protocol: data.access_protocol === 'telnet' ? 'telnet' : 'ssh',
@@ -177,6 +187,11 @@ function OltsPageContent() {
         default_gemport: data.default_gemport ?? '',
         tr069_profile_id: data.tr069_profile_id ?? '',
         wan_profile_id: data.wan_profile_id ?? '',
+        snmp_community: data.snmp_community || '',
+        snmp_port: data.snmp_port || 161,
+        snmp_version: data.snmp_version === '1' ? '1' : '2c',
+        monitor_enabled: data.monitor_enabled !== 0 && data.monitor_enabled !== false,
+        pon_standard: data.pon_standard === 'epon' ? 'epon' : 'gpon',
       });
       setTestResult('');
       setFormOpen(true);
@@ -293,6 +308,10 @@ function OltsPageContent() {
               : form.wan_profile_id
             : undefined,
         access_protocol: form.vendor === 'huawei' ? form.access_protocol : 'ssh',
+        snmp_community: form.snmp_community.trim() || null,
+        snmp_port: form.snmp_port || 161,
+        monitor_enabled: form.monitor_enabled,
+        pon_standard: form.vendor === 'cdata' ? form.pon_standard : 'gpon',
       };
       if (payload.default_gemport === undefined) delete payload.default_gemport;
       if (payload.tr069_profile_id === undefined) delete payload.tr069_profile_id;
@@ -449,6 +468,7 @@ function OltsPageContent() {
               <table className="provix-table">
                 <thead>
                   <tr>
+                    <th>ID</th>
                     <th>Nome</th>
                     <th>Modelo</th>
                     <th>IP</th>
@@ -460,6 +480,7 @@ function OltsPageContent() {
                 <tbody>
                   {olts.map((olt) => (
                     <tr key={olt.id}>
+                      <td className="font-mono text-xs text-gray-500">{olt.id}</td>
                       <td className="font-medium">{olt.name}</td>
                       <td>{olt.model || '—'}</td>
                       <td className="font-mono text-xs">
@@ -562,7 +583,7 @@ function OltsPageContent() {
                   onChange={(e) =>
                     setForm({
                       ...form,
-                      vendor: e.target.value as 'huawei' | 'parks' | 'zte' | '2flex',
+                      vendor: e.target.value as 'huawei' | 'parks' | 'zte' | '2flex' | 'cdata' | 'hioso',
                     })
                   }
                 >
@@ -570,6 +591,8 @@ function OltsPageContent() {
                   <option value="parks">Parks</option>
                   <option value="zte">ZTE</option>
                   <option value="2flex">2Flex</option>
+                  <option value="cdata">C-Data</option>
+                  <option value="hioso">HiOSO</option>
                 </select>
               </div>
               <div>
@@ -650,6 +673,66 @@ function OltsPageContent() {
               </div>
 
               <div className="col-span-2" style={{ borderTop: '0.5px solid #e5e7eb', paddingTop: '14px', marginTop: '4px' }}>
+                <div style={{ fontSize: '11px', fontWeight: 500, color: '#9ca3af', textTransform: 'uppercase', letterSpacing: '0.6px', marginBottom: '12px' }}>
+                  Monitoramento SNMP
+                </div>
+              </div>
+              <div>
+                <label className="block text-gray-500 mb-1">Comunidade</label>
+                <input
+                  className="w-full border rounded-lg px-3 py-2 dark:bg-[#0a0a0a] dark:border-gray-700"
+                  value={form.snmp_community}
+                  onChange={(e) => setForm({ ...form, snmp_community: e.target.value })}
+                  autoComplete="off"
+                />
+              </div>
+              <div>
+                <label className="block text-gray-500 mb-1">Porta SNMP</label>
+                <input
+                  type="number"
+                  className="w-full border rounded-lg px-3 py-2 dark:bg-[#0a0a0a] dark:border-gray-700"
+                  value={form.snmp_port}
+                  onChange={(e) => setForm({ ...form, snmp_port: +e.target.value })}
+                />
+              </div>
+              <div>
+                <label className="block text-gray-500 mb-1">Versao</label>
+                <select
+                  className="w-full border rounded-lg px-3 py-2 dark:bg-[#0a0a0a] dark:border-gray-700"
+                  value={form.snmp_version}
+                  onChange={(e) => setForm({ ...form, snmp_version: e.target.value === '1' ? '1' : '2c' })}
+                >
+                  <option value="2c">v2c</option>
+                  <option value="1">v1</option>
+                </select>
+              </div>
+              {form.vendor === 'cdata' && (
+                <div>
+                  <label className="block text-gray-500 mb-1">Padrao PON</label>
+                  <select
+                    className="w-full border rounded-lg px-3 py-2 dark:bg-[#0a0a0a] dark:border-gray-700"
+                    value={form.pon_standard}
+                    onChange={(e) => setForm({ ...form, pon_standard: e.target.value === 'epon' ? 'epon' : 'gpon' })}
+                  >
+                    <option value="gpon">GPON</option>
+                    <option value="epon">EPON</option>
+                  </select>
+                </div>
+              )}
+              <label className="col-span-2 flex items-center gap-2 text-sm text-gray-600 dark:text-gray-300">
+                <input
+                  type="checkbox"
+                  checked={form.monitor_enabled}
+                  onChange={(e) => setForm({ ...form, monitor_enabled: e.target.checked })}
+                />
+                Ler esta OLT no monitoramento
+              </label>
+              <p className="col-span-2 text-xs text-gray-500">
+                Inventario de ONU, sinal RX e alarmes de LOS valem para ZTE, C-Data e HiOSO.
+                Huawei, Parks e 2Flex entram no alarme de OLT inalcancavel. O sinal dessas ONUs continua na consulta do contrato.
+              </p>
+
+              <div className="col-span-2" style={{ borderTop: '0.5px solid #e5e7eb', paddingTop: '14px', marginTop: '4px' }}>
                 <div
                   style={{
                     fontSize: '11px',
@@ -663,12 +746,18 @@ function OltsPageContent() {
                   {/* 'Valores Padrao' cobre huawei E zte; apenas parks usa perfis de porta GPON */}
                   {form.vendor === 'parks'
                     ? 'Perfis de Porta GPON (Parks)'
-                    : 'Valores Padrao de Provisionamento'}
+                    : form.vendor === 'cdata' || form.vendor === 'hioso'
+                      ? 'Somente monitoramento'
+                      : 'Valores Padrao de Provisionamento'}
                 </div>
               </div>
 
               {/* Ramo 'Valores Padrao' cobre huawei E zte (ambos usam VLAN/Line/Srv Profile). Apenas parks usa perfis de porta GPON abaixo. */}
-              {form.vendor !== 'parks' ? (
+              {form.vendor === 'cdata' || form.vendor === 'hioso' ? (
+                <p className="col-span-2 text-sm text-gray-500">
+                  O provisionamento por CLI destas OLTs nao faz parte deste modulo.
+                </p>
+              ) : form.vendor !== 'parks' ? (
                 <>
               <div>
                 <label className="block text-gray-500 mb-1">VLAN Padrao</label>

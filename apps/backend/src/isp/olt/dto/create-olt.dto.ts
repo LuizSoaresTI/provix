@@ -15,5 +15,11 @@ export class CreateOltDto {
   @IsOptional() @IsInt() @Min(0) @Max(4095) default_gemport?: number | null;
   @IsOptional() @IsInt() @Min(0) @Max(65535) tr069_profile_id?: number | null;
   @IsOptional() @IsInt() @Min(0) @Max(65535) wan_profile_id?: number | null;
-  @IsOptional() @IsEnum(['huawei', 'parks', 'zte', '2flex']) vendor?: 'huawei' | 'parks' | 'zte' | '2flex';
+  @IsOptional() @IsEnum(['huawei', 'parks', 'zte', '2flex', 'cdata', 'hioso'])
+  vendor?: 'huawei' | 'parks' | 'zte' | '2flex' | 'cdata' | 'hioso';
+  @IsOptional() @IsString() @MaxLength(80) snmp_community?: string | null;
+  @IsOptional() @IsInt() @Min(1) @Max(65535) snmp_port?: number;
+  @IsOptional() @IsEnum(['1', '2c']) snmp_version?: '1' | '2c';
+  @IsOptional() @IsBoolean() monitor_enabled?: boolean;
+  @IsOptional() @IsEnum(['gpon', 'epon']) pon_standard?: 'gpon' | 'epon';
 }

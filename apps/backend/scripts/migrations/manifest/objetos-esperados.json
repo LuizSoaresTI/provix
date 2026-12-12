@@ -2616,6 +2616,23 @@
         { "kind": "column", "scope": "isp", "table": "occurrences", "column": "responsible_user_id" }
       ]
     },
+    "v110": {
+      "file": "v110_olt_monitoramento.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        { "kind": "column", "scope": "isp", "table": "olts", "column": "snmp_community" },
+        { "kind": "column", "scope": "isp", "table": "olts", "column": "snmp_port" },
+        { "kind": "column", "scope": "isp", "table": "olts", "column": "snmp_version" },
+        { "kind": "column", "scope": "isp", "table": "olts", "column": "monitor_enabled" },
+        { "kind": "column", "scope": "isp", "table": "olts", "column": "pon_standard" },
+        { "kind": "table", "scope": "isp", "table": "olt_monitor_olts" },
+        { "kind": "table", "scope": "isp", "table": "olt_monitor_onus" },
+        { "kind": "table", "scope": "isp", "table": "olt_rx_samples" },
+        { "kind": "table", "scope": "isp", "table": "olt_rx_hourly" },
+        { "kind": "table", "scope": "isp", "table": "olt_alarms" }
+      ]
+    },
     "vNNN": {
       "example": true,
       "file": "TEMPLATE-vNNN.js",
