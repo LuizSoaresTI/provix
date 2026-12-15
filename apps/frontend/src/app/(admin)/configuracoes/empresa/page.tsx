@@ -2,12 +2,16 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { Loader2, Upload } from 'lucide-react';
-import { getCompanySettings, saveCompanySettings, uploadCompanyLogo } from '@/lib/api';
+import { getCompanySettings, saveCompanySettings, setSignatureModule, uploadCompanyLogo, uploadSignatureCertificate } from '@/lib/api';
+import { signatureError } from '@/lib/contract-signature-api';
+import { useAuth } from '@/hooks/useAuth';
 import { DEFAULT_DUE_DAYS, MAX_DUE_DAY, normalizeDueDays } from '@/hooks/useAllowedDueDays';
 
 const ALL_DUE_DAYS = Array.from({ length: MAX_DUE_DAY }, (_, i) => i + 1);
 
 export default function EmpresaConfigPage() {
+  const { user } = useAuth();
+  const isAdmin = user?.role === 'admin';
   const [loading, setLoading] = useState(false);
   const [uploading, setUploading] = useState<'logo' | 'print' | null>(null);
   const [fetching, setFetching] = useState(true);
@@ -35,6 +39,12 @@ export default function EmpresaConfigPage() {
   const [logoUrl, setLogoUrl] = useState('');
   const [logoPrintUrl, setLogoPrintUrl] = useState('');
   const [dueDays, setDueDays] = useState<number[]>(DEFAULT_DUE_DAYS);
+  const [moduleEnabled, setModuleEnabled] = useState(false);
+  const [certificate, setCertificate] = useState<{ subject: string; not_after: string | null } | null>(null);
+  const [certFile, setCertFile] = useState<File | null>(null);
+  const [certPassword, setCertPassword] = useState('');
+  const [certBusy, setCertBusy] = useState(false);
+  const [certError, setCertError] = useState('');
 
   const toggleDueDay = (day: number) =>
     setDueDays((days) =>
@@ -67,6 +77,8 @@ export default function EmpresaConfigPage() {
         setLogoUrl(d.logo_url || '');
         setLogoPrintUrl(d.logo_print_url || '');
         setDueDays(normalizeDueDays(d.allowed_due_days));
+        setModuleEnabled(Boolean(d.signature_module_enabled));
+        setCertificate(d.signature_certificate || null);
       })
       .catch(() => {})
       .finally(() => setFetching(false));
@@ -338,6 +350,84 @@ export default function EmpresaConfigPage() {
           </button>
         </div>
       </form>
+
+      {isAdmin && (
+        <section className="mt-8 max-w-3xl rounded-xl border border-gray-200 p-4 dark:border-gray-700">
+          <h2 className="mb-3 text-sm font-semibold text-[#DC2626]">Assinatura eletronica</h2>
+          <p className="mb-4 text-sm text-gray-500">
+            O certificado A1 assina o contrato e o termo de comodato. A senha fica gravada e nao volta para a tela.
+          </p>
+          {certificate ? (
+            <p className="mb-3 text-sm text-gray-700 dark:text-gray-200">
+              Certificado cadastrado: {certificate.subject || 'A1'}
+              {certificate.not_after ? ` — valido ate ${String(certificate.not_after).slice(0, 10).split('-').reverse().join('/')}` : ''}
+            </p>
+          ) : (
+            <p className="mb-3 text-sm text-gray-500">Nenhum certificado A1 cadastrado.</p>
+          )}
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-sm font-medium">Arquivo A1 (.pfx ou .p12)</label>
+              <input type="file" accept=".pfx,.p12" className="text-sm" onChange={(e) => setCertFile(e.target.files?.[0] || null)} />
+            </div>
+            <div>
+              <label className="mb-1 block text-sm font-medium">Senha do certificado</label>
+              <input type="password" value={certPassword} onChange={(e) => setCertPassword(e.target.value)} className={inp} autoComplete="new-password" />
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={certBusy}
+            onClick={async () => {
+              if (!certFile) {
+                setCertError('Envie o arquivo do certificado A1.');
+                return;
+              }
+              setCertBusy(true);
+              setCertError('');
+              try {
+                const response = await uploadSignatureCertificate(certFile, certPassword);
+                setCertificate(response.data.signature_certificate || null);
+                setModuleEnabled(Boolean(response.data.signature_module_enabled));
+                setCertPassword('');
+                setCertFile(null);
+              } catch (error) {
+                setCertError(signatureError(error, 'Nao foi possivel salvar o certificado A1.'));
+              } finally {
+                setCertBusy(false);
+              }
+            }}
+            className="mt-4 rounded-lg border border-gray-200 px-4 py-2 text-sm disabled:opacity-50 dark:border-gray-700"
+          >
+            {certBusy ? 'Salvando certificado...' : 'Salvar certificado'}
+          </button>
+          <label className="mt-4 flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={moduleEnabled}
+              disabled={certBusy}
+              onChange={async (event) => {
+                const enabled = event.target.checked;
+                setCertError('');
+                setCertBusy(true);
+                try {
+                  const response = await setSignatureModule(enabled);
+                  setModuleEnabled(Boolean(response.data.signature_module_enabled));
+                } catch (error) {
+                  setModuleEnabled(false);
+                  setCertError(signatureError(error, 'Cadastre o certificado A1 e a senha para ativar o modulo de assinatura eletronica.'));
+                } finally {
+                  setCertBusy(false);
+                }
+              }}
+            />
+            Ativa modulo de Assinatura Eletronica
+          </label>
+          {certError && (
+            <p className="mt-3 rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-700">{certError}</p>
+          )}
+        </section>
+      )}
     </div>
   );
 }

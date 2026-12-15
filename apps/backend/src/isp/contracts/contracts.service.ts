@@ -1471,17 +1471,47 @@ export class ContractsService {
         const result = await this.applyMikrotik(providerSlug, contract, async (mkNas, password) => {
           const vpnOpts = mikrotikVpnOptionsFromNas(mkNas);
           try {
-            const release = await this.mikrotikService.reactivatePppoeSecret(
-              mkNas.host,
-              mkNas.port,
-              mkNas.username,
-              password,
-              contract.pppoe_username,
-              profile,
-              rateLimit,
-              vpnOpts,
-            );
-            sessionCleared = release.cleared;
+            if (contract.pppoe_password) {
+              // Mesma gravacao do botao Sincronizar: senha, profile do plano,
+              // secret habilitado e remote-address limpo quando nao ha IP fixo.
+              // So trocar o profile deixa o cliente no secret desabilitado ou
+              // preso num remote-address de bloqueio, e a sessao antiga continua
+              // valendo ate alguem sincronizar.
+              await this.mikrotikService.syncPppoeSecret(
+                mkNas.host,
+                mkNas.port,
+                mkNas.username,
+                password,
+                contract.pppoe_username,
+                contract.pppoe_password,
+                profile,
+                rateLimit,
+                true,
+                vpnOpts,
+                contract.ip_address?.trim() || '',
+              );
+              const release = await this.mikrotikService.dropBlockingSession(
+                mkNas.host,
+                mkNas.port,
+                mkNas.username,
+                password,
+                contract.pppoe_username,
+                vpnOpts,
+              );
+              sessionCleared = release.cleared;
+            } else {
+              const release = await this.mikrotikService.reactivatePppoeSecret(
+                mkNas.host,
+                mkNas.port,
+                mkNas.username,
+                password,
+                contract.pppoe_username,
+                profile,
+                rateLimit,
+                vpnOpts,
+              );
+              sessionCleared = release.cleared;
+            }
           } catch (err: any) {
             const msg = String(err?.message || '');
             if (!msg.includes("nao encontrado no Mikrotik")) {

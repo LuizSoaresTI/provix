@@ -1,5 +1,5 @@
 import { createHash } from 'crypto';
-import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
+import { PDFDocument, PDFFont, PDFPage, StandardFonts, rgb } from 'pdf-lib';
 
 export type SignedPhoto = {
   label: string;
@@ -23,6 +23,10 @@ export type SignedContractInput = {
   signedAt: Date | string | null;
   signerIp: string | null;
   signerUserAgent: string | null;
+  signerLatitude: string | number | null;
+  signerLongitude: string | number | null;
+  signerAccuracyM: number | string | null;
+  signatureDrawing?: SignedPhoto | null;
   photos: SignedPhoto[];
 };
 
@@ -46,6 +50,20 @@ function formatWhen(value: Date | string | null): string {
   })
     .format(date)
     .replace(',', '');
+}
+
+function formatPlace(input: SignedContractInput): string {
+  if (input.signerLatitude == null || input.signerLatitude === '' || input.signerLongitude == null || input.signerLongitude === '') {
+    return 'Não informada';
+  }
+  const latitude = Number(input.signerLatitude);
+  const longitude = Number(input.signerLongitude);
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return 'Não informada';
+  const coords = `${latitude.toFixed(7)}, ${longitude.toFixed(7)}`;
+  if (input.signerAccuracyM == null || input.signerAccuracyM === '') return coords;
+  const accuracy = Number(input.signerAccuracyM);
+  if (!Number.isFinite(accuracy) || accuracy < 0) return coords;
+  return `${coords} (precisão ${Math.round(accuracy)} m)`;
 }
 
 function sha256(buffer: Buffer): string {
@@ -97,6 +115,23 @@ async function appendPdf(target: PDFDocument, source: Buffer) {
   pages.forEach((page) => target.addPage(page));
 }
 
+function paintAnnexFooter(page: PDFPage, font: PDFFont, bold: PDFFont, token: string, hash: string): number {
+  const maxWidth = 595.28 - 84;
+  const tokenLines = wrap(bold, `Este anexo é parte do documento: ${token}`, 9, maxWidth);
+  const hashLines = wrap(font, hash, 8, maxWidth);
+  let y = 28;
+  for (let index = hashLines.length - 1; index >= 0; index -= 1) {
+    page.drawText(hashLines[index], { x: 42, y, size: 8, font, color: MUTED });
+    y += 11;
+  }
+  y += 6;
+  for (let index = tokenLines.length - 1; index >= 0; index -= 1) {
+    page.drawText(tokenLines[index], { x: 42, y, size: 9, font: bold, color: NAVY });
+    y += 12;
+  }
+  return y + 16;
+}
+
 async function embedPhoto(doc: PDFDocument, photo: SignedPhoto) {
   if (photo.mime === 'image/png') return doc.embedPng(photo.buffer);
   if (photo.mime === 'image/jpeg') return doc.embedJpg(photo.buffer);
@@ -144,7 +179,14 @@ export async function buildSignedContractPdf(input: SignedContractInput): Promis
   line(`Modo de autenticação: ${input.channel === 'email' ? 'E-mail' : input.channel === 'whatsapp' ? 'WhatsApp' : ''}`);
   line(`Contato: ${input.destination || ''}`);
   line(`IP: ${input.signerIp || ''}`);
+  line(`Geolocalização: ${formatPlace(input)}`);
   line(`Dispositivo: ${input.signerUserAgent || ''}`);
+  if (input.signatureDrawing) {
+    line('Assinatura do cliente: anexada na página seguinte');
+    line(`Hash da assinatura do cliente (SHA 256): ${input.signatureDrawing.hash}`);
+  } else {
+    line('Assinatura do cliente: Não informada');
+  }
   line(`Hash do documento original (SHA 256): ${sha256(input.contractPdf)}`);
   for (const photo of input.photos) {
     line(`Hash da ${photo.label.toLowerCase()} (SHA 256): ${photo.hash}`);
@@ -177,15 +219,45 @@ export async function buildSignedContractPdf(input: SignedContractInput): Promis
     }
   }
 
-  const annex = doc.addPage([595.28, 841.89]);
+  const contractHash = sha256(input.contractPdf);
+  const annexWidth = 595.28 - left * 2;
+  let annex = doc.addPage([595.28, 841.89]);
+  let floor = paintAnnexFooter(annex, font, bold, input.token, contractHash);
   let photoY = 790;
-  const maxPhotoWidth = width - 84;
-  const slotHeight = input.photos.length > 1 ? 300 : 620;
-  for (const photo of input.photos) {
+
+  const openAnnex = () => {
+    annex = doc.addPage([595.28, 841.89]);
+    floor = paintAnnexFooter(annex, font, bold, input.token, contractHash);
+    photoY = 790;
+  };
+
+  if (input.signatureDrawing) {
+    if (photoY - floor < 150) openAnnex();
+    annex.drawText('Assinatura do cliente', { x: left, y: photoY, size: 12, font: bold, color: NAVY });
+    photoY -= 16;
+    const drawn = await embedPhoto(doc, input.signatureDrawing);
+    if (drawn) {
+      const maxHeight = Math.min(140, Math.max(70, photoY - floor - 24));
+      const scale = Math.min(annexWidth / drawn.width, maxHeight / drawn.height);
+      const drawWidth = drawn.width * scale;
+      const drawHeight = drawn.height * scale;
+      photoY -= drawHeight;
+      annex.drawImage(drawn, { x: left, y: photoY, width: drawWidth, height: drawHeight });
+      photoY -= 24;
+    }
+  }
+
+  for (let index = 0; index < input.photos.length; index += 1) {
+    const photo = input.photos[index];
+    const captionRows = wrap(bold, `${photo.label}: ${input.clientName}`, 10, annexWidth);
+    const hashRows = wrap(font, photo.hash, 8, annexWidth);
+    const captionHeight = captionRows.length * 13 + hashRows.length * 11 + 34;
+    const minImage = 140;
+    if (photoY - floor < minImage + captionHeight) openAnnex();
     const image = await embedPhoto(doc, photo);
     if (!image) {
       annex.drawText(`${photo.label}: formato de imagem não suportado no PDF.`, {
-        x: 42,
+        x: left,
         y: photoY,
         size: 10,
         font,
@@ -194,32 +266,27 @@ export async function buildSignedContractPdf(input: SignedContractInput): Promis
       photoY -= 28;
       continue;
     }
-    const scale = Math.min(maxPhotoWidth / image.width, slotHeight / image.height);
+    const remaining = input.photos.length - index;
+    const share = Math.floor((photoY - floor - remaining * captionHeight) / remaining);
+    const slotHeight = Math.max(minImage, Math.min(share, input.signatureDrawing ? 280 : 460));
+    const fit = Math.min(slotHeight, photoY - floor - captionHeight);
+    const scale = Math.min(annexWidth / image.width, Math.max(40, fit) / image.height);
     const drawWidth = image.width * scale;
     const drawHeight = image.height * scale;
     photoY -= drawHeight;
-    annex.drawImage(image, { x: 42, y: photoY, width: drawWidth, height: drawHeight });
+    annex.drawImage(image, { x: left, y: photoY, width: drawWidth, height: drawHeight });
     photoY -= 16;
-    annex.drawText(`${photo.label}: ${input.clientName}`, {
-      x: 42,
-      y: photoY,
-      size: 10,
-      font: bold,
-      color: NAVY,
-    });
-    photoY -= 14;
-    annex.drawText(photo.hash, { x: 42, y: photoY, size: 8, font, color: MUTED });
-    photoY -= 22;
+    for (const row of captionRows) {
+      annex.drawText(row, { x: left, y: photoY, size: 10, font: bold, color: NAVY });
+      photoY -= 13;
+    }
+    photoY -= 2;
+    for (const row of hashRows) {
+      annex.drawText(row, { x: left, y: photoY, size: 8, font, color: MUTED });
+      photoY -= 11;
+    }
+    photoY -= 16;
   }
-
-  annex.drawText(`Este anexo é parte do documento: ${input.token}`, {
-    x: 42,
-    y: 48,
-    size: 10,
-    font: bold,
-    color: NAVY,
-  });
-  annex.drawText(sha256(input.contractPdf), { x: 42, y: 34, size: 8, font, color: MUTED });
 
   return Buffer.from(await doc.save());
 }

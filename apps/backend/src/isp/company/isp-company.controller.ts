@@ -1,8 +1,10 @@
 import {
   Body,
   Controller,
+  ForbiddenException,
   Get,
   Post,
+  Request,
   UploadedFile,
   UseGuards,
   UseInterceptors,
@@ -43,5 +45,35 @@ export class IspCompanyController {
   )
   uploadLogoPrint(@ProviderSlug() slug: string, @UploadedFile() file: Express.Multer.File) {
     return this.ispCompanyService.uploadLogo(slug, file, true);
+  }
+
+  @Post('signature-certificate')
+  @UseInterceptors(
+    FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: 2 * 1024 * 1024 } }),
+  )
+  uploadSignatureCertificate(
+    @ProviderSlug() slug: string,
+    @UploadedFile() file: Express.Multer.File,
+    @Body('password') password: string,
+    @Request() req: { user?: { role?: string } },
+  ) {
+    this.assertCompanyAdmin(req.user);
+    return this.ispCompanyService.saveSignatureCertificate(slug, file, password);
+  }
+
+  @Post('signature-module')
+  setSignatureModule(
+    @ProviderSlug() slug: string,
+    @Body() body: { enabled?: boolean },
+    @Request() req: { user?: { role?: string } },
+  ) {
+    this.assertCompanyAdmin(req.user);
+    return this.ispCompanyService.setSignatureModule(slug, body?.enabled === true);
+  }
+
+  private assertCompanyAdmin(user?: { role?: string }) {
+    if (user?.role !== 'admin') {
+      throw new ForbiddenException('Somente o administrador pode alterar o certificado A1.');
+    }
   }
 }

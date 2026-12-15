@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Loader2, RefreshCw, RotateCcw, KeyRound, Activity, History, Wifi, Radio, ScrollText, X, Unlink, Info } from 'lucide-react';
+import { Loader2, RefreshCw, RotateCcw, KeyRound, Activity, History, Wifi, Radio, ScrollText, X, Unlink, Unplug, Info } from 'lucide-react';
 import {
   getPppoeSession,
   getPppoeHistory,
@@ -314,7 +314,7 @@ export default function ContractTechnicalTab({
   const handleRestartSession = async () => {
     if (
       !confirm(
-        'Encerrar a sessao PPPoE atual? O cliente sera desconectado e deve reconectar sozinho em instantes, com a mesma senha.',
+        'Encerrar a sessao PPPoE atual? A conexao do cliente sera derrubada. O equipamento deve reconectar sozinho em instantes, com a mesma senha.',
       )
     ) {
       return;
@@ -324,6 +324,8 @@ export default function ContractTechnicalTab({
       const { data } = await restartPppoeSession(contractId);
       if (data?.success) {
         toast.success(data.message || 'Sessao encerrada. Aguardando reconexao...');
+        trafficSampleRef.current = null;
+        await loadSession();
         window.setTimeout(() => {
           loadSession();
         }, 4000);
@@ -331,7 +333,7 @@ export default function ContractTechnicalTab({
         toast.error(data?.message || 'Nao foi possivel encerrar a sessao');
       }
     } catch (e: any) {
-      toast.error(e.response?.data?.message || 'Erro ao reiniciar sessao');
+      toast.error(e.response?.data?.message || 'Erro ao encerrar sessao');
     } finally {
       setRestartingSession(false);
     }
@@ -442,6 +444,22 @@ export default function ContractTechnicalTab({
                     <RotateCcw size={14} />
                   )}
                   Reiniciar Sessao
+                </button>
+              )}
+              {session?.nas_type === 'mikrotik_api' && session?.online && (
+                <button
+                  type="button"
+                  onClick={handleRestartSession}
+                  disabled={restartingSession || loadingSession}
+                  className="btn-neutral disabled:opacity-50"
+                  title="Derruba a sessao PPPoE ativa no Mikrotik. O cliente reconecta com o mesmo login e senha."
+                >
+                  {restartingSession ? (
+                    <Loader2 size={14} className="animate-spin" />
+                  ) : (
+                    <Unplug size={14} />
+                  )}
+                  Encerrar Sessão
                 </button>
               )}
               <button

@@ -15,6 +15,11 @@ export class NetworkMaintenancesController {
     return this.service.findAll(slug);
   }
 
+  @Get('enderecos')
+  addressCatalog(@ProviderSlug() slug: string) {
+    return this.service.addressCatalog(slug);
+  }
+
   @Get(':id')
   findOne(@ProviderSlug() slug: string, @Param('id', ParseIntPipe) id: number) {
     return this.service.findOne(slug, id);
@@ -23,6 +28,11 @@ export class NetworkMaintenancesController {
   @Post()
   create(@ProviderSlug() slug: string, @Body() dto: SaveNetworkMaintenanceDto, @Req() req: Request) {
     return this.service.create(slug, dto, this.userId(req));
+  }
+
+  @Post(':id/resolver')
+  resolve(@ProviderSlug() slug: string, @Param('id', ParseIntPipe) id: number) {
+    return this.service.resolve(slug, id);
   }
 
   @Patch(':id')

@@ -39,6 +39,14 @@ export class MessagingAlertsController {
     return this.alertSchedulerService.runAlertsForProvider(slug);
   }
 
+  @Post(':id/run-now')
+  runRuleNow(
+    @ProviderSlug() slug: string,
+    @Param('id', ParseIntPipe) id: number,
+  ) {
+    return this.alertSchedulerService.runAlertsForProvider(slug, id);
+  }
+
   @Get(':id')
   getRule(
     @ProviderSlug() slug: string,

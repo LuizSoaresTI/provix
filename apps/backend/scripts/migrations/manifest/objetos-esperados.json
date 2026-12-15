@@ -2616,6 +2616,16 @@
         { "kind": "column", "scope": "isp", "table": "occurrences", "column": "responsible_user_id" }
       ]
     },
+    "v109": {
+      "file": "v109_network_maintenance_address.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        { "kind": "table", "scope": "isp", "table": "network_maintenance_cities" },
+        { "kind": "table", "scope": "isp", "table": "network_maintenance_neighborhoods" },
+        { "kind": "table", "scope": "isp", "table": "network_maintenance_streets" }
+      ]
+    },
     "v110": {
       "file": "v110_olt_monitoramento.js",
       "scope": "isp",

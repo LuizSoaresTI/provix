@@ -27,6 +27,9 @@ const ITEM = {
   pop_ids: [1],
   nas_ids: [],
   olt_ids: [],
+  cities: [],
+  neighborhoods: ['CENTRO'],
+  streets: [],
 };
 
 @ApiTags('Manutencoes')
@@ -42,7 +45,7 @@ export class PublicMaintenancesController {
   @Get()
   @ApiOperation({
     summary: 'Listar manutencoes e falhas ativas',
-    description: 'Devolve avisos ativos, dentro do periodo e ainda nao resolvidos. Sem POP, NAS e OLT, o aviso vale para toda a rede. Horario local do servidor.',
+    description: 'Devolve avisos ativos, dentro do periodo e ainda nao resolvidos. Sem POP, NAS, OLT, cidade, bairro e rua, o aviso vale para toda a rede. Cidade, bairro e rua preenchidos precisam bater juntos. Horario local do servidor.',
   })
   @ApiResponse({ status: 200, content: jsonExample([ITEM]) })
   findAll(@ApiProviderSlug() slug: string) {
@@ -52,7 +55,7 @@ export class PublicMaintenancesController {
   @Get('contratos/:contractId')
   @ApiOperation({
     summary: 'Aviso de manutencao do contrato',
-    description: 'Mensagem para URA e integracao. So entra o aviso que alcanca o POP, o NAS ou a OLT do contrato.',
+    description: 'Mensagem para URA e integracao. Entra o aviso que alcanca o POP, o NAS ou a OLT do contrato e, quando preenchidos, a cidade, o bairro e a rua da instalacao.',
   })
   @ApiResponse({
     status: 200,
@@ -69,7 +72,7 @@ export class PublicMaintenancesController {
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({
     summary: 'Criar manutencao ou falha',
-    description: 'Sem POP, NAS e OLT, o aviso vale para toda a rede. send_sms fica gravado e nao dispara mensagem. A resposta nao traz observacoes internas nem o flag de SMS.',
+    description: 'Sem POP, NAS, OLT, cidade, bairro e rua, o aviso vale para toda a rede. Cidade sozinha vale a cidade inteira. Bairro e rua restringem o trecho. send_sms fica gravado e nao dispara mensagem. A resposta nao traz observacoes internas nem o flag de SMS.',
   })
   @ApiResponse({ status: 201, content: jsonExample(ITEM) })
   @ApiResponse({ status: 400, description: 'Dados invalidos ou POP, NAS ou OLT inexistente' })
@@ -87,6 +90,9 @@ export class PublicMaintenancesController {
       popIds: body.pop_ids,
       nasIds: body.nas_ids,
       oltIds: body.olt_ids,
+      cities: body.cities,
+      neighborhoods: body.neighborhoods,
+      streets: body.streets,
     });
   }
 

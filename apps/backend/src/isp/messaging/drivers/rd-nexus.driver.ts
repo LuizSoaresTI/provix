@@ -20,7 +20,7 @@ export class RdNexusDriver implements MessagingDriver {
     config: Record<string, any>,
     params: MessagingSendParams,
   ): Promise<MessagingSendResult> {
-    return this.httpGenericDriver.send(
+    const result = await this.httpGenericDriver.send(
       {
         url: config?.url,
         method: 'GET',
@@ -36,5 +36,13 @@ export class RdNexusDriver implements MessagingDriver {
       },
       params,
     );
+
+    // O Chat RD responde HTTP 200 mesmo quando recusa o modelo.
+    // Sem isso o log fica "enviado" e o aviso do dia nao tenta de novo.
+    if (result.success && /recusado/i.test(result.providerResponse || '')) {
+      return { success: false, providerResponse: result.providerResponse };
+    }
+
+    return result;
   }
 }

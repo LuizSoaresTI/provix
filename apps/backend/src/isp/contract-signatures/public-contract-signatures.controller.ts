@@ -3,10 +3,12 @@ import {
   Get,
   Param,
   Post,
+  Query,
   Req,
   Res,
   UploadedFiles,
   UseInterceptors,
+  Body,
 } from '@nestjs/common';
 import { FileFieldsInterceptor } from '@nestjs/platform-express';
 import { memoryStorage } from 'multer';
@@ -45,12 +47,15 @@ export class PublicContractSignaturesController {
   async signed(
     @Param('slug') slug: string,
     @Param('token') token: string,
+    @Query('kind') kind: string | undefined,
     @Res() res: Response,
   ) {
-    const pdf = await this.service.publicSignedPdf(slug, token);
+    const documentKind = kind === 'comodato' ? 'comodato' : 'contrato';
+    const pdf = await this.service.publicSignedPdf(slug, token, documentKind);
+    const filename = documentKind === 'comodato' ? 'termo-comodato-assinado.pdf' : 'contrato-assinado.pdf';
     res.set({
       'Content-Type': 'application/pdf',
-      'Content-Disposition': 'inline; filename="contrato-assinado.pdf"',
+      'Content-Disposition': `inline; filename="${filename}"`,
       'Content-Length': pdf.length,
       'Cache-Control': 'private, no-store',
     });
@@ -78,6 +83,7 @@ export class PublicContractSignaturesController {
       [
         { name: 'rosto', maxCount: 1 },
         { name: 'documento', maxCount: 1 },
+        { name: 'assinatura', maxCount: 1 },
       ],
       {
         storage: memoryStorage(),
@@ -88,7 +94,8 @@ export class PublicContractSignaturesController {
   upload(
     @Param('slug') slug: string,
     @Param('token') token: string,
-    @UploadedFiles() files: { rosto?: Express.Multer.File[]; documento?: Express.Multer.File[] },
+    @UploadedFiles() files: { rosto?: Express.Multer.File[]; documento?: Express.Multer.File[]; assinatura?: Express.Multer.File[] },
+    @Body() body: { latitude?: string; longitude?: string; accuracy?: string },
     @Req() req: Request,
   ) {
     const agent = req.headers['user-agent'];
@@ -97,8 +104,12 @@ export class PublicContractSignaturesController {
       token,
       files?.rosto?.[0],
       files?.documento?.[0],
+      files?.assinatura?.[0],
       getClientIp(req) || undefined,
       Array.isArray(agent) ? agent[0] : agent,
+      body?.latitude,
+      body?.longitude,
+      body?.accuracy,
     );
   }
 }

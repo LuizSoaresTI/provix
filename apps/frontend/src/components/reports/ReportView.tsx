@@ -118,15 +118,20 @@ export default function ReportView({ def }: Props) {
 
   const handlePrint = useReactToPrint({ contentRef: printRef });
 
-  const generate = async () => {
-    setLoading(true);
-    setError('');
+  const generate = async (silent?: boolean) => {
+    const quiet = silent === true;
+    if (!quiet) {
+      setLoading(true);
+      setError('');
+    }
     try {
       const params: Record<string, string> = {};
       if (def.dateRange) {
         if (!startDate || !endDate) {
-          setError('Informe data inicio e fim');
-          setLoading(false);
+          if (!quiet) {
+            setError('Informe data inicio e fim');
+            setLoading(false);
+          }
           return;
         }
         const startKey = def.dateParams?.start ?? 'start';
@@ -136,8 +141,10 @@ export default function ReportView({ def }: Props) {
       }
       if (def.authSearchForm) {
         if (!authIp.trim() && !authIpv6Pd.trim() && !authIpv6Prefix.trim() && !authUsername.trim()) {
-          setError('Informe ao menos um criterio: Endereco IP, IPv6 PD, IPv6 Prefix ou Login PPPoE');
-          setLoading(false);
+          if (!quiet) {
+            setError('Informe ao menos um criterio: Endereco IP, IPv6 PD, IPv6 Prefix ou Login PPPoE');
+            setLoading(false);
+          }
           return;
         }
         if (authIp.trim()) params.ip = authIp.trim();
@@ -161,19 +168,29 @@ export default function ReportView({ def }: Props) {
 
       const { data } = await fetchReport(def.endpoint, params);
       setResult(data);
+      if (quiet) setError('');
     } catch (e: any) {
       setError(e.response?.data?.message || 'Erro ao gerar relatorio');
-      setResult(null);
+      if (!quiet) setResult(null);
     }
-    setLoading(false);
+    if (!quiet) setLoading(false);
   };
+
+  const generateRef = useRef(generate);
+  generateRef.current = generate;
 
   useEffect(() => {
     if (!def.autoLoad) return;
-    void generate();
-    // Gera uma vez ao abrir (ex.: atalho do dashboard)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    void generateRef.current(false);
   }, [def.autoLoad]);
+
+  useEffect(() => {
+    if (!def.refreshIntervalMs) return;
+    const timer = window.setInterval(() => {
+      void generateRef.current(true);
+    }, def.refreshIntervalMs);
+    return () => window.clearInterval(timer);
+  }, [def.refreshIntervalMs]);
 
   const exportExcel = useCallback(() => {
     if (!result?.rows?.length) return;
@@ -430,7 +447,7 @@ export default function ReportView({ def }: Props) {
 
         <button
           type="button"
-          onClick={generate}
+          onClick={() => { void generate(); }}
           disabled={loading}
           className="btn-primary disabled:opacity-50"
         >

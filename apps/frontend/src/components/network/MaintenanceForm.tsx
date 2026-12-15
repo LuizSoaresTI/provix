@@ -6,15 +6,17 @@ import { Loader2 } from 'lucide-react';
 import { getNasList, getPops } from '@/lib/network-api';
 import api from '@/lib/api';
 import {
+  AddressPlace,
   MaintenancePayload,
   SEVERITY_OPTIONS,
   STATUS_OPTIONS,
   createNetworkMaintenance,
+  getMaintenanceAddresses,
   getNetworkMaintenance,
   updateNetworkMaintenance,
 } from '@/lib/network-maintenances';
 
-type Option = { id: number; label: string };
+type Option<T extends string | number = number> = { id: T; label: string };
 
 type FormState = {
   description: string;
@@ -30,6 +32,9 @@ type FormState = {
   popIds: number[];
   nasIds: number[];
   oltIds: number[];
+  cities: string[];
+  neighborhoods: string[];
+  streets: string[];
 };
 
 const inputClass =
@@ -65,10 +70,30 @@ function emptyForm(): FormState {
     popIds: [],
     nasIds: [],
     oltIds: [],
+    cities: [],
+    neighborhoods: [],
+    streets: [],
   };
 }
 
-function Picker({
+function uniqueOptions(items: Array<{ id: string; label: string }>) {
+  const map = new Map<string, string>();
+  for (const item of items) {
+    if (!item.id || map.has(item.id)) continue;
+    map.set(item.id, item.label);
+  }
+  return Array.from(map.entries())
+    .map(([id, label]) => ({ id, label }))
+    .sort((a, b) => a.label.localeCompare(b.label, 'pt-BR'));
+}
+
+function keepSelected(options: Option<string>[], selected: string[]) {
+  const ids = new Set(options.map((item) => item.id));
+  const extra = selected.filter((id) => id && !ids.has(id)).map((id) => ({ id, label: id }));
+  return extra.length ? [...options, ...extra] : options;
+}
+
+function Picker<T extends string | number>({
   label,
   hint,
   options,
@@ -77,9 +102,9 @@ function Picker({
 }: {
   label: string;
   hint: string;
-  options: Option[];
-  selected: number[];
-  onChange: (ids: number[]) => void;
+  options: Option<T>[];
+  selected: T[];
+  onChange: (ids: T[]) => void;
 }) {
   const [filter, setFilter] = useState('');
   const visible = useMemo(() => {
@@ -88,7 +113,7 @@ function Picker({
     return options.filter((item) => item.label.toLowerCase().includes(term));
   }, [filter, options]);
 
-  const toggle = (id: number) => {
+  const toggle = (id: T) => {
     onChange(selected.includes(id) ? selected.filter((item) => item !== id) : [...selected, id]);
   };
 
@@ -132,6 +157,7 @@ export default function MaintenanceForm({ maintenanceId }: { maintenanceId?: num
   const [pops, setPops] = useState<Option[]>([]);
   const [nas, setNas] = useState<Option[]>([]);
   const [olts, setOlts] = useState<Option[]>([]);
+  const [places, setPlaces] = useState<AddressPlace[]>([]);
   const [loading, setLoading] = useState(Boolean(maintenanceId));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -168,6 +194,9 @@ export default function MaintenanceForm({ maintenanceId }: { maintenanceId?: num
         ),
       )
       .catch(() => {});
+    getMaintenanceAddresses()
+      .then((response) => setPlaces(response.data || []))
+      .catch(() => setPlaces([]));
   }, []);
 
   useEffect(() => {
@@ -189,6 +218,9 @@ export default function MaintenanceForm({ maintenanceId }: { maintenanceId?: num
           popIds: row.pop_ids || [],
           nasIds: row.nas_ids || [],
           oltIds: row.olt_ids || [],
+          cities: row.cities || [],
+          neighborhoods: row.neighborhoods || [],
+          streets: row.streets || [],
         });
       })
       .catch(() => setError('Nao foi possivel carregar a manutencao'))
@@ -214,6 +246,35 @@ export default function MaintenanceForm({ maintenanceId }: { maintenanceId?: num
       setSaving(false);
     }
   };
+
+  const cityOptions = useMemo(
+    () => keepSelected(uniqueOptions(places.filter((place) => place.city).map((place) => ({ id: place.city, label: place.city }))), form.cities),
+    [places, form.cities],
+  );
+  const neighborhoodOptions = useMemo(() => {
+    const cities = new Set(form.cities);
+    const rows = places.filter((place) => place.neighborhood && (!cities.size || cities.has(place.city)));
+    return keepSelected(
+      uniqueOptions(rows.map((place) => ({
+        id: place.neighborhood,
+        label: cities.size || !place.city ? place.neighborhood : `${place.neighborhood} — ${place.city}`,
+      }))),
+      form.neighborhoods,
+    );
+  }, [places, form.cities, form.neighborhoods]);
+  const streetOptions = useMemo(() => {
+    const cities = new Set(form.cities);
+    const neighborhoods = new Set(form.neighborhoods);
+    const rows = places.filter((place) =>
+      place.street
+      && (!cities.size || cities.has(place.city))
+      && (!neighborhoods.size || neighborhoods.has(place.neighborhood)),
+    );
+    return keepSelected(
+      uniqueOptions(rows.map((place) => ({ id: place.street, label: place.street }))),
+      form.streets,
+    );
+  }, [places, form.cities, form.neighborhoods, form.streets]);
 
   if (loading) return <div className="h-32 animate-pulse rounded-xl bg-gray-100 dark:bg-gray-800" />;
 
@@ -328,9 +389,40 @@ export default function MaintenanceForm({ maintenanceId }: { maintenanceId?: num
           </span>
         </span>
       </label>
+      <div className="rounded-lg border border-gray-200 p-4 dark:border-gray-700">
+        <h2 className="text-sm font-medium">Endereco atingido</h2>
+        <p className="mt-1 mb-4 text-xs text-gray-500">
+          Sem cidade, bairro e rua, o aviso nao olha o endereco. Cidade marcada vale a cidade inteira.
+          Bairro marcado restringe a esses bairros. Rua marcada restringe a essas ruas.
+          Os tres preenchidos precisam bater juntos no endereco de instalacao do contrato.
+        </p>
+        <div className="space-y-4">
+          <Picker
+            label="Cidades"
+            hint="Marque a cidade quando a manutencao nao for da rede inteira."
+            options={cityOptions}
+            selected={form.cities}
+            onChange={(cities) => setForm({ ...form, cities })}
+          />
+          <Picker
+            label="Bairros"
+            hint="Somente estes bairros. Com cidade marcada, a lista mostra os bairros dessa cidade."
+            options={neighborhoodOptions}
+            selected={form.neighborhoods}
+            onChange={(neighborhoods) => setForm({ ...form, neighborhoods })}
+          />
+          <Picker
+            label="Ruas"
+            hint="Parte da cidade: somente estas ruas. A lista acompanha a cidade e o bairro marcados."
+            options={streetOptions}
+            selected={form.streets}
+            onChange={(streets) => setForm({ ...form, streets })}
+          />
+        </div>
+      </div>
       <Picker
         label="POPs"
-        hint="Sem POP, NAS e OLT, o aviso vale para toda a rede."
+        hint="Sem POP, NAS, OLT e endereco, o aviso vale para toda a rede."
         options={pops}
         selected={form.popIds}
         onChange={(popIds) => setForm({ ...form, popIds })}

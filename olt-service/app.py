@@ -406,26 +406,44 @@ def run_2flex_commands(
                 continue
 
             start = len(session.output)
+            confirmed_prompt = False
             session.write_line(command)
             # O echo do comando ja traz '#' na mesma linha
             # ("HOSTNAME# show ..."), o que engana _read_until('#')
             # e corta a tabela. Drena ate silencio (~2s sem bytes novos).
-            deadline = time.time() + 45.0
+            waiting_flash = command.strip().lower() == 'write file'
+            deadline = time.time() + (60.0 if waiting_flash else 45.0)
             last_len = len(session.output)
             stable_since = time.time()
             while time.time() < deadline:
                 session._drain_available(0.6)
                 now_len = len(session.output)
+                segment = session.output[start:]
+                if (
+                    not confirmed_prompt
+                    and re.search(r'are you sure\?\(y/n\)', segment, re.I)
+                ):
+                    confirmed_prompt = True
+                    if session.sock:
+                        session.sock.sendall(b'y\r\n')
+                    stable_since = time.time()
+                    last_len = len(session.output)
+                    continue
                 if now_len > last_len:
                     last_len = now_len
                     stable_since = time.time()
                     # Paginacao
-                    tail = session.output[start:]
-                    if '--More--' in tail or '---- More ----' in tail:
+                    if '--More--' in segment or '---- More ----' in segment:
                         if session.sock:
                             session.sock.sendall(b' ')
                         stable_since = time.time()
                 elif time.time() - stable_since >= 2.0:
+                    # write file imprime "Building configuration" e so depois [Success].
+                    # Silencio no meio da gravacao nao encerra a espera.
+                    if waiting_flash and '[Success]' not in segment and not re.search(
+                        r'Fail|% ?Error|% Unknown command', segment, re.I
+                    ):
+                        continue
                     break
 
             segment = session.output[start:]
@@ -488,9 +506,29 @@ def _2flex_next_free_id(occupied: set[int], max_id: int = 128) -> int | None:
     return None
 
 
+_2FLEX_RUNNING_ONU_RE = re.compile(r'onu add\s+(\d+)\s+sn-auth\s+(\S+)', re.I)
+_2FLEX_GUARD_SERIAL_RE = re.compile(r'^guard-serial\s+(\S+)$', re.I)
+_2FLEX_IFACE_RE = re.compile(r'interface\s+gpon\s+0/(\d+)', re.I)
+_2FLEX_ADD_CMD_RE = re.compile(r'onu\s+add\s+(\d+)\s+sn-auth\s+(\S+)', re.I)
+_2FLEX_DEL_CMD_RE = re.compile(r'onu\s+delete\s+(\d+)', re.I)
+
+
+def _parse_2flex_running_onus(segment: str) -> list[dict[str, Any]]:
+    """ONUs autorizadas na running-config, online ou offline."""
+    onus: list[dict[str, Any]] = []
+    for match in _2FLEX_RUNNING_ONU_RE.finditer(segment or ''):
+        onus.append({
+            'onu_id': int(match.group(1)),
+            'onu_type': '',
+            'serial_number': match.group(2).strip(),
+        })
+    onus.sort(key=lambda item: item['onu_id'])
+    return onus
+
+
 def get_2flex_port_onus(conn: dict[str, Any], slot: int, pon_port: int) -> dict[str, Any]:
-    """Lista ONUs ja autorizadas na porta (para escolher proximo ONU ID livre)."""
-    cmd = f'show onuinfo gpon all slot {int(slot)}'
+    """Lista ONUs autorizadas na porta pela running-config (nao so as online)."""
+    cmd = f'show running-config interface gpon 0/{int(pon_port)}'
     output = run_2flex_commands(
         conn['host'],
         int(conn['port']),
@@ -500,7 +538,7 @@ def get_2flex_port_onus(conn: dict[str, Any], slot: int, pon_port: int) -> dict[
         enable_password=conn.get('enable_password'),
     )
     segment = _extract_command_output(output, cmd) or output
-    onus = _parse_2flex_onuinfo(segment, slot, pon_port)
+    onus = _parse_2flex_running_onus(segment)
     occupied = {int(item['onu_id']) for item in onus}
     next_free = _2flex_next_free_id(occupied)
     return {
@@ -509,6 +547,119 @@ def get_2flex_port_onus(conn: dict[str, Any], slot: int, pon_port: int) -> dict[
         'next_free_id': next_free,
         'output': output,
     }
+
+
+def _2flex_indexes(onus: list[dict[str, Any]]) -> tuple[dict[int, str], dict[str, int]]:
+    by_id = {int(item['onu_id']): str(item['serial_number']).upper() for item in onus}
+    by_sn = {serial: onu_id for onu_id, serial in by_id.items()}
+    return by_id, by_sn
+
+
+def prepare_2flex_commands(
+    conn: dict[str, Any], commands: list[str],
+) -> tuple[list[str], list[str]]:
+    """Impede que um onu add/delete no ID errado derrube outra cliente.
+
+    A linha `guard-serial SERIAL` (vinda do template) nao vai para a OLT.
+    onu add num ID ocupado por outro serial e recusado.
+    onu delete num ID que nao e o serial do contrato e omitido.
+    """
+    guard_serial: str | None = None
+    cleaned: list[str] = []
+    for command in commands:
+        match = _2FLEX_GUARD_SERIAL_RE.match(command.strip())
+        if match:
+            guard_serial = match.group(1).strip().upper()
+            continue
+        cleaned.append(command)
+
+    cache: dict[int, tuple[dict[int, str], dict[str, int], int | None]] = {}
+
+    def port_state(pon_port: int) -> tuple[dict[int, str], dict[str, int], int | None]:
+        if pon_port not in cache:
+            listed = get_2flex_port_onus(conn, 0, pon_port)
+            by_id, by_sn = _2flex_indexes(listed['onus'])
+            cache[pon_port] = (by_id, by_sn, listed.get('next_free_id'))
+        return cache[pon_port]
+
+    port: int | None = None
+    send: list[str] = []
+    notes: list[str] = []
+    for command in cleaned:
+        iface = _2FLEX_IFACE_RE.search(command)
+        if iface:
+            port = int(iface.group(1))
+            send.append(command)
+            continue
+        add = _2FLEX_ADD_CMD_RE.search(command)
+        if add:
+            if port is None:
+                raise TelnetError('onu add 2Flex sem interface gpon')
+            onu_id = int(add.group(1))
+            serial = add.group(2).strip().upper()
+            by_id, by_sn, nxt = port_state(port)
+            if serial in by_sn and by_sn[serial] != onu_id:
+                raise TelnetError(
+                    f'Serial {serial} ja esta na porta 0/{port} como ONU ID {by_sn[serial]}. '
+                    'Liberacao bloqueada para nao duplicar a ONU.'
+                )
+            owner = by_id.get(onu_id)
+            if owner and owner != serial:
+                hint = f' Proximo ID livre: {nxt}.' if nxt else ''
+                raise TelnetError(
+                    f'ONU ID {onu_id} na porta 0/{port} ja pertence ao serial {owner}. '
+                    f'Liberacao bloqueada para nao derrubar outra cliente.{hint}'
+                )
+            send.append(command)
+            continue
+        delete = _2FLEX_DEL_CMD_RE.search(command)
+        if delete:
+            if port is None:
+                raise TelnetError('onu delete 2Flex sem interface gpon')
+            onu_id = int(delete.group(1))
+            if guard_serial:
+                by_id, by_sn, _nxt = port_state(port)
+                owner = by_id.get(onu_id)
+                if owner and owner != guard_serial:
+                    notes.append(
+                        f'ONU ID {onu_id} na porta 0/{port} esta com o serial {owner}, '
+                        f'nao com {guard_serial}. Delete nao executado.'
+                    )
+                    continue
+                if guard_serial in by_sn and by_sn[guard_serial] != onu_id:
+                    notes.append(
+                        f'Serial {guard_serial} esta na porta 0/{port} como ONU ID '
+                        f'{by_sn[guard_serial]}, nao como ID {onu_id}. Delete nao executado.'
+                    )
+                    continue
+            send.append(command)
+            continue
+        send.append(command)
+    return send, notes
+
+
+def _2flex_commands_change_onus(commands: list[str]) -> bool:
+    blob = '\n'.join(commands)
+    return bool(_2FLEX_ADD_CMD_RE.search(blob) or _2FLEX_DEL_CMD_RE.search(blob))
+
+
+def save_2flex_config(conn: dict[str, Any]) -> str:
+    """Grava a running-config na flash. Falha de save nao desfaz a ONU."""
+    try:
+        output = run_2flex_commands(
+            conn['host'],
+            int(conn['port']),
+            conn['username'],
+            conn['password'],
+            ['write file'],
+            enable_password=conn.get('enable_password'),
+        )
+    except TelnetError as exc:
+        logger.warning('2Flex write file: %s', exc)
+        return f'\nwrite file falhou: {exc}'
+    if '[Success]' not in output and 'success' not in output.lower():
+        logger.warning('2Flex write file sem confirmacao de sucesso')
+    return '\n' + output
 
 
 _2FLEX_RX_POWER_RE = re.compile(r'Rx Optical Power\s*\(\s*dBm\s*\)\s*:\s*(-?\d+(?:\.\d+)?)', re.I)
@@ -677,7 +828,7 @@ def build_remove_commands(data: dict[str, Any]) -> list[str]:
 # Observacao: 'port' e SEMPRE a porta Telnet da conexao (padrao herdado do
 # Parks). A porta PON usa 'pon_port' para evitar colisao de nomes.
 
-ZTE_SERIAL_RE = re.compile(r'^[A-Za-z]{4}[0-9A-Fa-f]{8}$')
+ZTE_SERIAL_RE = re.compile(r'^[A-Za-z0-9]{4}[0-9A-Fa-f]{8}$')
 # Linha tipica do running-config: "onu 1 type ZTE-F600 sn FHTT6A9DD578"
 ZTE_PORT_ONU_RE = re.compile(
     r'^onu\s+(\d+)\s+type\s+(\S+)\s+sn\s+(\S+)',
@@ -696,8 +847,8 @@ def validate_zte_serial(serial: Any) -> str:
     value = str(serial or '').strip()
     if not ZTE_SERIAL_RE.match(value):
         raise ValueError(
-            f'Serial ZTE invalido: "{value}". Formato esperado: 4 letras + 8 hexadecimais '
-            '(ex: ZTEGD1AC84C0).'
+            f'Serial ZTE invalido: "{value}". Formato esperado: 4 caracteres (letras ou numeros) '
+            '+ 8 hexadecimais (ex: ZTEGD1AC84C0 ou DD72E66F7D68).'
         )
     return value
 
@@ -910,17 +1061,98 @@ def _parse_zte_state(segment: str, slot: int, pon_port: int, onu_id: int) -> dic
     return {'admin_state': None, 'omcc_state': None, 'phase_state': None}
 
 
+def _zte_uncfg_header_spans(header_line: str) -> list[tuple[str, int, int | None]] | None:
+    """Colunas de 'show pon onu uncfg' a partir do cabecalho OltIndex/Model/SN/PW."""
+    lowered = header_line.lower()
+    wanted = (
+        ('oltindex', 'oltIndex'),
+        ('model', 'model'),
+        ('sn', 'sn'),
+        ('pw', 'pw'),
+    )
+    found: list[tuple[str, int]] = []
+    cursor = 0
+    for needle, field in wanted:
+        idx = lowered.find(needle, cursor)
+        if idx == -1:
+            if field in ('oltIndex', 'sn'):
+                return None
+            continue
+        found.append((field, idx))
+        cursor = idx + len(needle)
+    spans: list[tuple[str, int, int | None]] = []
+    for i, (field, start) in enumerate(found):
+        end = found[i + 1][1] if i + 1 < len(found) else None
+        spans.append((field, start, end))
+    return spans
+
+
+def _slice_uncfg_span(line: str, start: int, end: int | None) -> str:
+    if start >= len(line):
+        return ''
+    chunk = line[start:] if end is None else line[start:end]
+    return chunk.strip()
+
+
+def _uncfg_from_tokens(parts: list[str]) -> dict[str, str] | None:
+    """
+    Modelo com espaco (ex: 'SH-910 MiniV1.2') quebra o split posicional.
+    O serial ZTE e o token de 4 caracteres (letras ou numeros) + 8 hex; o modelo e o que fica entre o indice e o serial.
+    """
+    if not parts or not parts[0].startswith('gpon-olt_'):
+        return None
+    olt_index = parts[0]
+    serial_at = None
+    for i, token in enumerate(parts[1:], start=1):
+        if ZTE_SERIAL_RE.match(token):
+            serial_at = i
+            break
+    if serial_at is not None:
+        return {
+            'oltIndex': olt_index,
+            'model': ' '.join(parts[1:serial_at]).strip(),
+            'sn': parts[serial_at],
+        }
+    if len(parts) >= 3:
+        return {'oltIndex': olt_index, 'model': parts[1], 'sn': parts[2]}
+    return None
+
+
 def _parse_zte_uncfg(segment: str) -> list[dict[str, str]]:
     results: list[dict[str, str]] = []
-    for line in segment.splitlines():
-        stripped = line.strip()
-        if not stripped or stripped.startswith(('>>', '[[CMD]]', '%', '-')):
+    spans: list[tuple[str, int, int | None]] | None = None
+    for raw_line in segment.splitlines():
+        stripped = raw_line.strip()
+        if not stripped or stripped.startswith(('>>', '[[CMD]]', '%', '#')):
             continue
-        if stripped.lower().startswith('oltindex'):
+        if set(stripped) <= {'-', '='}:
             continue
-        parts = stripped.split()
-        if len(parts) >= 3 and parts[0].startswith('gpon-olt_'):
-            results.append({'oltIndex': parts[0], 'model': parts[1], 'sn': parts[2]})
+        if spans is None and 'oltindex' in stripped.lower() and re.search(r'\bsn\b', stripped, re.I):
+            spans = _zte_uncfg_header_spans(raw_line.rstrip('\r'))
+            if spans is None:
+                spans = _zte_uncfg_header_spans(stripped)
+            continue
+        if 'gpon-olt_' not in stripped:
+            continue
+
+        parsed: dict[str, str] | None = None
+        if spans:
+            fields = {
+                name: _slice_uncfg_span(raw_line.rstrip('\r'), start, end)
+                for name, start, end in spans
+            }
+            olt_index = fields.get('oltIndex', '')
+            sn = fields.get('sn', '')
+            if olt_index.startswith('gpon-olt_') and sn and ZTE_SERIAL_RE.match(sn):
+                parsed = {
+                    'oltIndex': olt_index,
+                    'model': fields.get('model', ''),
+                    'sn': sn,
+                }
+        if parsed is None:
+            parsed = _uncfg_from_tokens(stripped.split())
+        if parsed and parsed.get('sn'):
+            results.append(parsed)
     return results
 
 
@@ -1479,6 +1711,7 @@ def provision():
         elif vendor == '2flex':
             conn = validate_2flex_connection(payload)
             commands = _normalize_2flex_commands(payload.get('commands') or [])
+            commands, notes = prepare_2flex_commands(conn, commands)
             output = run_2flex_commands(
                 conn['host'],
                 int(conn['port']),
@@ -1488,6 +1721,10 @@ def provision():
                 enable_password=conn.get('enable_password'),
             )
             hard_error = _detect_2flex_error(output)
+            if notes:
+                output += '\n' + '\n'.join(notes)
+            if hard_error is None and _2flex_commands_change_onus(commands):
+                output += save_2flex_config(conn)
             return jsonify({
                 'success': hard_error is None,
                 'output': output,
@@ -1545,6 +1782,7 @@ def remove_onu():
         elif vendor == '2flex':
             conn = validate_2flex_connection(payload)
             commands = _normalize_2flex_commands(payload.get('commands') or [])
+            commands, notes = prepare_2flex_commands(conn, commands)
             output = run_2flex_commands(
                 conn['host'],
                 int(conn['port']),
@@ -1554,6 +1792,10 @@ def remove_onu():
                 enable_password=conn.get('enable_password'),
             )
             hard_error = _detect_2flex_error(output)
+            if notes:
+                output += '\n' + '\n'.join(notes)
+            if hard_error is None and _2flex_commands_change_onus(commands):
+                output += save_2flex_config(conn)
             return jsonify({
                 'success': hard_error is None,
                 'output': output,

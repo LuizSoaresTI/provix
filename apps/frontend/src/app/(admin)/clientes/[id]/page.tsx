@@ -6,6 +6,8 @@ import {
   User,
   Copy,
   Check,
+  FileText,
+  Loader2,
 } from 'lucide-react';
 import { getClient } from '@/lib/isp-api';
 import { formatDateBr } from '@/lib/format-date';
@@ -28,6 +30,7 @@ import ContractListActions from '@/components/contracts/ContractListActions';
 import { useAuth } from '@/hooks/useAuth';
 import { hasModulePermission } from '@/lib/permissions';
 import api, { getActivePaymentPromises } from '@/lib/api';
+import { downloadSignedDocument, getClientSignatureFlags, signatureBlobError } from '@/lib/contract-signature-api';
 
 function formatContractCreatedAt(value: unknown): string {
   if (!value) return '-';
@@ -62,6 +65,8 @@ export default function ClienteDetailPage() {
   const tabFromUrl = searchParams.get('tab') || 'dados';
   const [tab, setTab] = useState(() => resolveClientFichaTab(tabFromUrl, permissions));
   const [copiedContractId, setCopiedContractId] = useState<number | string | null>(null);
+  const [signedFlags, setSignedFlags] = useState<Record<string, { comodato: boolean }>>({});
+  const [openingDoc, setOpeningDoc] = useState('');
   const [loadState, setLoadState] = useState<'loading' | 'ok' | 'not-found' | 'error'>('loading');
   const [unifiedEnabled, setUnifiedEnabled] = useState(false);
   const [unifiedSelectedIds, setUnifiedSelectedIds] = useState<number[]>([]);
@@ -82,12 +87,35 @@ export default function ClienteDetailPage() {
         setLoadState(err?.response?.status === 404 ? 'not-found' : 'error');
       });
     api.get(`/isp/contracts/client/${id}`).then((r) => setContracts(r.data)).catch(() => {});
+    getClientSignatureFlags(id as string)
+      .then((r) => {
+        const map: Record<string, { comodato: boolean }> = {};
+        (Array.isArray(r.data) ? r.data : []).forEach((row) => {
+          if (row.status === 'signed') map[String(row.contractId)] = { comodato: row.comodato };
+        });
+        setSignedFlags(map);
+      })
+      .catch(() => setSignedFlags({}));
   }, [id]);
 
   const reloadContracts = useCallback(() => {
     if (!id) return;
     api.get(`/isp/contracts/client/${id}`).then((r) => setContracts(Array.isArray(r.data) ? r.data : [])).catch(() => {});
   }, [id]);
+
+  const openSignedDocument = async (contractId: number | string, kind: 'contrato' | 'comodato') => {
+    setOpeningDoc(`${contractId}:${kind}`);
+    try {
+      const response = await downloadSignedDocument(contractId, kind);
+      const url = URL.createObjectURL(response.data);
+      window.open(url, '_blank', 'noopener');
+      window.setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch (error) {
+      alert(await signatureBlobError(error, 'Nao foi possivel abrir o documento assinado.'));
+    } finally {
+      setOpeningDoc('');
+    }
+  };
 
   useEffect(() => {
     const ids = unifiedGroupIds(contracts);
@@ -421,6 +449,30 @@ export default function ClienteDetailPage() {
                             {copied ? <Check size={12} className="text-green-500" /> : <Copy size={12} />}
                             {copied ? 'Copiado' : 'Copiar resumo'}
                           </button>
+                          {signedFlags[String(c.id)] && (
+                            <div className="flex flex-col items-start gap-1">
+                              <button
+                                type="button"
+                                disabled={openingDoc !== ''}
+                                onClick={() => openSignedDocument(c.id, 'contrato')}
+                                className="inline-flex items-center gap-1 rounded-md border border-gray-200 px-2 py-1 text-xs hover:bg-gray-50 disabled:opacity-50 dark:border-gray-700 dark:hover:bg-gray-800"
+                              >
+                                {openingDoc === `${c.id}:contrato` ? <Loader2 size={12} className="animate-spin" /> : <FileText size={12} />}
+                                Ver contrato assinado
+                              </button>
+                              {signedFlags[String(c.id)].comodato && (
+                                <button
+                                  type="button"
+                                  disabled={openingDoc !== ''}
+                                  onClick={() => openSignedDocument(c.id, 'comodato')}
+                                  className="inline-flex items-center gap-1 rounded-md border border-gray-200 px-2 py-1 text-xs hover:bg-gray-50 disabled:opacity-50 dark:border-gray-700 dark:hover:bg-gray-800"
+                                >
+                                  {openingDoc === `${c.id}:comodato` ? <Loader2 size={12} className="animate-spin" /> : <FileText size={12} />}
+                                  Ver comodato assinado
+                                </button>
+                              )}
+                            </div>
+                          )}
                           <ContractListActions
                             contract={c}
                             clientId={String(id)}

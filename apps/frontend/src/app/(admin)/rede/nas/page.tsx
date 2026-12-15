@@ -184,6 +184,7 @@ export default function NasListPage() {
         <table className="provix-table">
           <thead>
             <tr>
+              <th>ID</th>
               <th>Nome</th>
               <th>Tipo</th>
               <th>POP</th>
@@ -195,13 +196,13 @@ export default function NasListPage() {
           <tbody>
             {loading ? (
               <tr>
-                <td colSpan={6} className="p-4">
+                <td colSpan={7} className="p-4">
                   <div className="h-4 bg-gray-100 dark:bg-gray-800 rounded animate-pulse"></div>
                 </td>
               </tr>
             ) : nasList.length === 0 ? (
               <tr>
-                <td colSpan={6} className="p-8 text-center text-gray-500">
+                <td colSpan={7} className="p-8 text-center text-gray-500">
                   <Server size={40} className="mx-auto mb-2 opacity-50" />
                   Nenhum NAS cadastrado
                 </td>
@@ -212,6 +213,7 @@ export default function NasListPage() {
                   key={nas.id}
                   className="border-b border-gray-100 dark:border-gray-800 last:border-0 hover:bg-gray-50 dark:hover:bg-gray-800/50"
                 >
+                  <td className="p-3 font-mono text-xs text-gray-500">{nas.id}</td>
                   <td className="p-3 font-medium">
                     <button
                       onClick={() => router.push(`/rede/nas/${nas.id}`)}

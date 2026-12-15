@@ -3,7 +3,35 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { SaveNetworkMaintenanceDto } from './dto/save-network-maintenance.dto';
 
-type Targets = { popIds: number[]; nasIds: number[]; oltIds: number[] };
+type Targets = {
+  popIds: number[];
+  nasIds: number[];
+  oltIds: number[];
+  cities: string[];
+  neighborhoods: string[];
+  streets: string[];
+};
+
+type AddressScope = {
+  city: string | null;
+  neighborhood: string | null;
+  street: string | null;
+};
+
+type ContractScope = AddressScope & {
+  popId: number | null;
+  nasId: number | null;
+  oltIds: number[];
+};
+
+const EMPTY_TARGETS: Targets = {
+  popIds: [],
+  nasIds: [],
+  oltIds: [],
+  cities: [],
+  neighborhoods: [],
+  streets: [],
+};
 
 const SELECT_ROW = `
   id,
@@ -39,6 +67,36 @@ export class NetworkMaintenancesService {
     return this.attachTargets(slug, rows);
   }
 
+  async addressCatalog(slug: string) {
+    const schema = this.schema(slug);
+    const rows = await this.dataSource.query(
+      `SELECT city, neighborhood, street FROM (
+         SELECT
+           UPPER(TRIM(address_city)) AS city,
+           UPPER(TRIM(address_neighborhood)) AS neighborhood,
+           UPPER(TRIM(address_street)) AS street
+         FROM \`${schema}\`.\`clients\`
+         UNION
+         SELECT
+           UPPER(TRIM(install_address_city)) AS city,
+           UPPER(TRIM(install_address_neighborhood)) AS neighborhood,
+           UPPER(TRIM(install_address_street)) AS street
+         FROM \`${schema}\`.\`contracts\`
+         WHERE deleted_at IS NULL
+           AND COALESCE(install_address_same_as_client, 1) = 0
+       ) places
+       WHERE COALESCE(city, '') <> ''
+          OR COALESCE(neighborhood, '') <> ''
+          OR COALESCE(street, '') <> ''
+       ORDER BY city, neighborhood, street`,
+    );
+    return rows.map((row: { city: string | null; neighborhood: string | null; street: string | null }) => ({
+      city: row.city || '',
+      neighborhood: row.neighborhood || '',
+      street: row.street || '',
+    }));
+  }
+
   async findOne(slug: string, id: number) {
     const [row] = await this.dataSource.query(
       `SELECT ${SELECT_ROW} FROM \`${this.schema(slug)}\`.\`network_maintenances\`
@@ -56,21 +114,23 @@ export class NetworkMaintenancesService {
     return this.publicView(created);
   }
 
-  async closePublic(slug: string, id: number) {
-    const current = await this.findOne(slug, id);
-    const alreadyClosed = Number(current.status) === 4 && current.is_active === false;
-    if (!alreadyClosed) {
-      await this.dataSource.query(
-        `UPDATE \`${this.schema(slug)}\`.\`network_maintenances\`
-         SET status = 4, is_active = 0
-         WHERE id = ? AND deleted_at IS NULL`,
-        [id],
-      );
-    }
+  async resolve(slug: string, id: number) {
+    await this.findOne(slug, id);
+    await this.dataSource.query(
+      `UPDATE \`${this.schema(slug)}\`.\`network_maintenances\`
+       SET status = 4, is_active = 0
+       WHERE id = ? AND deleted_at IS NULL`,
+      [id],
+    );
     const closed = await this.findOne(slug, id);
     if (Number(closed.status) !== 4 || closed.is_active !== false) {
       throw new BadRequestException('Manutencao nao foi encerrada');
     }
+    return closed;
+  }
+
+  async closePublic(slug: string, id: number) {
+    const closed = await this.resolve(slug, id);
     return { ...this.publicView(closed), is_active: false };
   }
 
@@ -138,11 +198,14 @@ export class NetworkMaintenancesService {
         id,
       ],
     );
-    if (dto.popIds || dto.nasIds || dto.oltIds) {
+    if (this.targetsSent(dto)) {
       const targets = await this.checkedTargets(slug, {
         popIds: dto.popIds ?? current.pop_ids,
         nasIds: dto.nasIds ?? current.nas_ids,
         oltIds: dto.oltIds ?? current.olt_ids,
+        cities: dto.cities ?? current.cities,
+        neighborhoods: dto.neighborhoods ?? current.neighborhoods,
+        streets: dto.streets ?? current.streets,
       });
       await this.replaceTargets(slug, id, targets);
     }
@@ -176,9 +239,15 @@ export class NetworkMaintenancesService {
   }
 
   async forClient(slug: string, clientId: number) {
+    const address = this.addressSql();
     const contracts = await this.dataSource.query(
-      `SELECT id, pop_id, nas_id FROM \`${this.schema(slug)}\`.\`contracts\`
-       WHERE client_id = ? AND deleted_at IS NULL`,
+      `SELECT c.id, c.pop_id, c.nas_id,
+              ${address.city} AS city,
+              ${address.neighborhood} AS neighborhood,
+              ${address.street} AS street
+       FROM \`${this.schema(slug)}\`.\`contracts\` c
+       LEFT JOIN \`${this.schema(slug)}\`.\`clients\` cl ON cl.id = c.client_id
+       WHERE c.client_id = ? AND c.deleted_at IS NULL`,
       [clientId],
     );
     if (!contracts.length) return [];
@@ -227,13 +296,22 @@ export class NetworkMaintenancesService {
       pop_ids: row.pop_ids,
       nas_ids: row.nas_ids,
       olt_ids: row.olt_ids,
+      cities: row.cities || [],
+      neighborhoods: row.neighborhoods || [],
+      streets: row.streets || [],
     };
   }
 
   private async contractScope(slug: string, contractId: number) {
+    const address = this.addressSql();
     const [row] = await this.dataSource.query(
-      `SELECT id, pop_id, nas_id FROM \`${this.schema(slug)}\`.\`contracts\`
-       WHERE id = ? AND deleted_at IS NULL`,
+      `SELECT c.id, c.pop_id, c.nas_id,
+              ${address.city} AS city,
+              ${address.neighborhood} AS neighborhood,
+              ${address.street} AS street
+       FROM \`${this.schema(slug)}\`.\`contracts\` c
+       LEFT JOIN \`${this.schema(slug)}\`.\`clients\` cl ON cl.id = c.client_id
+       WHERE c.id = ? AND c.deleted_at IS NULL`,
       [contractId],
     );
     if (!row) return null;
@@ -242,12 +320,22 @@ export class NetworkMaintenancesService {
 
   private async scopeFromContract(
     slug: string,
-    row: { id: number; pop_id: number | null; nas_id: number | null },
-  ) {
+    row: {
+      id: number;
+      pop_id: number | null;
+      nas_id: number | null;
+      city?: string | null;
+      neighborhood?: string | null;
+      street?: string | null;
+    },
+  ): Promise<ContractScope> {
     return {
       popId: row.pop_id ? Number(row.pop_id) : null,
       nasId: row.nas_id ? Number(row.nas_id) : null,
       oltIds: await this.contractOltIds(slug, Number(row.id)),
+      city: row.city || null,
+      neighborhood: row.neighborhood || null,
+      street: row.street || null,
     };
   }
 
@@ -271,18 +359,37 @@ export class NetworkMaintenancesService {
     return [...ids];
   }
 
-  private matches(
-    row: { pop_ids: number[]; nas_ids: number[]; olt_ids: number[] },
-    contract: { popId: number | null; nasId: number | null; oltIds: number[] },
-  ) {
-    const global = !row.pop_ids.length && !row.nas_ids.length && !row.olt_ids.length;
-    if (global) return true;
-    if (contract.popId && row.pop_ids.includes(contract.popId)) return true;
-    if (contract.nasId && row.nas_ids.includes(contract.nasId)) return true;
-    return contract.oltIds.some((id) => row.olt_ids.includes(id));
+  private matches(row: {
+    pop_ids: number[];
+    nas_ids: number[];
+    olt_ids: number[];
+    cities?: string[];
+    neighborhoods?: string[];
+    streets?: string[];
+  }, contract: ContractScope) {
+    const networkOpen = !row.pop_ids.length && !row.nas_ids.length && !row.olt_ids.length;
+    const networkHit = networkOpen
+      || Boolean(contract.popId && row.pop_ids.includes(contract.popId))
+      || Boolean(contract.nasId && row.nas_ids.includes(contract.nasId))
+      || contract.oltIds.some((id) => row.olt_ids.includes(id));
+    if (!networkHit) return false;
+    const cities = row.cities || [];
+    const neighborhoods = row.neighborhoods || [];
+    const streets = row.streets || [];
+    if (cities.length && !cities.includes(contract.city || '')) return false;
+    if (neighborhoods.length && !neighborhoods.includes(contract.neighborhood || '')) return false;
+    if (streets.length && !streets.includes(contract.street || '')) return false;
+    return true;
   }
 
-  private async countAffected(slug: string, row: { pop_ids: number[]; nas_ids: number[]; olt_ids: number[] }) {
+  private async countAffected(slug: string, row: {
+    pop_ids: number[];
+    nas_ids: number[];
+    olt_ids: number[];
+    cities?: string[];
+    neighborhoods?: string[];
+    streets?: string[];
+  }) {
     try {
       return await this.countAffectedQuery(slug, row);
     } catch {
@@ -290,16 +397,18 @@ export class NetworkMaintenancesService {
     }
   }
 
-  private async countAffectedQuery(slug: string, row: { pop_ids: number[]; nas_ids: number[]; olt_ids: number[] }) {
+  private async countAffectedQuery(slug: string, row: {
+    pop_ids: number[];
+    nas_ids: number[];
+    olt_ids: number[];
+    cities?: string[];
+    neighborhoods?: string[];
+    streets?: string[];
+  }) {
     const schema = this.schema(slug);
-    if (!row.pop_ids.length && !row.nas_ids.length && !row.olt_ids.length) {
-      const [count] = await this.dataSource.query(
-        `SELECT COUNT(*) AS total FROM \`${schema}\`.\`contracts\` WHERE deleted_at IS NULL`,
-      );
-      return Number(count?.total || 0);
-    }
+    const address = this.addressSql();
     const parts: string[] = [];
-    const params: number[] = [];
+    const params: Array<number | string> = [];
     if (row.pop_ids.length) {
       parts.push(`c.pop_id IN (${row.pop_ids.map(() => '?').join(',')})`);
       params.push(...row.pop_ids);
@@ -316,9 +425,22 @@ export class NetworkMaintenancesService {
       );
       params.push(...row.olt_ids, ...row.olt_ids);
     }
+    const where = ['c.deleted_at IS NULL'];
+    if (parts.length) where.push(`(${parts.join(' OR ')})`);
+    for (const [expr, values] of [
+      [address.city, row.cities || []],
+      [address.neighborhood, row.neighborhoods || []],
+      [address.street, row.streets || []],
+    ] as Array<[string, string[]]>) {
+      if (!values.length) continue;
+      where.push(`${expr} IN (${values.map(() => '?').join(',')})`);
+      params.push(...values);
+    }
     const [count] = await this.dataSource.query(
-      `SELECT COUNT(*) AS total FROM \`${schema}\`.\`contracts\` c
-       WHERE c.deleted_at IS NULL AND (${parts.join(' OR ')})`,
+      `SELECT COUNT(*) AS total
+       FROM \`${schema}\`.\`contracts\` c
+       LEFT JOIN \`${schema}\`.\`clients\` cl ON cl.id = c.client_id
+       WHERE ${where.join(' AND ')}`,
       params,
     );
     return Number(count?.total || 0);
@@ -327,11 +449,11 @@ export class NetworkMaintenancesService {
   private async attachTargets(slug: string, rows: Record<string, any>[]): Promise<any[]> {
     const ids = rows.map((row) => Number(row.id)).filter((id) => id > 0);
     const grouped = new Map<number, Targets>();
-    for (const id of ids) grouped.set(id, { popIds: [], nasIds: [], oltIds: [] });
+    for (const id of ids) grouped.set(id, { ...EMPTY_TARGETS, popIds: [], nasIds: [], oltIds: [], cities: [], neighborhoods: [], streets: [] });
     if (ids.length) {
       const schema = this.schema(slug);
       const marks = ids.map(() => '?').join(',');
-      const [pops, nas, olts] = await Promise.all([
+      const [pops, nas, olts, cities, neighborhoods, streets] = await Promise.all([
         this.dataSource.query(
           `SELECT maintenance_id, pop_id FROM \`${schema}\`.\`network_maintenance_pops\` WHERE maintenance_id IN (${marks})`,
           ids,
@@ -344,13 +466,35 @@ export class NetworkMaintenancesService {
           `SELECT maintenance_id, olt_id FROM \`${schema}\`.\`network_maintenance_olts\` WHERE maintenance_id IN (${marks})`,
           ids,
         ),
+        this.dataSource.query(
+          `SELECT maintenance_id, city FROM \`${schema}\`.\`network_maintenance_cities\` WHERE maintenance_id IN (${marks})`,
+          ids,
+        ),
+        this.dataSource.query(
+          `SELECT maintenance_id, neighborhood FROM \`${schema}\`.\`network_maintenance_neighborhoods\` WHERE maintenance_id IN (${marks})`,
+          ids,
+        ),
+        this.dataSource.query(
+          `SELECT maintenance_id, street FROM \`${schema}\`.\`network_maintenance_streets\` WHERE maintenance_id IN (${marks})`,
+          ids,
+        ),
       ]);
       for (const row of pops) grouped.get(Number(row.maintenance_id))?.popIds.push(Number(row.pop_id));
       for (const row of nas) grouped.get(Number(row.maintenance_id))?.nasIds.push(Number(row.nas_id));
       for (const row of olts) grouped.get(Number(row.maintenance_id))?.oltIds.push(Number(row.olt_id));
+      for (const row of cities) grouped.get(Number(row.maintenance_id))?.cities.push(String(row.city));
+      for (const row of neighborhoods) grouped.get(Number(row.maintenance_id))?.neighborhoods.push(String(row.neighborhood));
+      for (const row of streets) grouped.get(Number(row.maintenance_id))?.streets.push(String(row.street));
     }
     return rows.map((row) => {
-      const targets = grouped.get(Number(row.id)) || { popIds: [], nasIds: [], oltIds: [] };
+      const targets = grouped.get(Number(row.id)) || {
+        popIds: [],
+        nasIds: [],
+        oltIds: [],
+        cities: [],
+        neighborhoods: [],
+        streets: [],
+      };
       return {
         ...row,
         id: Number(row.id),
@@ -361,15 +505,28 @@ export class NetworkMaintenancesService {
         pop_ids: targets.popIds,
         nas_ids: targets.nasIds,
         olt_ids: targets.oltIds,
+        cities: targets.cities,
+        neighborhoods: targets.neighborhoods,
+        streets: targets.streets,
       };
     });
   }
 
-  private async checkedTargets(slug: string, dto: { popIds?: number[]; nasIds?: number[]; oltIds?: number[] }): Promise<Targets> {
+  private async checkedTargets(slug: string, dto: {
+    popIds?: number[];
+    nasIds?: number[];
+    oltIds?: number[];
+    cities?: string[];
+    neighborhoods?: string[];
+    streets?: string[];
+  }): Promise<Targets> {
     return {
       popIds: await this.existingIds(slug, 'pops', dto.popIds || [], 'POP'),
       nasIds: await this.existingIds(slug, 'nas', dto.nasIds || [], 'NAS'),
       oltIds: await this.existingIds(slug, 'olts', dto.oltIds || [], 'OLT'),
+      cities: this.placeList(dto.cities, 100),
+      neighborhoods: this.placeList(dto.neighborhoods, 100),
+      streets: this.placeList(dto.streets, 200),
     };
   }
 
@@ -410,6 +567,59 @@ export class NetworkMaintenancesService {
         [id, oltId],
       );
     }
+    await this.dataSource.query(`DELETE FROM \`${schema}\`.\`network_maintenance_cities\` WHERE maintenance_id = ?`, [id]);
+    await this.dataSource.query(`DELETE FROM \`${schema}\`.\`network_maintenance_neighborhoods\` WHERE maintenance_id = ?`, [id]);
+    await this.dataSource.query(`DELETE FROM \`${schema}\`.\`network_maintenance_streets\` WHERE maintenance_id = ?`, [id]);
+    for (const city of targets.cities) {
+      await this.dataSource.query(
+        `INSERT INTO \`${schema}\`.\`network_maintenance_cities\` (maintenance_id, city) VALUES (?, ?)`,
+        [id, city],
+      );
+    }
+    for (const neighborhood of targets.neighborhoods) {
+      await this.dataSource.query(
+        `INSERT INTO \`${schema}\`.\`network_maintenance_neighborhoods\` (maintenance_id, neighborhood) VALUES (?, ?)`,
+        [id, neighborhood],
+      );
+    }
+    for (const street of targets.streets) {
+      await this.dataSource.query(
+        `INSERT INTO \`${schema}\`.\`network_maintenance_streets\` (maintenance_id, street) VALUES (?, ?)`,
+        [id, street],
+      );
+    }
+  }
+
+  private targetsSent(dto: SaveNetworkMaintenanceDto) {
+    return Boolean(
+      dto.popIds || dto.nasIds || dto.oltIds || dto.cities || dto.neighborhoods || dto.streets,
+    );
+  }
+
+  private placeList(values: string[] | undefined, max: number) {
+    const seen = new Set<string>();
+    for (const value of values || []) {
+      const text = String(value ?? '').trim().toLocaleUpperCase('pt-BR');
+      if (!text) continue;
+      if (text.length > max) throw new BadRequestException('Endereco informado excede o tamanho permitido');
+      seen.add(text);
+    }
+    return [...seen];
+  }
+
+  private addressSql() {
+    const field = (installColumn: string, clientColumn: string) =>
+      `CASE
+         WHEN COALESCE(c.install_address_same_as_client, 1) = 0
+              AND NULLIF(TRIM(c.\`${installColumn}\`), '') IS NOT NULL
+           THEN UPPER(TRIM(c.\`${installColumn}\`))
+         ELSE UPPER(TRIM(cl.\`${clientColumn}\`))
+       END`;
+    return {
+      city: field('install_address_city', 'address_city'),
+      neighborhood: field('install_address_neighborhood', 'address_neighborhood'),
+      street: field('install_address_street', 'address_street'),
+    };
   }
 
   private parseDateTime(value: string, label: string) {

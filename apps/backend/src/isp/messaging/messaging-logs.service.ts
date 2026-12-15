@@ -103,7 +103,7 @@ export class MessagingLogsService {
         ml.message,
         ml.status,
         ml.provider_response,
-        ml.created_at,
+        DATE_FORMAT(ml.created_at, '%Y-%m-%d %H:%i:%s') AS created_at,
         mc.apelido,
         mar.description AS alert_rule_description
       FROM \`${schema}\`.messaging_logs ml

@@ -460,7 +460,7 @@ ont reset {port} {ont_id}
 quit`;
 
 /** Remove banner Huawei do log — guarda so comandos e respostas uteis */
-export function trimOltSessionLog(output: string, maxLen = 2000): string {
+export function trimOltSessionLog(output: string, maxLen = 6000): string {
   if (!output?.trim()) return '';
   const markers = [
     /(?:^|\n)OLT[^\n]*>\s*enable\s/m,
@@ -475,5 +475,6 @@ export function trimOltSessionLog(output: string, maxLen = 2000): string {
     }
   }
   const trimmed = output.slice(start).trimStart();
-  return trimmed.length > maxLen ? trimmed.slice(0, maxLen) : trimmed;
+  if (trimmed.length <= maxLen) return trimmed;
+  return `...\n${trimmed.slice(-maxLen)}`;
 }

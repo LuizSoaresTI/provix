@@ -23,8 +23,11 @@ export default function PopsPage() {
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {pops.map(pop => (
           <div key={pop.id} className="provix-card">
-            <div className="flex items-center justify-between mb-2">
-              <h3 className="font-semibold">{pop.name}</h3>
+            <div className="flex items-center justify-between mb-2 gap-2">
+              <div className="min-w-0">
+                <span className="font-mono text-xs text-gray-500">ID {pop.id}</span>
+                <h3 className="font-semibold">{pop.name}</h3>
+              </div>
               <button onClick={() => togglePop(pop.id).then(fetch)} className={`px-2 py-1 rounded text-xs font-medium ${pop.is_active ? 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-300' : 'bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-400'}`}>{pop.is_active ? 'Ativo' : 'Inativo'}</button>
             </div>
             {pop.description && <p className="text-sm text-gray-500 mb-2">{pop.description}</p>}

@@ -36,6 +36,7 @@ import {
   MessagingLogItem,
   MESSAGING_CHANNEL_LABELS,
   MESSAGING_DRIVER_LABELS,
+  runAlertRuleNow,
   runAlertsNow,
   setDefaultMessagingConfig,
   toggleMessagingConfigActive,
@@ -52,8 +53,29 @@ const LOG_PURPOSE_LABELS: Record<string, string> = {
 };
 
 function formatLogDateTime(value: string): string {
-  const raw = String(value ?? '').replace('T', ' ');
-  const [datePart, timePart] = raw.split(' ');
+  const raw = String(value ?? '').trim();
+  if (!raw) return '—';
+  const hasZone = /[zZ]$|[+-]\d{2}:?\d{2}$/.test(raw);
+  if (!hasZone) {
+    const utc = new Date(raw.replace(' ', 'T') + 'Z');
+    if (!Number.isNaN(utc.getTime())) {
+      const parts = new Intl.DateTimeFormat('pt-BR', {
+        timeZone: 'America/Sao_Paulo',
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        hourCycle: 'h23',
+      }).formatToParts(utc);
+      const pick = (type: Intl.DateTimeFormatPartTypes) =>
+        parts.find((part) => part.type === type)?.value || '';
+      let hour = pick('hour');
+      if (hour === '24') hour = '00';
+      return `${pick('day')}/${pick('month')}/${pick('year')} ${hour}:${pick('minute')}`;
+    }
+  }
+  const [datePart, timePart] = raw.replace('T', ' ').split(' ');
   const [y, m, d] = (datePart || '').split('-');
   if (!y || !m || !d) return raw;
   return `${d}/${m}/${y} ${(timePart || '').slice(0, 5)}`;
@@ -120,7 +142,7 @@ type ConfigConfirmAction =
   | { type: 'toggle'; config: MessagingConfig }
   | { type: 'delete'; config: MessagingConfig };
 
-type RuleConfirmAction = { type: 'delete'; rule: MessagingAlertRule };
+type RuleConfirmAction = { type: 'delete' | 'test'; rule: MessagingAlertRule };
 
 function PurposeBadges({ config }: { config: MessagingConfig }) {
   const items: string[] = [];
@@ -169,6 +191,7 @@ export default function MensageriaPage() {
 
   const [runNowBusy, setRunNowBusy] = useState(false);
   const [runNowSummary, setRunNowSummary] = useState<MessagingAlertRunSummary | null>(null);
+  const [runNowTitle, setRunNowTitle] = useState('Resultado do teste manual');
 
   const [logs, setLogs] = useState<MessagingLogItem[]>([]);
   const [logsTotal, setLogsTotal] = useState(0);
@@ -358,6 +381,12 @@ export default function MensageriaPage() {
 
   const runRuleConfirm = async () => {
     if (!ruleConfirm) return;
+    if (ruleConfirm.type === 'test') {
+      const rule = ruleConfirm.rule;
+      setRuleConfirm(null);
+      await handleRunRule(rule);
+      return;
+    }
     setActionBusy(true);
     setError('');
     try {
@@ -375,6 +404,7 @@ export default function MensageriaPage() {
   const handleRunNow = async () => {
     setRunNowBusy(true);
     setRunNowSummary(null);
+    setRunNowTitle('Resultado do teste manual');
     setError('');
     try {
       const { data } = await runAlertsNow();
@@ -383,6 +413,22 @@ export default function MensageriaPage() {
       setError(extractApiError(err, 'Erro ao executar avisos'));
     } finally {
       setRunNowBusy(false);
+    }
+  };
+
+  const handleRunRule = async (rule: MessagingAlertRule) => {
+    setRunNowBusy(true);
+    setRunNowSummary(null);
+    setRunNowTitle(`Resultado do teste: ${rule.description}`);
+    setError('');
+    try {
+      const { data } = await runAlertRuleNow(rule.id);
+      setRunNowSummary(data);
+    } catch (err) {
+      setError(extractApiError(err, 'Erro ao testar a regra'));
+    } finally {
+      setRunNowBusy(false);
+      setRuleMenuOpen(null);
     }
   };
 
@@ -589,7 +635,7 @@ export default function MensageriaPage() {
         <>
           {runNowSummary && (
             <div className="mb-4 rounded-lg border border-gray-200 bg-gray-50 p-4 text-sm dark:border-gray-700 dark:bg-gray-900/50">
-              <p className="font-medium">Resultado do teste manual</p>
+              <p className="font-medium">{runNowTitle}</p>
               <ul className="mt-2 grid gap-1 text-xs text-gray-600 dark:text-gray-400 sm:grid-cols-2">
                 <li>Regras processadas: {runNowSummary.rulesProcessed}</li>
                 <li>Regras puladas (dia da semana): {runNowSummary.rulesSkippedWeekday}</li>
@@ -665,6 +711,17 @@ export default function MensageriaPage() {
                                 onClick={() => openEditRule(rule)}
                               >
                                 Editar
+                              </button>
+                              <button
+                                type="button"
+                                disabled={runNowBusy}
+                                className="w-full px-3 py-2 text-left hover:bg-gray-50 disabled:opacity-50 dark:hover:bg-gray-800"
+                                onClick={() => {
+                                  setRuleConfirm({ type: 'test', rule });
+                                  setRuleMenuOpen(null);
+                                }}
+                              >
+                                Testar
                               </button>
                               <button
                                 type="button"
@@ -1033,10 +1090,13 @@ export default function MensageriaPage() {
       {ruleConfirm && (
         <div className="fixed inset-0 z-[9998] flex items-center justify-center bg-black/60 p-4">
           <div className="w-full max-w-md rounded-xl border border-gray-200 bg-white p-5 dark:border-gray-800 dark:bg-[#111111]">
-            <h3 className="text-lg font-semibold">Excluir regra de aviso</h3>
+            <h3 className="text-lg font-semibold">
+              {ruleConfirm.type === 'test' ? 'Testar regra de aviso' : 'Excluir regra de aviso'}
+            </h3>
             <p className="mt-3 text-sm text-gray-600 dark:text-gray-400">
-              Excluir a regra &quot;{ruleConfirm.rule.description}&quot;? Esta acao nao pode ser
-              desfeita.
+              {ruleConfirm.type === 'test'
+                ? `Enviar agora a regra "${ruleConfirm.rule.description}" para as faturas que entram nela? Clientes que se encaixam recebem a mensagem.`
+                : `Excluir a regra "${ruleConfirm.rule.description}"? Esta acao nao pode ser desfeita.`}
             </p>
             <div className="mt-5 flex justify-end gap-2">
               <button
@@ -1053,7 +1113,11 @@ export default function MensageriaPage() {
                 onClick={runRuleConfirm}
                 className="rounded-lg bg-[#DC2626] px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
               >
-                {actionBusy ? 'Processando...' : 'Confirmar'}
+                {actionBusy
+                  ? 'Processando...'
+                  : ruleConfirm.type === 'test'
+                    ? 'Testar'
+                    : 'Excluir'}
               </button>
             </div>
           </div>

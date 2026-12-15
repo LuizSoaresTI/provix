@@ -389,10 +389,11 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
       alert('Aguarde a consulta do ONU ID automatico na OLT...');
       return;
     }
-    if (isZteOlt && occupiedOnuIds.includes(provForm.ont_id)) {
+    if ((isZteOlt || is2flexOlt) && occupiedOnuIds.includes(provForm.ont_id)) {
       alert(
         `ONU ID ${provForm.ont_id} ja esta ocupado nesta porta.` +
-          (nextFreeOnuId ? ` Use o ID livre ${nextFreeOnuId}.` : ' Escolha outro ID livre.'),
+          (nextFreeOnuId ? ` Use o ID livre ${nextFreeOnuId}.` : ' Escolha outro ID livre.') +
+          ' Liberar neste ID derruba a outra cliente.',
       );
       return;
     }

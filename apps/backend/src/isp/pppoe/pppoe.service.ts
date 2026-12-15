@@ -384,7 +384,14 @@ export class PppoeService {
       vpnOpts,
     );
 
-    if (!session.online) {
+    if (session.online === false) {
+      if (session.confirmed) {
+        await this.closeOpenSessions(
+          slug,
+          contractId,
+          'Consulta ao Mikrotik — sessao encerrada no roteador',
+        );
+      }
       const base = {
         online: false as const,
         username: contract.pppoe_username,
@@ -926,6 +933,9 @@ export class PppoeService {
 
     const bytesIn = this.parseTrafficBytes(session.download);
     const bytesOut = this.parseTrafficBytes(session.upload);
+    const hasDownload = session.download !== undefined && session.download !== null && String(session.download) !== '';
+    const hasUpload = session.upload !== undefined && session.upload !== null && String(session.upload) !== '';
+    const hasByteSample = hasDownload || hasUpload;
     const ipv6Prefix = session.ipv6Prefix || null;
     const ipv6Pd = session.ipv6Pd || null;
 
@@ -953,7 +963,9 @@ export class PppoeService {
     } else {
       await this.dataSource.query(
         `UPDATE \`${s}\`.\`pppoe_sessions\`
-         SET bytes_in = ?, bytes_out = ?, ip_address = ?,
+         SET bytes_in = IF(? = 1, ?, bytes_in),
+             bytes_out = IF(? = 1, ?, bytes_out),
+             ip_address = COALESCE(NULLIF(?, ''), ip_address),
              ipv6_prefix = COALESCE(?, ipv6_prefix),
              ipv6_pd = COALESCE(?, ipv6_pd),
              interface = COALESCE(?, interface),
@@ -961,7 +973,9 @@ export class PppoeService {
              service = COALESCE(?, service), profile = COALESCE(?, profile)
          WHERE id = ?`,
         [
+          hasByteSample ? 1 : 0,
           bytesIn,
+          hasByteSample ? 1 : 0,
           bytesOut,
           session.address || null,
           ipv6Prefix,
@@ -1558,14 +1572,21 @@ export class PppoeService {
 
   /** Fecha sessoes PPPoE abertas no banco apos cancelamento do contrato. */
   async closeOpenSessionsOnCancel(slug: string, contractId: number | string) {
-    const s = this.schema(slug);
+    await this.closeOpenSessions(slug, contractId, 'Contrato cancelado');
+  }
+
+  private async closeOpenSessions(
+    slug: string,
+    contractId: number | string,
+    reason: string,
+  ) {
     const openSessions = await this.dataSource.query(
-      `SELECT id FROM \`${s}\`.\`pppoe_sessions\`
+      `SELECT id FROM \`${this.schema(slug)}\`.\`pppoe_sessions\`
        WHERE contract_id = ? AND disconnected_at IS NULL`,
       [contractId],
     );
     for (const row of openSessions) {
-      await this.closeOpenSession(slug, row.id, 'Contrato cancelado');
+      await this.closeOpenSession(slug, row.id, reason);
     }
   }
 
@@ -2085,16 +2106,13 @@ export class PppoeService {
     const creds = this.nasCredentials(nas);
     const vpnOpts = mikrotikVpnOptionsFromNas(nas);
 
-    await this.runMikrotikSuspensionSync(() =>
-      this.alignMikrotikSuspension(slug, nas, creds, vpnOpts),
-    );
-
     const mikrotikSessions = await this.mikrotikService.listActivePppoeSessions(
       creds.host,
       creds.port,
       creds.user,
       creds.password,
       vpnOpts,
+      { presenceOnly: true },
     );
     stats.mikrotik_active = mikrotikSessions.length;
 
@@ -2177,7 +2195,10 @@ export class PppoeService {
   }
 
   /** Sincroniza pppoe_sessions de todos os NAS Mikrotik ativos do provedor. */
-  async syncAllNasSessionsForProvider(slug: string): Promise<
+  async syncAllNasSessionsForProvider(
+    slug: string,
+    options?: { sessions?: boolean; authLogs?: boolean },
+  ): Promise<
     Array<{
       nas_id: number;
       nas_name: string;
@@ -2213,36 +2234,43 @@ export class PppoeService {
       };
     }> = [];
 
+    const doSessions = options?.sessions !== false;
+    const doLogs = options?.authLogs !== false;
+
     for (const nas of nasList) {
       const row: (typeof results)[number] = {
         nas_id: Number(nas.id),
         nas_name: String(nas.name || ''),
-        ok: false,
+        ok: !doSessions,
       };
 
-      try {
-        row.stats = await this.reconcileNasSessions(slug, nas);
-        row.ok = true;
-      } catch (err: any) {
-        row.ok = false;
-        row.error = err?.message || String(err);
+      if (doSessions) {
+        try {
+          row.stats = await this.reconcileNasSessions(slug, nas);
+          row.ok = true;
+        } catch (err: any) {
+          row.ok = false;
+          row.error = err?.message || String(err);
+        }
       }
 
-      try {
-        const auth = await this.pullMikrotikAuthLogsForNas(slug, nas);
-        row.auth_logs = {
-          ok: true,
-          captured: auth.captured,
-          scanned: auth.scanned,
-        };
-      } catch (err: any) {
-        this.logger.error(
-          `${slug} NAS ${nas.name} (${nas.id}): falha na leitura de Mikrotik logs PPP — ${err?.message || err}`,
-        );
-        row.auth_logs = {
-          ok: false,
-          error: err?.message || String(err),
-        };
+      if (doLogs) {
+        try {
+          const auth = await this.pullMikrotikAuthLogsForNas(slug, nas);
+          row.auth_logs = {
+            ok: true,
+            captured: auth.captured,
+            scanned: auth.scanned,
+          };
+        } catch (err: any) {
+          this.logger.error(
+            `${slug} NAS ${nas.name} (${nas.id}): falha na leitura de Mikrotik logs PPP — ${err?.message || err}`,
+          );
+          row.auth_logs = {
+            ok: false,
+            error: err?.message || String(err),
+          };
+        }
       }
 
       results.push(row);

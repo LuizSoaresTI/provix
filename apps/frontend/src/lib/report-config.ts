@@ -29,6 +29,8 @@ export type ReportDef = {
   popFilter?: boolean;
   /** Gera o relatorio ao abrir a pagina */
   autoLoad?: boolean;
+  /** Reconsulta o relatorio enquanto a pagina estiver aberta */
+  refreshIntervalMs?: number;
   formalHeader?: boolean;
   columns: ReportColumn[];
 };
@@ -264,6 +266,8 @@ const reports: Record<string, ReportDef> = {
     endpoint: '/isp/reports/tecnico/clientes-conectados',
     type: 'tecnico_clientes_conectados',
     nasFilter: true,
+    autoLoad: true,
+    refreshIntervalMs: 30000,
     defaultStatus: 'online',
     statusOptions: [
       { value: 'online', label: 'Online' },

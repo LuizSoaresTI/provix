@@ -162,11 +162,15 @@ Na aba Informacoes Tecnicas, clique no **IP do cliente**.
 - **Sim, estou na mesma rede** → abre diretamente o equipamento
 - **Nao** → cria redirecionamento NAT no Mikrotik com tempo limite
 
-### 4.6 Reiniciar sessao RADIUS
+### 4.6 Encerrar sessao PPPoE no Mikrotik
+
+Na aba Informacoes Tecnicas → Conexao, com o cliente **online** em NAS Mikrotik (API), use **Encerrar Sessão**, ao lado de **Atualizar**. O sistema remove a sessao ativa no roteador. Login, senha e contrato nao mudam: o equipamento reconecta sozinho e recebe um IP novo do pool.
+
+### 4.7 Reiniciar sessao RADIUS
 
 Na aba Informacoes Tecnicas → Conexao, com o cliente **online** em NAS RADIUS, use **Reiniciar Sessao**. O sistema envia Disconnect-Request ao NAS (equivalente ao SGP). O contrato e as credenciais nao mudam: o CPE reconecta sozinho com o mesmo login/senha e pega IP novo do pool. Use quando a sessao estiver travada e nao valer esperar o timeout natural.
 
-### 4.7 Resetar credencial RADIUS
+### 4.8 Resetar credencial RADIUS
 
 Na mesma aba, use **Resetar Radius** (botao laranja, visivel em NAS RADIUS mesmo offline). Regrava \`radcheck\`/\`radreply\` do zero a partir do contrato atual (login, senha, banda do plano). Nao desconecta a sessao — se precisar aplicar na hora, use **Reiniciar Sessao** em seguida. Serve para corrigir drift (ex.: troca de login que deixou residuo). MAC vinculado e limpo e sera regravado na proxima autenticacao.
 
@@ -377,7 +381,15 @@ Alertas do Rx (todas as OLTs):
 | Rx entre -25 e -23 dBm | **Sinal Alterado** (amarelo) |
 | Diferenca entre ONT Rx e OLT Rx ONT >= 4 dBm | **Retorno alterado** (amarelo) |
 
-### 8.4 ONUs Autorizadas
+Os dois valores ficam um embaixo do outro: **ONT Rx** na linha de cima e **OLT Rx ONT** na de baixo. O laser da ONU (\`Tx optical power\`, em geral perto de +2 dBm) nao entra nessa tela.
+
+### 8.4 Reiniciar ONU
+
+Na OLT Huawei, **Reiniciar ONU** aparece quando a ONU tem ONT ID e o cadastro esta **Provisionada** ou **Erro**. O reinicio nao apaga o provisionamento.
+
+**Remover ONU** continua nos status Provisionada, Erro e Pendente.
+
+### 8.5 ONUs Autorizadas
 
 Acesse **Rede → ONU Autorizadas** para ver todas as ONUs provisionadas.
 

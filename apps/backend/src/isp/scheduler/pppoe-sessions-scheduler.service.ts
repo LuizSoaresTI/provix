@@ -9,6 +9,8 @@ export class PppoeSessionsSchedulerService {
   private readonly logger = new Logger(PppoeSessionsSchedulerService.name);
   private enforceRunning = false;
   private releasePaidRunning = false;
+  private sessionSyncRunning = false;
+  private authLogSyncRunning = false;
 
   constructor(
     @InjectDataSource() private dataSource: DataSource,
@@ -47,14 +49,38 @@ export class PppoeSessionsSchedulerService {
     }
   }
 
-  /** A cada 5 minutos — reconcilia pppoe_sessions com sessoes ativas no Mikrotik. */
-  @Cron('*/5 * * * *')
+  /** A cada 1 minuto — online/offline no banco, sem esperar a fila de suspensao. */
+  @Cron('* * * * *')
   async syncPppoeSessions(): Promise<void> {
-    await this.runSync('cron');
+    if (this.sessionSyncRunning) {
+      this.logger.warn('Scheduler PPPoE de sessoes ainda em execucao — ciclo ignorado');
+      return;
+    }
+    this.sessionSyncRunning = true;
+    try {
+      await this.runSync('cron', { sessions: true, authLogs: false });
+    } finally {
+      this.sessionSyncRunning = false;
+    }
+  }
+
+  /** A cada 5 minutos — logs PPP do Mikrotik. Nao segura o status online/offline. */
+  @Cron('*/5 * * * *')
+  async pullPppoeAuthLogs(): Promise<void> {
+    if (this.authLogSyncRunning) return;
+    this.authLogSyncRunning = true;
+    try {
+      await this.runSync('cron-logs', { sessions: false, authLogs: true });
+    } finally {
+      this.authLogSyncRunning = false;
+    }
   }
 
   /** Execucao manual (testes ou diagnostico). */
-  async runSync(trigger = 'manual'): Promise<void> {
+  async runSync(
+    trigger = 'manual',
+    options?: { sessions?: boolean; authLogs?: boolean },
+  ): Promise<void> {
     this.logger.log(`Scheduler PPPoE Mikrotik iniciado (${trigger})`);
 
     const providers = await this.dataSource.query(
@@ -64,7 +90,7 @@ export class PppoeSessionsSchedulerService {
     for (const provider of providers) {
       const slug = String(provider.slug);
       try {
-        const results = await this.pppoeService.syncAllNasSessionsForProvider(slug);
+        const results = await this.pppoeService.syncAllNasSessionsForProvider(slug, options);
         for (const row of results) {
           if (row.ok && row.stats) {
             this.logger.log(

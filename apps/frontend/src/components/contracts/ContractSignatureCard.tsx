@@ -4,14 +4,15 @@ import { useCallback, useEffect, useState } from 'react';
 import { Check, Copy, FileText, Loader2, Send } from 'lucide-react';
 import {
   confirmContractSignature,
+  downloadSignedDocument,
   getContractSignature,
   rejectContractSignature,
   sendContractSignature,
+  signatureBlobError,
   signatureError,
   SIGNATURE_STATUS_LABEL,
   type ContractSignatureState,
 } from '@/lib/contract-signature-api';
-import api from '@/lib/api';
 
 type Props = {
   contractId: string;
@@ -27,7 +28,7 @@ export default function ContractSignatureCard({ contractId }: Props) {
   const [rejectOpen, setRejectOpen] = useState(false);
   const [reason, setReason] = useState('');
   const [copied, setCopied] = useState(false);
-  const [opening, setOpening] = useState(false);
+  const [opening, setOpening] = useState<'contrato' | 'comodato' | null>(null);
 
   const load = useCallback(() => {
     setLoading(true);
@@ -103,25 +104,30 @@ export default function ContractSignatureCard({ contractId }: Props) {
     }
   };
 
-  const openDocument = async () => {
-    setOpening(true);
+  const openDocument = async (kind: 'contrato' | 'comodato') => {
+    setOpening(kind);
     setNotice('');
     try {
-      const response = await api.get(`/isp/contracts/${contractId}/signature/document`, { responseType: 'blob' });
+      const response = await downloadSignedDocument(contractId, kind);
       const url = URL.createObjectURL(response.data);
       window.open(url, '_blank', 'noopener');
       window.setTimeout(() => URL.revokeObjectURL(url), 60000);
     } catch (error) {
-      setNotice(signatureError(error, 'Nao foi possivel abrir o documento assinado.'));
+      setNotice(await signatureBlobError(error, 'Nao foi possivel abrir o documento assinado.'));
     } finally {
-      setOpening(false);
+      setOpening(null);
     }
   };
 
   const status = state?.status ?? 'none';
-  const canSend = status === 'none' || status === 'pending' || status === 'rejected';
+  const moduleOn = Boolean(state?.signatureModuleEnabled);
+  const canSend = moduleOn && (status === 'none' || status === 'pending' || status === 'rejected');
+  const showComodato = state?.contractType === 'residencial_comodato'
+    && Boolean(state.signature?.includeComodato || state.hasComodatoEquipment);
   const whatsapp = state?.client.whatsapp || '';
   const email = state?.client.email || '';
+
+  if (!loading && state && !moduleOn && !state.signature) return null;
 
   return (
     <div className="provix-card">
@@ -144,16 +150,13 @@ export default function ContractSignatureCard({ contractId }: Props) {
             A assinatura so vale depois da conferencia.
           </p>
 
-          {state.signature?.link && (
+          {moduleOn && state.signature?.link && (
             <div className="rounded-lg border border-gray-200 p-3 dark:border-gray-700">
-              <span className="provix-label block">Link</span>
-              <div className="mt-1 flex flex-wrap items-center gap-2">
-                <a href={state.signature.link} target="_blank" rel="noreferrer" className="break-all text-[#DC2626] underline">
-                  {state.signature.link}
-                </a>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="provix-label">Link</span>
                 <button type="button" onClick={copyLink} className="btn-neutral text-xs">
                   {copied ? <Check size={14} /> : <Copy size={14} />}
-                  {copied ? 'Copiado' : 'Copiar'}
+                  {copied ? 'Copiado' : 'Copiar URL'}
                 </button>
               </div>
               {state.signature.destination && (
@@ -172,10 +175,18 @@ export default function ContractSignatureCard({ contractId }: Props) {
           )}
 
           {(state.signature?.hasPhoto || state.signature?.hasDocumentPhoto) && (
-            <button type="button" onClick={openDocument} className="btn-neutral" disabled={opening}>
-              {opening ? <Loader2 size={14} className="animate-spin" /> : <FileText size={14} />}
-              {status === 'signed' ? 'Ver documento assinado' : 'Ver contrato com as fotos'}
-            </button>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" onClick={() => openDocument('contrato')} className="btn-neutral" disabled={opening !== null}>
+                {opening === 'contrato' ? <Loader2 size={14} className="animate-spin" /> : <FileText size={14} />}
+                {status === 'signed' ? 'Ver documento assinado' : 'Ver contrato com as fotos'}
+              </button>
+              {showComodato && (
+                <button type="button" onClick={() => openDocument('comodato')} className="btn-neutral" disabled={opening !== null}>
+                  {opening === 'comodato' ? <Loader2 size={14} className="animate-spin" /> : <FileText size={14} />}
+                  Ver contrato de comodato
+                </button>
+              )}
+            </div>
           )}
 
           {notice && <p className="text-sm text-gray-700 dark:text-gray-200">{notice}</p>}
@@ -187,7 +198,7 @@ export default function ContractSignatureCard({ contractId }: Props) {
                 {status === 'none' ? 'Enviar para assinatura' : 'Enviar link de novo'}
               </button>
             )}
-            {status === 'submitted' && (
+            {moduleOn && status === 'submitted' && (
               <>
                 <button type="button" onClick={confirm} className="btn-primary" disabled={busy}>
                   {busy ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />}
@@ -227,7 +238,7 @@ export default function ContractSignatureCard({ contractId }: Props) {
             <p className="mb-4 text-sm text-gray-500">{state.client.name}</p>
             <p className="mb-4 text-sm text-gray-600 dark:text-gray-300">
               O link leva o contrato de internet
-              {state.hasComodatoEquipment ? ' e o termo de comodato' : ''}.
+              {state.contractType === 'residencial_comodato' && state.hasComodatoEquipment ? ' e o termo de comodato' : ''}.
               As duas fotos valem para os dois quando o comodato entra.
             </p>
             <div className="mb-4 space-y-2 text-sm">

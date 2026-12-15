@@ -58,7 +58,9 @@ export type MikrotikIpv6Info = {
   ipv6Pd: string | null;
 };
 
-export type MikrotikActiveSessionResult = { online: false } | MikrotikActiveSessionOnline;
+export type MikrotikActiveSessionResult =
+  | { online: false; confirmed: boolean }
+  | MikrotikActiveSessionOnline;
 
 @Injectable()
 export class MikrotikService {
@@ -696,17 +698,20 @@ export class MikrotikService {
     api: RouterOSAPI,
     pppoeLogin: string,
     scanAll = false,
+    strict = false,
   ): Promise<MikrotikRow | null> {
     const login = pppoeLogin.trim();
     if (!login) return null;
+    const read = (path: string, args?: string[]) =>
+      strict ? this.writeAll(api, path, args) : this.tryWriteAll(api, path, args);
     const queries = [login];
     if (login.toLowerCase() !== login) queries.push(login.toLowerCase());
     for (const name of queries) {
-      const rows = await this.tryWriteAll(api, '/ppp/active/print', [`?name=${name}`]);
+      const rows = await read('/ppp/active/print', [`?name=${name}`]);
       if (rows.length > 0) return rows[0];
     }
     if (!scanAll) return null;
-    const all = await this.tryWriteAll(api, '/ppp/active/print');
+    const all = await read('/ppp/active/print');
     const target = login.toLowerCase();
     return (
       all.find((row) => String(row.name || '').trim().toLowerCase() === target) || null
@@ -725,8 +730,8 @@ export class MikrotikService {
     let api: RouterOSAPI | undefined;
     try {
       api = await this.connect(host, port, username, password, vpnOptions);
-      const session = await this.findActivePppSession(api, pppoeLogin);
-      if (!session) return { online: false };
+      const session = await this.findActivePppSession(api, pppoeLogin, false, true);
+      if (!session) return { online: false, confirmed: true };
 
       try {
         return await this.enrichPppActiveSession(api, session, pppoeLogin);
@@ -738,7 +743,7 @@ export class MikrotikService {
       }
     } catch (error: any) {
       this.logger.warn(`getActiveSession falhou para ${pppoeLogin}: ${error?.message || error}`);
-      return { online: false };
+      return { online: false, confirmed: false };
     } finally {
       const ms = Date.now() - started;
       if (ms >= 3000) {
@@ -748,13 +753,17 @@ export class MikrotikService {
     }
   }
 
-  /** Lista todas as sessoes PPPoE ativas no NAS (uma unica chamada /ppp/active/print). */
+  /**
+   * Lista sessoes PPPoE ativas no NAS.
+   * presenceOnly: so /ppp/active/print (online/offline). Sem secret, IPv6 nem interface extra.
+   */
   async listActivePppoeSessions(
     host: string,
     port: number,
     username: string,
     password: string,
     vpnOptions?: MikrotikVpnOptions,
+    options?: { presenceOnly?: boolean },
   ): Promise<
     Array<{
       pppoeLogin: string;
@@ -775,6 +784,29 @@ export class MikrotikService {
     try {
       api = await this.connect(host, port, username, password, vpnOptions);
       const sessions = await this.writeAll(api, '/ppp/active/print');
+      if (options?.presenceOnly) {
+        const presence = [];
+        for (const session of sessions) {
+          const pppoeLogin = String(session.name || '').trim();
+          if (!pppoeLogin) continue;
+          const interfaceName = String(session.interface || session['interface-name'] || '').trim();
+          const profile = String(session.profile || '').trim();
+          presence.push({
+            pppoeLogin,
+            address: session.address,
+            ipv6Address: null,
+            ipv6Prefix: null,
+            ipv6Pd: null,
+            macAddress: session['caller-id'],
+            download: session['bytes-in'],
+            upload: session['bytes-out'],
+            profile: profile || undefined,
+            service: session.service,
+            interfaceName: interfaceName || undefined,
+          });
+        }
+        return presence;
+      }
       const pppoeServerBindings = await this.writeAll(api, '/interface/pppoe-server/print');
       const secrets = await this.writeAll(api, '/ppp/secret/print');
       const ipv6Addresses = await this.tryWriteAll(api, '/ipv6/address/print');
@@ -1136,7 +1168,8 @@ export class MikrotikService {
         const session = await this.findActivePppSession(api, target.login);
         const sessionIp = String(session?.address || '').trim();
         const needsRestore = current === MIKROTIK_SUSPENDED_PROFILE;
-        const needsDrop = !!session && (needsRestore || isMikrotikBlockingIp(sessionIp));
+        const needsDrop =
+          !!session && (needsRestore || !sessionIp || isMikrotikBlockingIp(sessionIp));
         if (!needsRestore && !needsDrop) {
           results.push({ login: target.login, restored: false, dropped: false });
           continue;
@@ -1159,6 +1192,12 @@ export class MikrotikService {
             );
             results.push({ login: target.login, restored: false, dropped: false });
             continue;
+          }
+          if (needsRestore || needsDrop) {
+            await this.safeApiWrite(api, '/ppp/secret/set', [
+              `=.id=${secret['.id']}`,
+              '=disabled=no',
+            ]);
           }
           if (needsRestore) {
             await this.applySecretProfile(api, secret, target.profile);
@@ -1267,10 +1306,12 @@ export class MikrotikService {
       ];
       if (remoteProvided && !remote) {
         await this.safeApiWrite(api, '/ppp/secret/set', setArgs);
-        await this.safeApiWrite(api, '/ppp/secret/unset', [
-          `=numbers=${secret['.id']}`,
-          '=value-name=remote-address',
-        ]);
+        if (String(secret['remote-address'] || '').trim()) {
+          await this.safeApiWrite(api, '/ppp/secret/unset', [
+            `=numbers=${secret['.id']}`,
+            '=value-name=remote-address',
+          ]);
+        }
         this.logger.log(
           `Secret PPPoE '${pppoeLogin}' atualizado em ${host} (profile=${profile}, remote-address removido)`,
         );
@@ -1440,8 +1481,9 @@ export class MikrotikService {
   }
 
   /**
-   * Reativa: restaura profile do plano e derruba a sessao presa no IP de bloqueio.
-   * Confere na hora. Se o cliente ainda estiver em 10.24, tenta de novo.
+   * Reativa: restaura profile do plano, reabilita o secret e derruba a sessao
+   * que ainda estava autenticada com o profile anterior.
+   * Se o cliente voltar em 10.24, tenta de novo.
    * cleared=false deixa a sessao aberta no banco para o ciclo de 1 minuto.
    */
   async reactivatePppoeSecret(
@@ -1465,13 +1507,15 @@ export class MikrotikService {
       rateLimit,
       vpnOptions,
     );
+    await this.enablePppoeSecret(host, port, username, password, pppoeLogin, vpnOptions);
     return this.dropBlockingSession(host, port, username, password, pppoeLogin, vpnOptions);
   }
 
   /**
-   * Tira o cliente do IP de bloqueio na mesma operacao da baixa.
-   * Ate 3 quedas, com 2s entre elas. Sessao ausente ou ja no IP de internet
-   * encerra na hora. Falha de conexao devolve cleared=false para o ciclo seguinte.
+   * Derruba a sessao que ainda vale o profile anterior.
+   * A primeira passagem remove qualquer IP. As seguintes so removem se o
+   * cliente voltou no bloqueio (10.24) ou sem endereco. Ate 3 vezes, 2s entre elas.
+   * Falha de conexao devolve cleared=false para o ciclo seguinte.
    */
   async dropBlockingSession(
     host: string,
@@ -1489,10 +1533,11 @@ export class MikrotikService {
         const session = await this.findActivePppSession(api, pppoeLogin, true);
         if (!session) return { cleared: true };
         const address = String(session.address || '').trim();
-        if (!isMikrotikBlockingIp(address)) return { cleared: true };
+        const stillBlocked = !address || isMikrotikBlockingIp(address);
+        if (attempt > 1 && !stillBlocked) return { cleared: true };
         await this.safeApiWrite(api, '/ppp/active/remove', [`=.id=${session['.id']}`]);
         this.logger.log(
-          `Sessao de '${pppoeLogin}' derrubada em ${host} (tentativa ${attempt}, ip ${address})`,
+          `Sessao de '${pppoeLogin}' derrubada em ${host} (tentativa ${attempt}, ip ${address || 'vazio'})`,
         );
       } catch (error: any) {
         this.logger.warn(
@@ -1513,7 +1558,7 @@ export class MikrotikService {
       const session = await this.findActivePppSession(api, pppoeLogin, true);
       if (!session) return { cleared: true };
       const address = String(session.address || '').trim();
-      const cleared = !isMikrotikBlockingIp(address);
+      const cleared = !!address && !isMikrotikBlockingIp(address);
       if (!cleared) {
         this.logger.warn(
           `Sessao de '${pppoeLogin}' segue no IP de bloqueio ${address} em ${host}`,

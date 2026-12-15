@@ -164,6 +164,10 @@ export class SshExecutorService {
       let terminalInitStep = 0;
       let terminalInitDone = !useTerminalInit;
       let sentSave = false;
+      let conflictRetries = 0;
+      let conflictRetryNotBefore = 0;
+      let saveOutcome: { success: boolean; error?: string } | null = null;
+      let sentSaveConfirm = false;
     let wanRejected = false;
     let wanErrorLine: string | undefined;
 
@@ -182,6 +186,7 @@ export class SshExecutorService {
         | 'enable_pass'
         | 'config'
         | 'commands'
+        | 'quit_before_save'
         | 'saving'
         | 'done';
       let phase: Phase = 'boot';
@@ -207,26 +212,52 @@ export class SshExecutorService {
         });
       };
 
-      /** Encerra sessao; executa save antes se configurado */
+      const saveLooksDone = () =>
+        /Configuration file has been saved/i.test(output) ||
+        /saved successfully/i.test(output);
+
+      const beginSave = () => {
+        if (!activeStream || resolved) {
+          finish(saveOutcome?.success ?? false, saveOutcome?.error);
+          return;
+        }
+        sentSave = true;
+        phase = 'saving';
+        sendLine(activeStream, 'save');
+        if (timeout) clearTimeout(timeout);
+        timeout = setTimeout(() => {
+          finish(
+            false,
+            'A OLT nao confirmou o save a tempo. Aguarde a gravacao terminar e tente de novo.',
+          );
+        }, 180000);
+      };
+
+      /** Encerra sessao; executa save antes se configurado. save so vale em (config)#. */
       const completeSession = (success: boolean, error?: string) => {
         if (
           !success ||
           !saveOnComplete ||
           sentSave ||
           phase === 'saving' ||
+          phase === 'quit_before_save' ||
           !activeStream
         ) {
           finish(success, error);
+          return;
+        }
+        saveOutcome = { success, error };
+        const prompt = tail.replace(/\r/g, '');
+        if (/config-if-[^\n]*#\s*$/.test(prompt)) {
+          phase = 'quit_before_save';
+          sendLine(activeStream, 'quit');
           return;
         }
         if (!hasPrivilegedPrompt() && !hasUserPrompt()) {
           finish(success, error);
           return;
         }
-        sentSave = true;
-        phase = 'saving';
-        sendLine(activeStream, 'save');
-        setTimeout(() => finish(success, error), 5000);
+        beginSave();
       };
 
       /** Timer de comandos so apos SSH ready — handshake nao consome este orcamento. */
@@ -309,6 +340,9 @@ export class SshExecutorService {
           return false;
         }
         if (/% Unknown command/i.test(tail)) return true;
+        if (/conflicts with other user operations/i.test(tail) && conflictRetries < 5) {
+          return false;
+        }
         // display sem service-port retorna Failure — segue para ont delete
         if (isRemoveDisplayPhase() && !phase2Injected) return false;
         // native-vlan ja aplicado em tentativa anterior
@@ -612,12 +646,46 @@ export class SshExecutorService {
         const isRemoveScript =
           phase2Injected && /\bdisplay service-port\b/i.test(script);
 
+        if (
+          /\bont add\b/i.test(script) &&
+          !phase2Injected &&
+          /Failure\s*:/i.test(output) &&
+          !isProvisionOutputComplete() &&
+          !canInjectProvisionPhase2()
+        ) {
+          finish(
+            false,
+            isSnAlreadyExistsOutput(output) ? 'O serial ja existe na OLT.' : 'Falha no ont add.',
+          );
+          return;
+        }
+
+        const lastCmd = lastScriptLine();
+        const lastCmdAt = lastCmd ? output.toLowerCase().lastIndexOf(lastCmd.toLowerCase().slice(0, 40)) : -1;
+        const recentCmdOutput = lastCmdAt >= 0 ? output.slice(lastCmdAt) : tail;
+        if (
+          /conflicts with other user operations/i.test(recentCmdOutput) &&
+          conflictRetries < 5 &&
+          activeStream &&
+          lastCmd
+        ) {
+          if (Date.now() < conflictRetryNotBefore) return;
+          conflictRetries += 1;
+          conflictRetryNotBefore = Date.now() + 12000;
+          const retryLine = lastCmd;
+          setTimeout(() => {
+            if (resolved || !activeStream) return;
+            sendLine(activeStream, retryLine);
+          }, 12000);
+          return;
+        }
+
         if (isProvisionScript || isRemoveScript) {
           if (hasYesNoPrompt()) return;
           if (hasCrConfirmationPrompt()) return;
           if (
             phase2Injected &&
-            /Failure\s*:/i.test(output) &&
+            /Failure\s*:/i.test(recentCmdOutput) &&
             Date.now() - lastDataAt > 1500
           ) {
             if (isNativeVlanAlreadyConfigured() && activeStream) {
@@ -779,7 +847,36 @@ export class SshExecutorService {
       };
 
       const processOutput = (stream: NodeJS.ReadWriteStream) => {
-        if (phase === 'done' || phase === 'saving') return;
+        if (phase === 'done') return;
+
+        if (phase === 'quit_before_save') {
+          if (isAtConfigRootPrompt() || (hasPrivilegedPrompt() && !/config-if-/i.test(getLastPromptLine()))) {
+            beginSave();
+          }
+          return;
+        }
+
+        if (phase === 'saving') {
+          const savePrompt = tail.replace(/\r/g, '');
+          if (
+            !sentSaveConfirm &&
+            activeStream &&
+            (/\(\s*y\/n\s*\)/i.test(savePrompt) ||
+              /\[Y\/N\]/i.test(savePrompt) ||
+              /Continue\s*\?\s*$/i.test(savePrompt))
+          ) {
+            sentSaveConfirm = true;
+            sendLine(activeStream, 'y');
+            return;
+          }
+          if (saveLooksDone()) {
+            phase = 'done';
+            const outcome = saveOutcome;
+            setTimeout(() => finish(outcome?.success ?? true, outcome?.error), 2000);
+            return;
+          }
+          return;
+        }
 
         if (phase === 'terminal_init') {
           if (canRunTerminalInitHere() && hasPrivilegedPrompt()) {

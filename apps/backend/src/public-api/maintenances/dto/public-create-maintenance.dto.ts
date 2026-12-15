@@ -97,6 +97,39 @@ export class PublicCreateMaintenanceDto {
   @IsInt({ each: true })
   olt_ids?: number[];
 
+  @ApiPropertyOptional({
+    type: [String],
+    description: 'Cidades atingidas. Vazio nao restringe por cidade. Cidade, bairro e rua preenchidos precisam bater juntos.',
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(200)
+  @IsString({ each: true })
+  @MaxLength(100, { each: true })
+  cities?: string[];
+
+  @ApiPropertyOptional({
+    type: [String],
+    description: 'Bairros atingidos. Vazio nao restringe por bairro.',
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(200)
+  @IsString({ each: true })
+  @MaxLength(100, { each: true })
+  neighborhoods?: string[];
+
+  @ApiPropertyOptional({
+    type: [String],
+    description: 'Ruas atingidas. Vazio nao restringe por rua.',
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(200)
+  @IsString({ each: true })
+  @MaxLength(200, { each: true })
+  streets?: string[];
+
   @ApiPropertyOptional({ description: 'Fica gravado. Esta versao nao dispara SMS' })
   @IsOptional()
   @Transform(({ value }) => asOptionalBool(value))

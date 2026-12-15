@@ -137,6 +137,18 @@ export const getCompanySettings = () => api.get('/isp/company/settings');
 export const saveCompanySettings = (data: Record<string, unknown>) =>
   api.post('/isp/company/settings', data);
 
+export const uploadSignatureCertificate = (file: File, password: string) => {
+  const fd = new FormData();
+  fd.append('file', file);
+  fd.append('password', password);
+  return api.post('/isp/company/signature-certificate', fd, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  });
+};
+
+export const setSignatureModule = (enabled: boolean) =>
+  api.post('/isp/company/signature-module', { enabled });
+
 export const uploadCompanyLogo = (file: File, print = false) => {
   const fd = new FormData();
   fd.append('file', file);

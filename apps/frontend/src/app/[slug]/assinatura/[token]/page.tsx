@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import { useParams } from 'next/navigation';
 import { Loader2 } from 'lucide-react';
 import {
@@ -8,6 +8,7 @@ import {
   publicSignatureDocumentUrl,
   publicSignedDocumentUrl,
   signatureError,
+  captureSignatureLocation,
   uploadPublicSignaturePhotos,
   type PublicSignature,
 } from '@/lib/contract-signature-api';
@@ -181,6 +182,125 @@ function SignatureCamera({
   );
 }
 
+function ClientSignature({
+  busy,
+  onChange,
+}: {
+  busy: boolean;
+  onChange: (signature: Blob | null) => void;
+}) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const drawing = useRef(false);
+  const ink = useRef(false);
+  const last = useRef<{ x: number; y: number } | null>(null);
+  const [hasInk, setHasInk] = useState(false);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const context = canvas.getContext('2d');
+    if (!context) return;
+    context.fillStyle = '#ffffff';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.strokeStyle = '#111111';
+    context.lineWidth = 4;
+    context.lineCap = 'round';
+    context.lineJoin = 'round';
+  }, []);
+
+  const point = (event: PointerEvent<HTMLCanvasElement>) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return { x: 0, y: 0 };
+    const rect = canvas.getBoundingClientRect();
+    return {
+      x: ((event.clientX - rect.left) / rect.width) * canvas.width,
+      y: ((event.clientY - rect.top) / rect.height) * canvas.height,
+    };
+  };
+
+  const publish = () => {
+    const canvas = canvasRef.current;
+    if (!canvas || !ink.current) {
+      onChange(null);
+      return;
+    }
+    canvas.toBlob((blob) => onChange(blob), 'image/png');
+  };
+
+  const start = (event: PointerEvent<HTMLCanvasElement>) => {
+    if (busy) return;
+    const canvas = canvasRef.current;
+    const context = canvas?.getContext('2d');
+    if (!canvas || !context) return;
+    canvas.setPointerCapture(event.pointerId);
+    drawing.current = true;
+    last.current = point(event);
+    context.beginPath();
+    context.moveTo(last.current.x, last.current.y);
+  };
+
+  const move = (event: PointerEvent<HTMLCanvasElement>) => {
+    if (!drawing.current || busy) return;
+    const context = canvasRef.current?.getContext('2d');
+    const from = last.current;
+    if (!context || !from) return;
+    const next = point(event);
+    context.beginPath();
+    context.moveTo(from.x, from.y);
+    context.lineTo(next.x, next.y);
+    context.stroke();
+    last.current = next;
+    if (!ink.current) {
+      ink.current = true;
+      setHasInk(true);
+    }
+  };
+
+  const end = () => {
+    if (!drawing.current) return;
+    drawing.current = false;
+    last.current = null;
+    publish();
+  };
+
+  const clear = () => {
+    const canvas = canvasRef.current;
+    const context = canvas?.getContext('2d');
+    if (!canvas || !context) return;
+    context.fillStyle = '#ffffff';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.strokeStyle = '#111111';
+    context.lineWidth = 4;
+    ink.current = false;
+    setHasInk(false);
+    onChange(null);
+  };
+
+  return (
+    <div className="space-y-2">
+      <p className="text-sm font-medium text-gray-800">3. Assine com o dedo</p>
+      <canvas
+        ref={canvasRef}
+        width={900}
+        height={280}
+        onPointerDown={start}
+        onPointerMove={move}
+        onPointerUp={end}
+        onPointerCancel={end}
+        className="h-36 w-full touch-none rounded-lg border border-gray-300 bg-white"
+      />
+      <button
+        type="button"
+        onClick={clear}
+        disabled={busy || !hasInk}
+        className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium disabled:opacity-50"
+      >
+        Limpar assinatura
+      </button>
+    </div>
+  );
+}
+
 export default function PublicSignaturePage() {
   const params = useParams<{ slug: string; token: string }>();
   const slug = String(params.slug || '');
@@ -189,11 +309,13 @@ export default function PublicSignaturePage() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
+  const [locating, setLocating] = useState(false);
   const [step, setStep] = useState<'rosto' | 'documento'>('rosto');
   const [face, setFace] = useState<Blob | null>(null);
   const [faceUrl, setFaceUrl] = useState('');
   const [documentPhoto, setDocumentPhoto] = useState<Blob | null>(null);
   const [documentUrl, setDocumentUrl] = useState('');
+  const [autograph, setAutograph] = useState<Blob | null>(null);
 
   useEffect(() => {
     if (!slug || !token) return;
@@ -225,15 +347,24 @@ export default function PublicSignaturePage() {
   };
 
   const submitPhotos = async () => {
-    if (!face || !documentPhoto) return;
-    setSending(true);
+    if (!face || !documentPhoto || !autograph || sending || locating) return;
     setError('');
+    setLocating(true);
     try {
-      const summary = await uploadPublicSignaturePhotos(slug, token, face, documentPhoto);
+      const place = await captureSignatureLocation();
+      setLocating(false);
+      setSending(true);
+      const summary = await uploadPublicSignaturePhotos(slug, token, face, documentPhoto, place, autograph);
       setData(summary);
     } catch (err) {
-      setError(signatureError(err, 'Nao foi possivel enviar as fotos.'));
+      const message = err instanceof Error ? err.message : '';
+      setError(
+        message.startsWith('Permita a localizacao') || message.startsWith('Este aparelho nao informa')
+          ? message
+          : signatureError(err, 'Nao foi possivel enviar as fotos.'),
+      );
     } finally {
+      setLocating(false);
       setSending(false);
     }
   };
@@ -261,7 +392,7 @@ export default function PublicSignaturePage() {
             <p className="text-sm text-gray-600">
               {data.clientName}, contrato {data.contractId}. Leia o contrato. Depois tire duas fotos:
               primeiro so o rosto, depois o rosto segurando a identidade ou a habilitacao.
-              As duas entram no PDF do contrato.
+              As duas entram no PDF do contrato. Depois assine com o dedo. O envio tambem registra a localizacao do aparelho.
             </p>
 
             <div className="space-y-2">
@@ -285,14 +416,26 @@ export default function PublicSignaturePage() {
             )}
 
             {(data.status === 'submitted' || data.status === 'signed') && (
-              <a
-                href={publicSignedDocumentUrl(slug, token)}
-                target="_blank"
-                rel="noreferrer"
-                className="block rounded-lg border border-gray-200 px-3 py-2 text-sm font-medium text-[#DC2626]"
-              >
-                Ver contrato com as fotos
-              </a>
+              <div className="space-y-2">
+                <a
+                  href={publicSignedDocumentUrl(slug, token, 'contrato')}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="block rounded-lg border border-gray-200 px-3 py-2 text-sm font-medium text-[#DC2626]"
+                >
+                  Ver contrato com as fotos
+                </a>
+                {data.documents.some((document) => document.kind === 'comodato') && (
+                  <a
+                    href={publicSignedDocumentUrl(slug, token, 'comodato')}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="block rounded-lg border border-gray-200 px-3 py-2 text-sm font-medium text-[#DC2626]"
+                  >
+                    Ver termo de comodato
+                  </a>
+                )}
+              </div>
             )}
 
             {data.status === 'submitted' && (
@@ -325,6 +468,7 @@ export default function PublicSignaturePage() {
                 {documentUrl && documentPhoto && (
                   <div className="space-y-3">
                     <img src={documentUrl} alt="Foto com o documento" className="max-h-40 rounded-lg bg-black object-contain" />
+                    <ClientSignature busy={sending || locating} onChange={setAutograph} />
                     <div className="grid grid-cols-2 gap-2">
                       <button
                         type="button"
@@ -335,7 +479,7 @@ export default function PublicSignaturePage() {
                             return '';
                           });
                         }}
-                        disabled={sending}
+                        disabled={sending || locating}
                         className="rounded-lg border border-gray-300 px-4 py-3 text-sm font-medium disabled:opacity-50"
                       >
                         Tirar outra
@@ -343,10 +487,10 @@ export default function PublicSignaturePage() {
                       <button
                         type="button"
                         onClick={submitPhotos}
-                        disabled={sending}
+                        disabled={sending || locating || !autograph}
                         className="rounded-lg bg-[#DC2626] px-4 py-3 text-sm font-medium text-white disabled:opacity-50"
                       >
-                        {sending ? 'Enviando...' : 'Enviar fotos'}
+                        {locating ? 'Localizando...' : sending ? 'Enviando...' : 'Assinar e enviar'}
                       </button>
                     </div>
                   </div>

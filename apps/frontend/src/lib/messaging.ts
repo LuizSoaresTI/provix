@@ -197,6 +197,9 @@ export const deleteAlertRule = (id: number) =>
 export const runAlertsNow = () =>
   api.post<MessagingAlertRunSummary>('/isp/messaging/alert-rules/run-now');
 
+export const runAlertRuleNow = (id: number) =>
+  api.post<MessagingAlertRunSummary>(`/isp/messaging/alert-rules/${id}/run-now`);
+
 export type MessagingLogStatus = 'queued' | 'sent' | 'failed';
 
 export type MessagingLogPurpose =

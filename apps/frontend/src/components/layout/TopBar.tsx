@@ -7,6 +7,7 @@ import { Sun, Moon, LogOut, Menu, Compass } from 'lucide-react';
 import { requestProductTour } from '@/lib/product-tour';
 import { ChangelogButton } from './ChangelogModal';
 import OnlineUsersPopover from './OnlineUsersPopover';
+import SignatureAlertsButton from './SignatureAlertsButton';
 import { initials } from '@/lib/dashboard-utils';
 
 interface TopBarProps {
@@ -54,6 +55,8 @@ export default function TopBar({ onMenuClick }: TopBarProps) {
         >
           {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
         </button>
+
+        {isProvider && <SignatureAlertsButton />}
 
         {isAdmin && <OnlineUsersPopover />}
 

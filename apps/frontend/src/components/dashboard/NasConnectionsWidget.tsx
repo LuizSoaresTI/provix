@@ -39,10 +39,28 @@ export function NasConnectionsWidget() {
   const [data, setData] = useState<NasConnectionsData | null>(null);
 
   useEffect(() => {
-    getDashboardNasConnections()
-      .then((r) => setData(r.data))
-      .catch(() => setData(null))
-      .finally(() => setLoading(false));
+    let cancelled = false;
+
+    const load = (initial: boolean) => {
+      if (initial) setLoading(true);
+      getDashboardNasConnections()
+        .then((r) => {
+          if (!cancelled) setData(r.data);
+        })
+        .catch(() => {
+          if (initial && !cancelled) setData(null);
+        })
+        .finally(() => {
+          if (initial && !cancelled) setLoading(false);
+        });
+    };
+
+    load(true);
+    const timer = window.setInterval(() => load(false), 30000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
   }, []);
 
   const totals = data?.totals ?? emptyTotals;
@@ -124,7 +142,8 @@ export function NasConnectionsWidget() {
 
           <p className="mt-3 text-xs provix-label">
             Ativos: contratos ativos com PPPoE. Online: sessao aberta no banco. Suspensos e
-            cancelados: contratos vinculados ao NAS.
+            cancelados: contratos vinculados ao NAS. Os numeros atualizam sozinhos a cada 30
+            segundos.
           </p>
         </>
       )}

@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
@@ -147,13 +147,23 @@ export class MessagingAlertSchedulerService {
     }
   }
 
-  async runAlertsForProvider(slug: string): Promise<MessagingAlertRunSummary> {
+  async runAlertsForProvider(
+    slug: string,
+    onlyRuleId?: number,
+  ): Promise<MessagingAlertRunSummary> {
     const summary = this.emptySummary();
     const billing = await this.loadBillingContext(slug);
-    const rules = await this.loadActiveRules(slug);
+    let rules = await this.loadActiveRules(slug);
+    if (onlyRuleId) {
+      rules = rules.filter((rule) => Number(rule.id) === Number(onlyRuleId));
+      if (!rules.length) {
+        throw new NotFoundException('Regra de aviso ativa nao encontrada');
+      }
+    }
 
     for (const rule of rules) {
-      if (!(await this.isRuleAllowedToday(rule))) {
+      // Teste de uma regra ignora o dia da semana: o clique e para disparar agora.
+      if (!onlyRuleId && !(await this.isRuleAllowedToday(rule))) {
         summary.rulesSkippedWeekday += 1;
         continue;
       }
@@ -412,6 +422,7 @@ export class MessagingAlertSchedulerService {
     return !!row;
   }
 
+  /** So um envio com sucesso bloqueia nova tentativa no mesmo dia. Falha (503, timeout) pode ser reenviada. */
   private async wasSentToday(
     slug: string,
     invoiceId: number,
@@ -423,6 +434,7 @@ export class MessagingAlertSchedulerService {
       FROM \`${this.schema(slug)}\`.messaging_logs
       WHERE invoice_id = ?
         AND alert_rule_id = ?
+        AND status = 'sent'
         AND DATE(created_at) = CURDATE()
       LIMIT 1
     `,

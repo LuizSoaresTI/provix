@@ -38,11 +38,23 @@ export type MaintenancePayload = {
   popIds: number[];
   nasIds: number[];
   oltIds: number[];
+  cities: string[];
+  neighborhoods: string[];
+  streets: string[];
+};
+
+export type AddressPlace = {
+  city: string;
+  neighborhood: string;
+  street: string;
 };
 
 export const getNetworkMaintenances = () => api.get('/isp/network-maintenances');
+export const getMaintenanceAddresses = () => api.get<AddressPlace[]>('/isp/network-maintenances/enderecos');
 export const getNetworkMaintenance = (id: number | string) => api.get(`/isp/network-maintenances/${id}`);
 export const createNetworkMaintenance = (data: MaintenancePayload) => api.post('/isp/network-maintenances', data);
 export const updateNetworkMaintenance = (id: number | string, data: MaintenancePayload) =>
   api.patch(`/isp/network-maintenances/${id}`, data);
 export const deleteNetworkMaintenance = (id: number | string) => api.delete(`/isp/network-maintenances/${id}`);
+export const resolveNetworkMaintenance = (id: number | string) =>
+  api.post(`/isp/network-maintenances/${id}/resolver`);

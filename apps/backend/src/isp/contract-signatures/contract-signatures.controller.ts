@@ -5,6 +5,7 @@ import {
   Param,
   ParseIntPipe,
   Post,
+  Query,
   Request,
   Res,
   UseGuards,
@@ -95,12 +96,17 @@ export class ContractSignaturesController {
   async document(
     @ProviderSlug() slug: string,
     @Param('contractId', ParseIntPipe) contractId: number,
+    @Query('kind') kind: string | undefined,
     @Res() res: Response,
   ) {
-    const pdf = await this.service.signedPdfForContract(slug, contractId);
+    const documentKind = kind === 'comodato' ? 'comodato' : 'contrato';
+    const pdf = await this.service.signedPdfForContract(slug, contractId, documentKind);
+    const filename = documentKind === 'comodato'
+      ? `termo-comodato-${contractId}-assinado.pdf`
+      : `contrato-${contractId}-assinado.pdf`;
     res.set({
       'Content-Type': 'application/pdf',
-      'Content-Disposition': `inline; filename="contrato-${contractId}-assinado.pdf"`,
+      'Content-Disposition': `inline; filename="${filename}"`,
       'Content-Length': pdf.length,
       'Cache-Control': 'private, no-store',
     });
@@ -120,5 +126,39 @@ export class ContractSignaturesController {
       'Cache-Control': 'private, no-store',
     });
     res.end(file.buffer);
+  }
+}
+
+@UseGuards(JwtAuthGuard)
+@Controller('isp/clients/:clientId/contract-signatures')
+export class ClientContractSignaturesController {
+  constructor(private readonly service: ContractSignaturesService) {}
+
+  @Get()
+  list(
+    @ProviderSlug() slug: string,
+    @Param('clientId', ParseIntPipe) clientId: number,
+  ) {
+    return this.service.listForClient(slug, clientId);
+  }
+}
+
+@UseGuards(JwtAuthGuard)
+@Controller('isp/signature-notifications')
+export class SignatureNotificationsController {
+  constructor(private readonly service: ContractSignaturesService) {}
+
+  @Get()
+  list(@ProviderSlug() slug: string, @Request() req: { user?: { id?: number | string } }) {
+    return this.service.listNotifications(slug, Number(req.user?.id));
+  }
+
+  @Post(':id/read')
+  read(
+    @ProviderSlug() slug: string,
+    @Param('id', ParseIntPipe) id: number,
+    @Request() req: { user?: { id?: number | string } },
+  ) {
+    return this.service.markNotificationRead(slug, Number(req.user?.id), id);
   }
 }

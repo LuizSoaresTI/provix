@@ -202,6 +202,16 @@ export class TemplatesService {
     return filled;
   }
 
+  /** Tira o recuo de espaços do editor e os parágrafos vazios que esticam a página. */
+  private normalizeTemplate(html: string): string {
+    return String(html || '')
+      .replace(/<h([1-6])[^>]*>([\s\S]*?)<\/h\1>/gi, (_match, level: string, inner: string) => {
+        const text = inner.replace(/(&nbsp;|\u00a0)+/gi, ' ').replace(/\s+/g, ' ').trim();
+        return `<h${level}>${text}</h${level}>`;
+      })
+      .replace(/<p>(?:\s|&nbsp;|\u00a0|<br\s*\/?>)*<\/p>/gi, '');
+  }
+
   private layoutSignatureColumns(html: string): string {
     const signature =
       /<p>(?:\s|&nbsp;)*_{10,}(?:\s|&nbsp;)+_{10,}<\/p>\s*<p>(?:\s|&nbsp;)*\{\{cliente_nome\}\}(?:\s|&nbsp;)+\{\{provedor_nome_fantasia\}\}<\/p>\s*<p><i>(?:\s|&nbsp;)*Contratante(?:\s|&nbsp;)+Contratada<\/i><\/p>/i;
@@ -217,7 +227,7 @@ export class TemplatesService {
 
   async generateHtml(slug: string, contractId: string): Promise<string> {
     const data = await this.getContractData(slug, contractId);
-    const body = this.fillTemplate(this.layoutSignatureColumns(data.template), data);
+    const body = this.fillTemplate(this.layoutSignatureColumns(this.normalizeTemplate(data.template)), data);
     const shortId = String(contractId).slice(0, 8).toUpperCase();
 
     return `<!DOCTYPE html>
@@ -230,17 +240,32 @@ export class TemplatesService {
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
       font-family: Arial, sans-serif;
-      font-size: 12pt;
+      font-size: 10pt;
+      line-height: 1.35;
       color: #000;
       background: #fff;
-      display: flex;
-      justify-content: center;
     }
     .page {
-      width: 210mm;
-      min-height: 297mm;
-      padding: 20mm 15mm;
-      margin: 0 auto;
+      width: auto;
+      margin: 0;
+      padding: 0;
+    }
+    h1, h2, h3, h4 {
+      font-size: 11pt;
+      font-weight: 700;
+      line-height: 1.3;
+      text-align: left;
+      margin: 11pt 0 4pt;
+      page-break-after: avoid;
+    }
+    h1:first-child, h2:first-child, h3:first-child {
+      font-size: 12pt;
+      text-align: center;
+      margin-top: 0;
+    }
+    p {
+      margin: 0 0 6pt;
+      text-align: justify;
     }
     table.assinaturas {
       width: 100%;
@@ -259,8 +284,8 @@ export class TemplatesService {
       margin: 0 8px 10px;
     }
     table.assinaturas .nome {
-      font-size: 11pt;
-      line-height: 1.35;
+      font-size: 10pt;
+      line-height: 1.3;
       overflow-wrap: break-word;
     }
     table.assinaturas .papel {
@@ -280,7 +305,7 @@ export class TemplatesService {
     }
     @media print {
       body { display: block; }
-      .page { width: 100%; padding: 15mm; margin: 0; }
+      .page { width: auto; padding: 0; margin: 0; }
     }
   </style>
 </head>
@@ -294,6 +319,9 @@ export class TemplatesService {
 
   async generatePdf(slug: string, contractId: string): Promise<Buffer> {
     const html = await this.generateHtml(slug, contractId);
-    return this.pdfService.htmlToPdf(html);
+    return this.pdfService.htmlToPdfSized(html, {
+      format: 'A4',
+      margin: { top: '1.4cm', bottom: '1.4cm', left: '1.5cm', right: '1.5cm' },
+    });
   }
 }
