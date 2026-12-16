@@ -213,17 +213,17 @@ cd /var/www/provix
 ./deploy.sh backend    # so backend
 ./deploy.sh frontend   # so frontend
 
-# Producao (VPS-APP) — somente apos validacao
-ssh root@187.77.237.188
-cd /var/www/provix
-git pull origin main
-./deploy.sh all
+# Producao (app-k3s) — somente apos validacao
+ssh app-k3s
+cd /root/provix
+git pull --ff-only origin main
+# Build, import e rollout: ver CONTEXTO.md
 ```
 
 **Regras criticas:**
 - Build SEMPRE no servidor, nunca local
 - Frontend: `rm -rf .next` antes do build (o `deploy.sh` ja faz isso)
-- `NEXT_PUBLIC_API_URL=https://app.provixisp.com.br/api` (via Apache, nunca porta 3001)
+- `NEXT_PUBLIC_API_URL=https://app.provixisp.com.br/api` (nunca porta 3001, nunca IP)
 - Apos deploy frontend: limpar cache (Ctrl+Shift+R)
 - Arquivos `modulos/*.md` ficam apenas no ambiente dev
 
@@ -236,7 +236,7 @@ git pull origin main
 DB_HOST=localhost
 DB_PORT=3306
 DB_USER=provix
-DB_PASS=Pr0v1x2026SecureDB
+DB_PASS=...
 DB_NAME=provix_core
 JWT_SECRET=...
 ```
@@ -327,9 +327,10 @@ NEXT_PUBLIC_APP_VERSION=1.0.0-beta
 | Item | Valor |
 |------|-------|
 | Dev (srv-dev) | `170.233.123.26` |
-| Producao (VPS-APP) | `187.77.237.188` (vps-app-provix) |
+| Producao (app-k3s) | `2.25.197.150`, codigo em `/root/provix` |
+| Repositorio | https://github.com/LuizSoaresTI/provix |
 | Sistema | `https://app.provixisp.com.br` |
-| Banco producao | `187.77.238.94` (VPS-BANCO) |
+| Banco da aplicacao | `10.10.10.1`, porta `4006` |
 | Schema central | `provix_core` |
 | PM2 | `pm2 list` / `pm2 logs provix-backend` / `pm2 logs provix-frontend` |
 

@@ -24,7 +24,7 @@ Cada provedor possui schema isolado no MariaDB (`provix_isp_{slug}`), com schema
 | Banco | MariaDB (schemas por provedor) |
 | Rede | Mikrotik RouterOS (PPPoE, NAT) |
 | OLT | Huawei GPON via SSH |
-| Servidor | Debian, Apache (proxy), PM2 |
+| Servidor | Producao no app-k3s (`2.25.197.150`). Desenvolvimento no srv-dev com PM2. |
 
 ---
 
@@ -56,7 +56,7 @@ provix/
 ├── infra/apache/         # Configuracao Apache
 ├── modulos/              # Documentacao de cada modulo implementado
 ├── icones/               # Icones do projeto
-├── deploy.sh             # Script de deploy (producao)
+├── deploy.sh             # Deploy do PM2 no srv-dev. A producao usa imagens no app-k3s.
 ├── CONTEXTO.md           # Arquitetura e deploy
 ├── REGRAS.md             # Regras do projeto
 └── MANUAL-DESENVOLVEDOR.md
@@ -75,8 +75,8 @@ provix/
 ## Instalacao (desenvolvimento)
 
 ```bash
-git clone git@github.com:LuizSoaresTI/provisx.git
-cd provisx
+git clone git@github.com:LuizSoaresTI/provix.git
+cd provix
 
 # Backend
 cd apps/backend
@@ -123,18 +123,11 @@ Aplicacao via painel Super Admin → Migrations ou scripts em `apps/backend/scri
 
 ---
 
-## Deploy (producao)
+## Deploy
 
-No servidor:
+Repositorio: https://github.com/LuizSoaresTI/provix/tree/main
 
-```bash
-cd /var/www/provix
-./deploy.sh frontend   # so frontend (rm -rf .next + build + PM2)
-./deploy.sh backend    # so backend
-./deploy.sh all        # os dois
-```
-
-Detalhes completos em [`CONTEXTO.md`](./CONTEXTO.md).
+No srv-dev, `./deploy.sh` atualiza o PM2 local. A producao e o app-k3s (`2.25.197.150`, codigo em `/root/provix`, namespace `provix-test`). O procedimento esta em [`CONTEXTO.md`](./CONTEXTO.md).
 
 ---
 

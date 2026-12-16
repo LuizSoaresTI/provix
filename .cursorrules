@@ -38,7 +38,8 @@ Nunca assumir que um arquivo existe ou tem determinado conteudo — sempre verif
 |------|-------|
 | Conexao | SSH remoto — perfil: srv-dev |
 | IP (dev) | 170.233.123.26 |
-| VPS-APP (producao) | 187.77.237.188 (vps-app-provix) |
+| app-k3s (producao) | 2.25.197.150 (alias SSH app-k3s, codigo em /root/provix) |
+| Repositorio | https://github.com/LuizSoaresTI/provix (branch main) |
 | Usuario SSH | root |
 | Pasta do projeto | /var/www/provix/ |
 | Backend | /var/www/provix/apps/backend (porta 3001) |
@@ -69,7 +70,7 @@ Apache faz proxy: /api -> 127.0.0.1:3001 e / -> 127.0.0.1:3000
 ## 4. DEPLOY
 
 - O Cursor esta no servidor — nao existe upload via SCP.
-- Apos finalizar as alteracoes, rodar ./deploy.sh no terminal.
+- No srv-dev, ./deploy.sh atualiza o PM2 local. A producao e publicada no app-k3s a partir da main, como descrito em CONTEXTO.md.
 - Opcoes do script:
 
 ```bash
@@ -91,7 +92,7 @@ Se a conexao SSH falhar, executar antes de tentar novamente:
 
 ```bash
 ssh-copy-id root@170.233.123.26    # srv-dev (Cursor)
-ssh-copy-id root@187.77.237.188    # VPS-APP (producao)
+ssh-copy-id root@2.25.197.150        # app-k3s (producao)
 ```
 
 ---
@@ -248,6 +249,7 @@ NEXT_PUBLIC_API_URL=https://app.provixisp.com.br/api
 
 NUNCA usar:
 - http://170.233.123.26/api
+- http://2.25.197.150/api
 - http://187.77.237.188/api
 - http://localhost:3001/api
 - Qualquer URL com HTTP (sem S)

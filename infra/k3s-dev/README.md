@@ -2,7 +2,7 @@
 
 Ambiente de **desenvolvimento/teste** do Provix no cluster K3s (`k3s-dev`, 170.233.123.28), namespace `provix-dev`.
 
-Nao e producao. Nao substitui a VPS-APP. Os Services sao ClusterIP; o acesso e por port-forward (ver modulo-137).
+Nao e producao. A aplicacao em producao roda no app-k3s (2.25.197.150). Os Services deste cluster sao ClusterIP; o acesso e por port-forward (ver modulo-137).
 
 ## Manifestos
 

@@ -1,6 +1,6 @@
 # Provix - Regras do Projeto para o Cursor
 
-> Versao 2 - atualizada em 2026-09-20 (substitui a versao de 11/06/2026).
+> Versao 2 - atualizada em 2026-12-16 (substitui a versao de 2026-09-20).
 > Leia este arquivo antes de qualquer tarefa, junto com CONTEXTO.md e todos os arquivos da pasta modulos/.
 > Estas regras sao obrigatorias e nao podem ser ignoradas. Em caso de conflito entre um prompt e este arquivo, PARE e pergunte.
 
@@ -36,9 +36,9 @@
 
 | Maquina | IP | Papel |
 |---------|----|-------|
-| srv-dev | 170.233.123.26 | Desenvolvimento compartilhado. Onde o Cursor roda (SSH remoto, perfil srv-dev), onde vive o repositorio, a documentacao em modulos/ e os backups do banco. NAO e producao. |
-| VPS-APP | 187.77.237.188 | PRODUCAO da aplicacao (app.provixisp.com.br). |
-| VPS-BANCO | 187.77.238.94 | PRODUCAO do MariaDB 11.8 (schemas provix_core, provix_radius e provix_isp_{slug}). |
+| srv-dev | 170.233.123.26 | Desenvolvimento compartilhado. Onde o Cursor roda (SSH remoto, perfil srv-dev), onde vive o repositorio em /var/www/provix, a documentacao em modulos/ e os backups do banco. NAO e producao. O processo local usa PM2 e ./deploy.sh. |
+| app-k3s | 2.25.197.150 | PRODUCAO da aplicacao (https://app.provixisp.com.br). SSH pelo alias app-k3s. Codigo em /root/provix. Namespace Kubernetes provix-test. |
+| VPS-BANCO | 187.77.238.94 | Endereco antigo do MariaDB. A aplicacao no app-k3s usa o banco em 10.10.10.1, porta 4006. |
 | VM FreeRADIUS | 170.233.123.29 | Containers Docker do FreeRADIUS, um por provedor que usa RADIUS. |
 | k3s-dev | 170.233.123.28 | Maquina nova para o K3s de desenvolvimento (Debian 13). Nenhum servico do Provix roda la sem prompt especifico. |
 
@@ -67,13 +67,13 @@ Processos: PM2 (backend, frontend, olt-service, nfcom-service). Stack: NestJS/Ty
 
 ## 4. GIT E CODIGO EM PRODUCAO
 
-- O repositorio LuizSoaresTI/provisx no GitHub e a fonte da verdade. O main e exatamente o que roda em producao.
+- O repositorio https://github.com/LuizSoaresTI/provix e a fonte da verdade. A branch main e o codigo publicado. O remoto antigo LuizSoaresTI/provisx nao e este sistema.
 - Nunca git add . nem git add -A nem git commit -a. Sempre caminhos explicitos.
 - Commits pequenos, por tema, com mensagem no formato tipo(escopo): descricao.
 - Push, avanco do main, reset, checkout, restore, stash, clean, rebase, merge e cherry-pick so quando o prompt mandar explicitamente. Force push e PROIBIDO. git reset --hard, git clean e apagar stash sao proibidos sem autorizacao explicita.
 - NADA de codigo pode existir so no disco de um servidor. Proibido deixar trabalho sem commit rodando em producao.
-- PROIBIDO copiar arquivos para a producao (rsync, scp, cp, editar direto). A producao recebe codigo SOMENTE pelo git pull do main dentro do ./deploy.sh.
-- Stashes existentes na VPS-APP (9) nunca sao apagados.
+- PROIBIDO copiar arquivos para a producao (rsync, scp, cp, editar direto). A producao recebe codigo pelo git pull da main em /root/provix no app-k3s, seguido do build das imagens e do rollout.
+- A VPS 187.77.237.188 nao hospeda mais a aplicacao. Nao usar esse IP como producao.
 - Nunca commitar segredos, .env, .env.local, certificados, dumps, backups, arquivos .bak ou logs.
 - Arquivos que ficam so no srv-dev e nunca vao ao git: modulos/*.md, certs/, backups/.
 - Compilacao de verificacao: tsc --noEmit --incremental false, para nao gerar arquivos .tsbuildinfo. Antes de nest build, remover dist e os tsbuildinfo (o script de build ja faz isso).
@@ -82,12 +82,11 @@ Processos: PM2 (backend, frontend, olt-service, nfcom-service). Stack: NestJS/Ty
 
 ## 5. DEPLOY
 
-- Fluxo unico: srv-dev, GitHub (main) e VPS-APP via ./deploy.sh executado NA VPS-APP.
-- Nunca fazer build local. Nunca rodar ./deploy.sh sem escopo definido e sem autorizacao de Luiz ou Carlos.
-- Opcoes: ./deploy.sh backend, ./deploy.sh frontend e ./deploy.sh all. O "all" NAO reinicia olt-service nem nfcom-service: reinicie manualmente quando tiverem sido alterados.
-- Nunca dar pm2 restart sem rebuildar.
+- Fluxo unico: srv-dev, GitHub (https://github.com/LuizSoaresTI/provix, branch main) e app-k3s.
+- No srv-dev, ./deploy.sh backend, ./deploy.sh frontend e ./deploy.sh all atualizam o PM2 local. O "all" NAO reinicia olt-service nem nfcom-service. Nunca dar pm2 restart sem rebuildar. Esse script nao publica a producao.
+- Na producao, no app-k3s, com autorizacao de Luiz ou Carlos: git pull --ff-only origin main em /root/provix; docker build das imagens alteradas (backend, frontend, olt-service, nfcom-service); docker save | k3s ctr -n k8s.io images import; k3s kubectl -n provix-test set image. O frontend usa --build-arg NEXT_PUBLIC_API_URL=https://app.provixisp.com.br/api.
 - Migrations em producao exigem autorizacao explicita e sempre comecam pelo schema bflink (homologacao). Nunca rodar migration em todos os provedores sem autorizacao.
-- O deploy valida API e banco por GET /api/health. Se o ./deploy.sh falhar, reporte antes de tentar qualquer alternativa.
+- O deploy valida API e banco por GET https://app.provixisp.com.br/api/health. Se o rollout falhar, reporte antes de tentar qualquer alternativa.
 - NEXT_PUBLIC_API_URL: ver secao 18.
 
 ---
@@ -95,7 +94,7 @@ Processos: PM2 (backend, frontend, olt-service, nfcom-service). Stack: NestJS/Ty
 ## 6. CONEXAO SSH
 
 - O Cursor acessa o srv-dev por SSH remoto (perfil srv-dev). Se a conexao falhar, importe a chave SSH primeiro (ssh-copy-id) antes de tentar de novo.
-- O srv-dev acessa a producao (VPS-BANCO e VPS-APP) com a chave ja existente, SOMENTE para as tarefas que o prompt mandar.
+- O srv-dev acessa a producao pelo alias app-k3s (2.25.197.150), SOMENTE para as tarefas que o prompt mandar.
 - O acesso ao k3s-dev usa a chave dedicada /root/.ssh/id_ed25519_k3sdev (alias k3s-dev). Nunca reutilizar a chave da producao para outros hosts.
 - Nunca criar acesso novo nem usar chaves encontradas em outros lugares sem instrucao explicita.
 
@@ -181,7 +180,7 @@ Estas decisoes orientam o planejamento, mas NADA delas e implementado sem prompt
 - Orquestracao: K3s (Kubernetes leve), com etcd embutido para crescer a 3 nos sem reinstalar. O k3s-dev (170.233.123.28) e o cluster de desenvolvimento de 1 no.
 - Banco isolado em servidores proprios (MariaDB primario e replica, com arbitro para failover), nunca no mesmo servidor da aplicacao.
 - Aplicacao em containers, um container atendendo um grupo de ate 10 provedores.
-- A producao atual permanece intocada ate a troca planejada (cutover). Ambientes novos nascem em maquinas novas, a partir do main.
+- A aplicacao em producao roda no app-k3s (2.25.197.150), namespace provix-test, a partir da main.
 - Antes de rodar mais de uma instancia da aplicacao, os 7 crons do backend precisam de um papel de scheduler (senao duplicam cobranca, multa e suspensao). O PIX do Lytex usa o binario pdftoppm (poppler-utils), que a imagem precisa incluir.
 
 ---
@@ -227,7 +226,7 @@ NUNCA usar IP direto ou HTTP no NEXT_PUBLIC_API_URL. O valor correto e SEMPRE:
 NEXT_PUBLIC_API_URL=https://app.provixisp.com.br/api
 ```
 
-Nunca usar http://170.233.123.26/api, http://187.77.237.188/api, http://localhost:3001/api ou qualquer URL com HTTP ou com IP.
+Nunca usar http://170.233.123.26/api, http://2.25.197.150/api, http://187.77.237.188/api, http://localhost:3001/api ou qualquer URL com HTTP ou com IP.
 Antes de qualquer deploy do frontend, verifique .env.local e .env.production. Se o valor nao for exatamente o acima, corrija ANTES de buildar. Mixed Content (HTTP em pagina HTTPS) bloqueia todas as requisicoes do sistema.
 
 ---
@@ -242,4 +241,4 @@ Antes de qualquer deploy do frontend, verifique .env.local e .env.production. Se
 
 ---
 
-*Provix - REGRAS.md v2 - atualizado em 2026-09-20*
+*Provix - REGRAS.md v2 - atualizado em 2026-12-16*
