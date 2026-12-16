@@ -9,7 +9,7 @@ Sistema de gestao para provedores de internet (ISP) — multi-tenant, com painel
 
 ## Sobre o projeto
 
-O Provix centraliza a operacao do provedor em uma unica plataforma: cadastro de clientes e contratos, faturamento (PIX, boleto e carne), integracao PPPoE com Mikrotik, provisionamento GPON em OLT Huawei, ocorrencias, relatorios e central do assinante.
+O Provix centraliza a operacao do provedor em uma unica plataforma: cadastro de clientes e contratos, assinatura eletronica, faturamento (PIX, boleto e carne), avisos de cobranca, NFCom, PPPoE com Mikrotik, OLTs Huawei, ZTE e 2Flex, ocorrencias, relatorios e central do assinante.
 
 Cada provedor possui schema isolado no MariaDB (`provix_isp_{slug}`), com schema central `provix_core` para autenticacao e cadastro de tenants.
 
@@ -21,9 +21,9 @@ Cada provedor possui schema isolado no MariaDB (`provix_isp_{slug}`), com schema
 |--------|------------|
 | Backend | NestJS 10, TypeScript |
 | Frontend | Next.js 14, React 18, Tailwind CSS |
-| Banco | MariaDB (schemas por provedor) |
+| Banco | MariaDB 11.8 (schemas por provedor) |
 | Rede | Mikrotik RouterOS (PPPoE, NAT) |
-| OLT | Huawei GPON via SSH |
+| OLT | Huawei, ZTE e 2Flex, pelo olt-service |
 | Servidor | Producao no app-k3s (`2.25.197.150`). Desenvolvimento no srv-dev com PM2. |
 
 ---
@@ -31,10 +31,13 @@ Cada provedor possui schema isolado no MariaDB (`provix_isp_{slug}`), com schema
 ## Funcionalidades (v1.0.0-beta)
 
 - **Clientes e contratos** — cadastro completo, abas financeiro, ocorrencias, documentos e historico
-- **Financeiro** — gateways Efi, Asaas e Cobranca Interna (PIX EMV, boleto hibrido, carne proporcional)
+- **Financeiro** — Sicoob, Efi, Asaas, Lytex, Sicredi e cobranca interna (PIX, boleto e carne)
+- **Assinatura de contrato** — pagina publica, geolocalizacao, desenho e certificado A1
+- **Avisos** — SMS e WhatsApp, com disparo diario as 09:00
+- **NFCom** — emissao pelo nfcom-service
 - **Troca de plano** — calculo proporcional e atualizacao automatica no Mikrotik
-- **Rede** — PPPoE, suspensao automatica por inadimplencia (scheduler 09h), acesso remoto via NAT
-- **OLT / FTTH** — provisionamento ONU, templates dinamicos, ONUs autorizadas
+- **Rede** — PPPoE, suspensao automatica por inadimplencia, acesso remoto via NAT
+- **OLT / FTTH** — provisionamento, sinal optico e monitoramento de ONU
 - **Ocorrencias e OS** — atendimento remoto e presencial
 - **Relatorios** — exportacao PDF e Excel (financeiro, contratos, atendimento, tecnico, FTTH)
 - **Central do Cliente** — portal em `/{slug}/central/` (faturas, chamados, contratos)
@@ -52,10 +55,10 @@ provix/
 ├── apps/
 │   ├── backend/          # API NestJS (porta 3001)
 │   └── frontend/         # App Next.js (porta 3000)
-├── apps/backend/scripts/ # Migrations e scripts de banco
-├── infra/apache/         # Configuracao Apache
-├── modulos/              # Documentacao de cada modulo implementado
-├── icones/               # Icones do projeto
+├── olt-service/          # OLTs Huawei, ZTE e 2Flex (porta 5000)
+├── nfcom-service/        # NFCom (porta 5001)
+├── infra/                # Configuracao de infraestrutura
+├── modulos/              # Notas locais de cada modulo (nao vao ao Git)
 ├── deploy.sh             # Deploy do PM2 no srv-dev. A producao usa imagens no app-k3s.
 ├── CONTEXTO.md           # Arquitetura e deploy
 ├── REGRAS.md             # Regras do projeto
@@ -66,8 +69,8 @@ provix/
 
 ## Requisitos
 
-- Node.js 18+
-- MariaDB 10.6+
+- Node.js 20
+- MariaDB 11.8 na producao
 - npm com `--legacy-peer-deps` no backend
 
 ---
@@ -110,16 +113,17 @@ NEXT_PUBLIC_API_URL=https://app.provixisp.com.br/api
 
 ## Migrations
 
-Scripts versionados em `apps/backend/scripts/migrations/`:
+Os scripts ficam em `apps/backend/scripts/migrations/` e vao da **v001** a **v111**. A v004, de junho de 2026, nao e a ultima.
+
+As mais recentes na main:
 
 | Versao | Descricao |
 |--------|-----------|
-| v001 | Schema base |
-| v002 | Modulo OLT |
-| v003 | Modulo relatorios |
-| v004 | Atualizacoes jun/2026 |
+| v102–v107 | Assinatura de contrato, foto, geolocalizacao, desenho e certificado A1 |
+| v109 | Endereco da manutencao de rede |
+| v110–v111 | Monitoramento de OLT, placas e PONs |
 
-Aplicacao via painel Super Admin → Migrations ou scripts em `apps/backend/scripts/`.
+A aplicacao roda pelo painel Super Admin, em Migrations, e comeca pelo provedor bflink.
 
 ---
 
@@ -145,7 +149,7 @@ No srv-dev, `./deploy.sh` atualiza o PM2 local. A producao e o app-k3s (`2.25.19
 
 ## Documentacao
 
-- [`CONTEXTO.md`](./CONTEXTO.md) — arquitetura, deploy e Apache
+- [`CONTEXTO.md`](./CONTEXTO.md) — arquitetura e deploy no app-k3s
 - [`REGRAS.md`](./REGRAS.md) — regras de desenvolvimento
 - [`MANUAL-DESENVOLVEDOR.md`](./MANUAL-DESENVOLVEDOR.md) — manual tecnico completo
 - [`modulos/`](./modulos/) — historico de implementacao por modulo
