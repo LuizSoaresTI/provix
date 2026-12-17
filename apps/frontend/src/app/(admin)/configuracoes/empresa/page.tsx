@@ -1,8 +1,10 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { Loader2, Upload } from 'lucide-react';
-import { getCompanySettings, saveCompanySettings, setSignatureModule, uploadCompanyLogo, uploadSignatureCertificate } from '@/lib/api';
+import { Building2, CalendarDays, FileText, Loader2, MapPin, Shield, ShieldCheck } from 'lucide-react';
+import { getCompanySettings, saveCompanySettings, setSignatureModule, type CompanyLogos, uploadSignatureCertificate } from '@/lib/api';
+import { CompanyLogosPanel } from './CompanyLogosPanel';
+import { useToast } from '@/components/ui/Toast';
 import { signatureError } from '@/lib/contract-signature-api';
 import { useAuth } from '@/hooks/useAuth';
 import { DEFAULT_DUE_DAYS, MAX_DUE_DAY, normalizeDueDays } from '@/hooks/useAllowedDueDays';
@@ -13,10 +15,12 @@ export default function EmpresaConfigPage() {
   const { user } = useAuth();
   const isAdmin = user?.role === 'admin';
   const [loading, setLoading] = useState(false);
-  const [uploading, setUploading] = useState<'logo' | 'print' | null>(null);
+  const toast = useToast();
   const [fetching, setFetching] = useState(true);
-  const logoRef = useRef<HTMLInputElement>(null);
-  const printRef = useRef<HTMLInputElement>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [initialLogos, setInitialLogos] = useState<CompanyLogos>({});
+  const [status, setStatus] = useState('');
+  const certRef = useRef<HTMLInputElement>(null);
   const [form, setForm] = useState({
     name: '',
     tradeName: '',
@@ -36,8 +40,6 @@ export default function EmpresaConfigPage() {
     boletoAddress: '',
     osDefaultNote: '',
   });
-  const [logoUrl, setLogoUrl] = useState('');
-  const [logoPrintUrl, setLogoPrintUrl] = useState('');
   const [dueDays, setDueDays] = useState<number[]>(DEFAULT_DUE_DAYS);
   const [moduleEnabled, setModuleEnabled] = useState(false);
   const [certificate, setCertificate] = useState<{ subject: string; not_after: string | null } | null>(null);
@@ -74,360 +76,264 @@ export default function EmpresaConfigPage() {
           boletoAddress: d.boleto_address || '',
           osDefaultNote: d.os_default_note || '',
         });
-        setLogoUrl(d.logo_url || '');
-        setLogoPrintUrl(d.logo_print_url || '');
+        setStatus(d.status);
+        setInitialLogos({ logo_url: d.logo_url, logo_collapsed_url: d.logo_collapsed_url, logo_print_url: d.logo_print_url });
         setDueDays(normalizeDueDays(d.allowed_due_days));
         setModuleEnabled(Boolean(d.signature_module_enabled));
         setCertificate(d.signature_certificate || null);
       })
-      .catch(() => {})
+      .catch(() => setLoadFailed(true))
       .finally(() => setFetching(false));
   }, []);
 
   const handleCep = async () => {
     const cep = form.zipCode.replace(/\D/g, '');
-    if (cep.length !== 8) return;
+    if (cep.length !== 8) return toast.error('Informe os oito dígitos do CEP.');
     try {
       const r = await fetch(`https://viacep.com.br/ws/${cep}/json/`);
       const d = await r.json();
-      if (!d.erro) {
-        setForm((f) => ({
-          ...f,
-          street: d.logradouro || '',
-          neighborhood: d.bairro || '',
-          city: d.localidade || '',
-          state: d.uf || '',
-        }));
-      }
-    } catch {}
+      if (d.erro) return toast.error('CEP não encontrado.');
+      setForm((f) => ({
+        ...f,
+        street: d.logradouro || '',
+        neighborhood: d.bairro || '',
+        city: d.localidade || '',
+        state: d.uf || '',
+      }));
+    } catch {
+      toast.error('Não foi possível consultar o CEP.');
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!dueDays.length) {
-      alert('Selecione ao menos um dia de vencimento.');
+      toast.error('Selecione ao menos um dia de vencimento.');
       return;
     }
     setLoading(true);
     try {
       await saveCompanySettings({ ...form, allowedDueDays: dueDays });
-      alert('Configuracoes salvas com sucesso!');
+      toast.success('Configurações salvas com sucesso.');
     } catch (err: any) {
-      alert(err.response?.data?.message || 'Erro ao salvar');
+      toast.error(err.response?.data?.message || 'Erro ao salvar');
     }
     setLoading(false);
   };
 
-  const handleLogoUpload = async (file: File, print: boolean) => {
-    setUploading(print ? 'print' : 'logo');
-    try {
-      const { data } = await uploadCompanyLogo(file, print);
-      if (print && data.logo_print_url) setLogoPrintUrl(data.logo_print_url);
-      if (!print && data.logo_url) setLogoUrl(data.logo_url);
-    } catch (err: any) {
-      alert(err.response?.data?.message || 'Erro no upload');
-    }
-    setUploading(null);
-  };
+  const inp = 'mt-1.5 w-full min-w-0 rounded-lg border border-gray-300 bg-gray-50/70 px-3 py-2 text-sm font-normal shadow-sm outline-none focus:border-gray-500 focus:ring-2 focus:ring-gray-400/20 dark:border-gray-700 dark:bg-white/5';
+  const muted = 'text-xs leading-relaxed text-gray-500 dark:text-gray-400';
+  const statusLabel: Record<string, string> = { active: 'Ativo', trial: 'Em teste', suspended: 'Suspenso', cancelled: 'Cancelado' };
+  const name = form.tradeName || form.name || user?.provider?.name || 'Empresa';
+  const expiry = certificate?.not_after?.slice(0, 10);
+  const expired = expiry && expiry < new Date().toISOString().slice(0, 10);
+  const validity = expiry ? (expired ? 'Vencido em ' : 'Válido até ') + expiry.split('-').reverse().join('/') : '';
+  const badge = 'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium';
+  const green = 'bg-emerald-50 text-emerald-800 dark:bg-emerald-400/10 dark:text-emerald-300';
+  const neutral = 'bg-gray-100 text-gray-600 dark:bg-white/10 dark:text-gray-300';
 
-  const imgSrc = (url: string) =>
-    url.startsWith('http') ? url : `${window.location.origin}${url}`;
-
-  const inp =
-    'w-full px-3 py-2 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-sm focus:ring-2 focus:ring-primary focus:outline-none';
-
-  if (fetching) {
+  function field(key: keyof typeof form, label: string, wide = false) {
     return (
-      <div className="flex justify-center py-12">
-        <Loader2 className="animate-spin text-[#DC2626]" />
-      </div>
+      <label className={wide ? 'sm:col-span-2' : undefined}>
+        {label}{key === 'name' && <span className="text-red-600"> *</span>}
+        <input
+          className={inp}
+          type={key === 'contactEmail' ? 'email' : 'text'}
+          data-case={key === 'website' ? 'preserve' : undefined}
+          name={key}
+          maxLength={key === 'state' ? 2 : undefined}
+          required={key === 'name'}
+          value={form[key]}
+          onChange={(e) => setForm({ ...form, [key]: e.target.value })}
+        />
+      </label>
     );
   }
 
-  return (
-    <div>
-      <h1 className="text-2xl font-bold mb-2">Configuracoes da Empresa</h1>
-      <p className="text-sm text-gray-500 mb-6">
-        Dados usados em boleto PIX, comprovantes, ordens de servico e contratos.
-      </p>
+  if (fetching) return <Loader2 aria-label="Carregando empresa" className="mx-auto my-12 animate-spin" />;
+  if (loadFailed) return <p role="alert" className="provix-card">Não foi possível carregar os dados da empresa. <button className="underline" onClick={() => window.location.reload()}>Tentar novamente</button></p>;
 
-      <form onSubmit={handleSubmit} className="max-w-3xl space-y-8">
-        <section>
-          <h2 className="text-sm font-semibold text-[#DC2626] mb-3">Dados da Empresa</h2>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-sm font-medium mb-1">Razao Social *</label>
-              <input required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className={inp} />
+  return (
+    <div className="space-y-5 pb-4 text-sm text-[var(--foreground)]">
+      <h1 className="flex items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
+        Configurações <span aria-hidden="true">/</span>
+        <span className="font-semibold text-[var(--foreground)]">Dados da Empresa</span>
+      </h1>
+      <form onSubmit={handleSubmit} className="grid gap-5 xl:grid-cols-2 [&_h2]:mb-5 [&_h2]:flex [&_h2]:items-center [&_h2]:gap-2 [&_h2]:text-base [&_h2]:font-semibold [&_h2_svg]:h-5 [&_h2_svg]:w-5 [&_section]:min-w-0">
+        <section className="provix-card xl:col-span-2">
+          <div className="flex flex-wrap items-center gap-4">
+            <div className="grid h-14 w-14 shrink-0 place-items-center rounded-full bg-action text-lg font-semibold text-white">
+              {name.trim().slice(0, 2).toUpperCase()}
             </div>
-            <div>
-              <label className="block text-sm font-medium mb-1">Nome Fantasia</label>
-              <input value={form.tradeName} onChange={(e) => setForm({ ...form, tradeName: e.target.value })} className={inp} />
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-3">
+                <strong className="break-all text-xl uppercase tracking-tight">{name}</strong>
+                {statusLabel[status] && <span className={`${badge} ${status === 'active' ? green : neutral}`}><span className="h-1.5 w-1.5 rounded-full bg-current" />{statusLabel[status]}</span>}
+              </div>
+              <p className="mt-1 break-words text-[13px] text-gray-600 dark:text-gray-300">
+                {[form.name, form.cnpj && `CNPJ ${form.cnpj}`, [form.city, form.state].filter(Boolean).join(' - ')].filter(Boolean).join('  •  ')}
+              </p>
             </div>
-            <div>
-              <label className="block text-sm font-medium mb-1">CNPJ</label>
-              <input value={form.cnpj} onChange={(e) => setForm({ ...form, cnpj: e.target.value })} className={inp} />
-            </div>
-            <div>
-              <label className="block text-sm font-medium mb-1">Telefone</label>
-              <input value={form.contactPhone} onChange={(e) => setForm({ ...form, contactPhone: e.target.value })} className={inp} />
-            </div>
-            <div>
-              <label className="block text-sm font-medium mb-1">WhatsApp</label>
-              <input value={form.whatsapp} onChange={(e) => setForm({ ...form, whatsapp: e.target.value })} className={inp} />
-            </div>
-            <div>
-              <label className="block text-sm font-medium mb-1">E-mail</label>
-              <input type="email" value={form.contactEmail} onChange={(e) => setForm({ ...form, contactEmail: e.target.value })} className={inp} />
-            </div>
+            <button className="btn-primary w-full justify-center disabled:opacity-50 sm:w-auto" disabled={loading} type="submit">
+              {loading && <Loader2 size={15} className="animate-spin" />} Salvar configurações
+            </button>
           </div>
+          <dl className="mt-5 grid gap-4 border-t border-[var(--border)] pt-4 sm:grid-cols-2 lg:grid-cols-4 [&_dt]:mb-1 [&_dt]:text-xs [&_dt]:text-gray-500 dark:[&_dt]:text-gray-400">
+            <div><dt>Dias de vencimento</dt><dd>{dueDays.length} de {MAX_DUE_DAY} dias</dd></div>
+            <div>
+              <dt>Assinatura eletrônica</dt>
+              <dd className={`${badge} ${moduleEnabled && !expired ? green : neutral}`}>
+                {expired ? 'Certificado vencido' : moduleEnabled ? 'Ativa' : 'Inativa'}
+                {moduleEnabled && expiry && !expired && ` · Até ${expiry.split('-').reverse().join('/')}`}
+              </dd>
+            </div>
+            <div><dt>Contato principal</dt><dd>{form.contactPhone || form.whatsapp || '—'}</dd></div>
+            <div><dt>E-mail</dt><dd className="break-all">{form.contactEmail || '—'}</dd></div>
+          </dl>
         </section>
 
-        <section>
-          <h2 className="text-sm font-semibold text-[#DC2626] mb-3">Endereco</h2>
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+        <section className="provix-card">
+          <h2><Building2 /> Dados da empresa</h2>
+          <div className="grid gap-3.5 font-medium sm:grid-cols-2">
+            {field('name', 'Razão social')}
+            {field('tradeName', 'Nome fantasia')}
+            {field('cnpj', 'CNPJ')}
+            {field('contactPhone', 'Telefone')}
+            {field('whatsapp', 'WhatsApp')}
+            {field('contactEmail', 'E-mail')}
+            {field('website', 'Site', true)}
+          </div>
+        </section>
+        <CompanyLogosPanel initial={initialLogos} />
+
+        <section className="provix-card">
+          <h2><MapPin /> Endereço</h2>
+          <div className="grid gap-3.5 font-medium sm:grid-cols-2">
             <div>
-              <label className="block text-sm font-medium mb-1">CEP</label>
-              <div className="flex gap-1">
-                <input value={form.zipCode} onChange={(e) => setForm({ ...form, zipCode: e.target.value })} className={inp} />
-                <button type="button" onClick={handleCep} className="px-2 py-1 bg-gray-200 dark:bg-gray-700 rounded text-xs whitespace-nowrap">
-                  Buscar
-                </button>
+              <label htmlFor="company-cep">CEP</label>
+              <div className="flex items-end gap-2">
+                <input id="company-cep" className={inp} value={form.zipCode} onChange={(e) => setForm({ ...form, zipCode: e.target.value })} />
+                <button type="button" onClick={handleCep} className="rounded-lg bg-action px-4 py-2 text-white hover:bg-action-hover">Buscar</button>
               </div>
             </div>
-            <div className="md:col-span-2">
-              <label className="block text-sm font-medium mb-1">Rua</label>
-              <input value={form.street} onChange={(e) => setForm({ ...form, street: e.target.value })} className={inp} />
-            </div>
-            <div>
-              <label className="block text-sm font-medium mb-1">Numero</label>
-              <input value={form.number} onChange={(e) => setForm({ ...form, number: e.target.value })} className={inp} />
-            </div>
-            <div>
-              <label className="block text-sm font-medium mb-1">Complemento</label>
-              <input value={form.complement} onChange={(e) => setForm({ ...form, complement: e.target.value })} className={inp} />
-            </div>
-            <div>
-              <label className="block text-sm font-medium mb-1">Bairro</label>
-              <input value={form.neighborhood} onChange={(e) => setForm({ ...form, neighborhood: e.target.value })} className={inp} />
-            </div>
-            <div>
-              <label className="block text-sm font-medium mb-1">Cidade</label>
-              <input value={form.city} onChange={(e) => setForm({ ...form, city: e.target.value })} className={inp} />
-            </div>
-            <div>
-              <label className="block text-sm font-medium mb-1">Estado</label>
-              <input value={form.state} onChange={(e) => setForm({ ...form, state: e.target.value })} maxLength={2} className={inp} />
-            </div>
+            {field('number', 'Número')}
+            {field('street', 'Rua', true)}
+            {field('complement', 'Complemento')}
+            {field('neighborhood', 'Bairro')}
+            {field('city', 'Cidade')}
+            {field('state', 'Estado')}
+          </div>
+        </section>
+        <section className="provix-card">
+          <h2><CalendarDays /> Dias de vencimento <span className={`ml-auto ${badge} ${neutral}`}>{dueDays.length} de 31</span></h2>
+          <p className="mb-4 text-[13px] text-gray-600 dark:text-gray-300">Marque os dias disponíveis para clientes e contratos. Em meses mais curtos, o vencimento passa para o último dia do mês.</p>
+          <div className="grid grid-cols-6 gap-2 sm:grid-cols-10">
+            {ALL_DUE_DAYS.map((day) => (
+              <button
+                key={day}
+                type="button"
+                aria-pressed={dueDays.includes(day)}
+                onClick={() => toggleDueDay(day)}
+                className="h-10 rounded-lg border border-gray-300 font-medium transition-colors hover:border-gray-500 aria-pressed:border-transparent aria-pressed:bg-action aria-pressed:text-white dark:border-gray-700"
+              >
+                {day}
+              </button>
+            ))}
+          </div>
+          <p className={`mt-4 ${muted}`}>{dueDays.length ? `Dias selecionados — ${dueDays.join(', ')}` : 'Selecione ao menos um dia.'}</p>
+        </section>
+
+        <section className="provix-card">
+          <h2><FileText /> Informações para documentos</h2>
+          <div className="grid gap-3.5 font-medium">
+            <label>Mensagem no rodapé do boleto
+              <textarea rows={3} className={inp} value={form.boletoFooterMessage} onChange={(e) => setForm({ ...form, boletoFooterMessage: e.target.value })} />
+            </label>
+            {field('boletoAddress', 'Endereço para atendimento presencial')}
+            <label>Observação padrão na OS
+              <textarea rows={2} className={inp} value={form.osDefaultNote} onChange={(e) => setForm({ ...form, osDefaultNote: e.target.value })} />
+            </label>
           </div>
         </section>
 
-        <section>
-          <h2 className="text-sm font-semibold text-[#DC2626] mb-1">Dias de vencimento</h2>
-          <p className="text-xs text-gray-500 mb-3">
-            Marque os dias que aparecem no cadastro de clientes e contratos. Nos meses com menos dias, o vencimento cai no ultimo dia do mes.
-          </p>
-          <div className="grid grid-cols-6 sm:grid-cols-10 gap-2">
-            {ALL_DUE_DAYS.map((day) => {
-              const active = dueDays.includes(day);
-              return (
-                <button
-                  key={day}
-                  type="button"
-                  onClick={() => toggleDueDay(day)}
-                  aria-pressed={active}
-                  className={`py-1.5 rounded text-xs font-medium ${active ? 'bg-[#DC2626] text-white' : 'border border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-800'}`}
-                >
-                  {day}
-                </button>
-              );
-            })}
-          </div>
-          <p className="text-xs text-gray-500 mt-2">
-            {dueDays.length
-              ? `Selecionados: ${dueDays.join(', ')}`
-              : 'Nenhum dia selecionado — selecione ao menos um.'}
-          </p>
-        </section>
-
-        <section>
-          <h2 className="text-sm font-semibold text-[#DC2626] mb-3">Imagens</h2>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            <div className="border border-gray-200 dark:border-gray-700 rounded-xl p-4">
-              <label className="block text-sm font-medium mb-2">Logo principal</label>
-              {logoUrl && (
-                <img src={imgSrc(logoUrl)} alt="Logo" className="h-16 mb-3 object-contain" />
-              )}
-              <input
-                ref={logoRef}
-                type="file"
-                accept="image/png,image/jpeg,image/webp"
-                className="hidden"
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  if (f) handleLogoUpload(f, false);
-                }}
-              />
+        {isAdmin && (
+          <section className="provix-card">
+            <h2><Shield /> Assinatura eletrônica</h2>
+            <p className="mb-4 text-[13px] text-gray-600 dark:text-gray-300">O certificado A1 assina contratos e termos de comodato. A senha salva não é exibida novamente.</p>
+            {certificate ? (
+              <div className={`mb-4 flex items-center gap-3 rounded-lg border border-current/20 p-3 ${expired ? neutral : green}`}>
+                <ShieldCheck className="shrink-0" />
+                <div className="break-all"><strong className="font-medium">{certificate.subject || 'Certificado A1'}</strong><p className="text-xs">{validity}</p></div>
+              </div>
+            ) : <p className={`mb-4 ${muted}`}>Nenhum certificado cadastrado.</p>}
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="min-w-0">Arquivo A1 (.pfx ou .p12)
+                <input ref={certRef} type="file" accept=".pfx,.p12" className={`${inp} file:border-0 file:bg-transparent file:text-current`} onChange={(e) => setCertFile(e.target.files?.[0] || null)} />
+              </label>
+              <label>Senha do certificado
+                <input type="password" value={certPassword} onChange={(e) => setCertPassword(e.target.value)} className={inp} autoComplete="new-password" />
+              </label>
+            </div>
+            <div className="flex flex-wrap items-center gap-x-4">
               <button
                 type="button"
-                onClick={() => logoRef.current?.click()}
-                disabled={uploading === 'logo'}
-                className="flex items-center gap-2 px-3 py-2 border border-gray-200 dark:border-gray-700 rounded-lg text-sm disabled:opacity-50"
-              >
-                {uploading === 'logo' ? <Loader2 size={14} className="animate-spin" /> : <Upload size={14} />}
-                Enviar logo (PNG, JPG, WEBP — max 2MB)
-              </button>
-            </div>
-            <div className="border border-gray-200 dark:border-gray-700 rounded-xl p-4">
-              <label className="block text-sm font-medium mb-2">Logo para impressao (fundo branco)</label>
-              {logoPrintUrl && (
-                <img src={imgSrc(logoPrintUrl)} alt="Logo impressao" className="h-16 mb-3 object-contain bg-white p-1 rounded" />
-              )}
-              <input
-                ref={printRef}
-                type="file"
-                accept="image/png,image/jpeg,image/webp"
-                className="hidden"
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  if (f) handleLogoUpload(f, true);
+                disabled={certBusy}
+                onClick={async () => {
+                  if (!certFile) {
+                    setCertError('Envie o arquivo do certificado A1.');
+                    return;
+                  }
+                  setCertBusy(true);
+                  setCertError('');
+                  try {
+                    const response = await uploadSignatureCertificate(certFile, certPassword);
+                    setCertificate(response.data.signature_certificate || null);
+                    setModuleEnabled(Boolean(response.data.signature_module_enabled));
+                    setCertPassword('');
+                    setCertFile(null);
+                    if (certRef.current) certRef.current.value = '';
+                    toast.success('Certificado salvo.');
+                  } catch (error) {
+                    setCertError(signatureError(error, 'Não foi possível salvar o certificado A1.'));
+                  } finally {
+                    setCertBusy(false);
+                  }
                 }}
-              />
-              <button
-                type="button"
-                onClick={() => printRef.current?.click()}
-                disabled={uploading === 'print'}
-                className="flex items-center gap-2 px-3 py-2 border border-gray-200 dark:border-gray-700 rounded-lg text-sm disabled:opacity-50"
+                className="mt-4 rounded-lg border border-gray-200 px-4 py-2 text-sm disabled:opacity-50 dark:border-gray-700"
               >
-                {uploading === 'print' ? <Loader2 size={14} className="animate-spin" /> : <Upload size={14} />}
-                Enviar logo impressao
+                {certBusy ? 'Salvando certificado...' : 'Salvar certificado'}
               </button>
+              <label className="mt-4 flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  role="switch"
+                  className="h-5 w-9 shrink-0 cursor-pointer appearance-none rounded-full bg-gray-300 p-0.5 transition-colors after:block after:h-4 after:w-4 after:rounded-full after:bg-white after:transition-transform checked:bg-action checked:after:translate-x-4 disabled:opacity-50"
+                  checked={moduleEnabled}
+                  disabled={certBusy}
+                  onChange={async (event) => {
+                    const enabled = event.target.checked;
+                    setCertError('');
+                    setCertBusy(true);
+                    try {
+                      const response = await setSignatureModule(enabled);
+                      setModuleEnabled(Boolean(response.data.signature_module_enabled));
+                    } catch (error) {
+                      setModuleEnabled(!enabled);
+                      setCertError(signatureError(error, 'Cadastre o certificado A1 e a senha para ativar o módulo de assinatura eletrônica.'));
+                    } finally {
+                      setCertBusy(false);
+                    }
+                  }}
+                />
+                Ativar módulo de assinatura eletrônica
+              </label>
             </div>
-          </div>
-        </section>
-
-        <section>
-          <h2 className="text-sm font-semibold text-[#DC2626] mb-3">Informacoes para documentos</h2>
-          <div className="space-y-4">
-            <div>
-              <label className="block text-sm font-medium mb-1">Mensagem no rodape do boleto</label>
-              <textarea
-                rows={3}
-                value={form.boletoFooterMessage}
-                onChange={(e) => setForm({ ...form, boletoFooterMessage: e.target.value })}
-                className={inp}
-                placeholder="Ex: Obrigado pela preferencia. Duvidas: WhatsApp (84) 99999-9999"
-              />
-            </div>
-            <div>
-              <label className="block text-sm font-medium mb-1">Endereco para atendimento presencial</label>
-              <input
-                value={form.boletoAddress}
-                onChange={(e) => setForm({ ...form, boletoAddress: e.target.value })}
-                className={inp}
-                placeholder="Ex: Rua das Flores, 100 — Centro — Natal/RN"
-              />
-            </div>
-            <div>
-              <label className="block text-sm font-medium mb-1">Observacao padrao na OS</label>
-              <textarea
-                rows={3}
-                value={form.osDefaultNote}
-                onChange={(e) => setForm({ ...form, osDefaultNote: e.target.value })}
-                className={inp}
-              />
-            </div>
-          </div>
-        </section>
-
-        <div className="pt-4 border-t border-gray-200 dark:border-gray-700">
-          <button
-            type="submit"
-            disabled={loading}
-            className="px-6 py-2 bg-[#DC2626] hover:bg-[#B91C1C] text-white rounded-lg text-sm font-medium disabled:opacity-50 flex items-center gap-2"
-          >
-            {loading && <Loader2 size={14} className="animate-spin" />}
-            Salvar configuracoes
-          </button>
-        </div>
+            {certError && (
+                <p className="mt-3 rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-700">{certError}</p>
+              )}
+          </section>
+        )}
       </form>
-
-      {isAdmin && (
-        <section className="mt-8 max-w-3xl rounded-xl border border-gray-200 p-4 dark:border-gray-700">
-          <h2 className="mb-3 text-sm font-semibold text-[#DC2626]">Assinatura eletronica</h2>
-          <p className="mb-4 text-sm text-gray-500">
-            O certificado A1 assina o contrato e o termo de comodato. A senha fica gravada e nao volta para a tela.
-          </p>
-          {certificate ? (
-            <p className="mb-3 text-sm text-gray-700 dark:text-gray-200">
-              Certificado cadastrado: {certificate.subject || 'A1'}
-              {certificate.not_after ? ` — valido ate ${String(certificate.not_after).slice(0, 10).split('-').reverse().join('/')}` : ''}
-            </p>
-          ) : (
-            <p className="mb-3 text-sm text-gray-500">Nenhum certificado A1 cadastrado.</p>
-          )}
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-            <div>
-              <label className="mb-1 block text-sm font-medium">Arquivo A1 (.pfx ou .p12)</label>
-              <input type="file" accept=".pfx,.p12" className="text-sm" onChange={(e) => setCertFile(e.target.files?.[0] || null)} />
-            </div>
-            <div>
-              <label className="mb-1 block text-sm font-medium">Senha do certificado</label>
-              <input type="password" value={certPassword} onChange={(e) => setCertPassword(e.target.value)} className={inp} autoComplete="new-password" />
-            </div>
-          </div>
-          <button
-            type="button"
-            disabled={certBusy}
-            onClick={async () => {
-              if (!certFile) {
-                setCertError('Envie o arquivo do certificado A1.');
-                return;
-              }
-              setCertBusy(true);
-              setCertError('');
-              try {
-                const response = await uploadSignatureCertificate(certFile, certPassword);
-                setCertificate(response.data.signature_certificate || null);
-                setModuleEnabled(Boolean(response.data.signature_module_enabled));
-                setCertPassword('');
-                setCertFile(null);
-              } catch (error) {
-                setCertError(signatureError(error, 'Nao foi possivel salvar o certificado A1.'));
-              } finally {
-                setCertBusy(false);
-              }
-            }}
-            className="mt-4 rounded-lg border border-gray-200 px-4 py-2 text-sm disabled:opacity-50 dark:border-gray-700"
-          >
-            {certBusy ? 'Salvando certificado...' : 'Salvar certificado'}
-          </button>
-          <label className="mt-4 flex items-center gap-2 text-sm">
-            <input
-              type="checkbox"
-              checked={moduleEnabled}
-              disabled={certBusy}
-              onChange={async (event) => {
-                const enabled = event.target.checked;
-                setCertError('');
-                setCertBusy(true);
-                try {
-                  const response = await setSignatureModule(enabled);
-                  setModuleEnabled(Boolean(response.data.signature_module_enabled));
-                } catch (error) {
-                  setModuleEnabled(false);
-                  setCertError(signatureError(error, 'Cadastre o certificado A1 e a senha para ativar o modulo de assinatura eletronica.'));
-                } finally {
-                  setCertBusy(false);
-                }
-              }}
-            />
-            Ativa modulo de Assinatura Eletronica
-          </label>
-          {certError && (
-            <p className="mt-3 rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-700">{certError}</p>
-          )}
-        </section>
-      )}
     </div>
   );
 }

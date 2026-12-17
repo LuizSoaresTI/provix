@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
+import type { CompanyLogos } from '@/lib/api';
+import { getPreRegistrationProvider, preRegistrationLogoUrl } from '@/lib/pre-registration-api';
 import { useAuth } from '@/hooks/useAuth';
 import SuperAdminSidebar from '@/components/layout/SuperAdminSidebar';
 import ProviderSidebar from '@/components/layout/ProviderSidebar';
@@ -16,6 +18,35 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   const { user, permissions, loading, isSuperAdmin } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
+  const slug = user?.provider?.slug;
+  const [brand, setBrand] = useState<{ slug: string; logos: CompanyLogos }>();
+  const logos = brand?.slug === slug ? brand?.logos : undefined;
+  const logoProps = {
+    brandLogo: preRegistrationLogoUrl(logos?.logo_url),
+    compactLogo: preRegistrationLogoUrl(logos?.logo_collapsed_url),
+  };
+
+  useEffect(() => {
+    if (!slug || isSuperAdmin) return;
+    let active = true;
+    const onUpload = (event: Event) => {
+      active = false;
+      setBrand({ slug, logos: (event as CustomEvent<CompanyLogos>).detail });
+    };
+    window.addEventListener('provix:logo-updated', onUpload);
+    getPreRegistrationProvider(slug)
+      .then((logos) => {
+        if (active) setBrand({ slug, logos });
+      })
+      .catch(() => {
+        if (active) setBrand(undefined);
+      });
+    return () => {
+      active = false;
+      window.removeEventListener('provix:logo-updated', onUpload);
+    };
+  }, [slug, isSuperAdmin]);
+
   const [mobileOpen, setMobileOpen] = useState(false);
 
   useEffect(() => {
@@ -36,7 +67,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
 
   useEffect(() => {
     setMobileOpen(false);
-  }, [isSuperAdmin]);
+  }, [isSuperAdmin, pathname]);
 
   if (loading || !user) return null;
 
@@ -55,38 +86,52 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
 
   return (
     <ToastProvider>
-    <div className="flex min-h-screen overflow-x-hidden" style={{ backgroundColor: 'var(--page-bg)' }}>
-      {mobileOpen && (
-        <button
-          type="button"
-          aria-label="Fechar menu"
-          className="fixed inset-0 z-40 bg-black/50 lg:hidden"
-          onClick={closeMobile}
-        />
-      )}
-
       <div
-        className={`fixed inset-y-0 left-0 z-50 flex-shrink-0 transition-transform duration-200 lg:static lg:translate-x-0 ${
-          mobileOpen ? 'translate-x-0' : '-translate-x-full'
-        }`}
+        className="flex h-screen w-screen overflow-hidden"
+        style={{ backgroundColor: 'var(--page-bg)' }}
       >
-        {isSuperAdmin ? (
-          <SuperAdminSidebar onNavigate={closeMobile} />
-        ) : (
-          <ProviderSidebar onNavigate={closeMobile} />
+        {/* Backdrop mobile */}
+        {mobileOpen && (
+          <button
+            type="button"
+            aria-label="Fechar menu"
+            className="fixed inset-0 z-40 bg-black/40 backdrop-blur-[1px] lg:hidden"
+            onClick={closeMobile}
+          />
         )}
-      </div>
 
-      <div className="flex min-h-screen min-w-0 flex-1 flex-col">
-        <TopBar onMenuClick={() => setMobileOpen(true)} />
-        {!isSuperAdmin && <ProductTour openSidebar={() => setMobileOpen(true)} />}
-        <NocProviderSupportBanner />
-        <main className="provix-uppercase-form flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto p-4 sm:p-6">
-          <div className="flex-1">{children}</div>
-          <Footer />
-        </main>
+        {/* Drawer mobile */}
+        <div
+          className={`fixed inset-y-0 left-0 z-50 h-screen py-2 pl-2 transition-transform duration-200 lg:hidden ${
+            mobileOpen ? 'translate-x-0' : '-translate-x-full'
+          }`}
+        >
+          {isSuperAdmin ? (
+            <SuperAdminSidebar onNavigate={closeMobile} isMobileDrawer />
+          ) : (
+            <ProviderSidebar {...logoProps} onNavigate={closeMobile} isMobileDrawer />
+          )}
+        </div>
+
+        {/* Sidebar desktop flutuante com rolagem independente */}
+        <div className="hidden h-screen flex-shrink-0 p-3 pr-0 lg:flex">
+          {isSuperAdmin ? <SuperAdminSidebar /> : <ProviderSidebar {...logoProps} />}
+        </div>
+
+        {/* Área principal com rolagem independente da sidebar */}
+        <div
+          id="provix-main-stage"
+          className="relative flex h-screen min-w-0 flex-1 flex-col overflow-hidden"
+        >
+          <TopBar onMenuClick={() => setMobileOpen(true)} />
+          {!isSuperAdmin && <ProductTour openSidebar={() => setMobileOpen(true)} />}
+          <NocProviderSupportBanner />
+          <main className="provix-uppercase-form custom-scrollbar flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto px-4 pb-8 pt-2 sm:px-6 lg:px-7">
+            <div className="flex-1">{children}</div>
+            <Footer />
+          </main>
+        </div>
       </div>
-    </div>
     </ToastProvider>
   );
 }

@@ -37,7 +37,7 @@ export default function FaturamentoSaasPage() {
           <button onClick={() => router.push('/faturamento/configuracoes')} className="flex items-center gap-2 px-4 py-2 border border-border rounded-md text-sm font-medium hover:bg-accent">
             <Settings size={16} />Configurar Gateway Interno
           </button>
-          <button onClick={() => router.push('/faturamento/gerar')} className="flex items-center gap-2 px-4 py-2 bg-primary hover:bg-primary-hover text-white rounded-md text-sm font-medium"><Plus size={16} />Gerar Fatura</button>
+          <button onClick={() => router.push('/faturamento/gerar')} className="flex items-center gap-2 px-4 py-2 bg-action hover:bg-action-hover text-white rounded-md text-sm font-medium"><Plus size={16} />Gerar Fatura</button>
         </div>
       </div>
 
@@ -80,7 +80,7 @@ export default function FaturamentoSaasPage() {
           </tbody>
         </table>
       </div>
-      {totalPages > 1 && <div className="flex justify-end mt-4 gap-1">{Array.from({length:totalPages},(_,i)=><button key={i} onClick={()=>setPage(i+1)} className={`px-3 py-1 rounded text-sm ${page===i+1?'bg-primary text-white':'bg-muted hover:bg-accent'}`}>{i+1}</button>)}</div>}
+      {totalPages > 1 && <div className="flex justify-end mt-4 gap-1">{Array.from({length:totalPages},(_,i)=><button key={i} onClick={()=>setPage(i+1)} className={`px-3 py-1 rounded text-sm ${page===i+1?'bg-action text-white':'bg-muted hover:bg-accent'}`}>{i+1}</button>)}</div>}
     </div>
   );
 }

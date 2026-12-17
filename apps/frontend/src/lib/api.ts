@@ -149,10 +149,17 @@ export const uploadSignatureCertificate = (file: File, password: string) => {
 export const setSignatureModule = (enabled: boolean) =>
   api.post('/isp/company/signature-module', { enabled });
 
-export const uploadCompanyLogo = (file: File, print = false) => {
+export type CompanyLogos = {
+  logo_url?: string | null;
+  logo_collapsed_url?: string | null;
+  logo_print_url?: string | null;
+};
+
+export const uploadCompanyLogo = (file: File, kind: keyof CompanyLogos) => {
   const fd = new FormData();
   fd.append('file', file);
-  return api.post(print ? '/isp/company/logo-print' : '/isp/company/logo', fd, {
+  const endpoint = { logo_url: 'logo', logo_collapsed_url: 'logo-collapsed', logo_print_url: 'logo-print' }[kind];
+  return api.post<CompanyLogos>(`/isp/company/${endpoint}`, fd, {
     headers: { 'Content-Type': 'multipart/form-data' },
   });
 };

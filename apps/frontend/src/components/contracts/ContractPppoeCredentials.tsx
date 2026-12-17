@@ -80,33 +80,46 @@ export default function ContractPppoeCredentials({
     setLoading(false);
   };
 
-  const btnClass = 'text-xs text-[#DC2626] underline disabled:opacity-50 ml-2';
+  const btnClass =
+    'rounded-lg border border-black/[0.08] bg-white px-2.5 py-0.5 text-[11px] font-semibold text-gray-700 transition-colors hover:bg-[#F5F6F8] disabled:opacity-50 dark:border-white/10 dark:bg-white/[0.04] dark:text-white/85 dark:hover:bg-white/[0.08]';
 
   return (
     <>
-      <div className="flex flex-wrap items-center gap-x-8 gap-y-2">
-        <div className="flex items-center gap-1">
-          <span className="provix-label">Login PPPoE</span>
-          <span className="provix-value font-mono lowercase">{username || '-'}</span>
-          {username && (
-            <button type="button" onClick={() => setLoginModal(true)} className={btnClass}>
-              Alterar Login
-            </button>
-          )}
+      <div className="grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2">
+        <div>
+          <span className="block text-[11px] font-medium text-gray-400 dark:text-white/45">
+            Login PPPoE
+          </span>
+          <div className="mt-0.5 flex flex-wrap items-center gap-2">
+            <span className="font-mono text-[13px] font-semibold lowercase text-gray-900 dark:text-white">
+              {username || '—'}
+            </span>
+            {username && (
+              <button type="button" onClick={() => setLoginModal(true)} className={btnClass}>
+                Alterar Login
+              </button>
+            )}
+          </div>
         </div>
-        <div className="flex items-center gap-1">
-          <span className="provix-label">Senha PPPoE</span>
-          <span className="provix-value font-mono">{password || '-'}</span>
-          {username && (
-            <button type="button" onClick={() => setPasswordModal(true)} className={btnClass}>
-              Alterar Senha
-            </button>
-          )}
+        <div>
+          <span className="block text-[11px] font-medium text-gray-400 dark:text-white/45">
+            Senha PPPoE
+          </span>
+          <div className="mt-0.5 flex flex-wrap items-center gap-2">
+            <span className="font-mono text-[13px] font-semibold text-gray-900 dark:text-white">
+              {password || '—'}
+            </span>
+            {username && (
+              <button type="button" onClick={() => setPasswordModal(true)} className={btnClass}>
+                Alterar Senha
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
       {loginModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4 backdrop-blur-[2px]">
           <div className="bg-white dark:bg-[#111111] rounded-xl p-6 max-w-md w-full border border-gray-200 dark:border-gray-800 shadow-xl">
             <h3 className="text-lg font-semibold mb-1">Alterar Login PPPoE</h3>
             <p className="text-sm text-gray-500 mb-4">Login atual: <span className="font-mono lowercase">{username}</span></p>
@@ -136,7 +149,7 @@ export default function ContractPppoeCredentials({
       )}
 
       {passwordModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4 backdrop-blur-[2px]">
           <div className="bg-white dark:bg-[#111111] rounded-xl p-6 max-w-md w-full border border-gray-200 dark:border-gray-800 shadow-xl">
             <h3 className="text-lg font-semibold mb-1">Alterar Senha PPPoE</h3>
             <p className="text-sm text-gray-500 mb-4">Usuario: <span className="font-mono lowercase">{username}</span></p>

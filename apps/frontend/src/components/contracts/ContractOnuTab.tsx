@@ -2,7 +2,19 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Loader2, Search, AlertTriangle } from 'lucide-react';
+import { Loader2 } from 'lucide-react';
+import {
+  IoCheckmarkOutline,
+  IoCopyOutline,
+  IoFlashOutline,
+  IoGitNetworkOutline,
+  IoRefreshOutline,
+  IoSearchOutline,
+  IoServerOutline,
+  IoSyncOutline,
+  IoTrashOutline,
+  IoWarningOutline,
+} from 'react-icons/io5';
 import { useToast } from '@/components/ui/Toast';
 import { getContract } from '@/lib/isp-api';
 import {
@@ -71,6 +83,8 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
   const [resetting, setResetting] = useState(false);
   const [fiberDisconnectedConfirmed, setFiberDisconnectedConfirmed] = useState(false);
   const [log, setLog] = useState('');
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [lastScanAt, setLastScanAt] = useState<string | null>(null);
 
   const [autofindOpen, setAutofindOpen] = useState(false);
   const [autofindLoading, setAutofindLoading] = useState(false);
@@ -213,6 +227,7 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
     try {
       const { data } = await autofindOnus(olt.id);
       setFoundOnus(data.onus || []);
+      setLastScanAt(new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }));
     } catch (e: any) {
       alert(e.response?.data?.message || 'Erro ao buscar ONUs');
       setAutofindOpen(false);
@@ -517,11 +532,38 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
 
   if (loading) {
     return (
-      <div className="flex justify-center py-12">
-        <Loader2 className="animate-spin text-gray-400" />
+      <div className="flex items-center justify-center gap-2 rounded-[20px] border border-black/[0.06] bg-white py-14 text-xs text-gray-400 dark:border-white/[0.08] dark:bg-[#15171C]">
+        <IoSyncOutline size={18} className="animate-spin" />
+        <span>Carregando OLTs e status óptico...</span>
       </div>
     );
   }
+
+  const vendorLabel = (v?: string) => {
+    switch (v) {
+      case 'huawei':
+        return 'Huawei Enterprise';
+      case 'zte':
+        return 'ZTE GPON';
+      case 'parks':
+        return 'Parks Fiber';
+      case '2flex':
+        return '2Flex GPON';
+      default:
+        return 'OLT GPON';
+    }
+  };
+
+  const copyInline = async (key: string, text?: string | null) => {
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedKey(key);
+      setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 1500);
+    } catch {
+      toast.error('Não foi possível copiar');
+    }
+  };
 
   const online = statusData?.online;
   const signal = statusData?.signal ?? onu?.last_signal;
@@ -544,168 +586,430 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
     (onu.status === 'provisioned' || onu.status === 'error');
   const parksRemoveReady = !isParksOlt || fiberDisconnectedConfirmed;
   const canCheckSignal = onu && onu.ont_id != null;
+  const showProvisionedBlock =
+    hasOnuRecord &&
+    (hasProvisioned || canCheckSignal || onu.status === 'error' || onu.status === 'pending');
 
   return (
-    <div className="provix-card text-sm space-y-6">
-      <div>
-        <h3 className="provix-card-title">FTTx / ONU</h3>
-
-        {hasOnuRecord && (hasProvisioned || canCheckSignal || onu.status === 'error' || onu.status === 'pending') ? (
-          <div className="border border-gray-200 dark:border-gray-800 rounded-lg p-4 space-y-3">
-            <p className="font-medium text-gray-700 dark:text-gray-300">
-              {hasProvisioned ? 'ONU provisionada' : onu.status === 'error' ? 'ONU com erro' : 'ONU cadastrada'}
+    <div className="rounded-[20px] border border-black/[0.06] bg-white p-6 shadow-[0_1px_2px_rgba(17,18,21,0.03)] dark:border-white/[0.08] dark:bg-[#15171C]">
+      {/* Cabeçalho principal FTTx / ONU */}
+      <div className="mb-6 flex flex-wrap items-start justify-between gap-3">
+        <div className="flex items-start gap-3">
+          <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl bg-[#F5F6F8] text-gray-800 dark:bg-white/[0.06] dark:text-white">
+            <IoGitNetworkOutline size={19} />
+          </div>
+          <div>
+            <h3 className="text-[15px] font-bold text-gray-900 dark:text-white">FTTx / ONU</h3>
+            <p className="mt-0.5 text-xs text-gray-500 dark:text-white/50">
+              OLTs disponíveis para varredura e provisionamento de equipamentos ópticos (ONU/ONT)
             </p>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              <div>
-                <span className="text-gray-500 block">Serial</span>
-                <span className="font-mono">{onu.serial_number}</span>
-              </div>
-              <div>
-                <span className="text-gray-500 block">OLT</span>
-                <span>{onu.olt_name}</span>
-              </div>
-              <div>
-                <span className="text-gray-500 block">Slot/Port/ONT</span>
-                <span>
-                  {onu.slot ?? 0}/{onu.port ?? 0}/{onu.ont_id ?? '—'}
-                </span>
-              </div>
-              <div>
-                <span className="text-gray-500 block">Status</span>
-                <span>{STATUS_LABEL[onu.status] || onu.status}</span>
-              </div>
-              {hasProvisioned && (
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="rounded-full border border-black/[0.07] bg-[#FAFBFD] px-3 py-1 text-[11px] font-semibold text-gray-700 dark:border-white/10 dark:bg-white/[0.04] dark:text-white/80">
+            {olts.length} {olts.length === 1 ? 'OLT Ativa na Rede' : 'OLTs Ativas na Rede'}
+          </span>
+          <span className="rounded-full border border-black/[0.07] bg-[#FAFBFD] px-3 py-1 text-[11px] font-semibold text-gray-700 dark:border-white/10 dark:bg-white/[0.04] dark:text-white/80">
+            Tecnologia: GPON
+          </span>
+        </div>
+      </div>
+
+      {/* Layout 2 colunas: Esquerda (OLTs / ONU Provisionada) + Direita (Status & Diagnóstico) */}
+      <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-12">
+        {/* Coluna Esquerda (8 cols) */}
+        <div className="xl:col-span-8">
+          {showProvisionedBlock ? (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <span className="text-gray-500 block">Template usado</span>
-                  <span>{onu.template_name || '—'}</span>
+                  <h4 className="text-xs font-bold text-gray-900 dark:text-white">
+                    {hasProvisioned
+                      ? 'ONU Provisionada'
+                      : onu.status === 'error'
+                        ? 'ONU com Erro'
+                        : 'ONU Cadastrada'}
+                  </h4>
+                  <p className="mt-0.5 text-[11.5px] text-gray-500 dark:text-white/50">
+                    Equipamento óptico vinculado a este contrato
+                  </p>
                 </div>
-              )}
-              <div>
-                <span className="text-gray-500 block">Status OLT</span>
-                {checking ? (
-                  <span className="inline-flex items-center gap-1 text-gray-500">
-                    <Loader2 size={14} className="animate-spin" />
-                    Consultando OLT...
-                  </span>
-                ) : (
-                  <>
-                    {online === true && <span className="text-green-500 font-semibold">ONLINE</span>}
-                    {online === false && <span className="text-red-500 font-semibold">OFFLINE</span>}
-                    {online == null && <span className="text-gray-500">—</span>}
-                  </>
+
+                {canCheckSignal && (
+                  <button
+                    type="button"
+                    disabled={checking}
+                    onClick={() => void fetchLiveSignal(onu.ont_id)}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-black/[0.08] bg-white px-3.5 py-1.5 text-xs font-semibold text-gray-700 hover:bg-[#F5F6F8] disabled:opacity-50 dark:border-white/10 dark:bg-white/[0.04] dark:text-white/85"
+                  >
+                    <IoRefreshOutline size={13} className={checking ? 'animate-spin' : ''} />
+                    <span>{checking ? 'Consultando...' : 'Atualizar Sinal'}</span>
+                  </button>
                 )}
               </div>
-            </div>
-            <div className="space-y-3">
-              <div>
-                <span className="text-gray-500 block">ONT Rx</span>
-                <span className={`font-semibold ${onuRxValueClass(signal)}`}>
-                  {signal != null ? `${Number(signal).toFixed(2)} dBm` : '—'}
-                  {onuSignalAlert && (
-                    <span className={`ml-2 font-semibold ${onuSignalAlert.className}`}>
-                      {onuSignalAlert.label}
+
+              <div className="rounded-2xl border border-black/[0.07] bg-white p-5 dark:border-white/[0.08] dark:bg-white/[0.02]">
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                  <div>
+                    <span className="block text-[11px] font-medium text-gray-400 dark:text-white/45">
+                      Serial
                     </span>
-                  )}
-                </span>
-              </div>
-              <div>
-                <span className="text-gray-500 block">OLT Rx ONT</span>
-                <span className={`font-semibold ${oltRxValueClass(signal, oltRxSignal)}`}>
-                  {oltRxSignal != null ? `${Number(oltRxSignal).toFixed(2)} dBm` : '—'}
-                  {returnSignalAlert && (
-                    <span className={`ml-2 font-semibold ${returnSignalAlert.className}`}>
-                      {returnSignalAlert.label}
-                    </span>
-                  )}
-                </span>
-              </div>
-            </div>
-            <div className="flex flex-wrap gap-2 pt-2">
-              {canRemoveOnu && isParksOlt && (
-                <div className="col-span-2 rounded-lg border border-amber-300 bg-amber-50 dark:bg-amber-900/20 dark:border-amber-700 p-3 space-y-2">
-                  <div className="flex items-start gap-2 text-amber-900 dark:text-amber-200">
-                    <AlertTriangle size={18} className="shrink-0 mt-0.5" />
-                    <p className="text-xs leading-relaxed">
-                      Atencao: OLTs Parks podem sofrer dano na porta PON se uma ONU for removida
-                      sem antes desconectar fisicamente a fibra ou desligar o equipamento do cliente.
-                      Confirme que isso ja foi feito antes de continuar.
-                    </p>
+                    <div className="mt-0.5 flex items-center gap-1.5">
+                      <span className="font-mono text-xs font-bold text-gray-900 dark:text-white">
+                        {onu.serial_number}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void copyInline('serial', onu.serial_number)}
+                        className="text-gray-400 hover:text-gray-800 dark:hover:text-white"
+                      >
+                        {copiedKey === 'serial' ? (
+                          <IoCheckmarkOutline size={13} className="text-emerald-600" />
+                        ) : (
+                          <IoCopyOutline size={13} />
+                        )}
+                      </button>
+                    </div>
                   </div>
-                  <label className="flex items-start gap-2 text-xs cursor-pointer">
-                    <input
-                      type="checkbox"
-                      className="mt-0.5"
-                      checked={fiberDisconnectedConfirmed}
-                      onChange={(e) => setFiberDisconnectedConfirmed(e.target.checked)}
-                    />
-                    <span>Confirmo que a fibra/equipamento foi desconectado fisicamente</span>
-                  </label>
+
+                  <div>
+                    <span className="block text-[11px] font-medium text-gray-400 dark:text-white/45">
+                      OLT
+                    </span>
+                    <span className="mt-0.5 block text-xs font-semibold text-gray-900 dark:text-white">
+                      {onu.olt_name || '—'}
+                    </span>
+                  </div>
+
+                  <div>
+                    <span className="block text-[11px] font-medium text-gray-400 dark:text-white/45">
+                      Slot / Port / ONT
+                    </span>
+                    <span className="mt-0.5 block font-mono text-xs font-semibold text-gray-900 dark:text-white">
+                      {onu.slot ?? 0}/{onu.port ?? 0}/{onu.ont_id ?? '—'}
+                    </span>
+                  </div>
+
+                  <div>
+                    <span className="block text-[11px] font-medium text-gray-400 dark:text-white/45">
+                      Status
+                    </span>
+                    <span className="mt-0.5 block text-xs font-semibold text-gray-900 dark:text-white">
+                      {STATUS_LABEL[onu.status] || onu.status}
+                    </span>
+                  </div>
+
+                  <div>
+                    <span className="block text-[11px] font-medium text-gray-400 dark:text-white/45">
+                      Status OLT
+                    </span>
+                    <div className="mt-0.5 text-xs">
+                      {checking ? (
+                        <span className="inline-flex items-center gap-1 text-gray-400">
+                          <IoSyncOutline size={13} className="animate-spin" />
+                          Consultando OLT...
+                        </span>
+                      ) : online === true ? (
+                        <span className="inline-flex items-center gap-1.5 font-bold text-emerald-600 dark:text-emerald-400">
+                          <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                          ONLINE
+                        </span>
+                      ) : online === false ? (
+                        <span className="inline-flex items-center gap-1.5 font-bold text-rose-600 dark:text-rose-400">
+                          <span className="h-1.5 w-1.5 rounded-full bg-rose-500" />
+                          OFFLINE
+                        </span>
+                      ) : (
+                        <span className="text-gray-400">—</span>
+                      )}
+                    </div>
+                  </div>
+
+                  {hasProvisioned && (
+                    <div>
+                      <span className="block text-[11px] font-medium text-gray-400 dark:text-white/45">
+                        Template usado
+                      </span>
+                      <span className="mt-0.5 block text-xs font-semibold text-gray-900 dark:text-white">
+                        {onu.template_name || '—'}
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                {/* Sinais Ópticos */}
+                <div className="mt-4 grid grid-cols-1 gap-3 border-t border-black/[0.06] pt-4 sm:grid-cols-2 dark:border-white/[0.08]">
+                  <div className="rounded-xl bg-[#FAFBFD] px-3.5 py-2.5 dark:bg-white/[0.03]">
+                    <span className="block text-[10.5px] font-semibold uppercase tracking-wider text-gray-400">
+                      ONT Rx
+                    </span>
+                    <div className={`mt-1 text-sm font-bold tabular-nums ${onuRxValueClass(signal)}`}>
+                      {signal != null ? `${Number(signal).toFixed(2)} dBm` : '—'}
+                      {onuSignalAlert && (
+                        <span className={`ml-2 text-xs font-semibold ${onuSignalAlert.className}`}>
+                          {onuSignalAlert.label}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl bg-[#FAFBFD] px-3.5 py-2.5 dark:bg-white/[0.03]">
+                    <span className="block text-[10.5px] font-semibold uppercase tracking-wider text-gray-400">
+                      OLT Rx ONT
+                    </span>
+                    <div
+                      className={`mt-1 text-sm font-bold tabular-nums ${oltRxValueClass(signal, oltRxSignal)}`}
+                    >
+                      {oltRxSignal != null ? `${Number(oltRxSignal).toFixed(2)} dBm` : '—'}
+                      {returnSignalAlert && (
+                        <span className={`ml-2 text-xs font-semibold ${returnSignalAlert.className}`}>
+                          {returnSignalAlert.label}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Alerta Parks + Ações */}
+                <div className="mt-4 space-y-3 border-t border-black/[0.06] pt-4 dark:border-white/[0.08]">
+                  {canRemoveOnu && isParksOlt && (
+                    <div className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-3 dark:border-amber-500/25 dark:bg-amber-500/10">
+                      <div className="flex items-start gap-2 text-amber-900 dark:text-amber-200">
+                        <IoWarningOutline size={16} className="mt-0.5 shrink-0" />
+                        <p className="text-xs leading-relaxed">
+                          Atenção: OLTs Parks podem sofrer dano na porta PON se uma ONU for removida
+                          sem antes desconectar fisicamente a fibra ou desligar o equipamento do
+                          cliente. Confirme que isso já foi feito antes de continuar.
+                        </p>
+                      </div>
+                      <label className="flex cursor-pointer items-start gap-2 text-xs text-amber-900 dark:text-amber-200">
+                        <input
+                          type="checkbox"
+                          className="mt-0.5 accent-[#111215]"
+                          checked={fiberDisconnectedConfirmed}
+                          onChange={(e) => setFiberDisconnectedConfirmed(e.target.checked)}
+                        />
+                        <span>Confirmo que a fibra/equipamento foi desconectado fisicamente</span>
+                      </label>
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {canResetOnu && (
+                      <button
+                        type="button"
+                        onClick={handleReset}
+                        disabled={resetting || removing}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-1.5 text-xs font-semibold text-amber-700 hover:bg-amber-100 disabled:opacity-50 dark:border-amber-500/25 dark:bg-amber-500/10 dark:text-amber-300"
+                      >
+                        <IoRefreshOutline size={13} className={resetting ? 'animate-spin' : ''} />
+                        <span>{resetting ? 'Reiniciando...' : 'Reiniciar ONU'}</span>
+                      </button>
+                    )}
+                    {canRemoveOnu && (
+                      <button
+                        type="button"
+                        onClick={handleRemove}
+                        disabled={removing || resetting || !parksRemoveReady}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-100 disabled:opacity-50 dark:border-rose-500/25 dark:bg-rose-500/10 dark:text-rose-400"
+                      >
+                        <IoTrashOutline size={13} />
+                        <span>{removing ? 'Removendo...' : 'Remover ONU'}</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div>
+              <h4 className="text-xs font-bold text-gray-900 dark:text-white">OLTs Disponíveis</h4>
+              <p className="mt-0.5 text-[11.5px] text-gray-500 dark:text-white/50">
+                Selecione uma OLT para buscar a ONU do cliente
+              </p>
+
+              {olts.length === 0 ? (
+                <div className="mt-4 rounded-2xl border border-dashed border-black/10 bg-[#FAFBFD] px-5 py-10 text-center text-xs text-gray-500 dark:border-white/10 dark:bg-white/[0.02]">
+                  Nenhuma OLT cadastrada. Configure em Configurações → OLTs.
+                </div>
+              ) : (
+                <div className="mt-3.5 space-y-3">
+                  {olts.map((olt) => {
+                    const scanningThis = autofindLoading && autofindOlt?.id === olt.id;
+                    return (
+                      <div
+                        key={olt.id}
+                        className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-black/[0.07] bg-white p-4 transition-colors hover:border-black/15 dark:border-white/[0.08] dark:bg-white/[0.02] dark:hover:border-white/20"
+                      >
+                        <div className="min-w-0 space-y-1.5">
+                          <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[10.5px] font-semibold text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
+                            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                            Ativa / Online
+                          </span>
+
+                          <div>
+                            <div className="text-[14px] font-bold uppercase tracking-tight text-gray-900 dark:text-white">
+                              {olt.name}
+                            </div>
+                            <div className="text-xs text-gray-500 dark:text-white/50">
+                              {[olt.model, vendorLabel(olt.vendor)].filter(Boolean).join(' • ')}
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-0.5 text-[11.5px] text-gray-500 dark:text-white/55">
+                            <span className="inline-flex items-center gap-1.5 font-mono font-semibold text-gray-800 dark:text-white/85">
+                              {olt.ip_address}
+                              <button
+                                type="button"
+                                onClick={() => void copyInline(`olt-${olt.id}`, olt.ip_address)}
+                                className="text-gray-400 hover:text-gray-800 dark:hover:text-white"
+                                title="Copiar IP da OLT"
+                              >
+                                {copiedKey === `olt-${olt.id}` ? (
+                                  <IoCheckmarkOutline size={12} className="text-emerald-600" />
+                                ) : (
+                                  <IoCopyOutline size={12} />
+                                )}
+                              </button>
+                            </span>
+                            {olt.default_vlan != null && (
+                              <span>
+                                VLAN padrão:{' '}
+                                <strong className="font-semibold text-gray-800 dark:text-white/85">
+                                  {olt.default_vlan}
+                                </strong>
+                              </span>
+                            )}
+                            {olt.default_lineprofile && (
+                              <span>
+                                Lineprofile:{' '}
+                                <strong className="font-semibold text-gray-800 dark:text-white/85">
+                                  {olt.default_lineprofile}
+                                </strong>
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => handleAutofind(olt)}
+                          disabled={autofindLoading}
+                          className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-[#111215] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#272930] disabled:cursor-not-allowed disabled:opacity-50 dark:bg-white dark:text-[#111215] dark:hover:bg-gray-200"
+                        >
+                          {scanningThis ? (
+                            <IoSyncOutline size={14} className="animate-spin" />
+                          ) : (
+                            <IoSearchOutline size={14} />
+                          )}
+                          <span>{scanningThis ? 'Buscando...' : 'Buscar ONU'}</span>
+                        </button>
+                      </div>
+                    );
+                  })}
                 </div>
               )}
-              {canResetOnu && (
-                <button
-                  type="button"
-                  onClick={handleReset}
-                  disabled={resetting || removing}
-                  className="px-3 py-1.5 border border-yellow-500 text-yellow-500 rounded-lg text-xs disabled:opacity-50"
-                >
-                  {resetting ? 'Reiniciando...' : 'Reiniciar ONU'}
-                </button>
+            </div>
+          )}
+        </div>
+
+        {/* Coluna Direita (4 cols): Status de Provisionamento & Diagnóstico */}
+        <div className="xl:col-span-4">
+          <h4 className="mb-3 text-xs font-bold text-gray-900 dark:text-white">
+            Status de Provisionamento &amp; Diagnóstico
+          </h4>
+
+          <div className="rounded-2xl border border-black/[0.07] bg-[#FAFBFD] p-5 dark:border-white/[0.08] dark:bg-white/[0.02]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-gray-900 dark:text-white">
+                <IoServerOutline size={14} className="text-gray-700 dark:text-white/80" />
+                <span>Provisionamento de ONU</span>
+              </div>
+
+              {showProvisionedBlock ? (
+                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[10.5px] font-semibold text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                  ONU vinculada
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[10.5px] font-semibold text-amber-700 dark:border-amber-500/25 dark:bg-amber-500/10 dark:text-amber-300">
+                  <IoWarningOutline size={11} />
+                  Nenhuma ONU vinculada
+                </span>
               )}
-              {canRemoveOnu && (
+            </div>
+
+            <p className="mt-3 text-xs leading-relaxed text-gray-500 dark:text-white/55">
+              {showProvisionedBlock
+                ? `ONU ${onu.serial_number} vinculada à OLT ${onu.olt_name || '—'}. Utilize as ações ao lado para consultar o sinal óptico, reiniciar ou desprovisionar.`
+                : `Para ativar o acesso do cliente${contract?.client_name ? ` ${contract.client_name}` : ''}, selecione a OLT correspondente ao endereço e clique em "Buscar ONU" para localizar a ONT/ONU não provisionada.`}
+            </p>
+
+            {/* Box de diagnóstico + ação rápida */}
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-black/[0.06] bg-white p-3.5 dark:border-white/[0.08] dark:bg-[#15171C]">
+              <div className="space-y-0.5 text-[11px] text-gray-500 dark:text-white/55">
+                <div>
+                  Última varredura:{' '}
+                  <strong className="font-semibold text-gray-900 dark:text-white">
+                    {lastScanAt || 'Nunca realizada'}
+                  </strong>
+                </div>
+                <div>
+                  OLTs ativas:{' '}
+                  <strong className="font-semibold text-gray-900 dark:text-white">
+                    {olts.length}
+                  </strong>
+                </div>
+              </div>
+
+              {!showProvisionedBlock && olts.length > 0 && (
                 <button
                   type="button"
-                  onClick={handleRemove}
-                  disabled={removing || resetting || !parksRemoveReady}
-                  className="px-3 py-1.5 border border-red-500 text-red-500 rounded-lg text-xs disabled:opacity-50"
+                  disabled={autofindLoading}
+                  onClick={() => handleAutofind(olts[0])}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-black/[0.08] bg-white px-3 py-1.5 text-[11px] font-semibold text-gray-800 transition-colors hover:bg-[#F5F6F8] disabled:opacity-50 dark:border-white/10 dark:bg-white/[0.05] dark:text-white/90"
                 >
-                  {removing ? 'Removendo...' : 'Remover ONU'}
+                  <IoFlashOutline size={13} />
+                  <span>Varredura Automática</span>
                 </button>
               )}
             </div>
-          </div>
-        ) : (
-          <>
-            <p className="text-gray-500 mb-3">OLTs disponiveis:</p>
-            {olts.length === 0 ? (
-              <p className="text-gray-400">Nenhuma OLT cadastrada. Configure em Configuracoes → OLTs.</p>
-            ) : (
-              <div className="space-y-2">
-                {olts.map((olt) => (
-                  <div
-                    key={olt.id}
-                    className="flex items-center justify-between p-3 border border-gray-200 dark:border-gray-800 rounded-lg"
-                  >
-                    <div>
-                      <span className="font-medium">{olt.name}</span>
-                      {olt.model && <span className="text-gray-500 ml-2">{olt.model}</span>}
-                      <span className="text-gray-400 font-mono text-xs ml-2">{olt.ip_address}</span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => handleAutofind(olt)}
-                      disabled={autofindLoading}
-                      className="flex items-center gap-1 px-3 py-1.5 bg-[#DC2626] text-white rounded-lg text-xs hover:bg-red-700 disabled:opacity-50 disabled:cursor-not-allowed"
-                    >
-                      {autofindLoading && autofindOlt?.id === olt.id ? (
-                        <Loader2 size={14} className="animate-spin" />
-                      ) : (
-                        <Search size={14} />
-                      )}
-                      {autofindLoading && autofindOlt?.id === olt.id ? 'Buscando...' : 'Buscar ONU'}
-                    </button>
-                  </div>
-                ))}
+
+            {/* Informações do Contrato */}
+            <div className="mt-4 border-t border-black/[0.06] pt-4 dark:border-white/[0.08]">
+              <div className="mb-2.5 text-[11px] font-bold text-gray-900 dark:text-white">
+                Informações do Contrato
               </div>
-            )}
-          </>
-        )}
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <span className="block text-[10.5px] font-medium text-gray-400 dark:text-white/45">
+                    Perfil
+                  </span>
+                  <span className="mt-0.5 block truncate text-xs font-bold text-gray-900 dark:text-white">
+                    {contract?.plan_name || '—'}
+                  </span>
+                </div>
+                <div>
+                  <span className="block text-[10.5px] font-medium text-gray-400 dark:text-white/45">
+                    PPPoE
+                  </span>
+                  <span className="mt-0.5 block truncate font-mono text-xs font-semibold text-gray-900 dark:text-white">
+                    {contract?.pppoe_username || '—'}
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
 
       {log && (
-        <div className="border-t border-gray-200 dark:border-gray-800 pt-4">
-          <h3 className="provix-card-title">Log da ultima operacao</h3>
-          <pre className="p-3 bg-gray-50 dark:bg-[#0a0a0a] rounded-lg text-xs font-mono max-h-48 overflow-auto whitespace-pre-wrap">
+        <div className="mt-6 border-t border-black/[0.06] pt-5 dark:border-white/[0.08]">
+          <h4 className="mb-2.5 text-xs font-bold text-gray-900 dark:text-white">
+            Log da última operação
+          </h4>
+          <pre className="max-h-48 overflow-auto whitespace-pre-wrap rounded-xl border border-black/[0.06] bg-[#111215] p-3.5 font-mono text-[11px] text-gray-200">
             {log}
           </pre>
         </div>
@@ -714,7 +1018,7 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
       {portalReady &&
         autofindOpen &&
         createPortal(
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4 backdrop-blur-[2px]">
             <div className="bg-white dark:bg-[#111111] rounded-xl w-full max-w-3xl p-6 border border-gray-200 dark:border-gray-800 max-h-[85vh] overflow-y-auto">
               <h2 className="text-lg font-semibold mb-4">
                 {autofindLoading ? `Buscando ONUs em ${autofindOlt?.name}...` : `ONUs Encontradas — ${autofindOlt?.name}`}
@@ -962,7 +1266,7 @@ export default function ContractOnuTab({ contractId }: { contractId: string }) {
                       {!pppoeCompleto && (
                         <div className="rounded-lg border border-amber-300 bg-amber-50 dark:bg-amber-900/20 dark:border-amber-700 p-3 mt-3">
                           <div className="flex items-start gap-2 text-amber-900 dark:text-amber-200">
-                            <AlertTriangle size={18} className="shrink-0 mt-0.5" />
+                            <IoWarningOutline size={18} className="shrink-0 mt-0.5" />
                             <p className="text-xs leading-relaxed">
                               Contrato sem login/senha PPPoE. Preencha o PPPoE do contrato para liberar com Configurar WAN.
                             </p>

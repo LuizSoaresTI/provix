@@ -2,7 +2,12 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { AlertTriangle } from 'lucide-react';
+import {
+  IoArrowForwardOutline,
+  IoCubeOutline,
+  IoTimeOutline,
+  IoWarningOutline,
+} from 'react-icons/io5';
 import { getContractStock, getPendingCollectionReport } from '@/lib/stock-api';
 import { buildPendingCollectionMap } from '@/lib/stock-pending-collection.util';
 import {
@@ -106,52 +111,67 @@ export default function ClientStockTab({
   if (loading) return <StockEquipmentLoading />;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       {pendingCount > 0 && (
-        <div className="flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-700 dark:text-amber-300">
-          <AlertTriangle size={16} className="mt-0.5 shrink-0" />
+        <div className="flex items-start gap-3 rounded-2xl border border-amber-300/60 bg-amber-50/70 px-4 py-3.5 text-xs text-amber-800 dark:border-amber-800/60 dark:bg-amber-950/30 dark:text-amber-200">
+          <IoWarningOutline size={18} className="mt-0.5 flex-shrink-0 text-amber-600" />
           <div>
-            <p className="font-medium">
+            <p className="font-semibold">
               {pendingCount} equipamento(s) pendente(s) de recolhimento neste cliente
             </p>
             <Link
               href="/estoque/relatorios/pendentes-recolhimento"
-              className="mt-1 inline-block text-[#DC2626] hover:underline"
+              className="mt-1 inline-flex items-center gap-1 font-semibold text-primary-ink hover:underline"
             >
-              Ver relatorio de pendentes de recolhimento
+              <span>Ver relatório de pendentes de recolhimento</span>
+              <IoArrowForwardOutline size={12} />
             </Link>
           </div>
         </div>
       )}
 
-      <div className="provix-card">
-        <h3 className="provix-card-title">
-          Equipamentos instalados ({installedRows.length})
-        </h3>
+      <section className="provix-panel !p-6">
+        <div className="mb-4 flex items-center gap-2">
+          <IoCubeOutline size={17} className="text-gray-700 dark:text-white/80" />
+          <h3 className="text-[15px] font-bold text-gray-900 dark:text-white">
+            Equipamentos instalados
+          </h3>
+          <span className="rounded-full bg-[#F5F6F8] px-2.5 py-0.5 text-xs font-semibold text-gray-600 tabular-nums dark:bg-white/[0.08] dark:text-white/75">
+            {installedRows.length}
+          </span>
+        </div>
+
         <StockEquipmentTable
           rows={installedRows}
           showContractColumn={contracts.length > 0}
           pendingByLinkId={pendingByLinkId}
           emptyMessage={
             contracts.length === 0
-              ? 'Este cliente nao possui contratos cadastrados.'
+              ? 'Este cliente não possui contratos cadastrados.'
               : 'Nenhum equipamento de estoque instalado nos contratos deste cliente.'
           }
         />
-      </div>
+      </section>
 
       {historyRows.length > 0 && (
-        <div className="provix-card">
-          <h3 className="provix-card-title">
-            Historico de equipamentos ({historyRows.length})
-          </h3>
+        <section className="provix-panel !p-6">
+          <div className="mb-4 flex items-center gap-2">
+            <IoTimeOutline size={17} className="text-gray-700 dark:text-white/80" />
+            <h3 className="text-[15px] font-bold text-gray-900 dark:text-white">
+              Histórico de equipamentos
+            </h3>
+            <span className="rounded-full bg-[#F5F6F8] px-2.5 py-0.5 text-xs font-semibold text-gray-600 tabular-nums dark:bg-white/[0.08] dark:text-white/75">
+              {historyRows.length}
+            </span>
+          </div>
+
           <StockEquipmentTable
             rows={historyRows}
             showContractColumn
             showRemovedAt
             emptyMessage=""
           />
-        </div>
+        </section>
       )}
     </div>
   );

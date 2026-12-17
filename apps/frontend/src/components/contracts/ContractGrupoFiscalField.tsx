@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { Loader2 } from 'lucide-react';
+import { IoInformationCircleOutline, IoSyncOutline } from 'react-icons/io5';
 import {
   getNfcomGruposFiscais,
   resolverGrupoFiscalContrato,
@@ -25,7 +25,7 @@ export default function ContractGrupoFiscalField({
   const [salvando, setSalvando] = useState(false);
 
   const inp =
-    'w-full px-3 py-2 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-sm focus:ring-2 focus:ring-primary focus:outline-none';
+    'w-full rounded-xl border border-black/[0.08] bg-white px-3.5 py-2 text-xs text-gray-900 outline-none transition-colors focus:border-black/25 dark:border-white/10 dark:bg-white/[0.04] dark:text-white';
 
   useEffect(() => {
     getNfcomGruposFiscais()
@@ -58,13 +58,21 @@ export default function ContractGrupoFiscalField({
   };
 
   return (
-    <div className="md:col-span-3 border-t border-gray-200 dark:border-gray-800 pt-4 mt-2">
-      <h3 className="text-sm font-semibold text-[#DC2626] mb-3">NFCom — Grupo Fiscal</h3>
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+    <div className="flex h-full flex-col rounded-[20px] border border-black/[0.06] bg-white p-6 shadow-[0_1px_2px_rgba(17,18,21,0.03)] dark:border-white/[0.08] dark:bg-[#15171C]">
+      <h3 className="text-[14px] font-bold text-gray-900 dark:text-white">
+        NFCom - Grupo Fiscal
+      </h3>
+      <p className="mt-1 text-xs text-gray-500 dark:text-white/50">
+        Override Grupo Fiscal NFCom.
+      </p>
+
+      <div className="mt-4 space-y-3">
         <div>
-          <label className="block text-sm font-medium mb-1">Override Grupo Fiscal NFCom</label>
+          <label className="mb-1.5 block text-[11.5px] font-semibold text-gray-700 dark:text-white/80">
+            Padrão do Plano
+          </label>
           <select value={selected} onChange={(e) => setSelected(e.target.value)} className={inp}>
-            <option value="">Padrao do Plano</option>
+            <option value="">Padrão do Plano</option>
             {grupos.map((g) => (
               <option key={g.id} value={g.id}>
                 {g.nome}
@@ -72,24 +80,32 @@ export default function ContractGrupoFiscalField({
             ))}
           </select>
         </div>
-        <div className="flex items-end">
-          <button
-            type="button"
-            onClick={handleSalvar}
-            disabled={salvando}
-            className="px-4 py-2 bg-[#DC2626] hover:bg-[#B91C1C] text-white rounded-lg text-sm font-medium disabled:opacity-50 flex items-center gap-2"
-          >
-            {salvando && <Loader2 size={14} className="animate-spin" />}
-            Salvar grupo fiscal
-          </button>
-        </div>
+
+        {resolvido && (
+          <div className="flex items-start gap-2 rounded-xl border border-black/[0.06] bg-[#F5F6F8] px-3 py-2.5 text-[11px] leading-relaxed text-gray-600 dark:border-white/[0.08] dark:bg-white/[0.04] dark:text-white/70">
+            <IoInformationCircleOutline size={15} className="mt-0.5 flex-shrink-0 text-gray-400" />
+            <span>
+              Grupo efetivo na emissão:{' '}
+              <strong className="font-semibold text-gray-900 dark:text-white">
+                {resolvido.nome}
+              </strong>
+              {resolvido.origem ? ` (origem: ${resolvido.origem})` : ''}
+            </span>
+          </div>
+        )}
       </div>
-      {resolvido && (
-        <p className="text-xs text-gray-500 mt-2">
-          Grupo efetivo na emissao: <strong>{resolvido.nome}</strong>
-          {resolvido.origem ? ` (origem: ${resolvido.origem})` : ''}
-        </p>
-      )}
+
+      <div className="mt-auto pt-4">
+        <button
+          type="button"
+          onClick={handleSalvar}
+          disabled={salvando}
+          className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-black/[0.08] bg-white px-4 py-2 text-xs font-semibold text-gray-800 transition-colors hover:bg-[#F5F6F8] disabled:opacity-50 dark:border-white/10 dark:bg-white/[0.04] dark:text-white/90 dark:hover:bg-white/[0.08]"
+        >
+          {salvando && <IoSyncOutline size={13} className="animate-spin" />}
+          Salvar grupo fiscal
+        </button>
+      </div>
     </div>
   );
 }

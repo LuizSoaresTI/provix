@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { Loader2 } from 'lucide-react';
+import { IoSyncOutline } from 'react-icons/io5';
 import { updateContract } from '@/lib/isp-api';
 import {
   ACCESS_MEDIUM_OPTIONS,
@@ -17,6 +17,7 @@ type EditProps = {
   accessMedium?: string | null;
   accessTechnology?: string | null;
   diciFiberLink?: boolean;
+  className?: string;
   onSaved: () => void;
 };
 
@@ -25,6 +26,7 @@ type CreateProps = {
   accessMedium: AccessMedium;
   accessTechnology: string;
   diciFiberLink?: false;
+  className?: string;
   onChange: (fields: { accessMedium: AccessMedium; accessTechnology: string }) => void;
 };
 
@@ -101,22 +103,28 @@ export default function ContractDiciFields(props: Props) {
   };
 
   const selectClass =
-    'w-full px-3 py-2 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-sm focus:ring-2 focus:ring-primary focus:outline-none';
+    'w-full rounded-xl border border-black/[0.08] bg-white px-3.5 py-2 text-xs text-gray-900 outline-none transition-colors focus:border-black/25 disabled:bg-[#F5F6F8] disabled:text-gray-400 dark:border-white/10 dark:bg-white/[0.04] dark:text-white dark:focus:border-white/25 dark:disabled:bg-white/[0.02]';
 
   return (
-    <div className="provix-card mt-6 text-sm">
-      <h3 className="font-semibold mb-1 text-primary">Classificacao Anatel DICI</h3>
-      <p className="text-xs text-gray-500 mb-4">
-        Meio de transmissao e tecnologia exigidos no arquivo SCM Acessos Mensal. Obrigatorio para geracao do DICI.
+    <div
+      className={`flex h-full flex-col rounded-[20px] border border-black/[0.06] bg-white p-6 text-sm shadow-[0_1px_2px_rgba(17,18,21,0.03)] dark:border-white/[0.08] dark:bg-[#15171C] ${props.className ?? 'mt-6'}`}
+    >
+      <h3 className="text-[14px] font-bold text-gray-900 dark:text-white">
+        Classificação Anatel DICI
+      </h3>
+      <p className="mt-1 text-xs leading-relaxed text-gray-500 dark:text-white/50">
+        Meio de transmissão e tecnologia exigidos no SCM.
       </p>
       {!isCreate && props.diciFiberLink && !props.accessMedium && !props.accessTechnology && (
-        <p className="text-xs text-amber-600 dark:text-amber-400 mb-3">
-          Vinculo de fibra detectado (ONU) — valores sugeridos preenchidos; confirme ou ajuste antes de salvar.
+        <p className="mt-2.5 text-xs text-amber-600 dark:text-amber-400">
+          Vínculo de fibra detectado (ONU) — confirme ou ajuste antes de salvar.
         </p>
       )}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div className={`mt-4 grid grid-cols-1 gap-3.5 ${isCreate ? 'md:grid-cols-2' : ''}`}>
         <div>
-          <label className="block text-sm font-medium mb-1">Meio de transmissao</label>
+          <label className="mb-1.5 block text-[11.5px] font-semibold text-gray-700 dark:text-white/80">
+            Meio de transmissão
+          </label>
           <select
             value={medium}
             onChange={(e) => handleMediumChange(e.target.value as AccessMedium)}
@@ -131,7 +139,9 @@ export default function ContractDiciFields(props: Props) {
           </select>
         </div>
         <div>
-          <label className="block text-sm font-medium mb-1">Tecnologia</label>
+          <label className="mb-1.5 block text-[11.5px] font-semibold text-gray-700 dark:text-white/80">
+            Tecnologia
+          </label>
           <select
             value={technology}
             onChange={(e) => handleTechnologyChange(e.target.value)}
@@ -152,10 +162,12 @@ export default function ContractDiciFields(props: Props) {
           type="button"
           onClick={handleSave}
           disabled={saving || !medium || !technology}
-          className="mt-4 px-4 py-2 bg-[#DC2626] hover:bg-[#B91C1C] text-white rounded-lg text-sm disabled:opacity-50 flex items-center gap-2"
+          className="mt-auto pt-4"
         >
-          {saving && <Loader2 size={14} className="animate-spin" />}
-          Salvar classificacao DICI
+          <span className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-black/[0.08] bg-white px-4 py-2 text-xs font-semibold text-gray-800 transition-colors hover:bg-[#F5F6F8] disabled:opacity-50 dark:border-white/10 dark:bg-white/[0.04] dark:text-white/90 dark:hover:bg-white/[0.08]">
+            {saving && <IoSyncOutline size={13} className="animate-spin" />}
+            Salvar classificação DICI
+          </span>
         </button>
       )}
     </div>

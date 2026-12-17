@@ -2,7 +2,7 @@
 
 import { Suspense, useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Eye, EyeOff, Loader2, Mail, Lock, Shield } from 'lucide-react';
+import { ArrowRight, Eye, EyeOff, Loader2, Mail, Lock, Shield } from 'lucide-react';
 import api from '@/lib/api';
 import { getToken, getUser, setToken, setUser } from '@/lib/auth';
 import { parseJwtPayload, type UserPermissions } from '@/lib/permissions';
@@ -10,7 +10,13 @@ import { firstAllowedPath } from '@/lib/module-access';
 import { AuthResponse } from '@/types';
 import { totpErrorMessage, verifySuperAdmin2fa } from '@/lib/super-admin-2fa-api';
 import { verifyProvider2fa } from '@/lib/isp-2fa-api';
-import { NocBrandLogo } from '@/components/layout/NocBrandLogo';
+import { BrandLogo } from '@/components/layout/BrandLogo';
+import { LoginShowcase } from './LoginShowcase';
+import { version as packageVersion } from '../../../package.json';
+
+const rememberedLoginKey = 'provix_remembered_login';
+const fieldClass = 'h-11 w-full rounded-xl border border-transparent bg-white text-sm focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20';
+const iconClass = 'pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-gray-500';
 
 function LoginFormContent() {
   const router = useRouter();
@@ -22,17 +28,34 @@ function LoginFormContent() {
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loginType, setLoginType] = useState<'super_admin' | 'provider'>(
-    redirectIsStockScan ? 'provider' : 'super_admin',
+    'provider',
   );
+  const [remember, setRemember] = useState(true);
+  const [showHelp, setShowHelp] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [totpStep, setTotpStep] = useState(false);
   const [preAuthToken, setPreAuthToken] = useState('');
   const [totpCode, setTotpCode] = useState('');
-  const version = process.env.NEXT_PUBLIC_APP_VERSION || '1.0.0-beta';
+  const version = process.env.NEXT_PUBLIC_APP_VERSION || packageVersion;
   const year = new Date().getFullYear();
 
   useEffect(() => {
+    const saved = localStorage.getItem(rememberedLoginKey);
+    if (saved) {
+      try {
+        const account = JSON.parse(saved);
+        if (
+          typeof account?.email === 'string' &&
+          (account.type === 'provider' || (account.type === 'super_admin' && !redirectIsStockScan))
+        ) {
+          setEmail(account.email);
+          setLoginType(account.type);
+        }
+      } catch {
+        localStorage.removeItem(rememberedLoginKey);
+      }
+    }
     const token = getToken();
     const stored = getUser() as { role?: string; permissions?: UserPermissions } | null;
     if (!token || !stored) return;
@@ -53,6 +76,9 @@ function LoginFormContent() {
     if (!data.access_token || !data.user) {
       setError('Resposta de login incompleta');
       return;
+    }
+    if (remember) {
+      localStorage.setItem(rememberedLoginKey, JSON.stringify({ email, type: loginType }));
     }
     setToken(data.access_token);
     const jwtPayload = parseJwtPayload(data.access_token);
@@ -107,192 +133,177 @@ function LoginFormContent() {
       }
       enterSession(data);
     } catch (err: unknown) {
-      setError(totpErrorMessage(err, 'Credenciais invalidas'));
+      setError(totpErrorMessage(err, 'Credenciais inválidas'));
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <div className="flex min-h-screen">
-      {/* Lado esquerdo — desktop */}
-      <div className="hidden lg:flex lg:w-2/5 flex-col items-center justify-center bg-[#0a0a0a] p-12 relative overflow-hidden">
-        <div className="absolute inset-0 opacity-5">
-          <div className="absolute top-20 left-10 w-32 h-32 rounded-full border border-gray-600"></div>
-          <div className="absolute bottom-32 right-16 w-48 h-48 rounded-full border border-gray-700"></div>
-          <div className="absolute top-1/2 left-1/3 w-24 h-24 rounded-full border border-gray-600"></div>
+    <main className="grid min-h-screen [color-scheme:light] items-center gap-8 bg-[#f3f3f3] px-5 py-8 text-[#111] lg:grid-cols-[47%_53%] lg:gap-0 lg:px-[5vw] lg:py-[6vh]">
+      <section className="mx-auto w-full max-w-[352px] lg:-translate-x-[1vw]">
+        <header className="mb-6 pl-1">
+          <BrandLogo className="mb-8 h-auto w-40" />
+          <h1 className="text-3xl font-bold tracking-tight">{totpStep ? 'Segundo fator' : 'Acesse sua conta'}</h1>
+          {totpStep && (
+            <p className="mt-2 text-sm text-gray-600">
+              Informe o código de 6 dígitos do autenticador ou um código de backup.
+            </p>
+          )}
+        </header>
+        <div role="group" aria-label="Tipo de acesso" className="mb-5 flex rounded-full bg-[#e6e6e7] p-1">
+          {(['super_admin', 'provider'] as const).map((type) => (
+            <button
+              key={type}
+              type="button"
+              disabled={loading}
+              aria-pressed={loginType === type}
+              onClick={() => {
+                resetTotpStep();
+                setError('');
+                setShowHelp(false);
+                setLoginType(type);
+              }}
+              className={`flex-1 rounded-full py-1 text-sm transition-colors ${
+                loginType === type
+                  ? 'bg-[#14161a] font-medium text-white shadow-md'
+                  : 'text-gray-600 hover:text-black'
+              }`}
+            >
+              {type === 'provider' ? 'Provedor' : 'Super Admin'}
+            </button>
+          ))}
         </div>
-        <span className="text-4xl font-bold text-[#DC2626] relative z-10">Provix</span>
-        <p className="text-gray-400 text-center mt-4 text-sm leading-relaxed relative z-10">
-          Gestão inteligente para<br />provedores de internet
-        </p>
-      </div>
 
-      {/* Lado direito — formulário */}
-      <div className="flex min-h-screen flex-1 flex-col bg-white p-8 dark:bg-[#111111]">
-        <div className="flex w-full flex-1 items-center justify-center">
-        <div className="w-full max-w-sm">
-          {/* Logo mobile */}
-          <div className="lg:hidden text-center mb-8">
-            <span className="text-3xl font-bold text-[#DC2626]">Provix</span>
-            <p className="text-gray-500 text-sm mt-1">Gestão inteligente para provedores</p>
-          </div>
-
-          {/* Seletor de tipo */}
-          <div className="flex mb-6 rounded-lg overflow-hidden border border-gray-200 dark:border-gray-700">
-            <button
-              type="button"
-              onClick={() => {
-                resetTotpStep();
-                setLoginType('super_admin');
-              }}
-              className={`flex-1 py-2.5 text-sm font-medium transition-colors ${
-                loginType === 'super_admin'
-                  ? 'bg-[#DC2626] text-white'
-                  : 'bg-gray-50 dark:bg-gray-800 text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700'
-              }`}
-            >
-              Super Admin
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                resetTotpStep();
-                setLoginType('provider');
-              }}
-              className={`flex-1 py-2.5 text-sm font-medium transition-colors ${
-                loginType === 'provider'
-                  ? 'bg-[#DC2626] text-white'
-                  : 'bg-gray-50 dark:bg-gray-800 text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700'
-              }`}
-            >
-              Provedor
-            </button>
-          </div>
-
-          <form onSubmit={handleSubmit} className="space-y-4">
-            {totpStep ? (
-              <>
-                <div className="rounded-lg border border-gray-200 bg-gray-50 p-3 text-sm text-gray-700 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300">
-                  <div className="mb-1 flex items-center gap-2 font-medium">
-                    <Shield size={16} />
-                    Segundo fator
-                  </div>
-                  Informe o codigo de 6 digitos do autenticador ou um codigo de backup.
-                </div>
-                <div>
-                  <label className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">
-                    Codigo 2FA
-                  </label>
+        <form onSubmit={handleSubmit} className="space-y-5 text-sm">
+          {totpStep ? (
+            <div>
+              <label htmlFor="totp" className="mb-2 block pl-1 text-xs font-semibold">Código 2FA</label>
+              <input
+                id="totp"
+                value={totpCode}
+                onChange={(e) => setTotpCode(e.target.value)}
+                autoComplete="one-time-code"
+                minLength={6}
+                maxLength={16}
+                required
+                className={`${fieldClass} px-3 font-mono tracking-widest`}
+                placeholder="000000 ou código de backup"
+              />
+            </div>
+          ) : (
+            <>
+              <div>
+                <label htmlFor="username" className="mb-2 block pl-1 text-xs font-semibold">
+                  {loginType === 'provider' ? 'Email ou login' : 'Email'}
+                </label>
+                <div className="relative">
+                  <Mail size={17} className={iconClass} />
                   <input
-                    value={totpCode}
-                    onChange={(e) => setTotpCode(e.target.value)}
-                    autoComplete="one-time-code"
-                    minLength={6}
-                    maxLength={16}
+                    id="username"
+                    type={loginType === 'provider' ? 'text' : 'email'}
+                    name="username"
+                    autoComplete="username"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
                     required
-                    className="w-full rounded-lg border border-gray-200 bg-white px-3 py-2.5 font-mono text-sm tracking-widest text-gray-900 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-[#DC2626] dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100"
-                    placeholder="000000 ou codigo de backup"
+                    className={`${fieldClass} pl-9 pr-3`}
+                    placeholder={loginType === 'provider' ? 'Seu email ou login' : 'seu@email.com'}
                   />
                 </div>
-                {error && (
-                  <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-[#DC2626] dark:bg-red-950/30">{error}</p>
-                )}
-                <button
-                  type="submit"
-                  disabled={loading}
-                  className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#DC2626] px-4 py-2.5 font-medium text-white transition-colors hover:bg-[#B91C1C] disabled:opacity-50"
-                >
-                  {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Verificar e entrar'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    resetTotpStep();
-                    setError('');
+              </div>
+              <div>
+                <label htmlFor="password" className="mb-2 block pl-1 text-xs font-semibold">Senha</label>
+                <div className="relative">
+                  <Lock size={17} className={iconClass} />
+                  <input
+                    id="password"
+                    type={showPassword ? 'text' : 'password'}
+                    name="password"
+                    autoComplete="current-password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    required
+                    minLength={6}
+                    className={`${fieldClass} pl-9 pr-10`}
+                    placeholder="••••••••"
+                  />
+                  <button
+                    type="button"
+                    aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'}
+                    onClick={() => setShowPassword(!showPassword)}
+                    className="absolute inset-y-0 right-0 grid w-10 place-items-center text-gray-500 hover:text-gray-900"
+                  >
+                    {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
+                  </button>
+                </div>
+              </div>
+              <label className="flex cursor-pointer items-center gap-2 text-[13px]" title="Lembrar apenas o email ou login e o perfil neste navegador">
+                <input
+                  type="checkbox"
+                  checked={remember}
+                  onChange={(e) => {
+                    setRemember(e.target.checked);
+                    if (!e.target.checked) localStorage.removeItem(rememberedLoginKey);
                   }}
-                  className="w-full text-center text-sm text-gray-500 hover:text-gray-700 dark:hover:text-gray-300"
-                >
-                  Voltar ao email e senha
-                </button>
-              </>
-            ) : (
-              <>
-            <div>
-              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                {loginType === 'provider' ? 'Email ou login' : 'Email'}
+                  className="h-4 w-4 accent-[#14161a]"
+                />
+                Lembrar meu acesso
               </label>
-              <div className="relative">
-                <Mail size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-                <input
-                  type={loginType === 'provider' ? 'text' : 'email'}
-                  name="username"
-                  autoComplete={loginType === 'provider' ? 'username' : 'email'}
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  required
-                  className="w-full pl-10 pr-3 py-2.5 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 text-sm focus:outline-none focus:ring-2 focus:ring-[#DC2626] focus:border-transparent"
-                  placeholder={loginType === 'provider' ? 'admin.bflink ou admin@bflink.local' : 'seu@email.com'}
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Senha</label>
-              <div className="relative">
-                <Lock size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-                <input
-                  type={showPassword ? 'text' : 'password'}
-                  name="password"
-                  autoComplete="current-password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  required
-                  minLength={6}
-                  className="w-full pl-10 pr-10 py-2.5 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 text-sm focus:outline-none focus:ring-2 focus:ring-[#DC2626] focus:border-transparent"
-                  placeholder="••••••••"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
-                >
-                  {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
-                </button>
-              </div>
-            </div>
-
-            {error && (
-              <p className="text-sm text-[#DC2626] bg-red-50 dark:bg-red-950/30 px-3 py-2 rounded-lg">{error}</p>
+            </>
+          )}
+          {error && (
+            <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-red-700">{error}</p>
+          )}
+          <button
+            type="submit"
+            disabled={loading}
+            className="flex h-[42px] w-full items-center justify-center gap-1.5 rounded-lg bg-[#14161a] text-base font-medium text-white transition-colors hover:bg-gray-800 disabled:opacity-50"
+          >
+            {loading ? <Loader2 aria-label="Entrando" className="h-4 w-4 animate-spin" /> : totpStep ? (
+              <><Shield size={16} /> Verificar e entrar</>
+            ) : (
+              <>Entrar <ArrowRight size={16} /></>
             )}
-
+          </button>
+          {!totpStep && (
+            <div className="space-y-2">
+              <button
+                type="button"
+                aria-expanded={showHelp}
+                onClick={() => setShowHelp(!showHelp)}
+                className="pl-1 text-[13px] hover:underline"
+              >
+                Esqueci minha senha
+              </button>
+              {showHelp && (
+                <p className="rounded-lg bg-white p-3">
+                  Solicite a redefinição da senha ao {loginType === 'provider' ? 'administrador do seu provedor' : 'suporte do Provix'}.
+                </p>
+              )}
+            </div>
+          )}
+          {totpStep && (
             <button
-              type="submit"
+              type="button"
               disabled={loading}
-              className="w-full py-2.5 px-4 bg-[#DC2626] hover:bg-[#B91C1C] text-white font-medium rounded-lg transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
+              onClick={() => {
+                resetTotpStep();
+                setError('');
+              }}
+              className="w-full text-center hover:underline"
             >
-              {loading ? <Loader2 className="animate-spin h-4 w-4" /> : 'Entrar'}
+              Voltar ao email e senha
             </button>
-              </>
-            )}
-          </form>
-        </div>
-        </div>
+          )}
+        </form>
 
-        <div
-          style={{
-            display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'center',
-            justifyContent: 'flex-end',
-            paddingTop: '32px',
-            marginTop: 'auto',
-          }}
-        >
-          <NocBrandLogo showVersion version={version} year={year} />
-        </div>
-      </div>
-    </div>
+        <footer className="mt-6 pl-1 text-[11px] text-gray-500">
+          <span className="whitespace-nowrap">Provix v{version} - {year}</span>
+        </footer>
+      </section>
+      <LoginShowcase />
+    </main>
   );
 }
 
@@ -300,7 +311,7 @@ export default function LoginForm() {
   return (
     <Suspense
       fallback={
-        <div className="flex min-h-screen items-center justify-center bg-[#111111]">
+        <div className="flex min-h-screen items-center justify-center bg-[#f3f3f3] [color-scheme:light]">
           <Loader2 className="animate-spin text-gray-400" size={28} />
         </div>
       }

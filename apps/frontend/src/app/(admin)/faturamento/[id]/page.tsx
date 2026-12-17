@@ -93,7 +93,7 @@ export default function SaasInvoiceDetailPage() {
         <div className="flex items-center gap-3"><h1 className="text-2xl font-bold">{inv.provider?.company_name}</h1><InvoiceStatusBadge status={inv.status} /></div>
         <div className="flex gap-2">
           {canPay && (
-            <button onClick={handleVerPix} className="px-3 py-2 bg-primary hover:bg-primary-hover text-white rounded-md text-sm">
+            <button onClick={handleVerPix} className="px-3 py-2 bg-action hover:bg-action-hover text-white rounded-md text-sm">
               Ver PIX
             </button>
           )}

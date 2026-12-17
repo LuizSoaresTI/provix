@@ -167,7 +167,7 @@ export default function FaturamentoConfiguracoesPage() {
           <button
             type="submit"
             disabled={saving}
-            className="px-4 py-2 bg-primary hover:bg-primary-hover text-white rounded-md text-sm font-medium disabled:opacity-50 flex items-center gap-2"
+            className="px-4 py-2 bg-action hover:bg-action-hover text-white rounded-md text-sm font-medium disabled:opacity-50 flex items-center gap-2"
           >
             {saving && <Loader2 size={14} className="animate-spin" />}
             Salvar

@@ -1,4 +1,5 @@
 import { Controller, Get, Query, UseGuards } from '@nestjs/common';
+import { PermissionsGuard, RequirePermission } from '../../auth/permissions.guard';
 import { IspStatsService } from './isp-stats.service';
 import { ReportsService } from '../reports/reports.service';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
@@ -15,6 +16,20 @@ export class DashboardController {
   @Get('metrics')
   getMetrics(@ProviderSlug() slug: string) {
     return this.service.getDashboardMetrics(slug);
+  }
+
+  @Get('churn')
+  @UseGuards(PermissionsGuard)
+  @RequirePermission('contracts', 'view')
+  churn(@ProviderSlug() slug: string) {
+    return this.service.getMonthlyChurn(slug);
+  }
+
+  @Get('pre-registrations')
+  @UseGuards(PermissionsGuard)
+  @RequirePermission('clients', 'view')
+  preRegistrations(@ProviderSlug() slug: string) {
+    return this.service.getPreRegistrationCounts(slug);
   }
 
   @Get('activity')

@@ -2,7 +2,25 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { FileText, Loader2, Receipt } from 'lucide-react';
+import {
+  IoAddOutline,
+  IoBanOutline,
+  IoCalendarOutline,
+  IoCheckmarkOutline,
+  IoCloseOutline,
+  IoDocumentTextOutline,
+  IoDownloadOutline,
+  IoEllipsisHorizontal,
+  IoPaperPlaneOutline,
+  IoPrintOutline,
+  IoQrCodeOutline,
+  IoReceiptOutline,
+  IoRefreshOutline,
+  IoSearchOutline,
+  IoSyncOutline,
+  IoTimeOutline,
+  IoTrashOutline,
+} from 'react-icons/io5';
 import InvoiceStatusBadge from '@/components/invoices/InvoiceStatusBadge';
 import CancelTituloModal from '@/components/clients/CancelTituloModal';
 import ManualPayModal, {
@@ -311,6 +329,16 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
       .catch(() => {});
   }, [contractFilter, contracts]);
 
+  const [searchQuery, setSearchQuery] = useState('');
+  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!openMenuId) return;
+    const onOutside = () => setOpenMenuId(null);
+    document.addEventListener('click', onOutside);
+    return () => document.removeEventListener('click', onOutside);
+  }, [openMenuId]);
+
   const filteredInvoices = useMemo(() => {
     const byDueAsc = (a: Invoice, b: Invoice) => {
       const da = String(a.due_date || '').slice(0, 10);
@@ -318,10 +346,28 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
       if (da !== db) return da.localeCompare(db);
       return Number(a.id) - Number(b.id);
     };
-    if (section === 'pagos') return invoices.filter((i) => i.status === 'paid').sort(byDueAsc);
-    if (section === 'cancelados') return invoices.filter((i) => i.status === 'cancelled').sort(byDueAsc);
-    return invoices.filter((i) => isOpenInvoice(i.status)).sort(byDueAsc);
-  }, [invoices, section]);
+    const base =
+      section === 'pagos'
+        ? invoices.filter((i) => i.status === 'paid').sort(byDueAsc)
+        : section === 'cancelados'
+          ? invoices.filter((i) => i.status === 'cancelled').sort(byDueAsc)
+          : invoices.filter((i) => isOpenInvoice(i.status)).sort(byDueAsc);
+
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return base;
+    return base.filter((inv) => {
+      const idStr = String(inv.id || '');
+      const dueStr = fmtDate(inv.due_date).toLowerCase();
+      const planStr = String(inv.plan_name || '').toLowerCase();
+      const contractStr = String(inv.contract_id || '');
+      return (
+        idStr.includes(q) ||
+        dueStr.includes(q) ||
+        planStr.includes(q) ||
+        contractStr.includes(q)
+      );
+    });
+  }, [invoices, section, searchQuery]);
 
   const sectionCounts = useMemo(
     () => ({
@@ -1020,121 +1066,160 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
 
   return (
     <div className="space-y-4">
-    <div className="provix-card">
-      <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+    <div className="provix-panel !p-6">
+      {/* Cabeçalho: título + select de contratos + busca */}
+      <div className="mb-4 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
         <div>
-          <h3 className="provix-card-title">Titulos</h3>
-          <p className="text-sm provix-label">
+          <h3 className="text-[15px] font-bold text-gray-900 dark:text-white">Títulos</h3>
+          <p className="mt-0.5 text-xs text-gray-500 dark:text-white/50">
             Contas a receber do cliente — em aberto, pagos e cancelados
           </p>
         </div>
-        <select
-          value={contractFilter}
-          onChange={(e) => setContractFilter(e.target.value)}
-          className="rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm text-gray-900 dark:border-gray-700 dark:bg-[#1a1a1a] dark:text-gray-100"
-        >
-          <option value="">Todos os contratos</option>
-          {contracts.map((c) => (
-            <option key={c.id} value={String(c.id)}>
-              {c.id} — {c.plan_name || 'Plano'}
-            </option>
-          ))}
-        </select>
-      </div>
-
-      <div className="mb-4 flex flex-wrap gap-2">
-        {SECTION_TABS.map((tab) => (
-          <button
-            key={tab.id}
-            type="button"
-            onClick={() => setSection(tab.id)}
-            className={`rounded-lg px-4 py-2 text-sm font-medium transition-colors ${
-              section === tab.id
-                ? 'bg-[#DC2626] text-white'
-                : 'border border-gray-200 text-gray-600 hover:border-[#F97316] hover:text-[#F97316] dark:border-gray-700 dark:text-gray-300'
-            }`}
+        <div className="flex flex-wrap items-center gap-2.5">
+          <select
+            value={contractFilter}
+            onChange={(e) => setContractFilter(e.target.value)}
+            className="rounded-xl border border-black/[0.08] bg-white px-3.5 py-2 text-xs font-medium text-gray-800 outline-none focus:border-black/25 dark:border-white/10 dark:bg-white/[0.05] dark:text-white"
           >
-            {tab.label}
-            <span className="ml-2 opacity-80">({sectionCounts[tab.id]})</span>
-          </button>
-        ))}
-        <button
-          type="button"
-          onClick={() => setAcordoOpen(true)}
-          className="rounded-lg border border-[#DC2626] px-4 py-2 text-sm font-medium text-[#DC2626] hover:bg-red-50 dark:hover:bg-red-950/30"
-        >
-          Acordos
-        </button>
+            <option value="">Todos os contratos</option>
+            {contracts.map((c) => (
+              <option key={c.id} value={String(c.id)}>
+                #{c.id} — {c.plan_name || 'Plano'}
+              </option>
+            ))}
+          </select>
+
+          <div className="relative w-full sm:w-64">
+            <IoSearchOutline
+              size={14}
+              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-gray-400"
+            />
+            <input
+              type="text"
+              data-case="preserve"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Buscar título ou vencimento..."
+              className="w-full rounded-xl border border-black/[0.08] bg-white py-2 pl-8 pr-7 text-xs text-gray-900 outline-none transition-colors placeholder:text-gray-400 focus:border-black/25 dark:border-white/10 dark:bg-white/[0.05] dark:text-white dark:placeholder:text-white/35"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                aria-label="Limpar busca"
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-700 dark:hover:text-white"
+              >
+                <IoCloseOutline size={14} />
+              </button>
+            )}
+          </div>
+        </div>
       </div>
 
+      {/* Segmented control: Em Aberto / Pagos / Cancelados / Acordos */}
+      <div className="mb-4">
+        <div className="inline-flex flex-wrap items-center gap-1 rounded-xl bg-[#F3F4F6] p-1 dark:bg-white/[0.06]">
+          {SECTION_TABS.map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setSection(tab.id)}
+              className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all tabular-nums ${
+                section === tab.id
+                  ? 'bg-[#111215] text-white shadow-sm dark:bg-white dark:text-[#111215]'
+                  : 'text-gray-600 hover:text-gray-900 dark:text-white/65 dark:hover:text-white'
+              }`}
+            >
+              {tab.label}
+              <span className="ml-1.5 opacity-75">({sectionCounts[tab.id]})</span>
+            </button>
+          ))}
+          <button
+            type="button"
+            onClick={() => setAcordoOpen(true)}
+            className="rounded-lg px-3.5 py-1.5 text-xs font-semibold text-gray-600 transition-colors hover:bg-white/70 hover:text-gray-900 dark:text-white/65 dark:hover:bg-white/10 dark:hover:text-white"
+          >
+            Acordos
+          </button>
+        </div>
+      </div>
+
+      {/* Barra de ações rápidas alinhada à direita */}
       {section === 'aberto' && (
-        <div className="mb-4 flex flex-wrap items-center gap-2">
+        <div className="mb-4 flex flex-wrap items-center justify-end gap-2 rounded-2xl border border-black/[0.06] bg-[#F9FAFB] px-3.5 py-2.5 dark:border-white/[0.08] dark:bg-white/[0.03]">
           <select
             value={gateway}
             onChange={(e) => setGateway(e.target.value)}
-            className="rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm text-gray-900 dark:border-gray-700 dark:bg-[#1a1a1a] dark:text-gray-100"
+            className="rounded-full border border-black/[0.08] bg-white px-3.5 py-1.5 text-xs font-medium text-gray-800 outline-none dark:border-white/10 dark:bg-[#15171C] dark:text-white"
           >
-            {internalOk && <option value="internal">Cobranca Interna</option>}
-            {efiOk && <option value="efi">Efi (Gerencianet)</option>}
-            {asaasOk && <option value="asaas">Asaas</option>}
-            {sicoobOk && <option value="sicoob">Sicoob</option>}
+            {internalOk && <option value="internal">Portador: Cobrança Interna</option>}
+            {efiOk && <option value="efi">Portador: Efí (Gerencianet)</option>}
+            {asaasOk && <option value="asaas">Portador: Asaas</option>}
+            {sicoobOk && <option value="sicoob">Portador: Sicoob</option>}
           </select>
+
           <button
             type="button"
-            onClick={() => handleGeneratePix()}
-            disabled={busy || !selectedInvoice}
-            className="rounded-lg bg-[#DC2626] px-3 py-2 text-sm font-medium text-white hover:bg-[#B91C1C] disabled:opacity-50"
+            onClick={() => (selectedInvoice ? handleGeneratePix() : openAvulsoModal())}
+            disabled={busy || (!selectedInvoice && billableContracts.length === 0)}
+            className="btn-primary !px-4 !py-1.5 !text-xs font-semibold disabled:opacity-50"
           >
-            Gerar PIX
+            <IoAddOutline size={14} />
+            Gerar PIX / Fatura
           </button>
+
           {selectedContractGateway === 'internal' && internalOk && (
             <button
               type="button"
               onClick={() => handleGenerateHybridBoleto()}
               disabled={busy || !selectedInvoice}
-              className="rounded-lg border border-[#DC2626] px-3 py-2 text-sm font-medium text-[#DC2626] disabled:opacity-50"
+              className="btn-neutral !px-3.5 !py-1.5 !text-xs font-semibold disabled:opacity-50"
             >
               Boleto PIX (Interno)
             </button>
           )}
+
           {canGenerateBankBoleto && (
             <button
               type="button"
               onClick={() => handleGenerateBoleto()}
               disabled={busy || !selectedInvoice}
-              className="rounded-lg border border-[#DC2626] px-3 py-2 text-sm font-medium text-[#DC2626] disabled:opacity-50"
+              className="btn-neutral !px-3.5 !py-1.5 !text-xs font-semibold disabled:opacity-50"
             >
               Gerar Boleto {selectedContractGateway === 'sicoob' ? 'Sicoob' : selectedContractGateway.toUpperCase()}
             </button>
           )}
+
           {isBankGateway(selectedContractGateway) &&
             !isGatewayConfigured(selectedContractGateway) && (
               <span className="text-xs text-amber-600 dark:text-amber-400">
-                Portador {selectedContractGateway.toUpperCase()} nao configurado em Configuracoes → Gateway
+                Portador {selectedContractGateway.toUpperCase()} não configurado em Configurações → Gateway
               </span>
             )}
+
           <button
             type="button"
             onClick={openAvulsoModal}
             disabled={busy || billableContracts.length === 0}
-            className="rounded-lg border border-[#DC2626] px-3 py-2 text-sm font-medium text-[#DC2626] hover:bg-red-50 dark:hover:bg-red-950/30 disabled:opacity-50"
+            className="btn-neutral !px-3.5 !py-1.5 !text-xs font-semibold disabled:opacity-50"
           >
             Boleto Avulso
           </button>
+
           {carneContractId && (
             <>
               <button
                 type="button"
                 onClick={() => setCarneOpen(true)}
-                className="rounded-lg border border-gray-200 px-3 py-2 text-sm dark:border-gray-700"
+                className="btn-neutral !px-3.5 !py-1.5 !text-xs font-semibold"
               >
-                Gerar Carne
+                Gerar Carnê
               </button>
               <button
                 type="button"
                 onClick={() => handlePrintCarne('cover')}
                 disabled={busy}
-                className="rounded-lg border border-gray-200 px-3 py-2 text-sm dark:border-gray-700"
+                className="btn-neutral !px-3.5 !py-1.5 !text-xs font-semibold disabled:opacity-50"
               >
                 Imprimir Capa
               </button>
@@ -1142,67 +1227,68 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
                 type="button"
                 onClick={() => handlePrintCarne('carne')}
                 disabled={busy}
-                className="rounded-lg border border-gray-200 px-3 py-2 text-sm dark:border-gray-700"
+                className="btn-neutral !px-3.5 !py-1.5 !text-xs font-semibold disabled:opacity-50"
               >
-                Imprimir Carne
+                Imprimir Carnê
               </button>
             </>
           )}
         </div>
       )}
 
+      {/* Barra contextual de seleção em lote */}
       {section === 'aberto' && checkedInvoices.length > 0 && (
-        <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-[#F97316]/40 bg-orange-50/60 px-3 py-2 dark:border-orange-800/50 dark:bg-orange-950/30">
-          <span className="text-sm font-medium text-gray-700 dark:text-gray-200">
-            {checkedInvoices.length} selecionado(s)
+        <div className="mb-4 flex flex-wrap items-center gap-2 rounded-2xl border border-black/[0.08] bg-[#F9FAFB] px-3.5 py-2.5 dark:border-white/10 dark:bg-white/[0.04]">
+          <span className="inline-flex items-center gap-1.5 pr-1 text-xs font-semibold text-gray-800 dark:text-white">
+            <IoCheckmarkOutline size={14} className="text-gray-700 dark:text-white" />
+            {checkedInvoices.length} {checkedInvoices.length === 1 ? 'título selecionado' : 'títulos selecionados'}
           </span>
-          {carneContractId && (
-            <button
-              type="button"
-              onClick={() => handlePrintCarne('cover')}
-              disabled={busy}
-              className="rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-sm dark:border-gray-700 dark:bg-[#111111] disabled:opacity-50"
-            >
-              Imprimir Capa
-            </button>
-          )}
+
           <button
             type="button"
             onClick={handleBulkPrintBoletos}
             disabled={busy}
-            className="rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-sm dark:border-gray-700 dark:bg-[#111111] disabled:opacity-50"
+            className="btn-neutral !px-3 !py-1.5 !text-xs font-semibold disabled:opacity-50"
           >
+            <IoPrintOutline size={13} />
             Imprimir
           </button>
+
           <button
             type="button"
             onClick={handleBulkGenerateBoletos}
             disabled={busy}
-            className="rounded-lg border border-[#DC2626] px-3 py-1.5 text-sm font-medium text-[#DC2626] disabled:opacity-50"
+            className="btn-neutral !px-3 !py-1.5 !text-xs font-semibold disabled:opacity-50"
           >
-            Gerar / Atualizar boleto
+            <IoRefreshOutline size={13} />
+            Atualizar Boleto
           </button>
+
           <button
             type="button"
             onClick={handleBulkUpdateDueDate}
             disabled={busy}
-            className="rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-sm dark:border-gray-700 dark:bg-[#111111] disabled:opacity-50"
+            className="btn-neutral !px-3 !py-1.5 !text-xs font-semibold disabled:opacity-50"
           >
-            Alterar venc.
+            <IoCalendarOutline size={13} />
+            Alterar Vencimento
           </button>
+
           <button
             type="button"
             onClick={() => setCancelTargets(checkedInvoices)}
             disabled={busy}
-            className="rounded-lg bg-[#DC2626] px-3 py-1.5 text-sm font-medium text-white hover:bg-[#B91C1C] disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-full border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-600 transition-colors hover:bg-rose-100 disabled:opacity-50 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-400"
           >
+            <IoBanOutline size={13} />
             Cancelar
           </button>
+
           <button
             type="button"
             onClick={() => setCheckedIds(new Set())}
             disabled={busy}
-            className="rounded-lg px-2 py-1.5 text-sm text-gray-500 hover:text-gray-800 dark:hover:text-gray-200"
+            className="px-2 py-1.5 text-xs font-medium text-gray-500 transition-colors hover:text-gray-900 dark:text-white/50 dark:hover:text-white"
           >
             Limpar
           </button>
@@ -1211,19 +1297,19 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
 
       {loading ? (
         <div className="flex justify-center py-12">
-          <Loader2 className="animate-spin text-gray-400" size={24} />
+          <IoSyncOutline className="animate-spin text-gray-400" size={22} />
         </div>
       ) : filteredInvoices.length === 0 ? (
-        <div className="px-6 py-10 text-center text-sm provix-label">
-          Nenhum titulo nesta secao.
+        <div className="px-6 py-12 text-center text-sm text-gray-400">
+          Nenhum título encontrado nesta seção.
         </div>
       ) : (
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[900px] text-sm">
+          <table className="provix-table min-w-[860px]">
             <thead>
-              <tr className="border-b border-gray-200 dark:border-gray-800">
+              <tr>
                 {section === 'aberto' && (
-                  <th className="w-10 p-3 text-left">
+                  <th className="w-10 !pl-3">
                     <input
                       type="checkbox"
                       checked={allSelectableChecked}
@@ -1231,334 +1317,354 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
                         if (el) el.indeterminate = someSelectableChecked;
                       }}
                       onChange={toggleCheckAll}
-                      className="h-4 w-4 rounded border-gray-300 text-[#DC2626] focus:ring-[#DC2626]"
+                      className="h-4 w-4 rounded border-gray-300 accent-[#111215]"
                       title="Selecionar todos"
                       aria-label="Selecionar todos"
                     />
                   </th>
                 )}
-                <th className="p-3 text-left font-medium text-gray-500">Titulo</th>
-                <th className="p-3 text-left font-medium text-gray-500">Contrato</th>
-                <th className="p-3 text-left font-medium text-gray-500">Vencimento</th>
-                <th className="p-3 text-left font-medium text-gray-500">Valor</th>
-                <th className="p-3 text-left font-medium text-gray-500">Portador</th>
-                <th className="p-3 text-left font-medium text-gray-500">Status</th>
-                {section === 'pagos' && (
-                  <th className="p-3 text-left font-medium text-gray-500">Pago em</th>
-                )}
+                <th>Título</th>
+                <th>Contrato</th>
+                <th>Vencimento</th>
+                <th>Valor</th>
+                <th>Portador</th>
+                <th>Status</th>
+                {section === 'pagos' && <th>Pago em</th>}
                 {section === 'cancelados' && (
                   <>
-                    <th className="p-3 text-left font-medium text-gray-500">Cancelado em</th>
-                    <th className="p-3 text-left font-medium text-gray-500">Motivo</th>
+                    <th>Cancelado em</th>
+                    <th>Motivo</th>
                   </>
                 )}
-                <th className="p-3 text-right font-medium text-gray-500">Acoes</th>
+                <th className="!pr-3 !text-right">Ações</th>
               </tr>
             </thead>
             <tbody>
-              {filteredInvoices.map((inv) => (
+              {filteredInvoices.map((inv) => {
+                const invKey = String(inv.id);
+                const isSelected = selectedInvoice && String(selectedInvoice.id) === invKey;
+                const isChecked = checkedIds.has(invKey);
+                const menuOpen = openMenuId === invKey;
+                const invId = Number(inv.id);
+                const nfcom = nfcomStatus[invId];
+                const nfcomBusy = nfcomBusyId === invId;
+                const rejeicaoMsg = nfcom?.erro_mensagem || nfcom?.xmotivo || '';
+
+                return (
                 <tr
                   key={inv.id}
-                  className={`border-b border-gray-100 dark:border-gray-800 ${
-                    selectedInvoice && String(selectedInvoice.id) === String(inv.id)
-                      ? 'bg-orange-50/50 dark:bg-orange-950/20'
-                      : ''
-                  } ${
-                    checkedIds.has(String(inv.id))
-                      ? 'bg-red-50/40 dark:bg-red-950/20'
-                      : ''
+                  className={`cursor-pointer ${
+                    isChecked
+                      ? '!bg-[#F5F6F8] dark:!bg-white/[0.06]'
+                      : isSelected
+                        ? '!bg-[#F9FAFB] dark:!bg-white/[0.03]'
+                        : ''
                   }`}
                   onClick={() => {
                     if (section === 'aberto') setSelectedInvoiceId(inv.id);
                   }}
                 >
                   {section === 'aberto' && (
-                    <td className="p-3" onClick={(e) => e.stopPropagation()}>
+                    <td className="!pl-3" onClick={(e) => e.stopPropagation()}>
                       <input
                         type="checkbox"
-                        checked={checkedIds.has(String(inv.id))}
+                        checked={isChecked}
                         onChange={() => toggleCheck(inv.id)}
-                        className="h-4 w-4 rounded border-gray-300 text-[#DC2626] focus:ring-[#DC2626]"
-                        aria-label={`Selecionar titulo ${inv.id}`}
+                        className="h-4 w-4 rounded border-gray-300 accent-[#111215]"
+                        aria-label={`Selecionar título ${inv.id}`}
                       />
                     </td>
                   )}
-                  <td className="p-3 font-medium">{inv.id}</td>
-                  <td className="p-3 text-gray-600">
+                  <td className="text-xs font-semibold text-gray-900 tabular-nums dark:text-white">
+                    {inv.id}
+                  </td>
+                  <td className="text-xs text-gray-600 dark:text-white/70">
                     {inv.contract_id}
                     {inv.plan_name ? ` · ${inv.plan_name}` : ''}
                   </td>
-                  <td className="p-3">{fmtDate(inv.due_date)}</td>
-                  <td className="p-3">{fmt(inv.total || inv.amount)}</td>
-                  <td className="p-3 uppercase text-gray-500">
+                  <td className="whitespace-nowrap text-xs font-medium text-gray-800 tabular-nums dark:text-white/85">
+                    {fmtDate(inv.due_date)}
+                  </td>
+                  <td className="whitespace-nowrap text-xs font-semibold text-gray-900 tabular-nums dark:text-white">
+                    {fmt(inv.total || inv.amount)}
+                  </td>
+                  <td className="text-xs font-medium capitalize text-gray-500 dark:text-white/55">
                     {pickGatewayForContract(inv.contract_id, contracts, gatewayFlags, inv.contract_gateway)}
                   </td>
-                  <td className="p-3">
+                  <td>
                     <div className="flex flex-col items-start gap-1">
                       <InvoiceStatusBadge status={inv.status} />
-                      {section === 'aberto' && activePromises[String(inv.id)] && (
+                      {section === 'aberto' && activePromises[invKey] && (
                         <PaymentPromiseBadge
-                          promisedDate={activePromises[String(inv.id)].promised_date}
-                          onCancel={() =>
-                            handleCancelPromise(activePromises[String(inv.id)].id)
-                          }
+                          promisedDate={activePromises[invKey].promised_date}
+                          onCancel={() => handleCancelPromise(activePromises[invKey].id)}
                           cancelDisabled={busy}
                         />
                       )}
                     </div>
                   </td>
                   {section === 'pagos' && (
-                    <td className="p-3 text-gray-600">{fmtDate(inv.paid_at)}</td>
+                    <td className="whitespace-nowrap text-xs text-gray-500 tabular-nums">
+                      {fmtDate(inv.paid_at)}
+                    </td>
                   )}
                   {section === 'cancelados' && (
                     <>
-                      <td className="p-3 text-gray-600">{fmtDate(inv.cancelled_at)}</td>
-                      <td className="p-3 max-w-[200px] truncate text-gray-600" title={inv.cancellation_reason}>
+                      <td className="whitespace-nowrap text-xs text-gray-500 tabular-nums">
+                        {fmtDate(inv.cancelled_at)}
+                      </td>
+                      <td
+                        className="max-w-[200px] truncate text-xs text-gray-500"
+                        title={inv.cancellation_reason}
+                      >
                         {inv.cancellation_reason || '—'}
                       </td>
                     </>
                   )}
-                  <td className="p-3">
-                    <div className="flex justify-end gap-1">
+                  <td className="!pr-3" onClick={(e) => e.stopPropagation()}>
+                    <div className="relative flex items-center justify-end gap-1.5">
                       {section === 'aberto' && (
                         <>
-                          {!inv.pix_qrcode ? (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleGeneratePix(inv);
-                              }}
-                              disabled={busy}
-                              className="rounded px-2 py-1 text-xs text-[#DC2626] hover:bg-red-50"
-                            >
-                              PIX
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setPixTarget(inv);
-                              }}
-                              className="rounded px-2 py-1 text-xs text-[#F97316] hover:bg-orange-50"
-                            >
-                              PIX
-                            </button>
-                          )}
-                          {hasBoletoPdf(inv) && (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
+                          {/* Botão 1: PIX */}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (!inv.pix_qrcode) handleGeneratePix(inv);
+                              else setPixTarget(inv);
+                            }}
+                            disabled={busy}
+                            className="inline-flex items-center gap-1 rounded-lg border border-black/[0.08] bg-white px-2.5 py-1 text-xs font-medium text-gray-700 transition-colors hover:bg-[#F5F6F8] disabled:opacity-50 dark:border-white/10 dark:bg-white/[0.05] dark:text-white/85 dark:hover:bg-white/10"
+                          >
+                            <IoQrCodeOutline size={13} />
+                            PIX
+                          </button>
+
+                          {/* Botão 2: Boleto */}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (hasBoletoPdf(inv)) {
                                 setBoletoTarget(inv);
-                              }}
-                              className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs text-[#DC2626] hover:bg-red-50"
-                            >
-                              <FileText size={12} />
-                              Boleto
-                            </button>
-                          )}
-                          {!inv.boleto_barcode && !inv.boleto_pdf && (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                const gw = pickGatewayForContract(
-                                  inv.contract_id,
-                                  contracts,
-                                  gatewayFlags,
-                                  inv.contract_gateway,
-                                );
-                                if (gw === 'internal') handleGenerateHybridBoleto(inv);
-                                else handleGenerateBoleto(inv);
-                              }}
-                              disabled={busy}
-                              className="rounded px-2 py-1 text-xs text-[#DC2626] hover:bg-red-50"
-                            >
-                              Gerar
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleManualPay(inv);
-                            }}
-                            disabled={busy}
-                            className="rounded px-2 py-1 text-xs hover:bg-gray-100 dark:hover:bg-gray-800"
-                          >
-                            Baixa
-                          </button>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleUpdateDueDate(inv);
-                            }}
-                            disabled={busy}
-                            className="rounded px-2 py-1 text-xs hover:bg-gray-100 dark:hover:bg-gray-800"
-                          >
-                            Venc.
-                          </button>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setCancelTargets([inv]);
-                            }}
-                            disabled={busy}
-                            className="rounded px-2 py-1 text-xs text-red-600 hover:bg-red-50"
-                          >
-                            Cancelar
-                          </button>
-                          {!hasCobrancaGerada(inv) && (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleDeleteDraft(inv);
-                              }}
-                              disabled={busy}
-                              className="rounded px-2 py-1 text-xs text-gray-500 hover:bg-gray-100"
-                            >
-                              Excluir
-                            </button>
-                          )}
-                          {isOpenInvoice(inv.status) && !activePromises[String(inv.id)] && (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setPromiseTarget(inv);
-                              }}
-                              disabled={busy}
-                              className="rounded px-2 py-1 text-xs text-amber-700 hover:bg-amber-50 dark:text-amber-400"
-                              title="Promessa de Pagamento"
-                            >
-                              Promessa
-                            </button>
-                          )}
-                          {isOpenInvoice(inv.status) && (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleSendInvoicePdf(inv);
-                              }}
-                              disabled={busy}
-                              className="rounded px-2 py-1 text-xs text-sky-700 hover:bg-sky-50 dark:text-sky-400 dark:hover:bg-sky-950/40"
-                              title="Gerar e enviar PDF da fatura via SMS/WhatsApp (conta padrao)"
-                            >
-                              Enviar PDF
-                            </button>
-                          )}
-                          {(() => {
-                            const invId = Number(inv.id);
-                            const nfcom = nfcomStatus[invId];
-                            const nfcomBusy = nfcomBusyId === invId;
-                            const rejeicaoMsg = nfcom?.erro_mensagem || nfcom?.xmotivo || '';
-
-                            if (nfcom?.status === 'autorizada') {
-                              return (
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    router.push(`/financeiro/nfcom?invoice=${invId}`);
-                                  }}
-                                  className="rounded-md border border-green-200 bg-green-50 px-2 py-0.5 text-xs text-green-700 hover:bg-green-100 dark:border-green-900 dark:bg-green-950/30 dark:text-green-400"
-                                  title="NFCom autorizada — clique para ver detalhes"
-                                >
-                                  NFCom OK
-                                </button>
+                                return;
+                              }
+                              const gw = pickGatewayForContract(
+                                inv.contract_id,
+                                contracts,
+                                gatewayFlags,
+                                inv.contract_gateway,
                               );
-                            }
+                              if (gw === 'internal') handleGenerateHybridBoleto(inv);
+                              else handleGenerateBoleto(inv);
+                            }}
+                            disabled={busy}
+                            className="inline-flex items-center gap-1 rounded-lg border border-black/[0.08] bg-white px-2.5 py-1 text-xs font-medium text-gray-700 transition-colors hover:bg-[#F5F6F8] disabled:opacity-50 dark:border-white/10 dark:bg-white/[0.05] dark:text-white/85 dark:hover:bg-white/10"
+                          >
+                            <IoDocumentTextOutline size={13} />
+                            Boleto
+                          </button>
 
-                            return (
+                          {/* Botão 3: Baixar */}
+                          <button
+                            type="button"
+                            onClick={() => handleManualPay(inv)}
+                            disabled={busy}
+                            className="inline-flex items-center gap-1 rounded-lg border border-black/[0.08] bg-white px-2.5 py-1 text-xs font-medium text-gray-700 transition-colors hover:bg-[#F5F6F8] disabled:opacity-50 dark:border-white/10 dark:bg-white/[0.05] dark:text-white/85 dark:hover:bg-white/10"
+                          >
+                            <IoDownloadOutline size={13} />
+                            Baixar
+                          </button>
+
+                          {/* Menu ... com ações secundárias */}
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setOpenMenuId(menuOpen ? null : invKey);
+                            }}
+                            aria-label="Mais ações"
+                            className="flex h-7 w-7 items-center justify-center rounded-lg border border-black/[0.08] bg-white text-gray-600 transition-colors hover:bg-[#F5F6F8] hover:text-gray-900 dark:border-white/10 dark:bg-white/[0.05] dark:text-white/75 dark:hover:bg-white/10"
+                          >
+                            <IoEllipsisHorizontal size={14} />
+                          </button>
+
+                          {menuOpen && (
+                            <div
+                              onClick={(e) => e.stopPropagation()}
+                              className="absolute right-0 top-9 z-40 w-52 overflow-hidden rounded-2xl border border-black/10 bg-white p-1.5 shadow-xl dark:border-white/10 dark:bg-[#15171C]"
+                            >
                               <button
                                 type="button"
-                                disabled={nfcomBusy}
-                                onClick={async (e) => {
-                                  e.stopPropagation();
-                                  if (
-                                    !confirm(
-                                      `Emitir NFCom para a fatura de ${fmtRefMonth(inv.reference_month)}?`,
-                                    )
-                                  ) {
-                                    return;
-                                  }
-                                  setNfcomBusyId(invId);
-                                  try {
-                                    const { data } = await emitirNfcom(invId);
-                                    if (data?.autorizada) {
-                                      toast.success(
-                                        `NFCom emitida com sucesso para ${clientName} — fatura ${fmtRefMonth(inv.reference_month)}.`,
-                                      );
-                                      setNfcomStatus((prev) => ({
-                                        ...prev,
-                                        [invId]: {
-                                          status: 'autorizada',
-                                          id: data.nfcom_id,
-                                          ...data,
-                                        },
-                                      }));
-                                    } else {
-                                      toast.error(
-                                        `NFCom rejeitada para ${clientName}: ${data?.xmotivo || data?.erro_mensagem || 'Verifique os dados fiscais.'}`,
-                                      );
-                                      setNfcomStatus((prev) => ({
-                                        ...prev,
-                                        [invId]: {
-                                          status: 'rejeitada',
-                                          erro_mensagem: data?.xmotivo || data?.erro_mensagem,
-                                          ...data,
-                                        },
-                                      }));
-                                    }
-                                  } catch (err: unknown) {
-                                    const error = err as {
-                                      response?: { data?: { message?: string } };
-                                      message?: string;
-                                    };
-                                    toast.error(
-                                      `Erro ao emitir NFCom: ${error.response?.data?.message || error.message}`,
-                                    );
-                                  } finally {
-                                    setNfcomBusyId(null);
-                                  }
+                                onClick={() => {
+                                  setOpenMenuId(null);
+                                  handleUpdateDueDate(inv);
                                 }}
-                                className="rounded-md border border-gray-200 bg-gray-50 px-2 py-0.5 text-xs text-gray-700 hover:bg-gray-100 disabled:opacity-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300"
-                                title={
-                                  nfcom?.status === 'rejeitada'
-                                    ? `Rejeitada: ${rejeicaoMsg}`
-                                    : 'Emitir NFCom'
-                                }
+                                disabled={busy}
+                                className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs font-medium text-gray-700 hover:bg-[#F5F6F8] dark:text-white/85 dark:hover:bg-white/[0.06]"
                               >
-                                {nfcomBusy
-                                  ? '...'
-                                  : nfcom?.status === 'rejeitada'
-                                    ? 'NFCom (retry)'
-                                    : 'NFCom'}
+                                <IoCalendarOutline size={14} />
+                                Alterar vencimento
                               </button>
-                            );
-                          })()}
+
+                              {isOpenInvoice(inv.status) && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenMenuId(null);
+                                    handleSendInvoicePdf(inv);
+                                  }}
+                                  disabled={busy}
+                                  className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs font-medium text-gray-700 hover:bg-[#F5F6F8] dark:text-white/85 dark:hover:bg-white/[0.06]"
+                                >
+                                  <IoPaperPlaneOutline size={14} />
+                                  Enviar PDF (WhatsApp/SMS)
+                                </button>
+                              )}
+
+                              {isOpenInvoice(inv.status) && !activePromises[invKey] && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenMenuId(null);
+                                    setPromiseTarget(inv);
+                                  }}
+                                  disabled={busy}
+                                  className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs font-medium text-amber-700 hover:bg-amber-50 dark:text-amber-400 dark:hover:bg-amber-950/30"
+                                >
+                                  <IoTimeOutline size={14} />
+                                  Promessa de pagamento
+                                </button>
+                              )}
+
+                              {nfcom?.status === 'autorizada' ? (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenMenuId(null);
+                                    router.push(`/financeiro/nfcom?invoice=${invId}`);
+                                  }}
+                                  className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs font-medium text-emerald-700 hover:bg-emerald-50 dark:text-emerald-400 dark:hover:bg-emerald-950/30"
+                                >
+                                  <IoDocumentTextOutline size={14} />
+                                  Ver NFCom (Autorizada)
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={nfcomBusy}
+                                  title={
+                                    nfcom?.status === 'rejeitada'
+                                      ? `Rejeitada: ${rejeicaoMsg}`
+                                      : 'Emitir NFCom'
+                                  }
+                                  onClick={async () => {
+                                    setOpenMenuId(null);
+                                    if (
+                                      !confirm(
+                                        `Emitir NFCom para a fatura de ${fmtRefMonth(inv.reference_month)}?`,
+                                      )
+                                    ) {
+                                      return;
+                                    }
+                                    setNfcomBusyId(invId);
+                                    try {
+                                      const { data } = await emitirNfcom(invId);
+                                      if (data?.autorizada) {
+                                        toast.success(
+                                          `NFCom emitida com sucesso para ${clientName} — fatura ${fmtRefMonth(inv.reference_month)}.`,
+                                        );
+                                        setNfcomStatus((prev) => ({
+                                          ...prev,
+                                          [invId]: {
+                                            status: 'autorizada',
+                                            id: data.nfcom_id,
+                                            ...data,
+                                          },
+                                        }));
+                                      } else {
+                                        toast.error(
+                                          `NFCom rejeitada para ${clientName}: ${data?.xmotivo || data?.erro_mensagem || 'Verifique os dados fiscais.'}`,
+                                        );
+                                        setNfcomStatus((prev) => ({
+                                          ...prev,
+                                          [invId]: {
+                                            status: 'rejeitada',
+                                            erro_mensagem: data?.xmotivo || data?.erro_mensagem,
+                                            ...data,
+                                          },
+                                        }));
+                                      }
+                                    } catch (err: unknown) {
+                                      const error = err as {
+                                        response?: { data?: { message?: string } };
+                                        message?: string;
+                                      };
+                                      toast.error(
+                                        `Erro ao emitir NFCom: ${error.response?.data?.message || error.message}`,
+                                      );
+                                    } finally {
+                                      setNfcomBusyId(null);
+                                    }
+                                  }}
+                                  className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs font-medium text-gray-700 hover:bg-[#F5F6F8] disabled:opacity-50 dark:text-white/85 dark:hover:bg-white/[0.06]"
+                                >
+                                  <IoDocumentTextOutline size={14} />
+                                  {nfcomBusy
+                                    ? 'Emitindo NFCom...'
+                                    : nfcom?.status === 'rejeitada'
+                                      ? 'Reemitir NFCom'
+                                      : 'Emitir NFCom'}
+                                </button>
+                              )}
+
+                              <div className="my-1 h-px bg-black/[0.06] dark:bg-white/10" />
+
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setOpenMenuId(null);
+                                  setCancelTargets([inv]);
+                                }}
+                                disabled={busy}
+                                className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs font-medium text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/30"
+                              >
+                                <IoBanOutline size={14} />
+                                Cancelar título
+                              </button>
+
+                              {!hasCobrancaGerada(inv) && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenMenuId(null);
+                                    handleDeleteDraft(inv);
+                                  }}
+                                  disabled={busy}
+                                  className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs font-medium text-gray-500 hover:bg-[#F5F6F8] dark:text-white/60 dark:hover:bg-white/[0.06]"
+                                >
+                                  <IoTrashOutline size={14} />
+                                  Excluir rascunho
+                                </button>
+                              )}
+                            </div>
+                          )}
                         </>
                       )}
+
                       {section === 'pagos' && (
                         <button
                           type="button"
                           onClick={() => handleOpenReceipt(inv)}
-                          className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs hover:bg-gray-100 dark:hover:bg-gray-800"
+                          className="btn-neutral !px-3 !py-1.5 !text-xs font-semibold"
                         >
-                          <Receipt size={12} />
+                          <IoReceiptOutline size={13} />
                           Comprovante
                         </button>
                       )}
+
                       {section === 'cancelados' && (
-                        <div className="flex flex-col items-end gap-1">
+                        <div className="flex items-center justify-end gap-2">
                           {inv.cancelled_by && (
-                            <span className="text-xs text-gray-400">por {inv.cancelled_by}</span>
+                            <span className="text-[11px] text-gray-400">por {inv.cancelled_by}</span>
                           )}
                           {String(inv.gateway || '').toLowerCase() === 'lytex' &&
                             String(inv.gateway_charge_id || '').trim() && (
@@ -1566,7 +1672,7 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
                                 type="button"
                                 onClick={() => handleCancelLytexCharge(inv)}
                                 disabled={busy}
-                                className="rounded px-2 py-1 text-xs font-medium text-[#DC2626] hover:bg-red-50 disabled:opacity-50 dark:hover:bg-red-950/30"
+                                className="rounded-full border border-rose-200 bg-rose-50 px-3 py-1 text-xs font-semibold text-rose-600 hover:bg-rose-100 disabled:opacity-50"
                                 title="Cancelar o boleto na Lytex"
                               >
                                 Cancelar na Lytex
@@ -1576,7 +1682,7 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
                             type="button"
                             onClick={() => handleUncancelTitulo(inv)}
                             disabled={busy}
-                            className="rounded px-2 py-1 text-xs font-medium text-[#DC2626] hover:bg-red-50 disabled:opacity-50 dark:hover:bg-red-950/30"
+                            className="btn-neutral !px-3 !py-1 !text-xs font-semibold disabled:opacity-50"
                             title="Desfazer cancelamento"
                           >
                             Desfazer
@@ -1586,7 +1692,8 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
                     </div>
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -1768,7 +1875,7 @@ export default function ClientBillingTab({ clientId, clientName, contracts }: Pr
                 onClick={handleGenerateAvulso}
                 className="flex items-center gap-2 rounded-lg bg-[#DC2626] px-4 py-2 text-sm font-medium text-white hover:bg-[#B91C1C] disabled:opacity-50"
               >
-                {avulsoSaving && <Loader2 size={14} className="animate-spin" />}
+                {avulsoSaving && <IoSyncOutline size={14} className="animate-spin" />}
                 Gerar Titulo
               </button>
             </div>

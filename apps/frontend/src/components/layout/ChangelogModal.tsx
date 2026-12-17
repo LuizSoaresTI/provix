@@ -1,9 +1,11 @@
 'use client';
 
+import { BrandLogo } from '@/components/layout/BrandLogo';
 import { useState } from 'react';
-import { Check, FileText, X } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { IoCheckmarkOutline, IoCloseOutline, IoDocumentTextOutline } from 'react-icons/io5';
 
-const CHANGELOG = [
+export const CHANGELOG = [
   {
     version: '1.2.0',
     date: '12/08/2026',
@@ -77,6 +79,84 @@ const CHANGELOG = [
   },
 ];
 
+export function ChangelogDialog({
+  open,
+  onClose,
+}: {
+  open: boolean;
+  onClose: () => void;
+}) {
+  if (!open || typeof document === 'undefined') return null;
+  const current = CHANGELOG[0];
+
+  return createPortal(
+    <div
+      className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/50 p-4 backdrop-blur-[2px]"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="flex max-h-[80vh] w-full max-w-[540px] flex-col overflow-hidden rounded-2xl border border-black/10 bg-white shadow-2xl dark:border-white/10 dark:bg-[#15171C]">
+        <div className="flex items-center justify-between border-b border-black/[0.07] px-5 py-4 dark:border-white/10">
+          <div className="flex items-center gap-2.5">
+            <IoDocumentTextOutline size={18} className="text-primary-ink" />
+            <div>
+              <div className="text-sm font-semibold text-gray-900 dark:text-white">Changelog</div>
+              <div className="text-[11px] text-gray-500 dark:text-white/45">
+                Histórico de versões do Provix
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="flex h-8 w-8 items-center justify-center rounded-lg border border-black/[0.08] text-gray-500 hover:bg-gray-100 hover:text-gray-900 dark:border-white/10 dark:text-white/55 dark:hover:bg-white/10 dark:hover:text-white"
+            aria-label="Fechar changelog"
+          >
+            <IoCloseOutline size={16} />
+          </button>
+        </div>
+
+        <div className="custom-scrollbar overflow-y-auto p-5">
+          {CHANGELOG.map((entry, index) => (
+            <div key={entry.version} className={index < CHANGELOG.length - 1 ? 'mb-6' : undefined}>
+              <div className="mb-3.5 flex items-center gap-2.5">
+                <span className="rounded-full bg-[#111215] px-2.5 py-0.5 text-xs font-medium text-white dark:bg-primary">
+                  v{entry.version}
+                </span>
+                <span className="text-xs text-gray-400 dark:text-white/40">{entry.date}</span>
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                {entry.features.map((feature, i) => (
+                  <div
+                    key={i}
+                    className="flex items-start gap-2 rounded-xl border border-black/[0.05] bg-[#F9FAFB] px-3 py-2 dark:border-white/[0.06] dark:bg-white/[0.03]"
+                  >
+                    <IoCheckmarkOutline
+                      size={14}
+                      className="mt-0.5 flex-shrink-0 text-emerald-600 dark:text-emerald-400"
+                    />
+                    <span className="text-xs text-gray-700 dark:text-white/75">{feature}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <div className="flex items-center justify-between border-t border-black/[0.07] px-5 py-3 dark:border-white/10">
+          <BrandLogo className="h-auto w-16" />
+          <span className="text-[11px] font-semibold text-primary-ink">
+            {current.features.length} funcionalidades
+          </span>
+        </div>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
 export function ChangelogButton() {
   const [open, setOpen] = useState(false);
   const current = CHANGELOG[0];
@@ -86,77 +166,13 @@ export function ChangelogButton() {
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="btn-neutral relative flex h-8 w-8 items-center justify-center p-0"
-        aria-label="Changelog de versao"
+        className="relative flex h-9 w-9 items-center justify-center rounded-full text-gray-600 transition-colors hover:bg-black/[0.05] hover:text-gray-900 dark:text-white/70 dark:hover:bg-white/[0.08] dark:hover:text-white"
+        aria-label="Changelog de versão"
         title={`v${current.version}`}
       >
-        <FileText size={15} aria-hidden="true" />
-        <span className="absolute -right-1 -top-1 rounded-full bg-[#DC2626] px-1 py-px text-[8px] font-medium leading-tight text-white">
-          {current.version}
-        </span>
+        <IoDocumentTextOutline size={17} />
       </button>
-
-      {open && (
-        <div
-          className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/60 p-4"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setOpen(false);
-          }}
-        >
-          <div className="flex max-h-[80vh] w-full max-w-[520px] flex-col overflow-hidden rounded-xl border border-gray-800 bg-[#111318]">
-            <div className="flex items-center justify-between border-b border-white/10 px-5 py-4">
-              <div className="flex items-center gap-2.5">
-                <FileText size={18} className="text-[#F97316]" aria-hidden="true" />
-                <div>
-                  <div className="text-sm font-medium text-white">Changelog</div>
-                  <div className="text-[11px] text-white/40">Historico de versoes do Provix</div>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setOpen(false)}
-                className="flex items-center rounded-md border border-white/10 bg-white/5 p-1.5 text-white/50 hover:text-white/70"
-              >
-                <X size={14} aria-hidden="true" />
-              </button>
-            </div>
-
-            <div className="overflow-y-auto p-5">
-              {CHANGELOG.map((entry, index) => (
-                <div key={entry.version} className={index < CHANGELOG.length - 1 ? 'mb-6' : undefined}>
-                  <div className="mb-3.5 flex items-center justify-between">
-                    <div className="flex items-center gap-2.5">
-                      <span className="rounded-full bg-[#DC2626] px-2.5 py-0.5 text-xs font-medium text-white">
-                        v{entry.version}
-                      </span>
-                      <span className="text-xs text-white/40">{entry.date}</span>
-                    </div>
-                  </div>
-
-                  <div className="flex flex-col gap-1.5">
-                    {entry.features.map((feature, i) => (
-                      <div
-                        key={i}
-                        className="flex items-start gap-2 rounded-md border border-white/5 bg-white/[0.03] px-2.5 py-1.5"
-                      >
-                        <Check size={13} className="mt-0.5 flex-shrink-0 text-green-600" aria-hidden="true" />
-                        <span className="text-xs text-white/70">{feature}</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            <div className="flex items-center justify-between border-t border-white/10 px-5 py-3">
-              <span className="text-[11px] text-white/30">Provix · NOC Tecnologia Inteligente</span>
-              <span className="text-[11px] font-medium text-[#F97316]">
-                {current.features.length} funcionalidades
-              </span>
-            </div>
-          </div>
-        </div>
-      )}
+      <ChangelogDialog open={open} onClose={() => setOpen(false)} />
     </>
   );
 }

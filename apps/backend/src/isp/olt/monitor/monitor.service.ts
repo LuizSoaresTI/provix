@@ -68,7 +68,8 @@ export class MonitorService {
         SUM(CASE WHEN run_state = 'los' THEN 1 ELSE 0 END) AS los,
         SUM(CASE WHEN run_state = 'power_off' THEN 1 ELSE 0 END) AS power_off,
         SUM(CASE WHEN run_state = 'offline' THEN 1 ELSE 0 END) AS offline,
-        COUNT(*) AS total
+        COUNT(*) AS total,
+        (SELECT COUNT(*) FROM \`${schema}\`.olt_alarms WHERE status = 'open') AS active_alarms
       FROM \`${schema}\`.\`olt_monitor_onus\`
     `,
     );

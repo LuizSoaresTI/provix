@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Activity, AlertTriangle, Loader2, Radio, RefreshCw, Search, Wifi, WifiOff, Zap } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Loader2, RefreshCw } from 'lucide-react';
 import {
   getMonitorHistory,
   getMonitorOnus,
@@ -10,66 +10,8 @@ import {
   pollMonitorOlt,
 } from '@/lib/monitor-api';
 
-type OltCard = {
-  id: number;
-  name: string;
-  vendor: string;
-  model?: string;
-  ip_address: string;
-  snmp_configured: number;
-  reachable: number | null;
-  onu_total: number | null;
-  onu_online: number | null;
-  last_error: string | null;
-  last_polled_at: string | null;
-};
-
-type AlarmRow = {
-  id: number;
-  olt_name: string;
-  alarm_type: string;
-  message: string;
-  raised_at: string | null;
-};
-
-type BoardRow = {
-  olt_id: number;
-  frame_id: number;
-  slot: number;
-  board_name: string;
-  work_mode: string;
-  oper_status: string;
-};
-
-type PonRow = {
-  olt_id: number;
-  slot: number;
-  port: number;
-  link_status: string;
-  oper_status: string;
-  tx_dbm: number | string | null;
-};
-
-type OnuRow = {
-  id: number;
-  olt_name: string;
-  vendor: string;
-  slot: number;
-  port: number;
-  onu_id: number;
-  serial_number: string;
-  name: string;
-  run_state: string;
-  rx_dbm: number | string | null;
-  client_name: string | null;
-  last_polled_at: string | null;
-};
-
-type History = {
-  onu: OnuRow;
-  samples: Array<{ rx_dbm: number | string; sampled_at: string }>;
-  hourly: Array<{ hour_start: string; rx_min: number | string; rx_avg: number | string; rx_max: number | string; samples: number }>;
-};
+import type { OltCard, AlarmRow, BoardRow, PonRow, OnuRow, History } from './monitor-types';
+import { Alarms, OltPanel, SearchBox, muted, pill, green, amber, red, action, field, panelHeader, panelFooter, selected, formatWhen } from './MonitorPanels';
 
 const STATE_LABEL: Record<string, string> = {
   online: 'Online',
@@ -79,54 +21,17 @@ const STATE_LABEL: Record<string, string> = {
   unknown: 'Sem leitura',
 };
 
-const ALARM_LABEL: Record<string, string> = {
-  olt_unreachable: 'OLT inalcancavel',
-  pon_down: 'Porta PON',
-  onu_los: 'LOS',
-  onu_power_off: 'Dying gasp',
-  onu_offline: 'ONU offline',
-};
-
-const VENDOR_LABEL: Record<string, string> = {
-  huawei: 'Huawei',
-  parks: 'Parks',
-  zte: 'ZTE',
-  '2flex': '2Flex',
-  cdata: 'C-Data',
-  hioso: 'HiOSO',
-};
-
-const API_STATES = ['online', 'los', 'power_off', 'offline'];
-
-function formatWhen(value: string | null) {
-  if (!value) return '—';
-  const hasZone = /(?:Z|[+-]\d{2}:\d{2})$/i.test(value);
-  const normalized = hasZone ? value : `${value.replace(' ', 'T')}+00:00`;
-  const date = new Date(normalized);
-  if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' });
-}
-
-function formatClock(value: string | null) {
-  if (!value) return '—';
-  const hasZone = /(?:Z|[+-]\d{2}:\d{2})$/i.test(value);
-  const normalized = hasZone ? value : `${value.replace(' ', 'T')}+00:00`;
-  const date = new Date(normalized);
-  if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit' });
-}
-
 function emptyOnuMessage(olts: OltCard[]) {
   const inventory = olts.filter((olt) =>
     olt.vendor === 'zte' || olt.vendor === 'cdata' || olt.vendor === 'hioso' || olt.vendor === 'huawei',
   );
   if (!inventory.length) {
-    return 'Parks e 2Flex mostram se a OLT esta alcancavel. A lista de ONUs e o sinal ficam na consulta do contrato. A leitura de ONUs por SNMP vale para Huawei, ZTE, C-Data e HiOSO.';
+    return 'Parks e 2Flex mostram se a OLT está acessível. A lista de ONUs e o sinal ficam na consulta do contrato. A leitura de ONUs por SNMP vale para Huawei, ZTE, C-Data e HiOSO.';
   }
   if (inventory.some((olt) => !Number(olt.snmp_configured))) {
     return 'Nenhuma ONU lida por SNMP. Preencha a comunidade na OLT e use Ler agora.';
   }
-  return 'A leitura SNMP nao encontrou ONUs. Confira a comunidade e use Ler agora.';
+  return 'A leitura SNMP não encontrou ONUs. Confira a comunidade e use Ler agora.';
 }
 
 function rxNumber(value: number | string | null | undefined): number | null {
@@ -150,35 +55,16 @@ function rxTone(value: number | string | null): 'good' | 'warn' | 'bad' | 'none'
 
 const RX_CLASS = {
   good: 'text-green-500',
-  warn: 'text-[#F97316]',
+  warn: 'text-amber-600',
   bad: 'text-[#DC2626]',
   none: 'text-gray-500',
 };
 
 const RX_BAR = {
-  good: 'bg-green-500',
-  warn: 'bg-[#F97316]',
+  good: 'bg-emerald-500',
+  warn: 'bg-amber-400',
   bad: 'bg-[#DC2626]',
   none: 'bg-gray-600',
-};
-
-function txTone(value: number | string | null): 'good' | 'warn' | 'bad' {
-  const number = rxNumber(value);
-  if (number == null) return 'bad';
-  if (number >= 1.5 && number <= 9) return 'good';
-  return 'warn';
-}
-
-const BOARD_LABEL: Record<string, string> = {
-  online: 'No ar',
-  fault: 'Falha',
-  offline: 'Fora',
-  other: 'Outro',
-};
-
-const ROLE_LABEL: Record<string, string> = {
-  principal: 'ativa',
-  reserva: 'reserva',
 };
 
 function rxWidth(value: number | string | null) {
@@ -189,10 +75,10 @@ function rxWidth(value: number | string | null) {
 }
 
 function stateClass(state: string) {
-  if (state === 'online') return 'bg-green-500/15 text-green-500';
-  if (state === 'los' || state === 'offline') return 'bg-[#DC2626]/15 text-[#DC2626]';
-  if (state === 'power_off') return 'bg-[#F97316]/15 text-[#F97316]';
-  return 'bg-gray-500/15 text-gray-400';
+  if (state === 'online') return green;
+  if (state === 'los' || state === 'offline') return red;
+  if (state === 'power_off') return amber;
+  return 'bg-gray-500/15 text-gray-500';
 }
 
 function Sparkline({ samples }: { samples: Array<{ rx_dbm: number | string; sampled_at: string }> }) {
@@ -217,7 +103,7 @@ function Sparkline({ samples }: { samples: Array<{ rx_dbm: number | string; samp
         <span>Mais fraco {min.toFixed(2)} dBm</span>
       </div>
       <svg viewBox={`0 0 ${width} ${height}`} className="h-28 w-full">
-        <polyline fill="none" stroke="#F97316" strokeWidth="3" strokeLinejoin="round" strokeLinecap="round" points={coords.join(' ')} />
+        <polyline fill="none" stroke="var(--primary-ink)" strokeWidth="3" strokeLinejoin="round" strokeLinecap="round" points={coords.join(' ')} />
       </svg>
     </div>
   );
@@ -233,6 +119,8 @@ export default function MonitoramentoPage() {
   const [oltId, setOltId] = useState('');
   const [state, setState] = useState('');
   const [query, setQuery] = useState('');
+  const [hasSnapshot, setHasSnapshot] = useState(false);
+  const [loadError, setLoadError] = useState('');
   const [loading, setLoading] = useState(true);
   const [pollingId, setPollingId] = useState<number | 'all' | null>(null);
   const [notice, setNotice] = useState('');
@@ -244,11 +132,10 @@ export default function MonitoramentoPage() {
     try {
       const [summary, onuList] = await Promise.all([
         getMonitorSummary(),
-        getMonitorOnus({
-          olt_id: oltId ? Number(oltId) : undefined,
-          state: API_STATES.includes(state) ? state : undefined,
-        }),
+        getMonitorOnus(),
       ]);
+      setHasSnapshot(true);
+      setLoadError('');
       setOlts(Array.isArray(summary.data?.olts) ? summary.data.olts : []);
       setAlarms(Array.isArray(summary.data?.alarms) ? summary.data.alarms : []);
       setCounts(summary.data?.counts || { online: 0, los: 0, power_off: 0, offline: 0, total: 0 });
@@ -256,11 +143,11 @@ export default function MonitoramentoPage() {
       setPons(Array.isArray(summary.data?.pons) ? summary.data.pons : []);
       setOnus(Array.isArray(onuList.data) ? onuList.data : []);
     } catch (error: any) {
-      if (!silent) setNotice(error?.response?.data?.message || 'Nao foi possivel carregar o monitoramento.');
+      setLoadError(error?.response?.data?.message || 'Não foi possível carregar o monitoramento.');
     } finally {
       if (!silent) setLoading(false);
     }
-  }, [oltId, state]);
+  }, []);
 
   useEffect(() => {
     load();
@@ -276,7 +163,7 @@ export default function MonitoramentoPage() {
     setNotice('');
     try {
       const { data } = await pollMonitor();
-      setNotice(data?.message || 'Leitura concluida.');
+      setNotice(data?.message || 'Leitura concluída.');
       await load(true);
     } catch (error: any) {
       setNotice(error?.response?.data?.message || 'Falha ao ler as OLTs.');
@@ -290,7 +177,7 @@ export default function MonitoramentoPage() {
     setNotice('');
     try {
       const { data } = await pollMonitorOlt(id);
-      setNotice(data?.message || 'Leitura concluida.');
+      setNotice(data?.message || 'Leitura concluída.');
       await load(true);
     } catch (error: any) {
       setNotice(error?.response?.data?.message || 'Falha ao ler a OLT.');
@@ -306,344 +193,208 @@ export default function MonitoramentoPage() {
       const { data } = await getMonitorHistory(id);
       setHistory(data);
     } catch (error: any) {
-      setNotice(error?.response?.data?.message || 'Falha ao abrir o historico.');
+      setNotice(error?.response?.data?.message || 'Falha ao abrir o histórico.');
     } finally {
       setHistoryLoading(false);
     }
   };
 
+  const [page, setPage] = useState(1);
+  const [position, setPosition] = useState('');
+  const [remote, setRemote] = useState<OnuRow[] | null>(null);
+  const [remoteError, setRemoteError] = useState(false);
+  const limited = onus.length >= 2000;
+  const remoteState = state === 'atencao' ? '' : state;
+  const remoteFilter = limited && !!(oltId || remoteState);
+  useEffect(() => {
+    let active = true;
+    setRemote(null);
+    setRemoteError(false);
+    if (remoteFilter) {
+      getMonitorOnus({ olt_id: Number(oltId) || undefined, state: remoteState || undefined })
+        .then(({ data }) => { if (active) setRemote(data); })
+        .catch(() => { if (active) setRemoteError(true); });
+    }
+    return () => { active = false; };
+  }, [remoteFilter, remoteState, oltId, onus]);
+
   const visibleOnus = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    return onus.filter((onu) => {
-      if (state === 'atencao' && onu.run_state !== 'los' && onu.run_state !== 'power_off') return false;
-      if (!needle) return true;
-      const haystack = `${onu.client_name || ''} ${onu.name || ''} ${onu.serial_number || ''} ${onu.olt_name} ${onu.slot}/${onu.port}:${onu.onu_id}`.toLowerCase();
-      return haystack.includes(needle);
+    return (remoteFilter ? remote ?? [] : onus).filter(onu => {
+      if (oltId && String(onu.olt_id) !== oltId) return false;
+      if (state === 'atencao' ? !['los', 'power_off'].includes(onu.run_state) : state && onu.run_state !== state) return false;
+      const pon = `${onu.slot}/${onu.port}`;
+      if (position && pon !== position) return false;
+      return !needle || [onu.client_name, onu.name, onu.serial_number, onu.olt_name, pon + ':' + onu.onu_id, pon + '/' + onu.onu_id]
+        .join(' ').toLowerCase().includes(needle);
     });
-  }, [onus, query, state]);
+  }, [onus, query, state, oltId, position, remote, remoteFilter]);
 
-  const oltsUp = olts.filter((olt) => Number(olt.reachable) === 1).length;
+  const oltsUp = olts.filter(olt => Number(olt.reachable) === 1).length;
   const losCount = Number(counts.los || 0) + Number(counts.power_off || 0);
-  const lastRead = olts
-    .map((olt) => olt.last_polled_at)
-    .filter((value): value is string => Boolean(value))
-    .sort()
-    .at(-1) || null;
-
-  const toggleState = (next: string) => setState((current) => (current === next ? '' : next));
-
-  const statCards = [
-    {
-      key: '',
-      label: 'OLTs no ar',
-      value: `${oltsUp}/${olts.length || 0}`,
-      hint: 'Alcance',
-      icon: Radio,
-      tone: 'text-green-500',
-      active: false,
-    },
-    {
-      key: 'online',
-      label: 'ONUs online',
-      value: Number(counts.online || 0),
-      hint: 'Clique para filtrar',
-      icon: Wifi,
-      tone: 'text-green-500',
-      active: state === 'online',
-    },
-    {
-      key: 'offline',
-      label: 'ONUs offline',
-      value: Number(counts.offline || 0),
-      hint: 'Clique para filtrar',
-      icon: WifiOff,
-      tone: 'text-[#DC2626]',
-      active: state === 'offline',
-    },
-    {
-      key: 'atencao',
-      label: 'LOS ou sem energia',
-      value: losCount,
-      hint: 'Clique para filtrar',
-      icon: Zap,
-      tone: 'text-[#F97316]',
-      active: state === 'atencao',
-    },
-    {
-      key: 'alarmes',
-      label: 'Alarmes abertos',
-      value: alarms.length,
-      hint: alarms.length ? 'Exige atencao' : 'Tudo quieto',
-      icon: AlertTriangle,
-      tone: alarms.length ? 'text-[#DC2626]' : 'text-gray-400',
-      active: false,
-    },
+  const lastRead = olts.map(olt => olt.last_polled_at).filter((v): v is string => !!v).sort().at(-1);
+  const online = Number(counts.online || 0);
+  const total = Number(counts.total || 0);
+  const ratio = total ? online / total : 0;
+  const live = !loadError && lastRead && Date.now() - Date.parse(lastRead) < 10 * 60 * 1000;
+  const pages = Math.max(1, Math.ceil(visibleOnus.length / 6));
+  const currentPage = Math.min(page, pages);
+  const first = (currentPage - 1) * 6;
+  const slice = visibleOnus.slice(first, first + 6);
+  const start = Math.max(1, Math.min(currentPage - 1, pages - 2));
+  const stats = [
+    { label: 'OLTs online', value: `${oltsUp}/${olts.length}`, hint: olts.length ? Math.round(oltsUp * 100 / olts.length) + '%' : 'Sem OLTs', tone: oltsUp === olts.length && olts.length ? green : amber, target: 'olts' },
+    { label: 'ONUs offline', value: Number(counts.offline || 0), hint: 'Desconectadas', filter: 'offline' },
+    { label: 'LOS / Energia', value: losCount, hint: losCount ? `${Number(counts.los)} LOS · ${Number(counts.power_off)} energia` : 'Normal', tone: losCount ? amber : green, filter: 'atencao' },
+    { label: 'Alarmes ativos', value: alarms.length === 200 ? '200+' : alarms.length, hint: 'Em aberto', target: 'alarmes' },
   ];
 
+  function selectState(next: string) {
+    setState(next);
+    setPage(1);
+  }
+
+  if (loading) return <Loader2 aria-label="Carregando monitoramento" className="mx-auto my-16 animate-spin" />;
+
+  if (loadError && !hasSnapshot) {
+    return (
+      <div className="provix-card flex flex-wrap items-center justify-between gap-3">
+        <p role="alert">{loadError}</p>
+        <button type="button" className={action} onClick={() => load()}>Tentar novamente</button>
+      </div>
+    );
+  }
+
   return (
-    <div>
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+    <div className="space-y-5 pb-4 text-sm text-[var(--foreground)]">
+      <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <div className="flex items-center gap-2">
-            <Activity size={18} className="text-[#F97316]" />
-            <h1 className="text-2xl font-bold text-gray-900 dark:text-gray-100">Monitoramento</h1>
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-green-500/15 px-2 py-0.5 text-[11px] font-medium text-green-500">
-              <span className="h-1.5 w-1.5 rounded-full bg-green-500" />
-              ao vivo
+          <div className="flex flex-wrap items-center gap-2 text-[13px]">
+            <span className={muted}>Rede /</span><h1 className="font-semibold">Monitoramento</h1>
+            <span className={`${pill} ${live ? green : amber}`}><span className="h-1.5 w-1.5 rounded-full bg-current" />
+              {live ? 'Ao vivo' : loadError ? 'Falha ao atualizar' : lastRead ? 'Leitura antiga' : 'Sem leitura'}
             </span>
           </div>
-          <p className="mt-1 text-sm text-gray-500">
-            Ultima leitura {formatClock(lastRead)}. A tela atualiza a cada minuto e a OLT e lida a cada 5 minutos.
-          </p>
+          <p className={`mt-1 ${muted}`}>Última leitura {lastRead ? (live ? formatWhen(lastRead).split(' ').at(-1) : formatWhen(lastRead)) : '—'} · A leitura de OLTs e ONUs é feita a cada 5 minutos.</p>
         </div>
-        <button
-          type="button"
-          onClick={readAll}
-          disabled={pollingId !== null}
-          className="flex items-center gap-2 rounded-lg bg-[#DC2626] px-4 py-2 text-sm text-white disabled:opacity-50"
-        >
-          {pollingId === 'all' ? <Loader2 size={16} className="animate-spin" /> : <RefreshCw size={16} />}
-          Ler agora
+        <button type="button" disabled={pollingId !== null} onClick={readAll} className="btn-primary !rounded-lg disabled:opacity-50">
+          Ler agora {pollingId === 'all' ? <Loader2 size={15} className="animate-spin" /> : <RefreshCw size={15} />}
         </button>
-      </div>
+      </header>
+      {notice && <p role="status" className="rounded-lg bg-[var(--muted)] p-3">{notice}</p>}
+      {loadError && <p role="alert" className={`rounded-lg p-3 ${amber}`}>{loadError} <button className="underline" onClick={() => load()}>Tentar novamente</button></p>}
 
-      {notice && (
-        <p className="mb-4 rounded-lg border border-gray-200 bg-gray-100 px-3 py-2 text-sm text-gray-700 dark:border-gray-800 dark:bg-[#111111] dark:text-gray-300">
-          {notice}
-        </p>
-      )}
-
-      <div className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-5">
-        {statCards.map((card) => {
-          const Icon = card.icon;
-          const clickable = card.key === 'online' || card.key === 'offline' || card.key === 'atencao';
-          return (
-            <button
-              key={card.label}
-              type="button"
-              onClick={() => clickable && toggleState(card.key)}
-              className={`provix-card text-left ${clickable ? 'cursor-pointer' : 'cursor-default'} ${card.active ? 'ring-1 ring-[#F97316]' : ''}`}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <p className="text-xs text-gray-500">{card.label}</p>
-                <Icon size={16} className={card.tone} />
-              </div>
-              <p className={`mt-2 text-3xl font-bold ${card.tone}`}>{card.value}</p>
-              <p className="mt-1 text-[11px] text-gray-500">{card.hint}</p>
-            </button>
-          );
-        })}
-      </div>
-
-      <section className="mb-6">
-        <h2 className="mb-3 text-lg font-semibold">OLTs</h2>
-        <div className="grid gap-3">
-          {olts.map((olt) => {
-            const up = olt.last_polled_at != null && Number(olt.reachable) === 1;
-            const waiting = olt.last_polled_at == null;
-            const total = olt.onu_total == null ? null : Number(olt.onu_total);
-            const online = Number(olt.onu_online ?? 0);
-            const percent = total ? Math.round((online / total) * 100) : 0;
-            const oltBoards = boards.filter((board) => Number(board.olt_id) === Number(olt.id));
-            const oltPons = pons
-              .filter((pon) => Number(pon.olt_id) === Number(olt.id))
-              .sort((a, b) => a.slot - b.slot || a.port - b.port);
-            return (
-              <article key={olt.id} className="provix-card">
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className={`h-2.5 w-2.5 rounded-full ${waiting ? 'bg-gray-500' : up ? 'bg-green-500 shadow-[0_0_10px_rgba(34,197,94,0.85)]' : 'bg-[#DC2626]'}`} />
-                      <h3 className="font-semibold">{olt.name}</h3>
-                    </div>
-                    <p className="mt-1 text-xs text-gray-500">
-                      {VENDOR_LABEL[olt.vendor] || olt.vendor} · <span className="font-mono">{olt.ip_address}</span>
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    className="rounded-lg border border-gray-300 px-3 py-1.5 text-sm hover:border-[#F97316] disabled:opacity-50 dark:border-gray-700"
-                    disabled={pollingId !== null}
-                    onClick={() => readOne(olt.id)}
-                  >
-                    {pollingId === olt.id ? 'Lendo...' : 'Ler'}
-                  </button>
-                </div>
-                <div className="mt-4">
-                  {total == null ? (
-                    <p className="text-sm text-gray-500">
-                      {waiting ? 'Aguardando a primeira leitura.' : up ? 'No ar, sem inventario de ONU.' : 'Inalcancavel.'}
-                      {!Number(olt.snmp_configured) && ' Sem comunidade SNMP.'}
-                    </p>
-                  ) : (
-                    <>
-                      <div className="mb-1 flex justify-between text-xs">
-                        <span className="text-green-500">{online} online</span>
-                        <span className="text-gray-500">{online}/{total} · {percent}%</span>
-                      </div>
-                      <div className="h-1.5 overflow-hidden rounded-full bg-gray-200 dark:bg-gray-800">
-                        <div className="h-full rounded-full bg-green-500" style={{ width: `${percent}%` }} />
-                      </div>
-                    </>
-                  )}
-                  {oltBoards.length > 0 && (
-                    <div className="mt-3 flex flex-wrap gap-2">
-                      {oltBoards.map((board) => (
-                        <span
-                          key={`${board.frame_id}-${board.slot}`}
-                          className={`rounded-full px-2 py-1 text-xs ${board.oper_status === 'online' ? 'bg-green-500/15 text-green-500' : 'bg-[#DC2626]/15 text-[#DC2626]'}`}
-                        >
-                          Slot {board.slot} {board.board_name} · {BOARD_LABEL[board.oper_status] || board.oper_status}
-                          {ROLE_LABEL[board.work_mode] ? ` · ${ROLE_LABEL[board.work_mode]}` : ''}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                  {oltPons.length > 0 && (
-                    <div className="mt-3">
-                      <p className="mb-2 text-xs text-gray-500">Sinal saindo do GBIC de cada PON</p>
-                      <div className="grid grid-cols-4 gap-2 sm:grid-cols-8">
-                        {oltPons.map((pon) => {
-                          const tone = txTone(pon.tx_dbm);
-                          const active = pon.link_status === 'up';
-                          return (
-                            <div
-                              key={`${pon.slot}-${pon.port}`}
-                              className={`rounded-lg border px-2 py-1.5 ${active ? 'border-green-500/50' : pon.oper_status === 'down' ? 'border-[#DC2626]/50' : 'border-gray-700'}`}
-                            >
-                              <div className="text-[11px] text-gray-500">0/{pon.slot}/{pon.port}</div>
-                              <div className={`text-sm font-semibold ${RX_CLASS[tone]}`}>
-                                {rxNumber(pon.tx_dbm) == null ? '—' : `${rxNumber(pon.tx_dbm)!.toFixed(2)}`}
-                              </div>
-                              <div className="text-[10px] text-gray-500">{active ? 'Com link' : pon.oper_status === 'down' ? 'GBIC fora' : 'Sem ONU'}</div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
-                  {olt.last_error && <p className="mt-2 text-xs text-[#DC2626]">{olt.last_error}</p>}
-                  <p className="mt-2 text-[11px] text-gray-500">Ultima leitura {formatWhen(olt.last_polled_at)}</p>
-                </div>
-              </article>
-            );
-          })}
-        </div>
-      </section>
-
-      <section className="provix-card mb-6">
-        <h2 className="mb-3 text-lg font-semibold">Alarmes</h2>
-        {loading ? (
-          <div className="flex justify-center py-8"><Loader2 className="animate-spin text-gray-400" /></div>
-        ) : alarms.length === 0 ? (
-          <p className="text-sm text-green-500">Nenhum alarme aberto.</p>
-        ) : (
-          <div className="space-y-2">
-            {alarms.map((alarm) => (
-              <div key={alarm.id} className="rounded-lg border border-[#DC2626]/30 bg-[#DC2626]/10 px-3 py-2">
-                <div className="flex flex-wrap items-center gap-2 text-xs text-gray-500">
-                  <span className="font-medium text-[#DC2626]">{ALARM_LABEL[alarm.alarm_type] || alarm.alarm_type}</span>
-                  <span>{alarm.olt_name}</span>
-                  <span>{formatWhen(alarm.raised_at)}</span>
-                </div>
-                <p className="mt-1 text-sm">{alarm.message}</p>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
-
-      <section className="provix-card">
-        <div className="mb-3 flex flex-wrap items-end gap-3">
-          <div className="mr-auto">
-            <h2 className="text-lg font-semibold">ONUs</h2>
-            <p className="text-xs text-gray-500">{visibleOnus.length} na tela · clique na linha para ver o sinal</p>
-          </div>
-          <label className="text-sm text-gray-500">
-            Busca
-            <span className="relative mt-1 block">
-              <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-gray-500" />
-              <input
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                placeholder="Cliente, serial ou posicao"
-                className="w-56 rounded-lg border py-2 pl-8 pr-3 dark:border-gray-700 dark:bg-[#0a0a0a]"
-              />
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-[2fr_repeat(4,minmax(0,1fr))] xl:gap-4">
+        <button type="button" aria-pressed={state === 'online'} onClick={() => selectState(state === 'online' ? '' : 'online')}
+          className="col-span-2 flex min-w-0 items-center justify-center gap-5 rounded-[18px] border border-transparent bg-[#141519] p-4 text-left text-white shadow-sm aria-pressed:ring-2 aria-pressed:ring-emerald-500 md:col-span-4 xl:col-span-1 xl:justify-start 2xl:gap-6 2xl:p-6 dark:border-white/15 dark:bg-[#202329]">
+          <span className="aspect-square w-[44%] max-w-32 shrink-0 rounded-full p-2 2xl:p-2.5" style={{ background: `conic-gradient(#19b887 ${ratio * 100}%, #343841 0)` }}>
+            <span className="flex h-full flex-col items-center justify-center rounded-full bg-[#141519] dark:bg-[#202329]">
+              <strong className="text-xl font-semibold tracking-tight 2xl:text-2xl">{total ? ratio.toLocaleString('pt-BR', { style: 'percent', maximumFractionDigits: 1 }) : '—'}</strong>
+              <span className="text-[11px] text-gray-400">online</span>
             </span>
-          </label>
-          <label className="text-sm text-gray-500">
-            OLT
-            <select
-              className="mt-1 block rounded-lg border px-3 py-2 dark:border-gray-700 dark:bg-[#0a0a0a]"
-              value={oltId}
-              onChange={(event) => setOltId(event.target.value)}
-            >
-              <option value="">Todas</option>
-              {olts.map((olt) => (
-                <option key={olt.id} value={olt.id}>{olt.name}</option>
-              ))}
-            </select>
-          </label>
-          <label className="text-sm text-gray-500">
-            Estado
-            <select
-              className="mt-1 block rounded-lg border px-3 py-2 dark:border-gray-700 dark:bg-[#0a0a0a]"
-              value={state}
-              onChange={(event) => setState(event.target.value)}
-            >
-              <option value="">Todos</option>
-              <option value="online">Online</option>
-              <option value="los">LOS</option>
-              <option value="power_off">Sem energia</option>
-              <option value="offline">Offline</option>
-              <option value="atencao">LOS ou sem energia</option>
-            </select>
-          </label>
+          </span>
+          <span className="text-xs text-gray-300">ONUs ONLINE
+            <strong className="mb-2 mt-3 block text-3xl tracking-tight text-white 2xl:text-4xl">{online}</strong>de {total} ONUs
+          </span>
+        </button>
+        {stats.map(card => (
+          <button key={card.label} type="button"
+            aria-pressed={card.filter ? card.filter === state : undefined}
+            onClick={() => card.filter ? selectState(card.filter === state ? '' : card.filter) : document.getElementById(card.target!)?.scrollIntoView({ block: 'start' })}
+            className="provix-card flex min-w-0 flex-col items-start justify-center gap-2 !rounded-2xl !p-4 text-left hover:border-gray-400 aria-pressed:ring-1 aria-pressed:ring-gray-400 2xl:!p-6">
+            <span className={`text-xs font-medium ${muted}`}>{card.label}</span>
+            <strong className="mt-3 text-3xl tracking-tight 2xl:text-4xl">{card.value}</strong>
+            <span className={card.tone ? `${pill} ${card.tone}` : `flex min-h-6 items-center gap-1.5 text-xs ${muted}`}>
+              {!card.tone && <span className={`h-2 w-2 shrink-0 rounded-full ${card.value ? 'bg-red-500' : 'bg-emerald-500'}`} />}{card.hint}
+            </span>
+          </button>
+        ))}
+      </div>
+
+      <section id="olts" className="scroll-mt-4 space-y-3">
+        <h2 className="text-base font-semibold">OLTs</h2>
+        {!olts.length && <p className={muted}>Nenhuma OLT disponível.</p>}
+        {limited && <p className={muted}>A consulta retorna até 2.000 ONUs. Os totais por porta podem estar incompletos. Filtre por OLT na tabela para refinar a consulta.</p>}
+        {olts.map(olt => (
+          <OltPanel key={olt.id} olt={olt} busy={pollingId} read={() => readOne(olt.id)}
+            boards={boards.filter(board => Number(board.olt_id) === Number(olt.id))}
+            pons={pons.filter(pon => Number(pon.olt_id) === Number(olt.id))}
+            onus={onus.filter(onu => Number(onu.olt_id) === Number(olt.id))}
+            filter={pon => {
+              setPosition(pon);
+              setOltId(String(olt.id));
+              setQuery('');
+              selectState('');
+              document.getElementById('onus')?.scrollIntoView({ block: 'start' });
+            }}
+          />
+        ))}
+      </section>
+
+      <Alarms alarms={alarms} onus={onus} history={openHistory} />
+
+      <section className="provix-table-wrap scroll-mt-4" id="onus">
+        <div className={panelHeader}>
+          <h2 className="mr-auto flex items-center gap-2 text-base font-semibold">ONUs
+            <span className={`${pill} bg-[var(--muted)]`}>{total} registradas</span>
+          </h2>
+          {position && <button className={action} type="button" onClick={() => { setPosition(''); setPage(1); }}>PON {position} ×</button>}
+          <SearchBox label="Cliente, serial ou acesso" value={query} change={value => { setQuery(value); setPage(1); }} />
+          <select className={`${field} sm:max-w-52`} aria-label="OLT" value={oltId} onChange={event => { setOltId(event.target.value); setPosition(''); setPage(1); }}>
+            <option value="">OLT: Todas</option>
+            {olts.map(olt => <option key={olt.id} value={olt.id}>{olt.name}</option>)}
+          </select>
+          <select className={field} aria-label="Estado" value={state} onChange={event => selectState(event.target.value)}>
+            <option value="">Estado: Todos</option>
+            {Object.entries(STATE_LABEL).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+            <option value="atencao">LOS ou sem energia</option>
+          </select>
         </div>
-        {loading ? (
-          <div className="flex justify-center py-8"><Loader2 className="animate-spin text-gray-400" /></div>
-        ) : visibleOnus.length === 0 ? (
-          <p className="text-sm text-gray-500">{onus.length === 0 ? emptyOnuMessage(olts) : 'Nenhuma ONU com esse filtro.'}</p>
+        {remoteError ? <p role="alert" className="p-5">Não foi possível filtrar as ONUs.</p> : remoteFilter && !remote ? (
+          <Loader2 className="mx-auto my-8 animate-spin" />
+        ) : !slice.length ? (
+          <p className={`p-6 ${muted}`}>{onus.length ? 'Nenhuma ONU com esse filtro.' : emptyOnuMessage(olts)}</p>
         ) : (
-          <div className="max-h-[640px] overflow-auto">
-            <table className="provix-table">
-              <thead className="sticky top-0 bg-white dark:bg-[#111111]">
-                <tr>
-                  <th>OLT</th>
-                  <th>Posicao</th>
-                  <th>Cliente</th>
-                  <th>Serial</th>
-                  <th>Estado</th>
-                  <th>RX</th>
-                </tr>
+          <div className="overflow-x-auto">
+            <table className="provix-table whitespace-nowrap [&_td:first-child]:pl-6 [&_th:first-child]:pl-6 [&_td]:text-[13px]">
+              <thead className="bg-[var(--muted)]">
+                <tr><th>OLT</th><th>PON/ONU</th><th>Cliente</th><th>Serial</th><th>Estado</th><th>Sinal RX</th></tr>
               </thead>
               <tbody>
-                {visibleOnus.map((onu) => {
-                  const tone = rxTone(onu.rx_dbm);
-                  return (
-                    <tr key={onu.id} className="cursor-pointer" onClick={() => openHistory(onu.id)}>
-                      <td>{onu.olt_name}</td>
-                      <td className="font-mono text-xs">{onu.slot}/{onu.port}:{onu.onu_id}</td>
-                      <td>{onu.client_name || onu.name || '—'}</td>
-                      <td className="font-mono text-xs">{onu.serial_number || '—'}</td>
-                      <td>
-                        <span className={`inline-flex rounded-full px-2 py-0.5 text-xs font-medium ${stateClass(onu.run_state)}`}>
-                          {STATE_LABEL[onu.run_state] || onu.run_state}
+                {slice.map(onu => (
+                  <tr key={onu.id} className="cursor-pointer" onClick={() => openHistory(onu.id)}>
+                    <td>{onu.olt_name}</td>
+                    <td><button type="button" title="Ver histórico de sinal" className="hover:underline">{onu.slot}/{onu.port}/{onu.onu_id}</button></td>
+                    <td>{onu.client_name || onu.name || '—'}</td>
+                    <td>{onu.serial_number || '—'}</td>
+                    <td><span className={`${pill} ${stateClass(onu.run_state)}`}><span className="h-1.5 w-1.5 rounded-full bg-current" />{STATE_LABEL[onu.run_state] || onu.run_state}</span></td>
+                    <td>
+                      <div className="flex items-center gap-3">
+                        <span className="min-w-[76px] tabular-nums">{rxText(onu.rx_dbm)}</span>
+                        <span className="h-2 w-24 overflow-hidden rounded-full bg-gray-200 dark:bg-white/10">
+                          <span className={`block h-full ${RX_BAR[rxTone(onu.rx_dbm)]}`} style={{ width: `${rxWidth(onu.rx_dbm)}%` }} />
                         </span>
-                      </td>
-                      <td className="min-w-[140px]">
-                        <div className={`text-sm font-medium ${RX_CLASS[tone]}`}>{rxText(onu.rx_dbm)}</div>
-                        <div className="mt-1 h-1 overflow-hidden rounded-full bg-gray-200 dark:bg-gray-800">
-                          <div className={`h-full rounded-full ${RX_BAR[tone]}`} style={{ width: `${rxWidth(onu.rx_dbm)}%` }} />
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
               </tbody>
             </table>
           </div>
         )}
+        <footer className={panelFooter}>
+          <span className={muted}>Exibindo {slice.length ? first + 1 + '–' : ''}{first + slice.length} de {visibleOnus.length} ONUs</span>
+          {pages > 1 && <nav className="flex items-center gap-1.5" aria-label="Páginas de ONUs">
+            <button type="button" aria-label="Anterior" disabled={currentPage === 1} onClick={() => setPage(currentPage - 1)} className={action}><ChevronLeft size={15} /></button>
+            {start > 1 && <button aria-label="Primeira página" onClick={() => setPage(1)}>…</button>}
+            {Array.from({ length: Math.min(3, pages) }, (_, i) => start + i).map(number => (
+              <button key={number} type="button" aria-current={number === currentPage ? 'page' : undefined} onClick={() => setPage(number)}
+                className={`h-8 w-8 rounded-lg border border-[var(--border)] ${number === currentPage ? selected : 'bg-[var(--card)]'}`}>{number}</button>
+            ))}
+            {start + 2 < pages && <button aria-label="Última página" onClick={() => setPage(pages)}>…</button>}
+            <button type="button" aria-label="Próxima" disabled={currentPage === pages} onClick={() => setPage(currentPage + 1)} className={action}><ChevronRight size={15} /></button>
+          </nav>}
+        </footer>
       </section>
 
       {(history || historyLoading) && (
@@ -675,13 +426,13 @@ export default function MonitoramentoPage() {
                 <div className="mt-4">
                   <Sparkline samples={history.samples} />
                 </div>
-                <h3 className="mb-2 text-sm font-medium">Ultimas amostras</h3>
+                <h3 className="mb-2 text-sm font-medium">Últimas amostras</h3>
                 {history.samples.length === 0 ? (
                   <p className="mb-4 text-sm text-gray-500">Sem amostra de RX nesta ONU.</p>
                 ) : (
                   <table className="provix-table mb-4">
                     <thead>
-                      <tr><th>Horario</th><th>RX</th></tr>
+                      <tr><th>Horário</th><th>RX</th></tr>
                     </thead>
                     <tbody>
                       {history.samples.slice(-12).reverse().map((sample) => (
@@ -699,7 +450,7 @@ export default function MonitoramentoPage() {
                 ) : (
                   <table className="provix-table">
                     <thead>
-                      <tr><th>Hora</th><th>Min</th><th>Media</th><th>Max</th></tr>
+                      <tr><th>Hora</th><th>Min</th><th>Média</th><th>Max</th></tr>
                     </thead>
                     <tbody>
                       {history.hourly.slice(-12).reverse().map((hour) => (

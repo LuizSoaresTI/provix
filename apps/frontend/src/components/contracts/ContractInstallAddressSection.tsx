@@ -1,7 +1,8 @@
 'use client';
 
 import { useState } from 'react';
-import { ADDRESS_ZONE_OPTIONS } from '@/lib/client-dici';
+import { IoLocationOutline } from 'react-icons/io5';
+import { ADDRESS_ZONE_OPTIONS, formatCepInput } from '@/lib/client-dici';
 import {
   lookupViaCep,
   type InstallAddressForm,
@@ -26,55 +27,66 @@ export default function ContractInstallAddressSection({ value, onChange, inputCl
       const found = await lookupViaCep(value.zip);
       if (found) set(found);
     } catch {
-      /* busca de CEP e opcional */
+      /* busca de CEP é opcional */
     } finally {
       setCepLoading(false);
     }
   };
 
+  const lbl = 'mb-1.5 block text-xs font-semibold text-gray-700 dark:text-white/80';
+
   return (
-    <section className="rounded-lg border border-gray-200 p-4 dark:border-gray-700">
-      <h2 className="mb-1 text-sm font-semibold text-primary">Endereco de instalacao</h2>
-      <p className="mb-3 text-xs text-gray-500">
-        Ponto de internet deste contrato. Desmarque para informar um endereco diferente do cadastro do cliente.
+    <section className="provix-panel !p-6">
+      <div className="mb-1 flex items-center gap-2 text-[15px] font-bold text-gray-900 dark:text-white">
+        <IoLocationOutline size={18} className="text-gray-700 dark:text-white/80" />
+        <h2>Endereço de instalação</h2>
+      </div>
+      <p className="mb-4 text-xs leading-relaxed text-gray-500 dark:text-white/50">
+        Ponto de internet deste contrato. Desmarque para informar um endereço diferente do cadastro do cliente.
       </p>
-      <label className="mb-3 flex cursor-pointer items-start gap-3">
+
+      <label className="flex cursor-pointer items-start gap-3">
         <input
           type="checkbox"
           checked={value.sameAsClient}
           onChange={(e) => set({ sameAsClient: e.target.checked })}
-          className="mt-1"
+          className="mt-0.5 h-4 w-4 rounded border-gray-300 accent-emerald-600"
         />
         <span>
-          <span className="block text-sm font-medium">Mesmo endereco do cliente</span>
-          <span className="mt-0.5 block text-xs text-gray-500">
-            Usa o endereco cadastrado no cliente. Um cliente pode ter contratos em enderecos diferentes.
+          <span className="block text-[13px] font-semibold text-gray-900 dark:text-white">
+            Mesmo endereço do cliente
+          </span>
+          <span className="mt-0.5 block text-xs text-gray-500 dark:text-white/50">
+            Usa o endereço cadastrado no cliente. Um cliente pode ter contratos em endereços diferentes.
           </span>
         </span>
       </label>
 
       {!value.sameAsClient && (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-4">
+        <div className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-4">
           <div>
-            <label className="mb-1 block text-sm font-medium">CEP</label>
-            <div className="flex gap-1">
+            <label className={lbl}>CEP</label>
+            <div className="relative flex items-center">
               <input
                 value={value.zip}
-                onChange={(e) => set({ zip: e.target.value })}
-                className={inputClass}
+                onChange={(e) => set({ zip: formatCepInput(e.target.value) })}
+                inputMode="numeric"
+                maxLength={9}
+                placeholder="00000-000"
+                className={`${inputClass} pr-20`}
               />
               <button
                 type="button"
                 onClick={handleCepSearch}
                 disabled={cepLoading}
-                className="whitespace-nowrap rounded bg-gray-200 px-2 py-1 text-xs dark:bg-gray-700 disabled:opacity-50"
+                className="absolute right-1.5 rounded-full bg-[#111215] px-3 py-1.5 text-[11px] font-semibold text-white transition-colors hover:bg-[#272930] disabled:opacity-50 dark:bg-white dark:text-[#111215]"
               >
                 {cepLoading ? '...' : 'Buscar'}
               </button>
             </div>
           </div>
           <div className="md:col-span-2">
-            <label className="mb-1 block text-sm font-medium">Rua *</label>
+            <label className={lbl}>Rua *</label>
             <input
               value={value.street}
               onChange={(e) => set({ street: e.target.value })}
@@ -82,7 +94,7 @@ export default function ContractInstallAddressSection({ value, onChange, inputCl
             />
           </div>
           <div>
-            <label className="mb-1 block text-sm font-medium">Numero</label>
+            <label className={lbl}>Número</label>
             <input
               value={value.number}
               onChange={(e) => set({ number: e.target.value })}
@@ -90,7 +102,7 @@ export default function ContractInstallAddressSection({ value, onChange, inputCl
             />
           </div>
           <div>
-            <label className="mb-1 block text-sm font-medium">Complemento</label>
+            <label className={lbl}>Complemento</label>
             <input
               value={value.complement}
               onChange={(e) => set({ complement: e.target.value })}
@@ -98,7 +110,7 @@ export default function ContractInstallAddressSection({ value, onChange, inputCl
             />
           </div>
           <div>
-            <label className="mb-1 block text-sm font-medium">Bairro</label>
+            <label className={lbl}>Bairro</label>
             <input
               value={value.neighborhood}
               onChange={(e) => set({ neighborhood: e.target.value })}
@@ -106,7 +118,7 @@ export default function ContractInstallAddressSection({ value, onChange, inputCl
             />
           </div>
           <div>
-            <label className="mb-1 block text-sm font-medium">Cidade</label>
+            <label className={lbl}>Cidade</label>
             <input
               value={value.city}
               onChange={(e) => set({ city: e.target.value })}
@@ -114,7 +126,7 @@ export default function ContractInstallAddressSection({ value, onChange, inputCl
             />
           </div>
           <div>
-            <label className="mb-1 block text-sm font-medium">UF</label>
+            <label className={lbl}>UF</label>
             <input
               value={value.state}
               onChange={(e) => set({ state: e.target.value.toUpperCase() })}
@@ -123,16 +135,16 @@ export default function ContractInstallAddressSection({ value, onChange, inputCl
             />
           </div>
           <div>
-            <label className="mb-1 block text-sm font-medium">Codigo IBGE</label>
+            <label className={lbl}>Código IBGE</label>
             <input
               value={value.ibgeCode}
               readOnly
               placeholder="Preenchido pela busca de CEP"
-              className={`${inputClass} bg-gray-50 dark:bg-gray-900`}
+              className={`${inputClass} !bg-[#F5F6F8] text-gray-500 dark:!bg-white/[0.03] dark:text-white/50`}
             />
           </div>
           <div>
-            <label className="mb-1 block text-sm font-medium">Zona</label>
+            <label className={lbl}>Zona</label>
             <select
               value={value.zone}
               onChange={(e) => set({ zone: e.target.value as InstallAddressForm['zone'] })}
@@ -148,9 +160,11 @@ export default function ContractInstallAddressSection({ value, onChange, inputCl
           </div>
         </div>
       )}
+
       {!value.sameAsClient && (
         <div className="mt-4">
           <MapLocationPicker
+            embedded
             addressQuery={buildMapAddressQuery({
               street: value.street,
               number: value.number,

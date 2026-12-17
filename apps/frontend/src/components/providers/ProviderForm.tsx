@@ -229,7 +229,7 @@ export default function ProviderForm({ initialData, onSubmit, isEdit }: Provider
         <button
           type="submit"
           disabled={loading}
-          className="px-4 py-2 bg-primary hover:bg-primary-hover text-white rounded-md text-sm font-medium transition-colors disabled:opacity-50 flex items-center gap-2"
+          className="px-4 py-2 bg-action hover:bg-action-hover text-white rounded-md text-sm font-medium transition-colors disabled:opacity-50 flex items-center gap-2"
         >
           {loading && <Loader2 size={14} className="animate-spin" />}
           {isEdit ? 'Salvar' : 'Cadastrar'}

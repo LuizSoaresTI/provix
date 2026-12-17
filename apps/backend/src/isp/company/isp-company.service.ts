@@ -1,3 +1,5 @@
+import { randomUUID } from 'crypto';
+import { LogoKind, prepareCompanyLogo } from './company-logo';
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
@@ -49,6 +51,7 @@ export class IspCompanyService {
     const provider = await this.getProviderBySlug(slug);
     const settings = await this.getOrCreateSettings(slug);
     return {
+      status: provider.status,
       company_name: provider.company_name,
       trade_name: provider.trade_name,
       cnpj: provider.cnpj,
@@ -64,6 +67,7 @@ export class IspCompanyService {
       email: provider.email,
       website: provider.website,
       logo_url: settings.logo_url || provider.logo_url,
+      logo_collapsed_url: settings.logo_collapsed_url || null,
       logo_print_url: settings.logo_print_url,
       boleto_footer_message: settings.boleto_footer_message,
       boleto_address: settings.boleto_address,
@@ -130,19 +134,18 @@ export class IspCompanyService {
     return this.getSettings(slug);
   }
 
-  async uploadLogo(slug: string, file: Express.Multer.File, print = false) {
+  async uploadLogo(slug: string, file: Express.Multer.File, kind: LogoKind) {
+    const buffer = await prepareCompanyLogo(file, kind);
     const settings = await this.getOrCreateSettings(slug);
-    const dir = getUploadsDir(slug, 'empresa');
-    const ext = path.extname(file.originalname) || '.png';
-    const filename = print ? `logo-print-${Date.now()}${ext}` : `logo-${Date.now()}${ext}`;
-    fs.writeFileSync(path.join(dir, filename), file.buffer);
+    const col = { logo: 'logo_url', 'logo-print': 'logo_print_url', 'logo-collapsed': 'logo_collapsed_url' }[kind];
+    const filename = `${kind}-${randomUUID()}.png`;
     const url = `/uploads/${slug}/empresa/${filename}`;
-    const col = print ? 'logo_print_url' : 'logo_url';
+    await fs.promises.writeFile(path.join(getUploadsDir(slug, 'empresa'), filename), buffer);
     await this.dataSource.query(
       `UPDATE \`${this.schema(slug)}\`.company_settings SET ${col} = ? WHERE id = ?`,
       [url, settings.id],
     );
-    if (!print) {
+    if (kind === 'logo') {
       const provider = await this.getProviderBySlug(slug);
       provider.logo_url = url;
       await this.providersRepo.save(provider);

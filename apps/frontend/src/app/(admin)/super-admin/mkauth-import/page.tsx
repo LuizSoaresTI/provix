@@ -225,7 +225,7 @@ export default function MkauthImportPage() {
           type="button"
           disabled={!file || uploading}
           onClick={handleUpload}
-          className="flex items-center gap-2 px-4 py-2 bg-primary text-white rounded-md text-sm font-medium disabled:opacity-50"
+          className="flex items-center gap-2 px-4 py-2 bg-action text-white rounded-md text-sm font-medium disabled:opacity-50"
         >
           {uploading ? <Loader2 size={16} className="animate-spin" /> : <Upload size={16} />}
           Enviar .maz
@@ -367,7 +367,7 @@ export default function MkauthImportPage() {
               type="button"
               disabled={committing}
               onClick={handleCommit}
-              className="flex items-center gap-2 px-4 py-2 bg-primary text-white rounded-md text-sm font-medium disabled:opacity-50"
+              className="flex items-center gap-2 px-4 py-2 bg-action text-white rounded-md text-sm font-medium disabled:opacity-50"
             >
               {committing ? <Loader2 size={16} className="animate-spin" /> : <CheckCircle2 size={16} />}
               Confirmar Importacao

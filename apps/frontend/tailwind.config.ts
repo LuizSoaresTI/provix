@@ -1,5 +1,8 @@
 import type { Config } from 'tailwindcss';
 
+const primary = '#CE181B';
+const primaryHover = '#AB1417';
+
 const config: Config = {
   darkMode: 'class',
   content: [
@@ -17,9 +20,11 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
+        action: { DEFAULT: 'var(--action-bg)', hover: 'var(--action-hover)' },
         primary: {
-          DEFAULT: '#DC2626',
-          hover: '#B91C1C',
+          DEFAULT: primary,
+          ink: 'var(--primary-ink)',
+          hover: primaryHover,
           light: '#FEE2E2',
         },
         sidebar: {

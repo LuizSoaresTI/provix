@@ -27,7 +27,7 @@ export default function NovoPlanoServicoPage() {
         </div>
         <div className="flex gap-3 pt-2">
           <button type="button" onClick={() => router.push('/planos-servico')} className="px-4 py-2 border border-border rounded-md text-sm hover:bg-accent">Cancelar</button>
-          <button type="submit" disabled={loading} className="px-4 py-2 bg-primary hover:bg-primary-hover text-white rounded-md text-sm font-medium disabled:opacity-50 flex items-center gap-2">{loading && <Loader2 size={14} className="animate-spin" />}Salvar</button>
+          <button type="submit" disabled={loading} className="px-4 py-2 bg-action hover:bg-action-hover text-white rounded-md text-sm font-medium disabled:opacity-50 flex items-center gap-2">{loading && <Loader2 size={14} className="animate-spin" />}Salvar</button>
         </div>
       </form>
     </div>

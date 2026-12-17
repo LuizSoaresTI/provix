@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
-import { LocateFixed, MapPin } from 'lucide-react';
+import { IoLocateOutline, IoLocationOutline } from 'react-icons/io5';
 import { searchGeocode } from '@/lib/isp-api';
 
 const MapCanvas = dynamic(() => import('./MapOsmCanvas'), { ssr: false });
@@ -169,26 +169,26 @@ export default function MapLocationPicker({
   };
 
   const shell = embedded
-    ? 'rounded-xl border border-gray-200 bg-gray-50 p-4 text-gray-900'
+    ? 'rounded-2xl border border-black/[0.06] bg-[#F9FAFB] px-4 py-3.5 text-gray-900 dark:border-white/[0.08] dark:bg-white/[0.03] dark:text-white'
     : 'provix-card';
   const titleClass = embedded
-    ? 'flex items-center gap-2 text-sm font-medium text-gray-900'
+    ? 'flex items-center gap-2 text-xs font-semibold text-gray-900 dark:text-white'
     : 'provix-card-title';
   const coordsClass = embedded
-    ? 'mt-1 font-mono text-xs text-gray-600'
+    ? 'mt-0.5 pl-6 text-xs text-gray-500 dark:text-white/50'
     : 'provix-value font-mono text-[13px]';
-  const hintClass = embedded ? 'mb-3 text-xs text-gray-500' : 'mb-3 text-xs text-[var(--muted-foreground)]';
+  const hintClass = embedded ? 'mb-3 text-xs text-gray-500 dark:text-white/50' : 'mb-3 text-xs text-[var(--muted-foreground)]';
 
   return (
     <div className={shell}>
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+      <div className={`flex flex-wrap items-center justify-between gap-3 ${mapOpen || error ? 'mb-3' : ''}`}>
         <div className="min-w-0">
           <h3 className={titleClass}>
-            <MapPin size={16} className={embedded ? 'text-[#F97316]' : 'provix-card-title-icon'} />
-            Localizacao no mapa
+            <IoLocationOutline size={16} className="flex-shrink-0 text-primary-ink" />
+            <span>Localização no mapa:</span>
           </h3>
           <p className={coordsClass}>
-            {hasCoords ? formatCoords(marker) : 'Nao definido'}
+            {hasCoords ? formatCoords(marker) : 'Não definido'}
             {geocoding && <span className="ml-2 font-sans">Buscando...</span>}
           </p>
         </div>
@@ -198,10 +198,10 @@ export default function MapLocationPicker({
               type="button"
               onClick={useMyLocation}
               disabled={locating}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-800 hover:bg-gray-50 disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-full border border-black/[0.08] bg-white px-3.5 py-1.5 text-xs font-medium text-gray-700 transition-colors hover:bg-gray-50 disabled:opacity-50 dark:border-white/10 dark:bg-white/[0.06] dark:text-white/85 dark:hover:bg-white/10"
             >
-              <LocateFixed size={14} />
-              {locating ? 'Localizando...' : 'Minha localizacao'}
+              <IoLocateOutline size={14} />
+              {locating ? 'Localizando...' : 'Minha localização'}
             </button>
           )}
           <button
@@ -210,9 +210,9 @@ export default function MapLocationPicker({
             disabled={readOnly && !hasCoords}
             aria-expanded={mapOpen}
             aria-label={mapOpen ? 'Fechar mapa' : 'Abrir mapa'}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-800 hover:bg-gray-50 disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-full border border-black/[0.08] bg-white px-3.5 py-1.5 text-xs font-medium text-gray-700 transition-colors hover:bg-gray-50 disabled:opacity-50 dark:border-white/10 dark:bg-white/[0.06] dark:text-white/85 dark:hover:bg-white/10"
           >
-            <MapPin size={14} />
+            <IoLocationOutline size={14} />
             {mapOpen ? 'Fechar mapa' : 'Ver mapa'}
           </button>
         </div>

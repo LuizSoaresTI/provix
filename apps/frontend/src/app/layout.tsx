@@ -9,9 +9,9 @@ export const metadata: Metadata = {
   title: 'Provix - Gestão para Provedores de Internet',
   description: 'Sistema SaaS de gerenciamento para ISPs',
   icons: {
-    icon: [{ url: '/favicon.ico', sizes: '32x32' }],
-    shortcut: '/favicon.ico',
-    apple: '/favicon.png',
+    icon: [{ url: '/simbolo%20provix.svg', type: 'image/svg+xml', sizes: 'any' }],
+    shortcut: '/favicon.ico?v=2',
+    apple: '/favicon.png?v=2',
   },
 };
 

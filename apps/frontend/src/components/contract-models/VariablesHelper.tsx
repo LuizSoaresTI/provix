@@ -28,7 +28,7 @@ export default function VariablesHelper() {
           <p className="text-xs font-medium text-gray-500 mb-1">{g.label}</p>
           <div className="flex flex-wrap gap-1">
             {g.vars.map(v => (
-              <button key={v} onClick={() => copy(v)} className={`text-xs px-2 py-0.5 rounded font-mono transition-colors ${copied === v ? 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-300' : 'bg-gray-100 dark:bg-gray-800 hover:bg-primary hover:text-white'}`}>
+              <button key={v} onClick={() => copy(v)} className={`text-xs px-2 py-0.5 rounded font-mono transition-colors ${copied === v ? 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-300' : 'bg-gray-100 dark:bg-gray-800 hover:bg-action hover:text-white'}`}>
                 {copied === v ? '✓' : v}
               </button>
             ))}

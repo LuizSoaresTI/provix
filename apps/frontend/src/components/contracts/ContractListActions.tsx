@@ -163,7 +163,7 @@ export default function ContractListActions({ contract, clientId, clientName, on
 
   return (
     <>
-      <div className="flex flex-wrap gap-1">
+      <div className="flex flex-wrap gap-1.5">
         <button
           type="button"
           disabled={busy}
@@ -171,7 +171,7 @@ export default function ContractListActions({ contract, clientId, clientName, on
             setSelectedStatus(contract.status);
             setStatusOpen(true);
           }}
-          className="rounded-md bg-green-600 px-2 py-1 text-xs font-medium text-white hover:bg-green-700 disabled:opacity-50"
+          className="rounded-full bg-[#111215] px-3 py-1 text-[11px] font-semibold text-white transition-colors hover:bg-[#272930] disabled:opacity-50 dark:bg-white dark:text-[#111215]"
         >
           Alterar Status
         </button>
@@ -179,9 +179,9 @@ export default function ContractListActions({ contract, clientId, clientName, on
           type="button"
           disabled={busy}
           onClick={openDelete}
-          className="rounded-md bg-[#DC2626] px-2 py-1 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-50"
+          className="rounded-full border border-rose-200 bg-rose-50 px-3 py-1 text-[11px] font-semibold text-rose-600 transition-colors hover:bg-rose-100 disabled:opacity-50 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-400"
         >
-          Excluir Contrato
+          Excluir
         </button>
       </div>
 

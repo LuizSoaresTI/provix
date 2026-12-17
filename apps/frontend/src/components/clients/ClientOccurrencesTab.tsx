@@ -1,6 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Loader2, Plus, ArrowLeft, Printer, CheckCircle2 } from 'lucide-react';
 import { captureInstallGeoPosition } from '@/lib/stock-install-geo.util';
 import api from '@/lib/api';
@@ -54,6 +55,10 @@ export default function ClientOccurrencesTab({
   const isTechnician = user?.role === 'technician';
   const canCreateOs = hasModulePermission(permissions, 'service_orders', 'create');
   const canEditOs = hasModulePermission(permissions, 'service_orders', 'edit');
+  const searchParams = useSearchParams();
+  const linkedOccurrence = Number(searchParams.get('ocorrencia'));
+  const linkedOrder = Number(searchParams.get('os'));
+  const openedLink = useRef('');
   const [view, setView] = useState<View>('list');
   const [occurrences, setOccurrences] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -120,7 +125,17 @@ export default function ClientOccurrencesTab({
     getUserOptions().then((r) => setUsers(r.data || [])).catch(() => {});
   }, [clientId, loadList]);
 
-  const openOccurrence = async (occ: { id: number; contract_id: string }) => {
+  useEffect(() => {
+    if (!linkedOccurrence || loading) return;
+    const key = `${clientId}:${linkedOccurrence}:${linkedOrder}`;
+    if (openedLink.current === key) return;
+    const occurrence = occurrences.find(item => Number(item.id) === linkedOccurrence);
+    if (!occurrence) return;
+    openedLink.current = key;
+    void openOccurrence(occurrence, linkedOrder);
+  }, [clientId, linkedOccurrence, linkedOrder, occurrences, loading]);
+
+  const openOccurrence = async (occ: { id: number; contract_id: string }, orderId?: number) => {
     const contractId = occ.contract_id;
     setActiveContractId(contractId);
     setLoading(true);
@@ -133,19 +148,21 @@ export default function ClientOccurrencesTab({
       setSelectedOcc(occRes.data);
       setResolution(occRes.data.resolution || '');
       setServiceOrders(sos.data);
-      setOccSubTab('occurrence');
+      const hasOrder = orderId && sos.data.some((order: { id: number }) => Number(order.id) === orderId);
+      setOccSubTab(hasOrder ? 'os' : 'occurrence');
       setView('occurrence');
+      if (hasOrder) await openServiceOrder(orderId, occ.id);
     } catch (e: any) {
       alert(e.response?.data?.message || 'Erro ao carregar ocorrência');
     }
     setLoading(false);
   };
 
-  const openServiceOrder = async (soId: number) => {
-    if (!selectedOcc) return;
+  const openServiceOrder = async (soId: number, occurrenceId = selectedOcc?.id) => {
+    if (!occurrenceId) return;
     setLoading(true);
     try {
-      const r = await getOccurrenceServiceOrder(selectedOcc.id, soId);
+      const r = await getOccurrenceServiceOrder(occurrenceId, soId);
       const so = r.data;
       setSelectedSo(so);
       setGeoSuccessNotice('');
@@ -607,102 +624,131 @@ export default function ClientOccurrencesTab({
   return (
     <>
     <div className="space-y-4">
-      <div className="provix-card">
-      <div className="flex items-center justify-between">
-        <h3 className="provix-card-title mb-0">
-          Ocorrências{clientName ? ` — ${clientName}` : ''}
-        </h3>
-        {canCreateOs && (
-        <button
-          type="button"
-          onClick={() => {
-            setNewOcc({
-              ...emptyOcc,
-              contractId: contracts[0]?.id || '',
-            });
-            setShowNewOcc(true);
-          }}
-          disabled={contracts.length === 0}
-          className="flex items-center gap-1 px-3 py-2 bg-[#DC2626] hover:bg-[#B91C1C] text-white rounded-lg text-sm disabled:opacity-50"
-        >
-          <Plus size={14} /> Nova Ocorrência
-        </button>
+      <div className="provix-table-wrap">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-black/[0.06] px-5 py-4 dark:border-white/[0.07]">
+          <div className="flex items-center gap-2">
+            <h3 className="text-[15px] font-bold text-gray-900 dark:text-white">
+              Ocorrências{clientName ? ` — ${clientName}` : ''}
+            </h3>
+            <span className="rounded-full bg-[#F5F6F8] px-2.5 py-0.5 text-xs font-semibold text-gray-600 tabular-nums dark:bg-white/[0.08] dark:text-white/75">
+              {occurrences.length}
+            </span>
+          </div>
+          {canCreateOs && (
+            <button
+              type="button"
+              onClick={() => {
+                setNewOcc({
+                  ...emptyOcc,
+                  contractId: contracts[0]?.id || '',
+                });
+                setShowNewOcc(true);
+              }}
+              disabled={contracts.length === 0}
+              className="btn-primary !px-4 !py-2 !text-xs font-semibold disabled:opacity-50"
+            >
+              <Plus size={14} /> Nova Ocorrência
+            </button>
+          )}
+        </div>
+        {contracts.length === 0 && (
+          <p className="px-5 pt-4 text-xs font-medium text-amber-600 dark:text-amber-400">
+            Cadastre um contrato antes de registrar ocorrências.
+          </p>
         )}
-      </div>
-      {contracts.length === 0 && (
-        <p className="text-amber-600 text-sm mt-4">Cadastre um contrato antes de registrar ocorrências.</p>
-      )}
-      {loading ? (
-        <div className="flex justify-center py-12"><Loader2 className="animate-spin text-gray-400" /></div>
-      ) : occurrences.length === 0 ? (
-        <p className="text-gray-500 text-center py-10">Nenhuma ocorrência registrada para este cliente.</p>
-      ) : (
-        <div className="overflow-x-auto mt-4">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-b border-gray-200 dark:border-gray-800 text-left text-gray-500">
-                <th className="p-3">Numero</th>
-                <th className="p-3">Contrato</th>
-                <th className="p-3">Relato</th>
-                <th className="p-3">Tipo</th>
-                <th className="p-3">Status</th>
-                <th className="p-3">OS</th>
-                <th className="p-3">Abertura</th>
-                <th className="p-3"></th>
-              </tr>
-            </thead>
-            <tbody>
-              {occurrences.map((o: any) => (
-                <tr key={o.id} className="border-b border-gray-100 dark:border-gray-800 last:border-0">
-                  <td className="p-3 font-mono text-xs">#{o.number}</td>
-                  <td className="p-3">{o.plan_name || '—'}</td>
-                  <td className="p-3 max-w-sm">
-                    {o.title ? <p className="font-medium leading-snug">{o.title}</p> : null}
-                    <p
-                      className="text-gray-500 text-xs line-clamp-2 whitespace-pre-wrap"
-                      title={o.description || undefined}
-                    >
-                      {o.description || '—'}
-                    </p>
-                  </td>
-                  <td className="p-3">
-                    <p>{occurrenceCategoryLabel(o.occurrence_category) || '—'}</p>
-                    <p className="text-xs text-gray-500">{o.type === 'remote' ? 'Remota' : 'Presencial'}</p>
-                  </td>
-                  <td className="p-3"><OccurrenceStatusBadge status={o.status} /></td>
-                  <td className="p-3">{o.service_orders_count ?? 0}</td>
-                  <td className="p-3 whitespace-nowrap text-xs">
-                    {o.opened_at ? new Date(o.opened_at).toLocaleString('pt-BR') : '—'}
-                  </td>
-                  <td className="p-3">
-                    <div className="flex items-center gap-3">
-                      <button
-                        type="button"
-                        onClick={() => openOccurrence(o)}
-                        className="text-sm text-[#DC2626] hover:underline"
+        {loading ? (
+          <div className="flex justify-center py-12">
+            <Loader2 className="animate-spin text-gray-400" />
+          </div>
+        ) : occurrences.length === 0 ? (
+          <p className="px-5 py-12 text-center text-sm text-gray-400">
+            Nenhuma ocorrência registrada para este cliente.
+          </p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="provix-table">
+              <thead>
+                <tr>
+                  <th className="!pl-5">Número</th>
+                  <th>Contrato</th>
+                  <th>Relato</th>
+                  <th>Tipo</th>
+                  <th>Status</th>
+                  <th>OS</th>
+                  <th>Abertura</th>
+                  <th className="!pr-5 !text-right">Ações</th>
+                </tr>
+              </thead>
+              <tbody>
+                {occurrences.map((o: any) => (
+                  <tr key={o.id}>
+                    <td className="!pl-5 font-mono text-xs text-gray-500">#{o.number}</td>
+                    <td className="text-xs font-medium text-gray-800 dark:text-white/85">
+                      {o.plan_name || '—'}
+                    </td>
+                    <td className="max-w-sm">
+                      {o.title ? (
+                        <p className="text-xs font-semibold leading-snug text-gray-900 dark:text-white">
+                          {o.title}
+                        </p>
+                      ) : null}
+                      <p
+                        className="line-clamp-2 whitespace-pre-wrap text-xs text-gray-500 dark:text-white/55"
+                        title={o.description || undefined}
                       >
-                        Ver
-                      </button>
-                      {(o.service_orders_count ?? 0) > 0 && (
+                        {o.description || '—'}
+                      </p>
+                    </td>
+                    <td>
+                      <p className="text-xs font-medium text-gray-800 dark:text-white/85">
+                        {occurrenceCategoryLabel(o.occurrence_category) || '—'}
+                      </p>
+                      <p className="text-[11px] text-gray-400">
+                        {o.type === 'remote' ? 'Remota' : 'Presencial'}
+                      </p>
+                    </td>
+                    <td>
+                      <OccurrenceStatusBadge status={o.status} />
+                    </td>
+                    <td className="text-xs font-semibold tabular-nums">
+                      {o.service_orders_count ?? 0}
+                    </td>
+                    <td className="whitespace-nowrap text-xs text-gray-500 tabular-nums dark:text-white/55">
+                      {o.opened_at ? new Date(o.opened_at).toLocaleString('pt-BR') : '—'}
+                    </td>
+                    <td className="!pr-5">
+                      <div className="flex items-center justify-end gap-2">
                         <button
                           type="button"
-                          title="Imprimir ordem de serviço"
-                          aria-label="Imprimir ordem de serviço"
-                          disabled={printingId === o.id}
-                          onClick={() => handlePrintOccurrenceOs(o)}
-                          className="text-gray-500 hover:text-[#DC2626] disabled:opacity-50"
+                          onClick={() => openOccurrence(o)}
+                          className="btn-neutral !px-3 !py-1 !text-xs font-semibold"
                         >
-                          {printingId === o.id ? <Loader2 size={16} className="animate-spin" /> : <Printer size={16} />}
+                          Ver
                         </button>
-                      )}
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
+                        {(o.service_orders_count ?? 0) > 0 && (
+                          <button
+                            type="button"
+                            title="Imprimir ordem de serviço"
+                            aria-label="Imprimir ordem de serviço"
+                            disabled={printingId === o.id}
+                            onClick={() => handlePrintOccurrenceOs(o)}
+                            className="flex h-8 w-8 items-center justify-center rounded-lg text-gray-500 transition-colors hover:bg-[#F3F4F6] hover:text-gray-900 disabled:opacity-50 dark:text-white/60 dark:hover:bg-white/10 dark:hover:text-white"
+                          >
+                            {printingId === o.id ? (
+                              <Loader2 size={15} className="animate-spin" />
+                            ) : (
+                              <Printer size={15} />
+                            )}
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
 
       {newOccurrenceModal}

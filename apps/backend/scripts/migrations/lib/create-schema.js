@@ -523,6 +523,7 @@ async function createSchema(conn, slug) {
     `CREATE TABLE IF NOT EXISTS \`${schema}\`.\`company_settings\` (
       \`id\` INT UNSIGNED NOT NULL AUTO_INCREMENT,
       \`logo_url\` VARCHAR(500) NULL,
+      \`logo_collapsed_url\` VARCHAR(500) NULL,
       \`logo_print_url\` VARCHAR(500) NULL,
       \`boleto_footer_message\` TEXT NULL,
       \`boleto_address\` VARCHAR(255) NULL,

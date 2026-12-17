@@ -15,82 +15,133 @@
 
 @layer base {
   :root {
-    --primary: #DC2626;
-    --primary-hover: #B91C1C;
-    --accent-orange: #F97316;
-    --page-bg: #f8f9fa;
-    --topbar-bg: #0a0a0a;
-    --topbar-border: rgba(255, 255, 255, 0.07);
-    --sidebar-bg: #0a0a0a;
-    --sidebar-border: rgba(255, 255, 255, 0.07);
-    --sidebar-text: rgba(255, 255, 255, 0.4);
-    --sidebar-text-hover: rgba(255, 255, 255, 0.7);
-    --sidebar-hover-bg: rgba(255, 255, 255, 0.04);
-    --sidebar-active-bg: rgba(249, 115, 22, 0.1);
-    --sidebar-active-text: #F97316;
-    --sidebar-active-border: #F97316;
-    --sidebar-title: #ffffff;
-    --background: #f8f9fa;
-    --foreground: #111827;
-    --card: #ffffff;
-    --card-foreground: #111827;
-    --border: #e5e7eb;
-    --input: #e5e7eb;
-    --muted: #f3f4f6;
-    --muted-foreground: #6b7280;
-    --accent: #f9fafb;
-    --accent-foreground: #111827;
-    --label: #9ca3af;
-    --value: #111827;
-    --row-separator: #f3f4f6;
-    --table-head: #6b7280;
-    --table-row-border: #f9fafb;
-    --table-row-hover: #f9fafb;
-    --color-border-tertiary: #e5e7eb;
-    --color-text-tertiary: #9ca3af;
+    --primary: theme('colors.primary.DEFAULT');
+    --primary-hover: theme('colors.primary.hover');
+    --primary-ink: var(--primary);
+    --action-bg: #111215;
+    --action-hover: #272930;
+    --page-bg: #F5F6F8;
+    --topbar-bg: transparent;
+    --topbar-border: rgba(15, 23, 42, 0.06);
+    --sidebar-bg: #FFFFFF;
+    --sidebar-border: rgba(15, 23, 42, 0.06);
+    --sidebar-text: #4B5563;
+    --sidebar-text-hover: #111215;
+    --sidebar-hover-bg: #F3F4F6;
+    --sidebar-active-bg: #F3F4F6;
+    --sidebar-active-text: #111215;
+    --sidebar-active-border: transparent;
+    --sidebar-title: #111215;
+    --background: #F5F6F8;
+    --foreground: #111215;
+    --card: #FFFFFF;
+    --card-foreground: #111215;
+    --border: rgba(15, 23, 42, 0.07);
+    --input: rgba(15, 23, 42, 0.12);
+    --muted: #F3F4F6;
+    --muted-foreground: #6B7280;
+    --accent: #F3F4F6;
+    --accent-foreground: #111215;
+    --label: #6B7280;
+    --value: #111215;
+    --row-separator: rgba(15, 23, 42, 0.06);
+    --table-head: #6B7280;
+    --table-row-border: rgba(15, 23, 42, 0.05);
+    --table-row-hover: #F9FAFB;
+    --color-border-tertiary: rgba(15, 23, 42, 0.07);
+    --color-text-tertiary: #9CA3AF;
     color-scheme: light;
   }
 
   .dark {
-    --page-bg: #111318;
-    --topbar-bg: #0a0a0a;
+    --primary-ink: #FF8587;
+    --action-bg: var(--primary);
+    --action-hover: var(--primary-hover);
+    --page-bg: #0D0E12;
+    --topbar-bg: transparent;
     --topbar-border: rgba(255, 255, 255, 0.07);
-    --sidebar-bg: #0a0a0a;
+    --sidebar-bg: #14161B;
     --sidebar-border: rgba(255, 255, 255, 0.07);
-    --sidebar-text: rgba(255, 255, 255, 0.4);
-    --sidebar-text-hover: rgba(255, 255, 255, 0.7);
-    --sidebar-hover-bg: rgba(255, 255, 255, 0.04);
-    --sidebar-active-bg: rgba(249, 115, 22, 0.1);
-    --sidebar-active-text: #F97316;
-    --sidebar-active-border: #F97316;
-    --background: #111318;
-    --foreground: rgba(255, 255, 255, 0.9);
-    --card: rgba(255, 255, 255, 0.03);
-    --card-foreground: rgba(255, 255, 255, 0.8);
+    --sidebar-text: rgba(255, 255, 255, 0.58);
+    --sidebar-text-hover: rgba(255, 255, 255, 0.92);
+    --sidebar-hover-bg: rgba(255, 255, 255, 0.06);
+    --sidebar-active-bg: rgba(255, 255, 255, 0.09);
+    --sidebar-active-text: #FFFFFF;
+    --sidebar-active-border: transparent;
+    --sidebar-title: #FFFFFF;
+    --background: #0D0E12;
+    --foreground: rgba(255, 255, 255, 0.92);
+    --card: #15171C;
+    --card-foreground: rgba(255, 255, 255, 0.9);
     --border: rgba(255, 255, 255, 0.08);
     --input: rgba(255, 255, 255, 0.12);
     --muted: rgba(255, 255, 255, 0.06);
-    --muted-foreground: rgba(255, 255, 255, 0.4);
+    --muted-foreground: rgba(255, 255, 255, 0.5);
     --accent: rgba(255, 255, 255, 0.06);
-    --accent-foreground: rgba(255, 255, 255, 0.8);
-    --label: rgba(255, 255, 255, 0.35);
-    --value: rgba(255, 255, 255, 0.8);
-    --row-separator: rgba(255, 255, 255, 0.05);
-    --table-head: rgba(255, 255, 255, 0.3);
+    --accent-foreground: rgba(255, 255, 255, 0.9);
+    --label: rgba(255, 255, 255, 0.45);
+    --value: rgba(255, 255, 255, 0.88);
+    --row-separator: rgba(255, 255, 255, 0.06);
+    --table-head: rgba(255, 255, 255, 0.42);
     --table-row-border: rgba(255, 255, 255, 0.05);
-    --table-row-hover: rgba(255, 255, 255, 0.02);
-    --color-border-tertiary: rgba(255, 255, 255, 0.06);
-    --color-text-tertiary: rgba(255, 255, 255, 0.35);
+    --table-row-hover: rgba(255, 255, 255, 0.03);
+    --color-border-tertiary: rgba(255, 255, 255, 0.07);
+    --color-text-tertiary: rgba(255, 255, 255, 0.4);
     color-scheme: dark;
   }
 }
 
 @layer components {
+  /* Custom Scrollbar (independente para sidebar e main) */
+  .custom-scrollbar {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(15, 23, 42, 0.14) transparent;
+  }
+
+  .custom-scrollbar::-webkit-scrollbar {
+    width: 5px;
+    height: 5px;
+  }
+
+  .custom-scrollbar::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  .custom-scrollbar::-webkit-scrollbar-thumb {
+    background: rgba(15, 23, 42, 0.14);
+    border-radius: 9999px;
+  }
+
+  .custom-scrollbar::-webkit-scrollbar-thumb:hover {
+    background: rgba(15, 23, 42, 0.28);
+  }
+
+  .dark .custom-scrollbar {
+    scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
+  }
+
+  .dark .custom-scrollbar::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.14);
+  }
+
+  .dark .custom-scrollbar::-webkit-scrollbar-thumb:hover {
+    background: rgba(255, 255, 255, 0.28);
+  }
+
+  /* Scroll invisivel (sem barra lateral) */
+  .no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+
   /* Sidebar */
   .sidebar-item {
-    @apply flex min-w-0 max-w-full cursor-pointer items-center gap-2 overflow-hidden rounded-r-lg px-3 py-2.5 text-sm font-medium transition-all duration-150;
+    @apply flex min-w-0 max-w-full cursor-pointer items-center gap-2.5 overflow-hidden rounded-xl px-3 py-2 text-[13.5px] font-medium transition-all duration-150;
     color: var(--sidebar-text);
-    border-left: 3px solid transparent;
   }
 
   .sidebar-item > span {
@@ -105,13 +156,12 @@
   .sidebar-item.active {
     background-color: var(--sidebar-active-bg);
     color: var(--sidebar-active-text);
-    border-left-color: var(--sidebar-active-border);
-    font-weight: 500;
+    font-weight: 600;
   }
 
   .sidebar-sub {
-    @apply ml-3 min-w-0 space-y-0.5 pl-2;
-    border-left: 0.5px solid var(--sidebar-border);
+    @apply ml-4 min-w-0 space-y-0.5 pl-2.5 mt-0.5;
+    border-left: 1px solid var(--sidebar-border);
   }
 
   /* Tabs */
@@ -124,58 +174,60 @@
   }
 
   .provix-tab-active {
-    background: #F97316;
+    background: var(--action-bg);
     color: #ffffff;
   }
 
   .provix-tab-inactive {
-    background: #fff5ee;
-    color: #c2440a;
-    border: 0.5px solid #fed7aa;
+    background: #ffffff;
+    color: #4b5563;
+    border: 1px solid rgba(15, 23, 42, 0.08);
   }
 
   .dark .provix-tab-inactive {
-    background: rgba(249, 115, 22, 0.12);
-    color: #F97316;
-    border: 0.5px solid rgba(249, 115, 22, 0.25);
+    background: rgba(255, 255, 255, 0.05);
+    color: rgba(255, 255, 255, 0.7);
+    border: 1px solid rgba(255, 255, 255, 0.09);
   }
 
   /* Page header (cliente) */
   .provix-page-header {
-    @apply mb-6 flex flex-wrap items-center justify-between gap-4 rounded-xl px-7 py-6;
+    @apply mb-6 flex flex-wrap items-center justify-between gap-4 rounded-[20px] px-7 py-6;
     background: var(--card);
-    border-bottom: 0.5px solid var(--border);
+    border: 1px solid var(--border);
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.03);
   }
 
   .dark .provix-page-header {
-    background: #0d0f14;
-    border-bottom-color: rgba(255, 255, 255, 0.07);
+    background: #15171C;
+    border-color: rgba(255, 255, 255, 0.08);
   }
 
   .provix-avatar {
     @apply flex h-[52px] w-[52px] flex-shrink-0 items-center justify-center rounded-full text-base font-medium text-white;
-    background: var(--primary);
+    background: var(--action-bg);
   }
 
   /* Cards */
   .provix-card {
-    @apply rounded-xl p-5;
+    @apply rounded-[20px] p-5;
     background: var(--card);
-    border: 0.5px solid var(--border);
+    border: 1px solid var(--border);
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.03);
   }
 
   .provix-card-title {
-    @apply mb-4 flex items-center gap-2 text-[13px] font-medium;
+    @apply mb-4 flex items-center gap-2 text-[13px] font-semibold;
     color: var(--card-foreground);
   }
 
   .provix-card-title-icon {
-    color: var(--accent-orange);
+    color: var(--primary-ink);
   }
 
   .provix-data-row {
     @apply flex items-center justify-between py-2 text-[13px];
-    border-bottom: 0.5px solid var(--row-separator);
+    border-bottom: 1px solid var(--row-separator);
   }
 
   .provix-data-row:last-child {
@@ -192,9 +244,10 @@
 
   /* Tables */
   .provix-table-wrap {
-    @apply overflow-hidden rounded-xl;
+    @apply overflow-hidden rounded-[20px];
     background: var(--card);
-    border: 0.5px solid var(--border);
+    border: 1px solid var(--border);
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.03);
   }
 
   .provix-table {
@@ -202,16 +255,16 @@
   }
 
   .provix-table thead tr {
-    border-bottom: 0.5px solid var(--border);
+    border-bottom: 1px solid var(--border);
   }
 
   .provix-table th {
-    @apply px-3 py-2.5 text-left text-[11px] font-medium uppercase tracking-wider;
+    @apply px-3 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wider;
     color: var(--table-head);
   }
 
   .provix-table tbody tr {
-    border-bottom: 0.5px solid var(--table-row-border);
+    border-bottom: 1px solid var(--table-row-border);
   }
 
   .provix-table tbody tr:last-child {
@@ -229,32 +282,40 @@
 
   /* Buttons */
   .btn-primary {
-    @apply inline-flex cursor-pointer items-center gap-1.5 rounded-lg border-none px-4 py-[7px] text-[13px] font-medium text-white transition-colors;
-    background: var(--primary);
+    @apply inline-flex cursor-pointer items-center gap-1.5 rounded-full border-none px-4 py-2 text-[13px] font-medium text-white transition-all;
+    background: var(--action-bg);
   }
 
   .btn-primary:hover {
-    background: var(--primary-hover);
+    background: var(--action-hover);
   }
 
   .btn-secondary-orange {
-    @apply inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-4 py-[7px] text-[13px] font-medium transition-colors;
-    background: rgba(249, 115, 22, 0.12);
-    color: var(--accent-orange);
-    border: 0.5px solid rgba(249, 115, 22, 0.3);
+    @apply inline-flex cursor-pointer items-center gap-1.5 rounded-full px-4 py-2 text-[13px] font-medium transition-colors;
+    background: theme('colors.primary.DEFAULT / 10%');
+    color: var(--primary-ink);
+    border: 1px solid theme('colors.primary.DEFAULT / 25%');
   }
 
   .btn-neutral {
-    @apply inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-4 py-[7px] text-[13px] font-medium transition-colors;
+    @apply inline-flex cursor-pointer items-center gap-1.5 rounded-full px-4 py-2 text-[13px] font-medium transition-colors;
     background: #ffffff;
-    color: #374151;
-    border: 0.5px solid #e5e7eb;
+    color: #111215;
+    border: 1px solid rgba(15, 23, 42, 0.1);
+  }
+
+  .btn-neutral:hover {
+    background: #f9fafb;
   }
 
   .dark .btn-neutral {
     background: rgba(255, 255, 255, 0.06);
-    color: rgba(255, 255, 255, 0.7);
-    border: 0.5px solid rgba(255, 255, 255, 0.12);
+    color: rgba(255, 255, 255, 0.85);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+  }
+
+  .dark .btn-neutral:hover {
+    background: rgba(255, 255, 255, 0.1);
   }
 
   /* Badges */
@@ -325,36 +386,30 @@
 
   /* Topbar */
   .provix-topbar {
-    @apply flex h-14 flex-shrink-0 items-center justify-between gap-3 px-5 py-3;
-    background: #0a0a0a;
-    border-bottom: 0.5px solid rgba(255, 255, 255, 0.07);
-    color: rgba(255, 255, 255, 0.7);
-  }
-
-  .provix-topbar .btn-neutral {
-    background: rgba(255, 255, 255, 0.06);
-    color: rgba(255, 255, 255, 0.7);
-    border: 0.5px solid rgba(255, 255, 255, 0.12);
+    @apply flex min-h-[68px] flex-shrink-0 items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-7;
+    background: var(--topbar-bg);
+    color: var(--foreground);
   }
 
   /* Dashboard metric cards */
   .provix-metric-card {
-    @apply relative overflow-hidden rounded-xl p-5;
+    @apply relative overflow-hidden rounded-[20px] p-5;
     background: var(--card);
-    border: 0.5px solid var(--border);
+    border: 1px solid var(--border);
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.03);
   }
 
   .provix-metric-bar {
-    @apply absolute left-0 right-0 top-0 h-[3px] rounded-t-xl;
+    @apply absolute left-0 right-0 top-0 h-[3px] rounded-t-[20px];
   }
 
   .provix-metric-label {
-    @apply text-[11px] font-medium uppercase tracking-wider;
+    @apply text-[11px] font-semibold uppercase tracking-wider;
     color: var(--table-head);
   }
 
   .provix-metric-value {
-    @apply mb-2 text-[36px] font-medium leading-none;
+    @apply mb-2 text-[36px] font-semibold leading-none;
     color: var(--foreground);
   }
 
@@ -363,35 +418,40 @@
   }
 
   .provix-panel {
-    @apply rounded-xl p-5;
+    @apply rounded-[20px] p-5 sm:p-6;
     background: var(--card);
-    border: 0.5px solid var(--border);
+    border: 1px solid var(--border);
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.03);
   }
 
   .provix-panel-title {
-    @apply flex items-center gap-2 text-sm font-medium;
+    @apply flex items-center gap-2 text-sm font-semibold;
     color: var(--foreground);
   }
 
   .provix-panel-link {
-    @apply text-xs font-medium;
-    color: var(--accent-orange);
+    @apply inline-flex items-center gap-1 text-xs font-medium transition-colors;
+    color: var(--foreground);
+  }
+
+  .provix-panel-link:hover {
+    color: var(--primary-ink);
   }
 
   .provix-list-row {
-    @apply flex items-center gap-2.5 border-b py-2.5 last:border-b-0;
+    @apply flex items-center gap-3 border-b py-3 last:border-b-0;
     border-color: var(--table-row-border);
   }
 
   .provix-avatar-sm {
-    @apply flex h-[34px] w-[34px] flex-shrink-0 items-center justify-center rounded-full text-[11px] font-medium;
-    background: #fff5ee;
-    color: #F97316;
+    @apply flex h-[34px] w-[34px] flex-shrink-0 items-center justify-center rounded-full text-[11px] font-semibold;
+    background: #F3F4F6;
+    color: #4B5563;
   }
 
   .dark .provix-avatar-sm {
-    background: rgba(249, 115, 22, 0.15);
-    color: #F97316;
+    background: rgba(255, 255, 255, 0.08);
+    color: rgba(255, 255, 255, 0.8);
   }
 }
 
@@ -589,4 +649,12 @@ body {
 .leaflet-container .provix-map-pin {
   background: transparent !important;
   border: none !important;
+}
+
+.provix-map-light .leaflet-tile-pane {
+  filter: grayscale(100%) brightness(1.06) contrast(0.92);
+}
+
+.provix-map-dark .leaflet-tile-pane {
+  filter: invert(100%) hue-rotate(180deg) brightness(0.92) contrast(0.92) grayscale(85%);
 }

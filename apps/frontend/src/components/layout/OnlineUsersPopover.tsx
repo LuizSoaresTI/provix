@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Users, Loader2 } from 'lucide-react';
+import { IoPeopleOutline, IoSyncOutline } from 'react-icons/io5';
 import { getOnlineUsers } from '@/lib/isp-api';
 import { getUsers } from '@/lib/users-api';
 import { initials } from '@/lib/dashboard-utils';
@@ -74,56 +74,49 @@ export default function OnlineUsersPopover() {
       <button
         type="button"
         onClick={() => setOpen((prev) => !prev)}
-        className="btn-neutral flex h-8 w-8 items-center justify-center p-0"
-        aria-label="Usuarios online e offline"
+        className="flex h-9 w-9 items-center justify-center rounded-full text-gray-600 transition-colors hover:bg-black/[0.05] hover:text-gray-900 dark:text-white/70 dark:hover:bg-white/[0.08] dark:hover:text-white"
+        aria-label="Usuários online e offline"
+        title="Usuários do sistema"
         aria-expanded={open}
       >
-        <Users size={16} />
+        <IoPeopleOutline size={18} />
       </button>
 
       {open && (
-        <div
-          className="absolute right-0 top-full z-50 mt-2 w-72 overflow-hidden rounded-xl border shadow-lg"
-          style={{
-            background: '#111111',
-            borderColor: 'rgba(255, 255, 255, 0.12)',
-          }}
-        >
-          <div
-            className="border-b px-4 py-3 text-sm font-medium"
-            style={{ borderColor: 'rgba(255, 255, 255, 0.08)', color: 'rgba(255,255,255,0.9)' }}
-          >
-            Usuarios do sistema
-            <span className="ml-2 text-xs font-normal text-white/50">
+        <div className="absolute right-0 top-11 z-50 w-72 overflow-hidden rounded-2xl border border-black/[0.08] bg-white shadow-xl dark:border-white/10 dark:bg-[#15171C]">
+          <div className="flex items-center justify-between border-b border-black/[0.06] px-4 py-3 text-xs font-semibold text-gray-900 dark:border-white/10 dark:text-white">
+            <span>Usuários do sistema</span>
+            <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-600 dark:bg-emerald-950/40 dark:text-emerald-400">
               {onlineCount} online
             </span>
           </div>
 
-          <div className="max-h-80 overflow-y-auto">
+          <div className="custom-scrollbar max-h-80 overflow-y-auto">
             {loading ? (
               <div className="flex justify-center py-8">
-                <Loader2 size={20} className="animate-spin text-white/40" />
+                <IoSyncOutline size={20} className="animate-spin text-gray-400" />
               </div>
             ) : users.length === 0 ? (
-              <p className="px-4 py-6 text-center text-xs text-white/50">
-                Nenhum usuario encontrado
+              <p className="px-4 py-6 text-center text-xs text-gray-400 dark:text-white/40">
+                Nenhum usuário encontrado
               </p>
             ) : (
               users.map((user) => (
                 <div
                   key={user.id}
-                  className="flex items-center gap-3 border-b px-4 py-2.5 last:border-b-0"
-                  style={{ borderColor: 'rgba(255, 255, 255, 0.06)' }}
+                  className="flex items-center gap-3 border-b border-black/[0.05] px-4 py-2.5 last:border-b-0 dark:border-white/[0.06]"
                 >
                   <div className="relative flex-shrink-0">
-                    <div className="provix-avatar h-7 w-7 text-xs">{initials(user.name)}</div>
+                    <div className="provix-avatar-sm !h-7 !w-7 !text-[10px]">
+                      {initials(user.name)}
+                    </div>
                     <span
-                      className={`absolute bottom-0 right-0 h-2 w-2 rounded-full ring-1 ring-black ${
-                        user.online ? 'bg-green-500' : 'bg-gray-500'
+                      className={`absolute bottom-0 right-0 h-2 w-2 rounded-full ring-2 ring-white dark:ring-[#15171C] ${
+                        user.online ? 'bg-emerald-500' : 'bg-gray-400'
                       }`}
                     />
                   </div>
-                  <span className="min-w-0 flex-1 truncate text-sm text-white/80">
+                  <span className="min-w-0 flex-1 truncate text-xs font-medium text-gray-800 dark:text-white/85">
                     {user.name}
                   </span>
                 </div>

@@ -61,11 +61,13 @@ export class PortalAuthService {
     }
 
     const schema = `provix_isp_${slug}`;
+    let collapsedLogo: string | null = null;
     let companyLogo: string | null = null;
     try {
       const [cs] = await this.dataSource.query(
-        `SELECT logo_url FROM \`${schema}\`.company_settings ORDER BY id DESC LIMIT 1`,
+        `SELECT logo_url, logo_collapsed_url FROM \`${schema}\`.company_settings ORDER BY id DESC LIMIT 1`,
       );
+      collapsedLogo = cs?.logo_collapsed_url || null;
       companyLogo = cs?.logo_url || null;
     } catch {
       companyLogo = null;
@@ -77,6 +79,7 @@ export class PortalAuthService {
       trade_name: provider.trade_name || provider.company_name,
       phone: provider.phone,
       whatsapp: provider.whatsapp,
+      logo_collapsed_url: collapsedLogo,
       logo_url: companyLogo || provider.logo_url,
     };
   }

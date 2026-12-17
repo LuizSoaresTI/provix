@@ -65,8 +65,12 @@ export class ClientsService {
     let where = 'WHERE 1=1';
     const params: any[] = [];
 
-    if (filters?.status) { where += ' AND c.status = ?'; params.push(filters.status); }
-    else { where += " AND c.status != 'cancelled'"; }
+    if (filters?.status && filters.status !== 'all') {
+      where += ' AND c.status = ?';
+      params.push(filters.status);
+    } else if (filters?.status !== 'all') {
+      where += " AND c.status != 'cancelled'";
+    }
     if (filters?.search) { where += ' AND (c.name LIKE ? OR c.email LIKE ? OR c.cpf_cnpj LIKE ?)'; params.push(`%${filters.search}%`, `%${filters.search}%`, `%${filters.search}%`); }
 
     const [countResult] = await this.dataSource.query(`SELECT COUNT(*) as total FROM \`${schema}\`.\`clients\` c ${where}`, params);

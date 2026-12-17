@@ -158,7 +158,7 @@ export default function GerarFaturaSaasPage() {
           <button
             type="submit"
             disabled={loading}
-            className="px-4 py-2 bg-primary hover:bg-primary-hover text-white rounded-md text-sm font-medium disabled:opacity-50 flex items-center gap-2"
+            className="px-4 py-2 bg-action hover:bg-action-hover text-white rounded-md text-sm font-medium disabled:opacity-50 flex items-center gap-2"
           >
             {loading && <Loader2 size={14} className="animate-spin" />}
             Gerar Fatura

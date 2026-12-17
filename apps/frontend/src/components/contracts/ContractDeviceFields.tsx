@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { Loader2 } from 'lucide-react';
+import { IoSyncOutline } from 'react-icons/io5';
 import { updateContract } from '@/lib/isp-api';
 
 const DEVICE_OPTIONS = [
@@ -18,7 +18,12 @@ type Props = {
   onSaved: () => void;
 };
 
-export default function ContractDeviceFields({ contractId, deviceType, deviceAccessPort, onSaved }: Props) {
+export default function ContractDeviceFields({
+  contractId,
+  deviceType,
+  deviceAccessPort,
+  onSaved,
+}: Props) {
   const [type, setType] = useState(deviceType || '');
   const [port, setPort] = useState(deviceAccessPort || 80);
   const [saving, setSaving] = useState(false);
@@ -56,30 +61,48 @@ export default function ContractDeviceFields({ contractId, deviceType, deviceAcc
   };
 
   const inp =
-    'w-full px-3 py-2 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-sm focus:ring-2 focus:ring-primary focus:outline-none';
+    'w-full rounded-xl border border-black/[0.08] bg-white px-3.5 py-2 text-xs text-gray-900 outline-none transition-colors focus:border-black/25 dark:border-white/10 dark:bg-white/[0.04] dark:text-white';
 
   return (
-    <div className="provix-card mt-6 text-sm">
-      <h3 className="font-semibold mb-4 text-primary">Equipamento do Cliente</h3>
-      <div className="space-y-3">
+    <div className="flex h-full flex-col rounded-[20px] border border-black/[0.06] bg-white p-6 shadow-[0_1px_2px_rgba(17,18,21,0.03)] dark:border-white/[0.08] dark:bg-[#15171C]">
+      <h3 className="text-[14px] font-bold text-gray-900 dark:text-white">
+        Equipamento do Cliente
+      </h3>
+      <p className="mt-1 text-xs text-gray-500 dark:text-white/50">
+        Dispositivo fornecido ou instalado.
+      </p>
+
+      <div className="mt-4 space-y-2.5 text-xs">
         {DEVICE_OPTIONS.map((opt) => (
-          <label key={opt.value} className="flex items-center gap-2 cursor-pointer">
+          <label
+            key={opt.value}
+            className="flex cursor-pointer items-center gap-2.5 text-gray-800 dark:text-white/85"
+          >
             <input
               type="radio"
               name="device_type"
               value={opt.value}
               checked={type === opt.value}
               onChange={() => handleTypeChange(opt.value)}
+              className="h-4 w-4 accent-[#111215] dark:accent-white"
             />
-            <span>{opt.label}</span>
-            {opt.fixedPort && <span className="text-xs text-gray-500">(porta 80 fixa)</span>}
+            <span className={type === opt.value ? 'font-semibold text-gray-900 dark:text-white' : ''}>
+              {opt.label}
+              {opt.fixedPort && (
+                <span className="ml-1 font-normal text-gray-500 dark:text-white/45">
+                  (porta 80 fixa)
+                </span>
+              )}
+            </span>
           </label>
         ))}
       </div>
 
       {type && type !== 'ont_huawei' && (
-        <div className="mt-4 max-w-xs">
-          <label className="block text-sm font-medium mb-1">Porta de acesso</label>
+        <div className="mt-3.5">
+          <label className="mb-1 block text-[11px] font-semibold text-gray-700 dark:text-white/80">
+            Porta de acesso
+          </label>
           <input
             type="number"
             min={1}
@@ -92,15 +115,17 @@ export default function ContractDeviceFields({ contractId, deviceType, deviceAcc
         </div>
       )}
 
-      <button
-        type="button"
-        onClick={handleSave}
-        disabled={saving || !type}
-        className="mt-4 px-4 py-2 bg-[#DC2626] hover:bg-[#B91C1C] text-white rounded-lg text-sm disabled:opacity-50 flex items-center gap-2"
-      >
-        {saving && <Loader2 size={14} className="animate-spin" />}
-        Salvar equipamento
-      </button>
+      <div className="mt-auto pt-4">
+        <button
+          type="button"
+          onClick={handleSave}
+          disabled={saving || !type}
+          className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-black/[0.08] bg-white px-4 py-2 text-xs font-semibold text-gray-800 transition-colors hover:bg-[#F5F6F8] disabled:opacity-50 dark:border-white/10 dark:bg-white/[0.04] dark:text-white/90 dark:hover:bg-white/[0.08]"
+        >
+          {saving && <IoSyncOutline size={13} className="animate-spin" />}
+          Salvar equipamentos
+        </button>
+      </div>
     </div>
   );
 }

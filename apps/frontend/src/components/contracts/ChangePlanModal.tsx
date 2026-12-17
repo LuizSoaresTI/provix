@@ -56,15 +56,7 @@ export function ChangePlanButton({
     <button
       type="button"
       onClick={onClick}
-      style={{
-        background: 'rgba(249,115,22,0.12)',
-        color: '#F97316',
-        border: '0.5px solid rgba(249,115,22,0.3)',
-        borderRadius: '6px',
-        padding: '4px 12px',
-        fontSize: '12px',
-        cursor: 'pointer',
-      }}
+      className="rounded-lg border border-black/[0.08] bg-white px-2.5 py-0.5 text-[11px] font-semibold text-gray-700 transition-colors hover:bg-[#F5F6F8] dark:border-white/10 dark:bg-white/[0.04] dark:text-white/85 dark:hover:bg-white/[0.08]"
     >
       Trocar Plano
     </button>

@@ -96,7 +96,7 @@ export default function ProviderDetailPage() {
             <button
               type="button"
               onClick={loadProvider}
-              className="rounded-md bg-primary px-4 py-2 text-sm text-white hover:bg-primary-hover"
+              className="rounded-md bg-action px-4 py-2 text-sm text-white hover:bg-action-hover"
             >
               Tentar novamente
             </button>
@@ -189,7 +189,7 @@ export default function ProviderDetailPage() {
                 className="text-sm"
               />
               {logoFile && (
-                <button onClick={handleLogoUpload} disabled={uploading} className="flex items-center gap-1 px-3 py-1 bg-primary text-white rounded text-xs">
+                <button onClick={handleLogoUpload} disabled={uploading} className="flex items-center gap-1 px-3 py-1 bg-action text-white rounded text-xs">
                   <Upload size={12} /> {uploading ? 'Enviando...' : 'Enviar'}
                 </button>
               )}

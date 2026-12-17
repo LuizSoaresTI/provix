@@ -18,7 +18,7 @@ export default function PlanosServicoPage() {
     <div>
       <div className="flex items-center justify-between mb-6">
         <h1 className="text-2xl font-bold">Planos de Serviço</h1>
-        <button onClick={() => router.push('/planos-servico/novo')} className="flex items-center gap-2 px-4 py-2 bg-primary hover:bg-primary-hover text-white rounded-md text-sm font-medium"><Plus size={16} />Novo Plano</button>
+        <button onClick={() => router.push('/planos-servico/novo')} className="flex items-center gap-2 px-4 py-2 bg-action hover:bg-action-hover text-white rounded-md text-sm font-medium"><Plus size={16} />Novo Plano</button>
       </div>
       {loading ? <div className="grid grid-cols-1 md:grid-cols-3 gap-4">{Array.from({length:3}).map((_,i) => <div key={i} className="border border-border rounded-lg p-5 bg-card animate-pulse h-40"></div>)}</div> :
       plans.length === 0 ? <div className="text-center py-12 text-muted-foreground"><Wifi size={40} className="mx-auto mb-2 opacity-50" />Nenhum plano cadastrado</div> :

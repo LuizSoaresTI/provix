@@ -138,6 +138,7 @@ export async function getPreRegistrationProvider(slug: string) {
     trade_name?: string;
     company_name?: string;
     logo_url?: string | null;
+    logo_collapsed_url?: string | null;
   };
 }
 
@@ -166,8 +167,8 @@ export function preRegistrationLogoUrl(path?: string | null) {
   return `${base}${path}`;
 }
 
-export const getPreRegistrations = (params?: object) =>
-  api.get('/isp/pre-registrations', { params });
+export const getPreRegistrations = (params?: object, signal?: AbortSignal) =>
+  api.get('/isp/pre-registrations', { params, signal });
 
 export const getPreRegistration = (id: string | number) =>
   api.get(`/isp/pre-registrations/${id}`);

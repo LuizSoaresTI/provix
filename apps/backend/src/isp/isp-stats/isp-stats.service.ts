@@ -1,11 +1,31 @@
 import { Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
+import { readMonthlyChurn } from './monthly-churn';
 import { RADIUS_ACCT_NOT_STALE_SQL } from '../radius/huawei-vsa.util';
 
 @Injectable()
 export class IspStatsService {
   constructor(@InjectDataSource() private dataSource: DataSource) {}
+
+  getMonthlyChurn(slug: string) {
+    return readMonthlyChurn(this.dataSource, slug);
+  }
+
+  async getPreRegistrationCounts(slug: string) {
+    const [row] = await this.dataSource.query(`
+      SELECT COUNT(*) AS total, COUNT(CASE WHEN status = 'approved' THEN 1 END) AS approved,
+             COUNT(CASE WHEN status = 'pending' THEN 1 END) AS pending,
+             COUNT(CASE WHEN status = 'rejected' THEN 1 END) AS rejected
+      FROM \`provix_isp_${slug}\`.client_pre_registrations
+    `);
+    return {
+      total: Number(row.total),
+      approved: Number(row.approved),
+      pending: Number(row.pending),
+      rejected: Number(row.rejected),
+    };
+  }
 
   async getDashboardStats(providerSlug: string) {
     const metrics = await this.getDashboardMetrics(providerSlug);
@@ -39,6 +59,9 @@ export class IspStatsService {
 
     const [row] = await this.dataSource.query(`
       SELECT
+        DAY(NOW()) AS current_day,
+        MONTH(NOW()) AS current_month,
+        YEAR(NOW()) AS current_year,
         (SELECT COUNT(*) FROM \`${schema}\`.\`clients\` WHERE status != 'cancelled') AS total_clients,
         (SELECT COUNT(*) FROM \`${schema}\`.\`clients\` WHERE status = 'active') AS active_clients,
         (SELECT COUNT(*) FROM \`${schema}\`.\`contracts\` WHERE status = 'active') AS active_contracts,
@@ -63,6 +86,58 @@ export class IspStatsService {
             AND MONTH(created_at) = MONTH(NOW()) AND YEAR(created_at) = YEAR(NOW())) AS new_clients_month
     `);
 
+    const dailyRows: Array<{
+      day: number | string;
+      date: string;
+      total: number | string;
+      count: number | string;
+    }> = await this.dataSource.query(`
+      SELECT
+        DAY(paid_at) AS day,
+        DATE_FORMAT(paid_at, '%Y-%m-%d') AS date,
+        COALESCE(SUM(total), 0) AS total,
+        COUNT(*) AS count
+      FROM \`${schema}\`.\`invoices\`
+      WHERE status = 'paid'
+        AND paid_at IS NOT NULL
+        AND MONTH(paid_at) = MONTH(NOW())
+        AND YEAR(paid_at) = YEAR(NOW())
+      GROUP BY DAY(paid_at), DATE_FORMAT(paid_at, '%Y-%m-%d')
+      ORDER BY day ASC
+    `);
+
+    const currentDay = +row.current_day || new Date().getDate();
+    const currentMonth = +row.current_month || new Date().getMonth() + 1;
+    const currentYear = +row.current_year || new Date().getFullYear();
+    const byDay = new Map<number, { total: number; count: number; date: string }>();
+    let maxRowDay = 0;
+
+    for (const item of dailyRows) {
+      const day = +item.day || 0;
+      if (day <= 0) continue;
+      if (day > maxRowDay) maxRowDay = day;
+      byDay.set(day, {
+        total: +item.total || 0,
+        count: +item.count || 0,
+        date: String(item.date),
+      });
+    }
+
+    const lastDay = Math.max(currentDay, maxRowDay, 1);
+    const monthPadded = String(currentMonth).padStart(2, '0');
+    const dailyRevenue = Array.from({ length: lastDay }, (_, index) => {
+      const day = index + 1;
+      const entry = byDay.get(day);
+      return {
+        day,
+        date:
+          entry?.date ||
+          `${currentYear}-${monthPadded}-${String(day).padStart(2, '0')}`,
+        total: entry?.total ?? 0,
+        count: entry?.count ?? 0,
+      };
+    });
+
     const totalClients = +row.total_clients || 0;
     const activeClients = +row.active_clients || 0;
 
@@ -83,6 +158,7 @@ export class IspStatsService {
       open_occurrences: +row.open_occurrences || 0,
       occurrences_in_progress: +row.occurrences_in_progress || 0,
       new_clients_month: +row.new_clients_month || 0,
+      daily_revenue: dailyRevenue,
     };
   }
 

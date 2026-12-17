@@ -49,7 +49,7 @@ export default function ProvedoresPage() {
         <h1 className="text-2xl font-bold">Provedores</h1>
         <button
           onClick={() => router.push('/provedores/novo')}
-          className="flex items-center gap-2 px-4 py-2 bg-primary hover:bg-primary-hover text-white rounded-md text-sm font-medium transition-colors"
+          className="flex items-center gap-2 px-4 py-2 bg-action hover:bg-action-hover text-white rounded-md text-sm font-medium transition-colors"
         >
           <Plus size={16} /> Novo Provedor
         </button>
@@ -149,7 +149,7 @@ export default function ProvedoresPage() {
               <button
                 key={i}
                 onClick={() => setPage(i + 1)}
-                className={`px-3 py-1 rounded text-sm ${page === i + 1 ? 'bg-primary text-white' : 'bg-muted hover:bg-accent'}`}
+                className={`px-3 py-1 rounded text-sm ${page === i + 1 ? 'bg-action text-white' : 'bg-muted hover:bg-accent'}`}
               >
                 {i + 1}
               </button>

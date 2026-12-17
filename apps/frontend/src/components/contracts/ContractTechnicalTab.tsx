@@ -1,7 +1,25 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Loader2, RefreshCw, RotateCcw, KeyRound, Activity, History, Wifi, Radio, ScrollText, X, Unlink, Unplug, Info } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Loader2, RefreshCw, X } from 'lucide-react';
+import {
+  IoArrowDownOutline,
+  IoArrowUpOutline,
+  IoCheckmarkOutline,
+  IoCopyOutline,
+  IoDocumentTextOutline,
+  IoHardwareChipOutline,
+  IoKeyOutline,
+  IoPulseOutline,
+  IoRadioOutline,
+  IoRefreshOutline,
+  IoSyncOutline,
+  IoTerminalOutline,
+  IoTimeOutline,
+  IoUnlinkOutline,
+  IoWarningOutline,
+  IoWifiOutline,
+} from 'react-icons/io5';
 import {
   getPppoeSession,
   getPppoeHistory,
@@ -15,7 +33,6 @@ import ContractOnuTab from './ContractOnuTab';
 import ContractTr069Panel from './ContractTr069Panel';
 import ContractFixedIpSection from './ContractFixedIpSection';
 import RemoteAccessModal from './RemoteAccessModal';
-import { TabBar } from '@/components/ui/TabBar';
 import { useToast } from '@/components/ui/Toast';
 
 type SubTab = 'conexao' | 'logs' | 'fttx' | 'wifi';
@@ -61,37 +78,55 @@ function formatBitsPerSecond(bps: number) {
   return `${Math.round(bps)} bps`;
 }
 
+function buildSmoothLine(points: Array<{ x: number; y: number }>): string {
+  if (points.length === 0) return '';
+  if (points.length === 1) return `M ${points[0].x} ${points[0].y}`;
+  let d = `M ${points[0].x.toFixed(1)} ${points[0].y.toFixed(1)}`;
+  for (let i = 0; i < points.length - 1; i++) {
+    const p0 = points[Math.max(0, i - 1)];
+    const p1 = points[i];
+    const p2 = points[i + 1];
+    const p3 = points[Math.min(points.length - 1, i + 2)];
+    const cp1x = p1.x + (p2.x - p0.x) / 6;
+    const cp1y = p1.y + (p2.y - p0.y) / 6;
+    const cp2x = p2.x - (p3.x - p1.x) / 6;
+    const cp2y = p2.y - (p3.y - p1.y) / 6;
+    d += ` C ${cp1x.toFixed(1)} ${cp1y.toFixed(1)}, ${cp2x.toFixed(1)} ${cp2y.toFixed(1)}, ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`;
+  }
+  return d;
+}
+
 function getConnectionBadge(contractStatus: string, online: boolean) {
   if (contractStatus === 'cancelled') {
     return (
-      <span className="flex items-center gap-2 text-red-500 font-semibold">
-        <span className="w-2.5 h-2.5 rounded-full bg-red-500" />
+      <span className="inline-flex items-center gap-1.5 text-xs font-bold tracking-wide text-rose-600 dark:text-rose-400">
+        <span className="h-2 w-2 rounded-full bg-rose-500" />
         CANCELADO
       </span>
     );
   }
   if (online && contractStatus === 'suspended') {
     return (
-      <span className="flex items-center gap-2 text-[#F97316] font-semibold">
-        <span className="w-2.5 h-2.5 rounded-full bg-[#F97316] animate-pulse" />
+      <span className="inline-flex items-center gap-1.5 text-xs font-bold tracking-wide text-amber-600 dark:text-amber-400">
+        <span className="h-2 w-2 animate-pulse rounded-full bg-amber-500" />
         SUSPENSO
       </span>
     );
   }
   if (online) {
     return (
-      <span className="flex items-center gap-2 text-green-500 font-semibold">
-        <span className="w-2.5 h-2.5 rounded-full bg-green-500" />
+      <span className="inline-flex items-center gap-1.5 text-xs font-bold tracking-wide text-emerald-600 dark:text-emerald-400">
+        <span className="h-2 w-2 rounded-full bg-emerald-500" />
         ONLINE
       </span>
     );
   }
   return (
-    <span className="flex items-center gap-2 text-red-500 font-semibold">
-      <span className="w-2.5 h-2.5 rounded-full bg-red-500" />
+    <span className="inline-flex items-center gap-1.5 text-xs font-bold tracking-wide text-rose-600 dark:text-rose-400">
+      <span className="h-2 w-2 rounded-full bg-rose-500" />
       OFFLINE
       {contractStatus === 'suspended' ? (
-        <span className="text-xs font-medium text-[#F97316]">(contrato suspenso)</span>
+        <span className="text-[11px] font-medium text-amber-600">(contrato suspenso)</span>
       ) : null}
     </span>
   );
@@ -127,6 +162,8 @@ export default function ContractTechnicalTab({
   const [restartingSession, setRestartingSession] = useState(false);
   const [resettingRadius, setResettingRadius] = useState(false);
   const [trafficRates, setTrafficRates] = useState({ downloadBps: 0, uploadBps: 0 });
+  const [trafficSamples, setTrafficSamples] = useState<Array<{ dl: number; ul: number }>>([]);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const trafficSampleRef = useRef<{ bytesIn: number; bytesOut: number; at: number } | null>(null);
   const onContractUpdatedRef = useRef(onContractUpdated);
   const lastMacNotifiedRef = useRef<string | null>(null);
@@ -170,6 +207,13 @@ export default function ContractTechnicalTab({
         setTrafficRates({ downloadBps: 0, uploadBps: 0 });
       }
       if (data.online) {
+        const liveDl = Number(data.download_bps ?? 0);
+        const liveUl = Number(data.upload_bps ?? 0);
+        setTrafficSamples((prev) => {
+          const dlVal = liveDl > 0 ? liveDl : trafficRates.downloadBps;
+          const ulVal = liveUl > 0 ? liveUl : trafficRates.uploadBps;
+          return [...prev, { dl: dlVal, ul: ulVal }].slice(-20);
+        });
         trafficSampleRef.current = {
           bytesIn: Number(data.bytes_in || 0),
           bytesOut: Number(data.bytes_out || 0),
@@ -178,6 +222,7 @@ export default function ContractTechnicalTab({
       } else {
         trafficSampleRef.current = null;
         setTrafficRates({ downloadBps: 0, uploadBps: 0 });
+        setTrafficSamples([]);
       }
       setSession(data);
 
@@ -364,234 +409,555 @@ export default function ContractTechnicalTab({
   };
 
   const subTabs = [
-    { id: 'conexao', label: 'Conexao', icon: Activity },
-    { id: 'logs', label: 'Logs de Conexao', icon: History },
-    { id: 'fttx', label: 'FTTx / ONU', icon: Wifi },
-    { id: 'wifi', label: 'Wi-Fi', icon: Radio },
+    { id: 'conexao' as const, label: 'Conexão', icon: IoPulseOutline },
+    { id: 'logs' as const, label: 'Logs de Conexão', icon: IoTimeOutline },
+    { id: 'fttx' as const, label: 'FTTx / ONU', icon: IoWifiOutline },
+    { id: 'wifi' as const, label: 'Wi-Fi', icon: IoRadioOutline },
   ];
 
   const isSuspended = session?.contract_status === 'suspended';
   const showSessionDetails =
-    session?.online ||
-    (session?.nas_type === 'radius_nas' && !!session?.bound_mac);
+    session?.online || (session?.nas_type === 'radius_nas' && !!session?.bound_mac);
+
+  const copyText = async (key: string, value?: string | null) => {
+    if (!value) return;
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedKey(key);
+      setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 1500);
+    } catch {
+      toast.error('Não foi possível copiar');
+    }
+  };
+
+  const currentDownloadBps = session?.download_bps ?? trafficRates.downloadBps ?? 0;
+  const currentUploadBps = session?.upload_bps ?? trafficRates.uploadBps ?? 0;
+
+  const liveChart = useMemo(() => {
+    const w = 420;
+    const h = 92;
+    const padX = 6;
+    const padY = 10;
+    const series =
+      trafficSamples.length >= 2
+        ? trafficSamples
+        : [
+            { dl: currentDownloadBps, ul: currentUploadBps },
+            { dl: currentDownloadBps, ul: currentUploadBps },
+          ];
+    const maxVal = Math.max(1024, ...series.map((s) => Math.max(s.dl, s.ul)));
+    const stepX = (w - padX * 2) / Math.max(series.length - 1, 1);
+    const dlPts = series.map((s, i) => ({
+      x: padX + i * stepX,
+      y: h - padY - (s.dl / maxVal) * (h - padY * 2),
+    }));
+    const ulPts = series.map((s, i) => ({
+      x: padX + i * stepX,
+      y: h - padY - (s.ul / maxVal) * (h - padY * 2),
+    }));
+    const dlPath = buildSmoothLine(dlPts);
+    const ulPath = buildSmoothLine(ulPts);
+    const dlArea = `${dlPath} L ${dlPts[dlPts.length - 1].x.toFixed(1)} ${h} L ${dlPts[0].x.toFixed(1)} ${h} Z`;
+    return { w, h, dlPath, ulPath, dlArea };
+  }, [trafficSamples, currentDownloadBps, currentUploadBps]);
+
+  const ipTypeLabel = (() => {
+    const activeIp = session?.ip_address || '';
+    if (ipAddress && activeIp && ipAddress.trim() === activeIp.trim()) return 'IP Fixo';
+    if (activeIp.startsWith('100.')) return 'IP Dinâmico (CGNAT)';
+    return activeIp ? 'IP Dinâmico' : '—';
+  })();
 
   return (
     <div className="space-y-4">
-      <ContractFixedIpSection
-        contractId={contractId}
-        nasId={nasId}
-        ipAddress={ipAddress}
-        onUpdated={() => onContractUpdated?.()}
-      />
-
-      <TabBar tabs={subTabs} active={subTab} onChange={(id) => setSubTab(id as SubTab)} />
+      {/* Sub-abas técnicas (Conexão, Logs de Conexão, FTTx / ONU, Wi-Fi) */}
+      <div className="flex flex-wrap items-center gap-1.5">
+        {subTabs.map((t) => {
+          const Icon = t.icon;
+          const active = subTab === t.id;
+          return (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setSubTab(t.id)}
+              className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors ${
+                active
+                  ? 'bg-[#111215] text-white shadow-sm dark:bg-white dark:text-[#111215]'
+                  : 'border border-black/[0.06] bg-white text-gray-600 hover:bg-[#F5F6F8] hover:text-gray-900 dark:border-white/[0.08] dark:bg-[#15171C] dark:text-white/65 dark:hover:bg-white/[0.07] dark:hover:text-white'
+              }`}
+            >
+              <Icon size={14} />
+              <span>{t.label}</span>
+            </button>
+          );
+        })}
+      </div>
 
       {subTab === 'conexao' && (
-        <div className="provix-card text-sm">
-          <div className="flex items-center justify-between mb-4">
-            {loadingSession && !session ? (
-              <span className="flex items-center gap-2 text-gray-500">
-                <Loader2 size={16} className="animate-spin" /> Consultando Mikrotik...
-              </span>
-            ) : session ? (
-              <span className="flex items-center gap-2 flex-wrap">
-                {getConnectionBadge(session.contract_status, session.online)}
-                <span className="text-gray-400">•</span>
-                <span className="text-gray-300 font-mono">{session.username}</span>
-                {session.nas_type === 'radius_nas' && (
+        <div className="space-y-4">
+          {/* Card IP Fixo */}
+          <ContractFixedIpSection
+            contractId={contractId}
+            nasId={nasId}
+            ipAddress={ipAddress}
+            onUpdated={() => onContractUpdated?.()}
+          />
+
+          {/* Faixa de Status da Sessão */}
+          <div className="rounded-[20px] border border-black/[0.06] bg-white px-5 py-3.5 shadow-[0_1px_2px_rgba(17,18,21,0.03)] dark:border-white/[0.08] dark:bg-[#15171C]">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              {loadingSession && !session ? (
+                <span className="flex items-center gap-2 text-xs text-gray-500">
+                  <IoSyncOutline size={15} className="animate-spin" />
+                  Consultando Mikrotik...
+                </span>
+              ) : session ? (
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  {getConnectionBadge(session.contract_status, session.online)}
+                  <span className="text-gray-300 dark:text-white/20">•</span>
+                  <span className="font-mono font-bold text-gray-900 dark:text-white">
+                    {session.username}
+                  </span>
+                  {session.nas_name && (
+                    <>
+                      <span className="text-gray-300 dark:text-white/20">•</span>
+                      <span className="font-medium text-gray-500 dark:text-white/55">
+                        {session.nas_name}
+                      </span>
+                    </>
+                  )}
+                  {session.nas_type === 'radius_nas' && (
+                    <button
+                      type="button"
+                      onClick={openRadiusLogs}
+                      className="ml-1 inline-flex items-center gap-1 rounded-full border border-black/[0.08] bg-[#F9FAFB] px-2.5 py-1 text-[11px] font-semibold text-gray-700 hover:bg-gray-100 dark:border-white/10 dark:bg-white/[0.05] dark:text-white/80"
+                      title="Logs de autenticação RADIUS"
+                    >
+                      <IoDocumentTextOutline size={13} />
+                      <span>Logs RADIUS</span>
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <span className="text-xs text-gray-500">Sem dados de sessão</span>
+              )}
+
+              <div className="flex flex-wrap items-center gap-2">
+                {isRadiusNas && (
                   <button
                     type="button"
-                    onClick={openRadiusLogs}
-                    className="btn-neutral ml-1"
-                    title="Logs de autenticacao RADIUS"
+                    onClick={handleResetRadius}
+                    disabled={resettingRadius || loadingSession}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-3.5 py-1.5 text-xs font-semibold text-amber-700 transition-colors hover:bg-amber-100 disabled:opacity-50 dark:border-amber-500/25 dark:bg-amber-500/10 dark:text-amber-300"
+                    title="Regrava login, senha e banda no RADIUS a partir do contrato (não desconecta a sessão)"
                   >
-                    <ScrollText size={14} />
-                    Logs RADIUS
+                    {resettingRadius ? (
+                      <IoSyncOutline size={13} className="animate-spin" />
+                    ) : (
+                      <IoKeyOutline size={13} />
+                    )}
+                    <span>Resetar Radius</span>
                   </button>
                 )}
-              </span>
-            ) : (
-              <span className="text-gray-500">Sem dados de sessão</span>
-            )}
-            <div className="flex items-center gap-2">
-              {isRadiusNas && (
+
+                {session?.online && (isRadiusNas || session?.nas_type === 'mikrotik_api') && (
+                  <button
+                    type="button"
+                    onClick={handleRestartSession}
+                    disabled={restartingSession || loadingSession}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-rose-200 bg-rose-50 px-3.5 py-1.5 text-xs font-semibold text-rose-600 transition-colors hover:bg-rose-100 disabled:opacity-50 dark:border-rose-500/25 dark:bg-rose-500/10 dark:text-rose-400"
+                    title="Derruba a sessão PPPoE ativa. O cliente reconecta com o mesmo login e senha."
+                  >
+                    {restartingSession ? (
+                      <IoSyncOutline size={13} className="animate-spin" />
+                    ) : (
+                      <IoWarningOutline size={13} />
+                    )}
+                    <span>{isRadiusNas ? 'Reiniciar Sessão' : 'Encerrar Sessão'}</span>
+                  </button>
+                )}
+
                 <button
                   type="button"
-                  onClick={handleResetRadius}
-                  disabled={resettingRadius || loadingSession}
-                  className="btn-secondary-orange disabled:opacity-50"
-                  title="Regrava login, senha e banda no RADIUS a partir do contrato (nao desconecta a sessao)"
+                  onClick={loadSession}
+                  disabled={loadingSession}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-black/[0.08] bg-white px-3.5 py-1.5 text-xs font-semibold text-gray-700 transition-colors hover:bg-[#F5F6F8] disabled:opacity-50 dark:border-white/10 dark:bg-white/[0.04] dark:text-white/85 dark:hover:bg-white/[0.08]"
                 >
-                  {resettingRadius ? (
-                    <Loader2 size={14} className="animate-spin" />
-                  ) : (
-                    <KeyRound size={14} />
-                  )}
-                  Resetar Radius
+                  <IoRefreshOutline size={13} className={loadingSession ? 'animate-spin' : ''} />
+                  <span>Atualizar</span>
                 </button>
-              )}
-              {isRadiusNas && session?.online && (
-                <button
-                  type="button"
-                  onClick={handleRestartSession}
-                  disabled={restartingSession || loadingSession}
-                  className="btn-neutral disabled:opacity-50"
-                  title="Encerra a sessao RADIUS para o cliente reconectar (mesmo login/senha)"
-                >
-                  {restartingSession ? (
-                    <Loader2 size={14} className="animate-spin" />
-                  ) : (
-                    <RotateCcw size={14} />
-                  )}
-                  Reiniciar Sessao
-                </button>
-              )}
-              {session?.nas_type === 'mikrotik_api' && session?.online && (
-                <button
-                  type="button"
-                  onClick={handleRestartSession}
-                  disabled={restartingSession || loadingSession}
-                  className="btn-neutral disabled:opacity-50"
-                  title="Derruba a sessao PPPoE ativa no Mikrotik. O cliente reconecta com o mesmo login e senha."
-                >
-                  {restartingSession ? (
-                    <Loader2 size={14} className="animate-spin" />
-                  ) : (
-                    <Unplug size={14} />
-                  )}
-                  Encerrar Sessão
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={loadSession}
-                disabled={loadingSession}
-                className="btn-neutral disabled:opacity-50"
-              >
-                <RefreshCw size={14} className={loadingSession ? 'animate-spin' : ''} />
-                Atualizar
-              </button>
+              </div>
             </div>
+
+            {sessionError && (
+              <p className="mt-2.5 text-xs font-medium text-rose-600">{sessionError}</p>
+            )}
           </div>
 
-          {sessionError && <p className="text-red-500 mb-3">{sessionError}</p>}
-
           {showSessionDetails ? (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <span className="text-gray-500 block">IP atribuido</span>
-                {session.online && session.ip_address ? (
-                  <span
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => setShowRemoteAccessModal(true)}
-                    onKeyDown={(e) => e.key === 'Enter' && setShowRemoteAccessModal(true)}
-                    style={{
-                      cursor: 'pointer',
-                      color: '#F97316',
-                      textDecoration: 'underline',
-                      fontFamily: 'monospace',
-                    }}
-                    title="Clique para acessar o equipamento remotamente"
-                  >
-                    {session.ip_address}
+            <>
+              {/* Linha 1: 3 Cards Bento (Endereçamento IP | Serviço & Interface PPPoE | Identificação do Dispositivo) */}
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+                {/* Card 1: Endereçamento IP */}
+                <div className="rounded-[20px] border border-black/[0.06] bg-white p-5 shadow-[0_1px_2px_rgba(17,18,21,0.03)] dark:border-white/[0.08] dark:bg-[#15171C]">
+                  <h4 className="mb-4 flex items-center gap-2 text-[13.5px] font-bold text-gray-900 dark:text-white">
+                    <IoHardwareChipOutline size={16} className="text-gray-700 dark:text-white/80" />
+                    <span>Endereçamento IP</span>
+                  </h4>
+
+                  <div className="space-y-3">
+                    <div>
+                      <span className="block text-[11px] font-medium text-gray-400 dark:text-white/45">
+                        IP atribuído
+                      </span>
+                      <div className="mt-0.5 flex items-center gap-2">
+                        {session.online && session.ip_address ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => setShowRemoteAccessModal(true)}
+                              title="Clique para acessar o equipamento remotamente"
+                              className="font-mono text-[13px] font-bold text-gray-900 underline decoration-black/20 underline-offset-2 transition-colors hover:text-primary-ink dark:text-white dark:decoration-white/25"
+                            >
+                              {session.ip_address}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void copyText('ip', session.ip_address)}
+                              className="text-gray-400 hover:text-gray-800 dark:hover:text-white"
+                              title="Copiar IP"
+                            >
+                              {copiedKey === 'ip' ? (
+                                <IoCheckmarkOutline size={13} className="text-emerald-600" />
+                              ) : (
+                                <IoCopyOutline size={13} />
+                              )}
+                            </button>
+                          </>
+                        ) : (
+                          <span className="font-mono text-[13px] text-gray-500">—</span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div>
+                      <span className="block text-[11px] font-medium text-gray-400 dark:text-white/45">
+                        IPv6 Prefix
+                      </span>
+                      <span className="mt-0.5 block break-all font-mono text-xs font-semibold text-gray-900 dark:text-white">
+                        {session.ipv6_prefix || session.ipv6_address || '—'}
+                      </span>
+                    </div>
+
+                    <div>
+                      <span className="block text-[11px] font-medium text-gray-400 dark:text-white/45">
+                        IPv6 PD
+                      </span>
+                      <span className="mt-0.5 block break-all font-mono text-xs font-semibold text-gray-900 dark:text-white">
+                        {session.ipv6_pd || '—'}
+                      </span>
+                    </div>
+
+                    <div>
+                      <span className="block text-[11px] font-medium text-gray-400 dark:text-white/45">
+                        Tipo
+                      </span>
+                      <span className="mt-0.5 block text-xs font-semibold text-gray-900 dark:text-white">
+                        {ipTypeLabel}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Card 2: Serviço & Interface PPPoE */}
+                <div className="rounded-[20px] border border-black/[0.06] bg-white p-5 shadow-[0_1px_2px_rgba(17,18,21,0.03)] dark:border-white/[0.08] dark:bg-[#15171C]">
+                  <h4 className="mb-4 flex items-center gap-2 text-[13.5px] font-bold text-gray-900 dark:text-white">
+                    <IoTerminalOutline size={16} className="text-gray-700 dark:text-white/80" />
+                    <span>Serviço &amp; Interface PPPoE</span>
+                  </h4>
+
+                  <div className="space-y-3">
+                    <div>
+                      <span className="block text-[11px] font-medium text-gray-400 dark:text-white/45">
+                        Interface PPPoE
+                      </span>
+                      <span className="mt-0.5 block truncate font-mono text-xs font-semibold text-gray-900 dark:text-white">
+                        {session.interface_name ||
+                          session.interface ||
+                          session.pppoe_server_interface ||
+                          '—'}
+                      </span>
+                    </div>
+
+                    <div>
+                      <span className="block text-[11px] font-medium text-gray-400 dark:text-white/45">
+                        Serviço PPPoE
+                      </span>
+                      <span className="mt-0.5 block text-xs font-semibold text-gray-900 dark:text-white">
+                        {session.service || 'pppoe'}
+                      </span>
+                    </div>
+
+                    <div>
+                      <span className="block text-[11px] font-medium text-gray-400 dark:text-white/45">
+                        Perfil
+                      </span>
+                      <span
+                        className={`mt-0.5 block text-xs font-semibold ${
+                          isSuspended
+                            ? 'text-amber-600 dark:text-amber-400'
+                            : 'text-gray-900 dark:text-white'
+                        }`}
+                      >
+                        {session.profile || (isSuspended ? 'suspenso' : '—')}
+                      </span>
+                    </div>
+
+                    <div>
+                      <span className="block text-[11px] font-medium text-gray-400 dark:text-white/45">
+                        Servidor NAS
+                      </span>
+                      <span className="mt-0.5 block text-xs font-semibold text-gray-900 dark:text-white">
+                        {session.nas_name || '—'}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Card 3: Identificação do Dispositivo */}
+                <div className="rounded-[20px] border border-black/[0.06] bg-white p-5 shadow-[0_1px_2px_rgba(17,18,21,0.03)] dark:border-white/[0.08] dark:bg-[#15171C]">
+                  <h4 className="mb-4 flex items-center gap-2 text-[13.5px] font-bold text-gray-900 dark:text-white">
+                    <IoRadioOutline size={16} className="text-gray-700 dark:text-white/80" />
+                    <span>Identificação do Dispositivo</span>
+                  </h4>
+
+                  <div className="space-y-3">
+                    <div>
+                      <span className="block text-[11px] font-medium text-gray-400 dark:text-white/45">
+                        Caller-ID (MAC)
+                      </span>
+                      <div className="mt-0.5 flex flex-wrap items-center gap-2">
+                        <span className="font-mono text-xs font-bold text-gray-900 dark:text-white">
+                          {session.caller_id || session.bound_mac || '—'}
+                        </span>
+                        {(session.caller_id || session.bound_mac) && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void copyText('mac', session.caller_id || session.bound_mac)
+                            }
+                            className="text-gray-400 hover:text-gray-800 dark:hover:text-white"
+                            title="Copiar MAC"
+                          >
+                            {copiedKey === 'mac' ? (
+                              <IoCheckmarkOutline size={13} className="text-emerald-600" />
+                            ) : (
+                              <IoCopyOutline size={13} />
+                            )}
+                          </button>
+                        )}
+                        {session.nas_type === 'radius_nas' &&
+                          (session.bound_mac || session.caller_id) && (
+                            <button
+                              type="button"
+                              onClick={handleUnbindMac}
+                              disabled={unbindingMac}
+                              className="inline-flex items-center gap-1 rounded-lg border border-black/[0.08] bg-white px-2 py-0.5 text-[10.5px] font-semibold text-gray-700 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50 dark:border-white/10 dark:bg-white/[0.04] dark:text-white/80"
+                              title="Remove o MAC travado no FreeRADIUS (radcheck)"
+                            >
+                              {unbindingMac ? (
+                                <IoSyncOutline size={11} className="animate-spin" />
+                              ) : (
+                                <IoUnlinkOutline size={11} />
+                              )}
+                              <span>Remover MAC</span>
+                            </button>
+                          )}
+                      </div>
+                    </div>
+
+                    <div>
+                      <span className="block text-[11px] font-medium text-gray-400 dark:text-white/45">
+                        Fabricante Provável
+                      </span>
+                      <span className="mt-0.5 block text-xs font-semibold text-gray-900 dark:text-white">
+                        {session.mac_vendor || '—'}
+                      </span>
+                    </div>
+
+                    <div>
+                      <span className="block text-[11px] font-medium text-gray-400 dark:text-white/45">
+                        Autenticação
+                      </span>
+                      <span className="mt-0.5 block text-xs font-semibold text-gray-900 dark:text-white">
+                        {session.nas_type === 'radius_nas' ? 'RADIUS / PPPoE' : 'CHAP / PPPoE'}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Linha 2: Uptime & Estabilidade (4 cols) + Tráfego em Tempo Real (8 cols) */}
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+                {/* Uptime & Estabilidade */}
+                <div className="rounded-[20px] border border-black/[0.06] bg-white p-5 shadow-[0_1px_2px_rgba(17,18,21,0.03)] dark:border-white/[0.08] dark:bg-[#15171C] lg:col-span-4">
+                  <h4 className="mb-4 flex items-center gap-2 text-[13.5px] font-bold text-gray-900 dark:text-white">
+                    <IoTimeOutline size={16} className="text-gray-700 dark:text-white/80" />
+                    <span>Uptime &amp; Estabilidade</span>
+                  </h4>
+
+                  <div className="space-y-3">
+                    <div>
+                      <span className="block text-[11px] font-medium text-gray-400 dark:text-white/45">
+                        Uptime
+                      </span>
+                      <span className="mt-0.5 block text-[13px] font-bold tabular-nums text-gray-900 dark:text-white">
+                        {session.uptime || '—'}
+                      </span>
+                    </div>
+
+                    <div>
+                      <span className="block text-[11px] font-medium text-gray-400 dark:text-white/45">
+                        Status da Sessão
+                      </span>
+                      <span className="mt-0.5 block text-xs font-semibold text-gray-900 dark:text-white">
+                        {session.online
+                          ? isSuspended
+                            ? 'Conectado em perfil suspenso'
+                            : 'Conexão Estável • Ativa'
+                          : 'Desconectado'}
+                      </span>
+                    </div>
+
+                    <div>
+                      <span className="block text-[11px] font-medium text-gray-400 dark:text-white/45">
+                        Consumo Acumulado (Sessão)
+                      </span>
+                      <div className="mt-0.5 flex flex-wrap items-center gap-3 text-xs font-semibold tabular-nums text-gray-900 dark:text-white">
+                        <span className="text-emerald-600 dark:text-emerald-400">
+                          ↓ {formatBytesDisplay(session.bytes_in || 0)}
+                        </span>
+                        <span className="text-blue-600 dark:text-blue-400">
+                          ↑ {formatBytesDisplay(session.bytes_out || 0)}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Tráfego em Tempo Real */}
+                <div className="rounded-[20px] border border-black/[0.06] bg-white p-5 shadow-[0_1px_2px_rgba(17,18,21,0.03)] dark:border-white/[0.08] dark:bg-[#15171C] lg:col-span-8">
+                  <h4 className="mb-4 flex items-center gap-2 text-[13.5px] font-bold text-gray-900 dark:text-white">
+                    <IoPulseOutline size={16} className="text-gray-700 dark:text-white/80" />
+                    <span>Tráfego em Tempo Real</span>
+                  </h4>
+
+                  <div className="grid grid-cols-1 items-center gap-5 sm:grid-cols-12">
+                    <div className="space-y-3.5 sm:col-span-4">
+                      <div>
+                        <span className="block text-[11px] font-medium text-gray-400 dark:text-white/45">
+                          Download
+                        </span>
+                        <div className="mt-1 flex items-center gap-2">
+                          <span className="flex h-5 w-5 items-center justify-center rounded-full bg-emerald-500 text-white">
+                            <IoArrowDownOutline size={12} />
+                          </span>
+                          <span className="text-[18px] font-bold tracking-tight tabular-nums text-gray-900 dark:text-white">
+                            {formatBitsPerSecond(currentDownloadBps)}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div>
+                        <span className="block text-[11px] font-medium text-gray-400 dark:text-white/45">
+                          Upload
+                        </span>
+                        <div className="mt-1 flex items-center gap-2">
+                          <span className="flex h-5 w-5 items-center justify-center rounded-full bg-blue-500 text-white">
+                            <IoArrowUpOutline size={12} />
+                          </span>
+                          <span className="text-[18px] font-bold tracking-tight tabular-nums text-gray-900 dark:text-white">
+                            {formatBitsPerSecond(currentUploadBps)}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="sm:col-span-8">
+                      <div className="rounded-2xl border border-black/[0.05] bg-[#FAFBFD] p-3 dark:border-white/[0.06] dark:bg-white/[0.02]">
+                        <svg
+                          viewBox={`0 0 ${liveChart.w} ${liveChart.h}`}
+                          className="h-[92px] w-full overflow-visible"
+                          preserveAspectRatio="none"
+                        >
+                          <defs>
+                            <linearGradient id="liveDlFill" x1="0" y1="0" x2="0" y2="1">
+                              <stop offset="0%" stopColor="#10B981" stopOpacity="0.22" />
+                              <stop offset="100%" stopColor="#10B981" stopOpacity="0.0" />
+                            </linearGradient>
+                          </defs>
+                          {[0.25, 0.5, 0.75].map((r) => (
+                            <line
+                              key={r}
+                              x1="0"
+                              x2={liveChart.w}
+                              y1={liveChart.h * r}
+                              y2={liveChart.h * r}
+                              stroke="currentColor"
+                              className="text-black/[0.05] dark:text-white/[0.06]"
+                              strokeWidth="1"
+                            />
+                          ))}
+                          <path d={liveChart.dlArea} fill="url(#liveDlFill)" />
+                          <path
+                            d={liveChart.dlPath}
+                            fill="none"
+                            stroke="#10B981"
+                            strokeWidth="2"
+                            strokeLinecap="round"
+                          />
+                          <path
+                            d={liveChart.ulPath}
+                            fill="none"
+                            stroke="#3B82F6"
+                            strokeWidth="1.75"
+                            strokeLinecap="round"
+                          />
+                        </svg>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {isSuspended && session.message && !session.online && (
+                <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-medium text-amber-800 dark:border-amber-500/25 dark:bg-amber-500/10 dark:text-amber-300">
+                  {session.message}
+                </div>
+              )}
+            </>
+          ) : (
+            <div className="rounded-[20px] border border-black/[0.06] bg-white p-6 text-xs text-gray-500 shadow-[0_1px_2px_rgba(17,18,21,0.03)] dark:border-white/[0.08] dark:bg-[#15171C] dark:text-white/55">
+              <p className="font-medium text-gray-700 dark:text-white/80">
+                {session?.message ||
+                  session?.error ||
+                  'Cliente não possui sessão PPPoE ativa no momento.'}
+              </p>
+              <div className="mt-3 flex flex-wrap gap-6">
+                {session?.username && (
+                  <span>
+                    Login PPPoE:{' '}
+                    <strong className="font-mono text-gray-900 dark:text-white">
+                      {session.username}
+                    </strong>
                   </span>
-                ) : (
-                  <span className="font-mono">—</span>
+                )}
+                {session?.nas_name && (
+                  <span>
+                    NAS: <strong className="text-gray-900 dark:text-white">{session.nas_name}</strong>
+                  </span>
                 )}
               </div>
-              <div>
-                <span className="text-gray-500 block">IPv6 Prefix</span>
-                <span className="font-mono text-xs">{session.ipv6_prefix || session.ipv6_address || '—'}</span>
-              </div>
-              <div>
-                <span className="text-gray-500 block">IPv6 PD</span>
-                <span className="font-mono text-xs">{session.ipv6_pd || '—'}</span>
-              </div>
-              <div><span className="text-gray-500 block">Uptime</span><span>{session.uptime || (isSuspended && !session.online ? '—' : '—')}</span></div>
-              <div>
-                <span className="text-gray-500 block">Interface PPPoE</span>
-                <span className="font-mono text-xs">
-                  {session.interface_name || session.interface || session.pppoe_server_interface || '—'}
-                </span>
-              </div>
-              <div>
-                <span className="text-gray-500 block">Caller-ID (MAC)</span>
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="font-mono text-xs">
-                    {session.caller_id || session.bound_mac || '—'}
-                  </span>
-                  {session.mac_vendor ? (
-                    <span
-                      className="inline-flex items-center gap-1 text-xs text-gray-500"
-                      title="Identificacao pelo registro OUI da IEEE. O prefixo do MAC indica quem registrou o bloco, que pode ser o fabricante do chip e nao a marca do produto final."
-                    >
-                      Fabricante provavel: {session.mac_vendor}
-                      <Info size={12} className="shrink-0 opacity-70" aria-hidden />
-                    </span>
-                  ) : null}
-                  {session.nas_type === 'radius_nas' &&
-                    (session.bound_mac || session.caller_id) && (
-                      <button
-                        type="button"
-                        onClick={handleUnbindMac}
-                        disabled={unbindingMac}
-                        className="btn-neutral text-xs disabled:opacity-50"
-                        title="Remove o MAC travado no FreeRADIUS (radcheck)"
-                      >
-                        {unbindingMac ? (
-                          <Loader2 size={12} className="animate-spin" />
-                        ) : (
-                          <Unlink size={12} />
-                        )}
-                        Remover MAC
-                      </button>
-                    )}
-                </div>
-              </div>
-              <div><span className="text-gray-500 block">Serviço PPPoE</span><span>{session.service || '—'}</span></div>
-              <div>
-                <span className="text-gray-500 block">Perfil</span>
-                <span className={isSuspended ? 'text-[#F97316] font-medium' : ''}>{session.profile || (isSuspended ? 'suspenso' : '—')}</span>
-              </div>
-              <div><span className="text-gray-500 block">NAS</span><span>{session.nas_name || '—'}</span></div>
-              {session.online && (
-                <div className="md:col-span-2 pt-2 border-t border-gray-100 dark:border-gray-800 space-y-2">
-                  {(session.download_bps !== undefined && session.download_bps !== null) && (
-                  <div>
-                    <span className="text-gray-500 block mb-1">Trafego em tempo real</span>
-                    <div className="flex gap-6">
-                      <span>↓ Download: <strong>{formatBitsPerSecond(session.download_bps || trafficRates.downloadBps || 0)}</strong></span>
-                      <span>↑ Upload: <strong>{formatBitsPerSecond(session.upload_bps || trafficRates.uploadBps || 0)}</strong></span>
-                    </div>
-                  </div>
-                  )}
-                  <div>
-                    <span className="text-gray-500 block mb-1">Consumo acumulado (sessao)</span>
-                    <div className="flex gap-6">
-                      <span>↓ Download: <strong>{formatBytesDisplay(session.bytes_in || 0)}</strong></span>
-                      <span>↑ Upload: <strong>{formatBytesDisplay(session.bytes_out || 0)}</strong></span>
-                    </div>
-                  </div>
-                </div>
-              )}
-              {isSuspended && session.message && !session.online && (
-                <div className="md:col-span-2 text-xs text-orange-600 dark:text-orange-400">{session.message}</div>
-              )}
-            </div>
-          ) : (
-            <div className="text-gray-500 space-y-2">
-              <p>{session?.message || session?.error || 'Cliente não possui sessão PPPoE ativa no momento.'}</p>
-              {session?.username && (
-                <p>
-                  Login PPPoE: <span className="font-mono text-gray-400">{session.username}</span>
-                </p>
-              )}
-              {session?.nas_name && (
-                <p>
-                  NAS: <span className="text-gray-400">{session.nas_name}</span>
-                </p>
-              )}
             </div>
           )}
         </div>
@@ -715,7 +1081,7 @@ export default function ContractTechnicalTab({
           <div className="provix-card w-full max-w-4xl max-h-[85vh] flex flex-col bg-[#111] border border-gray-800">
             <div className="flex items-center justify-between mb-4 shrink-0">
               <h3 className="font-medium text-white flex items-center gap-2">
-                <ScrollText size={18} className="text-[#DC2626]" />
+                <IoDocumentTextOutline size={18} className="text-primary-ink" />
                 Logs RADIUS
                 {session?.username ? (
                   <span className="text-gray-400 font-mono text-sm">— {session.username}</span>

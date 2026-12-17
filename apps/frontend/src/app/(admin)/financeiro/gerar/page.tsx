@@ -148,8 +148,8 @@ export default function GerarFaturaPage() {
     <div>
       <h1 className="text-2xl font-bold mb-6">Gerar Faturas</h1>
       <div className="flex gap-3 mb-6">
-        <button onClick={() => setMode('individual')} className={`px-4 py-2 rounded-md text-sm font-medium ${mode === 'individual' ? 'bg-primary text-white' : 'border border-border hover:bg-accent'}`}>Individual</button>
-        <button onClick={() => setMode('batch')} className={`px-4 py-2 rounded-md text-sm font-medium ${mode === 'batch' ? 'bg-primary text-white' : 'border border-border hover:bg-accent'}`}>Em Lote</button>
+        <button onClick={() => setMode('individual')} className={`px-4 py-2 rounded-md text-sm font-medium ${mode === 'individual' ? 'bg-action text-white' : 'border border-border hover:bg-accent'}`}>Individual</button>
+        <button onClick={() => setMode('batch')} className={`px-4 py-2 rounded-md text-sm font-medium ${mode === 'batch' ? 'bg-action text-white' : 'border border-border hover:bg-accent'}`}>Em Lote</button>
       </div>
 
       {mode === 'individual' ? (
@@ -290,13 +290,13 @@ export default function GerarFaturaPage() {
           <div><label className="block text-sm font-medium mb-1">Observações</label><textarea value={form.notes} onChange={e => setForm({...form, notes: e.target.value})} rows={2} className="w-full px-3 py-2 rounded-md border border-border bg-background text-sm" /></div>
           <div className="flex gap-3 pt-2">
             <button type="button" onClick={() => router.push('/financeiro')} className="px-4 py-2 border border-border rounded-md text-sm hover:bg-accent">Cancelar</button>
-            <button type="submit" disabled={loading || !form.contractId} className="px-4 py-2 bg-primary hover:bg-primary-hover text-white rounded-md text-sm font-medium disabled:opacity-50 flex items-center gap-2">{loading && <Loader2 size={14} className="animate-spin" />}Gerar Fatura</button>
+            <button type="submit" disabled={loading || !form.contractId} className="px-4 py-2 bg-action hover:bg-action-hover text-white rounded-md text-sm font-medium disabled:opacity-50 flex items-center gap-2">{loading && <Loader2 size={14} className="animate-spin" />}Gerar Fatura</button>
           </div>
         </form>
       ) : (
         <div className="max-w-md space-y-4">
           <div><label className="block text-sm font-medium mb-1">Mês de referência *</label><input type="month" value={batchMonth} onChange={e => setBatchMonth(e.target.value)} className="w-full px-3 py-2 rounded-md border border-border bg-background text-sm" /></div>
-          <button onClick={handleBatch} disabled={loading || !batchMonth} className="px-4 py-2 bg-primary hover:bg-primary-hover text-white rounded-md text-sm font-medium disabled:opacity-50 flex items-center gap-2">{loading && <Loader2 size={14} className="animate-spin" />}Gerar em Lote</button>
+          <button onClick={handleBatch} disabled={loading || !batchMonth} className="px-4 py-2 bg-action hover:bg-action-hover text-white rounded-md text-sm font-medium disabled:opacity-50 flex items-center gap-2">{loading && <Loader2 size={14} className="animate-spin" />}Gerar em Lote</button>
           {result && <div className="border border-border rounded-lg p-4 bg-card text-sm space-y-1">
             <p className="text-green-500">{result.generated} fatura(s) gerada(s)</p>
             <p className="text-amber-500">{result.skipped} já existiam (ignoradas)</p>

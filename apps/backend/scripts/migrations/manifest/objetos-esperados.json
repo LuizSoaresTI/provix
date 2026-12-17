@@ -2652,6 +2652,23 @@
         { "kind": "table", "scope": "isp", "table": "olt_monitor_pons" }
       ]
     },
+    "v112": {
+      "file": "v112_company_logo_collapsed.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        { "kind": "column", "scope": "isp", "table": "company_settings", "column": "logo_collapsed_url" }
+      ]
+    },
+    "v113": {
+      "file": "v113_contract_transitions.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        { "kind": "table", "scope": "isp", "table": "contract_transitions" },
+        { "kind": "index", "scope": "isp", "table": "contract_transitions", "index": "idx_contract_transition_date" }
+      ]
+    },
     "vNNN": {
       "example": true,
       "file": "TEMPLATE-vNNN.js",

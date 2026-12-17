@@ -1,5 +1,6 @@
 'use client';
 
+import { BrandLogo } from '@/components/layout/BrandLogo';
 import { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { Loader2 } from 'lucide-react';
@@ -45,17 +46,7 @@ export default function PortalLoginPage() {
     <div className="mx-auto flex min-h-screen w-full max-w-[400px] flex-col justify-center px-4 py-8">
       <div className="rounded-2xl bg-white p-6 shadow-sm">
         <div className="mb-6 text-center">
-          {provider?.logo_url ? (
-            <img
-              src={assetUrl(provider.logo_url) || ''}
-              alt={provider.trade_name}
-              className="mx-auto mb-4 h-24 w-auto max-w-[220px] rounded-xl object-contain"
-            />
-          ) : (
-            <div className="mx-auto mb-4 flex h-24 w-24 items-center justify-center rounded-xl bg-[#DC2626] text-3xl font-bold text-white">
-              {(provider?.trade_name || slug || 'P').slice(0, 1).toUpperCase()}
-            </div>
-          )}
+          <BrandLogo src={assetUrl(provider?.logo_url)} name={provider?.trade_name || slug} className="mx-auto mb-4 h-24 w-full max-w-[220px] object-contain" />
           <h1 className="text-lg font-semibold">Central do Cliente</h1>
           <p className="mt-1 text-sm uppercase tracking-wide text-gray-500">
             {provider?.trade_name || slug}

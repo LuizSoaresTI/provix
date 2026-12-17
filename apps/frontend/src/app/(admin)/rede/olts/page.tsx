@@ -1,6 +1,6 @@
 'use client';
 
-import { Suspense, useCallback, useEffect, useState } from 'react';
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { Loader2, Plus, RefreshCw, Server, Trash2 } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -199,6 +199,15 @@ function OltsPageContent() {
       alert(e.response?.data?.message || 'Erro ao carregar OLT');
     }
   };
+
+  const editFromUrl = Number(searchParams.get('editar'));
+  const openedOlt = useRef<number>();
+  useEffect(() => {
+    if (editFromUrl > 0 && editFromUrl !== openedOlt.current && olts.some(olt => Number(olt.id) === editFromUrl)) {
+      openedOlt.current = editFromUrl;
+      void openEdit(editFromUrl);
+    }
+  }, [editFromUrl, olts]);
 
   const openProfileForm = (profile?: ParksPortProfile) => {
     if (profile) {

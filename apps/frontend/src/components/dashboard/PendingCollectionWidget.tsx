@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { Loader2, PackageSearch } from 'lucide-react';
+import { IoArrowForwardOutline, IoSyncOutline } from 'react-icons/io5';
 import { getPendingCollectionReport } from '@/lib/stock-api';
 
 function countByStatus(rows: { contract_status: string }[]) {
@@ -17,13 +17,13 @@ function countByStatus(rows: { contract_status: string }[]) {
 
 function breakdownLabel(cancelled: number, suspended: number) {
   const parts: string[] = [];
-  if (cancelled > 0) {
-    parts.push(`${cancelled} cancelado${cancelled === 1 ? '' : 's'}`);
-  }
   if (suspended > 0) {
     parts.push(`${suspended} suspenso${suspended === 1 ? '' : 's'}`);
   }
-  return parts.join(', ');
+  if (cancelled > 0) {
+    parts.push(`${cancelled} cancelado${cancelled === 1 ? '' : 's'}`);
+  }
+  return parts.join(' · ');
 }
 
 export function PendingCollectionWidget() {
@@ -63,48 +63,39 @@ export function PendingCollectionWidget() {
   }, []);
 
   const hasPending = total > 0;
-  const borderClass = hasPending
-    ? 'border-amber-500/40'
-    : 'border-gray-200 dark:border-gray-800';
 
   return (
-    <div className={`provix-panel ${borderClass}`}>
+    <div className="provix-panel flex h-full flex-col justify-between">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-        <div className="provix-panel-title">
-          <PackageSearch
-            size={16}
-            className={hasPending ? 'text-amber-500' : 'text-[#F97316]'}
-          />
+        <div className="provix-panel-title text-[15px] font-semibold">
           Equipamento Pendente de Recolhimento
         </div>
         <Link href="/estoque/relatorios/pendentes-recolhimento" className="provix-panel-link">
-          Ver relatorio completo
+          <span>Ver relatório completo</span>
+          <IoArrowForwardOutline size={13} />
         </Link>
       </div>
 
       {loading ? (
-        <div className="flex justify-center py-8">
-          <Loader2 className="animate-spin text-gray-400" size={24} />
+        <div className="flex flex-1 items-center justify-center py-8">
+          <IoSyncOutline size={22} className="animate-spin text-gray-400" />
         </div>
       ) : !hasPending ? (
-        <p className="py-4 text-center text-sm provix-label">
-          Nenhum equipamento pendente de recolhimento
-        </p>
+        <div className="flex flex-1 items-center justify-center py-6">
+          <p className="text-center text-sm provix-label">
+            Nenhum equipamento pendente de recolhimento
+          </p>
+        </div>
       ) : (
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
-          <div>
-            <div
-              className="text-3xl font-bold"
-              style={{ color: hasPending ? '#d97706' : 'var(--foreground)' }}
-            >
-              {total}
-            </div>
-            <p className="mt-1 text-sm provix-label">
-              {breakdownLabel(cancelled, suspended) || `${total} equipamento(s) pendente(s)`}
-            </p>
+        <div className="flex flex-1 flex-col justify-center">
+          <div className="text-[40px] font-bold leading-none tracking-tight text-amber-600 tabular-nums dark:text-amber-400">
+            {total}
           </div>
-          <p className="text-xs provix-label">
-            Equipamentos vinculados a contratos cancelados ou suspensos aguardando devolucao
+          <p className="mt-2.5 text-[13px] font-medium text-gray-600 dark:text-white/65">
+            {breakdownLabel(cancelled, suspended) || `${total} equipamento(s)`} · aguardando devolução
+          </p>
+          <p className="mt-2 text-xs text-gray-400 dark:text-white/40">
+            Equipamentos vinculados a contratos cancelados ou suspensos que precisam retornar ao estoque.
           </p>
         </div>
       )}

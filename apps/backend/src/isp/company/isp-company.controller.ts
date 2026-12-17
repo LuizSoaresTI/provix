@@ -1,3 +1,4 @@
+import { MAX_LOGO_BYTES } from './company-logo';
 import {
   Body,
   Controller,
@@ -32,19 +33,21 @@ export class IspCompanyController {
   }
 
   @Post('logo')
-  @UseInterceptors(
-    FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: 2 * 1024 * 1024 } }),
-  )
+  @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: MAX_LOGO_BYTES } }))
   uploadLogo(@ProviderSlug() slug: string, @UploadedFile() file: Express.Multer.File) {
-    return this.ispCompanyService.uploadLogo(slug, file, false);
+    return this.ispCompanyService.uploadLogo(slug, file, 'logo');
   }
 
   @Post('logo-print')
-  @UseInterceptors(
-    FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: 2 * 1024 * 1024 } }),
-  )
+  @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: MAX_LOGO_BYTES } }))
   uploadLogoPrint(@ProviderSlug() slug: string, @UploadedFile() file: Express.Multer.File) {
-    return this.ispCompanyService.uploadLogo(slug, file, true);
+    return this.ispCompanyService.uploadLogo(slug, file, 'logo-print');
+  }
+
+  @Post('logo-collapsed')
+  @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: MAX_LOGO_BYTES } }))
+  uploadLogoCollapsed(@ProviderSlug() slug: string, @UploadedFile() file: Express.Multer.File) {
+    return this.ispCompanyService.uploadLogo(slug, file, 'logo-collapsed');
   }
 
   @Post('signature-certificate')

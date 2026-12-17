@@ -28,7 +28,7 @@ export function middleware(request: NextRequest) {
     return NextResponse.next();
   }
 
-  const publicPaths = ['/login'];
+  const publicPaths = ['/login', '/provix.svg', '/simbolo%20provix.svg', '/favicon.png'];
   if (publicPaths.includes(pathname)) return NextResponse.next();
 
   if (!hasSession) {
