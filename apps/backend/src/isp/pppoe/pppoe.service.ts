@@ -35,6 +35,11 @@ export class PppoeService {
   private readonly logger = new Logger(PppoeService.name);
   /** Serializa rebloqueio e liberacao para os dois crons nao disputarem o mesmo secret. */
   private mikrotikSuspensionTail: Promise<void> = Promise.resolve();
+  /** Uma leitura de /ppp/active por NAS. Consulta e cron esperam a mesma passagem. */
+  private readonly nasReconcileInflight = new Map<
+    string,
+    Promise<{ opened: number; closed: number; updated: number; mikrotik_active: number }>
+  >();
 
   constructor(
     @InjectDataSource() private dataSource: DataSource,
@@ -2097,6 +2102,66 @@ export class PppoeService {
       vpn_tunnel_ip?: string | null;
     },
   ): Promise<{ opened: number; closed: number; updated: number; mikrotik_active: number }> {
+    const key = `${slug}:${nas.id}`;
+    const inflight = this.nasReconcileInflight.get(key);
+    if (inflight) return inflight;
+    const run = this.reconcileNasSessionsNow(slug, nas).finally(() => {
+      if (this.nasReconcileInflight.get(key) === run) this.nasReconcileInflight.delete(key);
+    });
+    this.nasReconcileInflight.set(key, run);
+    return run;
+  }
+
+  /**
+   * Atualiza pppoe_sessions do Mikrotik antes da consulta por online/offline.
+   * Sem nas e sem POP, percorre os NAS Mikrotik ativos do provedor.
+   * Falha de um roteador nao cancela a consulta: ela segue com o que ja esta no banco.
+   */
+  async refreshMikrotikPresence(
+    slug: string,
+    scope?: { nasId?: number; popId?: number },
+  ): Promise<void> {
+    const s = this.schema(slug);
+    const where = ['nas.is_active = 1', "nas.type = 'mikrotik_api'"];
+    const params: number[] = [];
+    if (scope?.nasId) {
+      where.push('nas.id = ?');
+      params.push(scope.nasId);
+    } else if (scope?.popId) {
+      where.push(nasLinkedToPopSql(s, 'nas'));
+      params.push(scope.popId, scope.popId);
+    }
+    const nasList = await this.dataSource.query(
+      `SELECT nas.id, nas.name, nas.host, nas.port, nas.username, nas.password_encrypted,
+              nas.connection_type, nas.vpn_tunnel_ip
+       FROM \`${s}\`.\`nas\` nas
+       WHERE ${where.join(' AND ')}`,
+      params,
+    );
+    for (const nas of nasList) {
+      try {
+        await this.reconcileNasSessions(slug, nas);
+      } catch (err: any) {
+        this.logger.error(
+          `${slug} NAS ${nas.name} (${nas.id}): consulta nao atualizou sessoes — ${err?.message || err}`,
+        );
+      }
+    }
+  }
+
+  private async reconcileNasSessionsNow(
+    slug: string,
+    nas: {
+      id: number | string;
+      name?: string;
+      host: string;
+      port?: number;
+      username: string;
+      password_encrypted?: string;
+      connection_type?: string;
+      vpn_tunnel_ip?: string | null;
+    },
+  ): Promise<{ opened: number; closed: number; updated: number; mikrotik_active: number }> {
     const stats = { opened: 0, closed: 0, updated: 0, mikrotik_active: 0 };
 
     if (!nas.password_encrypted) {
@@ -2106,7 +2171,7 @@ export class PppoeService {
     const creds = this.nasCredentials(nas);
     const vpnOpts = mikrotikVpnOptionsFromNas(nas);
 
-    const mikrotikSessions = await this.mikrotikService.listActivePppoeSessions(
+    const listed = await this.mikrotikService.listActivePppoeSessions(
       creds.host,
       creds.port,
       creds.user,
@@ -2114,11 +2179,23 @@ export class PppoeService {
       vpnOpts,
       { presenceOnly: true },
     );
-    stats.mikrotik_active = mikrotikSessions.length;
+    const mikrotikSessions = listed.sessions;
+    const missing =
+      listed.activeCount == null ? 0 : listed.activeCount - mikrotikSessions.length;
+    const tolerated = Math.max(5, Math.round((listed.activeCount || 0) * 0.02));
+    const listComplete = missing <= tolerated;
+    stats.mikrotik_active = listed.activeCount ?? mikrotikSessions.length;
+    if (!listComplete) {
+      this.logger.error(
+        `${slug} NAS ${nas.name || nas.id}: /ppp/active incompleto (lidos=${mikrotikSessions.length} total=${listed.activeCount}) — sessoes abertas no banco nao serao encerradas`,
+      );
+    }
 
     const mikrotikByLogin = new Map<string, (typeof mikrotikSessions)[number]>();
     for (const session of mikrotikSessions) {
-      mikrotikByLogin.set(session.pppoeLogin.toLowerCase(), session);
+      const login = session.pppoeLogin.trim().toLowerCase();
+      if (!login) continue;
+      mikrotikByLogin.set(login, session);
     }
 
     const s = this.schema(slug);
@@ -2181,7 +2258,7 @@ export class PppoeService {
         );
         if (hadOpen) stats.updated++;
         else stats.opened++;
-      } else if (openDb) {
+      } else if (openDb && listComplete) {
         await this.closeOpenSession(
           slug,
           openDb.id,

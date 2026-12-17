@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
+import { PppoeService } from '../pppoe/pppoe.service';
 import { RADIUS_ACCT_NOT_STALE_SQL } from '../radius/huawei-vsa.util';
 import { renderConsultaPdf } from './consulta-pdf';
 import {
@@ -68,11 +69,20 @@ type ParsedFilters = {
 
 @Injectable()
 export class ConsultaService {
-  constructor(@InjectDataSource() private dataSource: DataSource) {}
+  constructor(
+    @InjectDataSource() private dataSource: DataSource,
+    private readonly pppoeService: PppoeService,
+  ) {}
 
   async search(slug: string, query: ConsultaQuery): Promise<ConsultaResult> {
     const schema = this.schema(slug);
     const filters = this.parseFilters(query);
+    if (filters.connection) {
+      await this.pppoeService.refreshMikrotikPresence(slug, {
+        nasId: filters.nasId,
+        popId: filters.popId,
+      });
+    }
     const rows = await this.fetchContracts(schema, slug, filters);
     return this.groupRows(rows);
   }
@@ -365,7 +375,25 @@ export class ConsultaService {
           WHERE disconnected_at IS NULL
           GROUP BY contract_id
         ) open_ps ON open_ps.id = ps.id
-      ) ps ON ps.contract_id = ct.id
+      ) ps_contract ON ps_contract.contract_id = ct.id
+      LEFT JOIN (
+        SELECT ps.nas_id,
+               LOWER(TRIM(ps.pppoe_username)) AS login,
+               ps.id,
+               ps.ipv6_prefix,
+               ps.ipv6_pd
+        FROM \`${schema}\`.\`pppoe_sessions\` ps
+        INNER JOIN (
+          SELECT nas_id, LOWER(TRIM(pppoe_username)) AS login, MAX(id) AS id
+          FROM \`${schema}\`.\`pppoe_sessions\`
+          WHERE disconnected_at IS NULL
+            AND TRIM(pppoe_username) <> ''
+          GROUP BY nas_id, LOWER(TRIM(pppoe_username))
+        ) open_login ON open_login.id = ps.id
+      ) ps_login
+        ON ps_login.nas_id = ct.nas_id
+       AND ps_login.login = LOWER(TRIM(ct.pppoe_username))
+       AND TRIM(ct.pppoe_username) <> ''
       LEFT JOIN (
         SELECT r.username,
           NULLIF(TRIM(r.framedipv6address), '') AS ipv6_address,
@@ -441,7 +469,7 @@ export class ConsultaService {
   private liveSql(): string {
     return `(
       (n.type = 'radius_nas' AND ra.username IS NOT NULL)
-      OR (IFNULL(n.type, '') <> 'radius_nas' AND ps.id IS NOT NULL)
+      OR (IFNULL(n.type, '') <> 'radius_nas' AND (ps_contract.id IS NOT NULL OR ps_login.id IS NOT NULL))
     )`;
   }
 
@@ -455,8 +483,10 @@ export class ConsultaService {
           OR ra.ipv6_pd IS NOT NULL
         ))
         OR (IFNULL(n.type, '') <> 'radius_nas' AND (
-          NULLIF(TRIM(ps.ipv6_prefix), '') IS NOT NULL
-          OR NULLIF(TRIM(ps.ipv6_pd), '') IS NOT NULL
+          NULLIF(TRIM(ps_contract.ipv6_prefix), '') IS NOT NULL
+          OR NULLIF(TRIM(ps_contract.ipv6_pd), '') IS NOT NULL
+          OR NULLIF(TRIM(ps_login.ipv6_prefix), '') IS NOT NULL
+          OR NULLIF(TRIM(ps_login.ipv6_pd), '') IS NOT NULL
         ))
       )
     )`;

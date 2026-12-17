@@ -87,12 +87,19 @@ export class MikrotikService {
     username: string,
     password: string,
     vpnOptions?: MikrotikVpnOptions,
+    timeoutSeconds = 15,
   ): Promise<RouterOSAPI> {
     const resolvedHost = this.resolveConnectionHost(host, vpnOptions);
     if (!resolvedHost) {
       throw new BadRequestException('Mikrotik VPN: IP do tunel nao configurado');
     }
-    const api = new RouterOSAPI({ host: resolvedHost, port, user: username, password, timeout: 15 });
+    const api = new RouterOSAPI({
+      host: resolvedHost,
+      port,
+      user: username,
+      password,
+      timeout: timeoutSeconds,
+    });
     try {
       await api.connect();
       return api;
@@ -764,8 +771,8 @@ export class MikrotikService {
     password: string,
     vpnOptions?: MikrotikVpnOptions,
     options?: { presenceOnly?: boolean },
-  ): Promise<
-    Array<{
+  ): Promise<{
+    sessions: Array<{
       pppoeLogin: string;
       address?: string;
       ipv6Address?: string | null;
@@ -778,12 +785,24 @@ export class MikrotikService {
       service?: string;
       interfaceName?: string;
       serverInterface?: string;
-    }>
-  > {
+    }>;
+    activeCount: number | null;
+  }> {
     let api: RouterOSAPI | undefined;
     try {
-      api = await this.connect(host, port, username, password, vpnOptions);
+      api = await this.connect(host, port, username, password, vpnOptions, 45);
       const sessions = await this.writeAll(api, '/ppp/active/print');
+      let activeCount: number | null = null;
+      try {
+        const counted = await this.writeAll(api, '/ppp/active/print', ['=count-only=']);
+        const raw = counted?.[0]?.ret ?? counted?.[0]?.count;
+        const parsed = Number(raw);
+        if (Number.isInteger(parsed) && parsed >= 0) activeCount = parsed;
+      } catch (error: any) {
+        this.logger.warn(
+          `Contagem /ppp/active falhou em ${host}: ${error?.message || error}`,
+        );
+      }
       if (options?.presenceOnly) {
         const presence = [];
         for (const session of sessions) {
@@ -805,7 +824,7 @@ export class MikrotikService {
             interfaceName: interfaceName || undefined,
           });
         }
-        return presence;
+        return { sessions: presence, activeCount };
       }
       const pppoeServerBindings = await this.writeAll(api, '/interface/pppoe-server/print');
       const secrets = await this.writeAll(api, '/ppp/secret/print');
@@ -856,7 +875,7 @@ export class MikrotikService {
           serverInterface: serverLabelByLogin.get(loginKey),
         });
       }
-      return mapped;
+      return { sessions: mapped, activeCount };
     } finally {
       await this.closeApi(api);
     }
