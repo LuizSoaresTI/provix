@@ -1,8 +1,9 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { parseUserAgent } from '../../common/utils/user-agent.util';
+
+const PRESENCE_WINDOW_SECONDS = 90;
 
 type AccessAction = 'login_ok' | 'login_failed' | 'logout';
 
@@ -10,10 +11,7 @@ type AccessAction = 'login_ok' | 'login_failed' | 'logout';
 export class AccessLogsService {
   private readonly logger = new Logger(AccessLogsService.name);
 
-  constructor(
-    @InjectDataSource() private dataSource: DataSource,
-    private config: ConfigService,
-  ) {}
+  constructor(@InjectDataSource() private dataSource: DataSource) {}
 
   private schema(slug: string) {
     return `provix_isp_${slug}`;
@@ -72,8 +70,8 @@ export class AccessLogsService {
 
       await this.dataSource.query(
         `INSERT INTO \`${this.schema(slug)}\`.\`user_sessions\`
-          (user_id, logged_in_at, ip)
-         VALUES (?, NOW(), ?)`,
+          (user_id, logged_in_at, last_seen_at, ip)
+         VALUES (?, NOW(), NOW(), ?)`,
         [Number(userId), ip || null],
       );
     } catch (error: any) {
@@ -172,14 +170,38 @@ export class AccessLogsService {
     }
   }
 
+  async touchPresence(slug: string, userId: number | string) {
+    try {
+      const schema = this.schema(slug);
+      const result = await this.dataSource.query(
+        `UPDATE \`${schema}\`.\`user_sessions\`
+         SET last_seen_at = NOW()
+         WHERE user_id = ? AND logged_out_at IS NULL
+         ORDER BY id DESC
+         LIMIT 1`,
+        [Number(userId)],
+      );
+      const header = Array.isArray(result) ? result[0] : result;
+      const affected = Number(header?.affectedRows || 0);
+      if (affected > 0) return;
+      await this.dataSource.query(
+        `INSERT INTO \`${schema}\`.\`user_sessions\`
+          (user_id, logged_in_at, last_seen_at)
+         VALUES (?, NOW(), NOW())`,
+        [Number(userId)],
+      );
+    } catch (error: any) {
+      this.logger.warn(`Falha ao atualizar presenca de ${userId}: ${error.message}`);
+    }
+  }
+
   async findOnlineUsers(slug: string) {
     try {
-      const windowSeconds = sessionWindowSeconds(this.config.get<string>('JWT_EXPIRES_IN'));
       const rows = await this.dataSource.query(
         `SELECT DISTINCT user_id
          FROM \`${this.schema(slug)}\`.\`user_sessions\`
          WHERE logged_out_at IS NULL
-           AND logged_in_at >= DATE_SUB(NOW(), INTERVAL ${windowSeconds} SECOND)`,
+           AND last_seen_at >= DATE_SUB(NOW(), INTERVAL ${PRESENCE_WINDOW_SECONDS} SECOND)`,
       );
       return rows.map((row: { user_id: number }) => row.user_id);
     } catch (error: any) {
@@ -187,14 +209,4 @@ export class AccessLogsService {
       return [];
     }
   }
-}
-
-function sessionWindowSeconds(raw: string | undefined): number {
-  const value = String(raw || '8h').trim();
-  const match = /^(\d+)\s*([smhd])?$/i.exec(value);
-  if (!match) return 8 * 3600;
-  const amount = Number(match[1]);
-  const unit = (match[2] || 's').toLowerCase();
-  const factor = unit === 'd' ? 86400 : unit === 'h' ? 3600 : unit === 'm' ? 60 : 1;
-  return Math.max(amount * factor, 60);
 }

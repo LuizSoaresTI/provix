@@ -2669,6 +2669,14 @@
         { "kind": "index", "scope": "isp", "table": "contract_transitions", "index": "idx_contract_transition_date" }
       ]
     },
+    "v114": {
+      "file": "v114_user_session_last_seen.js",
+      "scope": "isp",
+      "dml": false,
+      "objects": [
+        { "kind": "column", "scope": "isp", "table": "user_sessions", "column": "last_seen_at" }
+      ]
+    },
     "vNNN": {
       "example": true,
       "file": "TEMPLATE-vNNN.js",

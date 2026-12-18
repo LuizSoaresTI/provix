@@ -1,10 +1,10 @@
 import { Module } from '@nestjs/common';
 import { AccessLogsService } from './access-logs.service';
-import { AccessLogsController } from './access-logs.controller';
+import { AccessLogsController, AccessPresenceController } from './access-logs.controller';
 
 @Module({
   providers: [AccessLogsService],
-  controllers: [AccessLogsController],
+  controllers: [AccessLogsController, AccessPresenceController],
   exports: [AccessLogsService],
 })
 export class AccessLogsModule {}

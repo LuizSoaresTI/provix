@@ -13,6 +13,7 @@ import { ToastProvider } from '@/components/ui/Toast';
 import NocProviderSupportBanner from '@/components/layout/NocProviderSupportBanner';
 import { canAccessPath, firstAllowedPath } from '@/lib/module-access';
 import ProductTour from '@/components/tour/ProductTour';
+import api from '@/lib/api';
 
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
   const { user, permissions, loading, isSuperAdmin } = useAuth();
@@ -68,6 +69,21 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   useEffect(() => {
     setMobileOpen(false);
   }, [isSuperAdmin, pathname]);
+
+  useEffect(() => {
+    if (!slug) return;
+    const ping = () => {
+      if (document.visibilityState !== 'visible') return;
+      api.post('/isp/access-logs/presence').catch(() => undefined);
+    };
+    ping();
+    const timer = window.setInterval(ping, 30000);
+    document.addEventListener('visibilitychange', ping);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', ping);
+    };
+  }, [slug]);
 
   if (loading || !user) return null;
 

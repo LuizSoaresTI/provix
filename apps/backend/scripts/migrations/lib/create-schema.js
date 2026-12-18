@@ -604,6 +604,7 @@ async function createSchema(conn, slug) {
       \`user_id\` INT UNSIGNED NOT NULL,
       \`logged_in_at\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
       \`logged_out_at\` DATETIME NULL,
+      \`last_seen_at\` DATETIME NULL,
       \`ip\` VARCHAR(45) NULL,
       PRIMARY KEY (\`id\`),
       UNIQUE KEY \`uq_user_active\` (\`user_id\`, \`logged_out_at\`),

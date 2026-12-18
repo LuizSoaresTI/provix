@@ -50,6 +50,8 @@ export default function OnlineUsersPopover() {
   useEffect(() => {
     if (!open) return;
     load();
+    const timer = window.setInterval(load, 20000);
+    return () => window.clearInterval(timer);
   }, [open, load]);
 
   useEffect(() => {
