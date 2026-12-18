@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { parseUserAgent } from '../../common/utils/user-agent.util';
@@ -9,7 +10,10 @@ type AccessAction = 'login_ok' | 'login_failed' | 'logout';
 export class AccessLogsService {
   private readonly logger = new Logger(AccessLogsService.name);
 
-  constructor(@InjectDataSource() private dataSource: DataSource) {}
+  constructor(
+    @InjectDataSource() private dataSource: DataSource,
+    private config: ConfigService,
+  ) {}
 
   private schema(slug: string) {
     return `provix_isp_${slug}`;
@@ -170,11 +174,12 @@ export class AccessLogsService {
 
   async findOnlineUsers(slug: string) {
     try {
+      const windowSeconds = sessionWindowSeconds(this.config.get<string>('JWT_EXPIRES_IN'));
       const rows = await this.dataSource.query(
-        `SELECT user_id
+        `SELECT DISTINCT user_id
          FROM \`${this.schema(slug)}\`.\`user_sessions\`
          WHERE logged_out_at IS NULL
-         ORDER BY logged_in_at DESC`,
+           AND logged_in_at >= DATE_SUB(NOW(), INTERVAL ${windowSeconds} SECOND)`,
       );
       return rows.map((row: { user_id: number }) => row.user_id);
     } catch (error: any) {
@@ -182,4 +187,14 @@ export class AccessLogsService {
       return [];
     }
   }
+}
+
+function sessionWindowSeconds(raw: string | undefined): number {
+  const value = String(raw || '8h').trim();
+  const match = /^(\d+)\s*([smhd])?$/i.exec(value);
+  if (!match) return 8 * 3600;
+  const amount = Number(match[1]);
+  const unit = (match[2] || 's').toLowerCase();
+  const factor = unit === 'd' ? 86400 : unit === 'h' ? 3600 : unit === 'm' ? 60 : 1;
+  return Math.max(amount * factor, 60);
 }

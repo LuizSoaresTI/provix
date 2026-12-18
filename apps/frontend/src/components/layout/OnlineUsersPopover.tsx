@@ -31,15 +31,13 @@ export default function OnlineUsersPopover() {
       );
 
       const merged = allUsers
+        .filter((user) => onlineIds.has(Number(user.id)))
         .map((user) => ({
           id: user.id,
           name: user.name,
-          online: onlineIds.has(Number(user.id)),
+          online: true,
         }))
-        .sort((a, b) => {
-          if (a.online !== b.online) return a.online ? -1 : 1;
-          return a.name.localeCompare(b.name, 'pt-BR');
-        });
+        .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
 
       setUsers(merged);
     } catch {
@@ -98,7 +96,7 @@ export default function OnlineUsersPopover() {
               </div>
             ) : users.length === 0 ? (
               <p className="px-4 py-6 text-center text-xs text-gray-400 dark:text-white/40">
-                Nenhum usuário encontrado
+                Nenhum usuário online
               </p>
             ) : (
               users.map((user) => (
